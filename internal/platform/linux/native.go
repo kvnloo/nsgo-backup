@@ -199,6 +199,7 @@ var (
 	gtkLabelNew                    func(*byte) uintptr
 	gtkLabelSetMarkup              func(uintptr, *byte)
 	gtkLabelSetWrap                func(uintptr, int32)
+	gtkLabelSetWrapMode            func(uintptr, int32)
 	gtkLabelSetEllipsize           func(uintptr, int32)
 	gtkLabelSetLines               func(uintptr, int32)
 	gtkLabelSetJustify             func(uintptr, int32)
@@ -243,6 +244,7 @@ func bindNative() {
 	gtk(&gtkLabelNew, "gtk_label_new")
 	gtk(&gtkLabelSetMarkup, "gtk_label_set_markup")
 	gtk(&gtkLabelSetWrap, "gtk_label_set_wrap")
+	gtk(&gtkLabelSetWrapMode, "gtk_label_set_wrap_mode")
 	gtk(&gtkLabelSetEllipsize, "gtk_label_set_ellipsize")
 	gtk(&gtkLabelSetLines, "gtk_label_set_lines")
 	gtk(&gtkLabelSetJustify, "gtk_label_set_justify")

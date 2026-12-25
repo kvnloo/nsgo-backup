@@ -482,6 +482,8 @@ func (w *window) makeEditor(v *view, multiline bool) {
 		gtkWidgetSetFocusable(v.hint, 0)
 		gtkWidgetSetCanTarget(v.hint, 0)
 		gtkLabelSetWrap(v.hint, 1)
+		// As applyLayout breaks the lines the field is measured with.
+		gtkLabelSetWrapMode(v.hint, pangoWrapWordChar)
 		// At the top of the content box, where the text view's first line is: a label centers its lines in its box.
 		gtkLabelSetYalign(v.hint, 0)
 		gtkWidgetSetName(v.hint, cstr(editorName(v)+"-hint"))
@@ -598,14 +600,14 @@ func (w *window) dropEditor(v *view) {
 	v.editorPlaceholder.reset()
 }
 
-// setWidgetAttributes gives a GtkLabel or GtkEntry showing text in in's style the attributes its CSS does not carry: the language, a Korean label's keep-all word breaks, and rises.
+// setWidgetAttributes gives a GtkLabel or GtkEntry showing text in in's style the attributes its CSS does not carry: the language, a Korean label's keep-all word breaks, no hyphens where a label breaks a word, and rises.
 func setWidgetAttributes(widget uintptr, in *driver.InputConfig, text string, rises []runRise, label bool) {
 	set := gtkEntrySetAttributes
 	if label {
 		set = gtkLabelSetAttributes
 	}
 	language := in.Style.Font.Language
-	if language == "" && len(rises) == 0 {
+	if language == "" && len(rises) == 0 && !label {
 		set(widget, 0)
 		return
 	}
@@ -618,6 +620,9 @@ func setWidgetAttributes(widget uintptr, in *driver.InputConfig, text string, ri
 	}
 	if language != "" {
 		add(pangoAttrLanguageNew(pangoLanguageFromString(cstr(language))), 0, ^uint32(0))
+	}
+	if label {
+		add(pangoAttrInsertHyphensNew(0), 0, ^uint32(0))
 	}
 	if label && driver.KeepAllWords(language) && text != "" {
 		for _, r := range driver.KeepAllWordRanges(text) {
