@@ -17,11 +17,12 @@ func TestNestedScrollDragOwnership(t *testing.T) {
 	const swipe = width * 0.7
 	for _, tc := range []struct {
 		name       string
-		zoom       float32 // zero is a non-zoomable horizontal child
+		zoom       float32 // zero is a non-zoomable horizontal child, below one is content that starts zoomed out to fit
 		childX, dx core.Points
 		pages      bool
 	}{
 		{name: "unzoomed", zoom: 1, dx: -swipe, pages: true},
+		{name: "zoomed out to fit", zoom: 0.25, dx: -swipe, pages: true},
 		{name: "zoomed left edge", zoom: 2, dx: swipe, pages: true},
 		{name: "zoomed right edge", zoom: 2, childX: width, dx: -swipe, pages: true},
 		{name: "zoomed room toward the drag", zoom: 2, childX: width / 4, dx: -swipe},
@@ -38,10 +39,15 @@ func TestNestedScrollDragOwnership(t *testing.T) {
 					OnScrollDragStart: func(core.ScrollEvent) { childStarts.Add(1) },
 				}
 				content := page
-				if tc.zoom == 0 {
+				switch {
+				case tc.zoom == 0:
 					inner.Horizontal = true
 					content.Width = core.Pt(2 * width)
-				} else {
+				case tc.zoom < 1:
+					inner.MinZoomScale, inner.MaxZoomScale, inner.ZoomScale = tc.zoom, 4, tc.zoom
+					inner.CenterContent = true
+					content.Width, content.Height = core.Pt(width/core.Points(tc.zoom)), core.Pt(height/2/core.Points(tc.zoom))
+				default:
 					inner.MinZoomScale, inner.MaxZoomScale = 1, 4
 				}
 				inner.Children = []core.Node{core.View{Style: content}}
