@@ -3129,7 +3129,7 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 			requests = requests[1:]
 			w.byte(byte(c.ResizeMode - driver.Cover)) // Java's are 0-based
 			w.points(c.BlurRadius)
-			w.u32(uint32(max(c.FadeDuration.Milliseconds(), 0))) // 0: the platform's
+			w.u32(uint32(max(c.FadeDuration.Milliseconds(), 0))) // 0: no fade
 			writeImageFlags(w, c, sendImageStill)
 			// Each axis of the position as a fraction of the free space
 			// plus points, which is what any position resolves to.
