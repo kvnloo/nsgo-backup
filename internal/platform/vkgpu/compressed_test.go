@@ -300,10 +300,15 @@ func TestVulkanHeadlessCompressedTextures(t *testing.T) {
 			}
 			// Level 2 is the top-left 2x2 texels of its block.
 			want := slices.Concat(ref0.Pix, ref1.Pix, ref2.Pix[0:8], ref2.Pix[16:24])
+			// Hardware BC1 decoders approximate the 1/3 and 2/3 palette weights in fixed point within D3D11/Khronos's 3% (±8/255) budget (for example, NVIDIA decodes 6-bit green 63..0 index 2 to 175 vs exact 170).
+			tol := 3
+			if tc.format == driver.GPUFormatBC1RGBAUnorm {
+				tol = 8
+			}
 			for i, texel := range got {
 				for c := range 4 {
 					g := int(math.Round(float64(texel[c]) * 255))
-					if d := g - int(want[i*4+c]); d < -3 || d > 3 {
+					if d := g - int(want[i*4+c]); d < -tol || d > tol {
 						t.Errorf("texel %d ch%d = %d, want %d", i, c, g, want[i*4+c])
 					}
 				}
