@@ -711,7 +711,6 @@ Tree.SetTokens hostColors.any
 Tree.SetTokens hostColors.id
 Tree.SetTokens parseTokens
 Tree.layoutPictureInPictures Tree.layoutRoot
-Tree.layoutPictureInPictures Tree.setFrame
 Tree.layoutPictureInPictures Tree.syncFrames
 Tree.mountSuspense Tree.markLayout
 Tree.overlayPlaced Tree.markLayout
@@ -880,6 +879,7 @@ Tree.emitStatusBar Tree.status
 Tree.emitStatusBar node.deleted
 Tree.layoutPictureInPictures Tree
 Tree.layoutPictureInPictures Tree.pips
+Tree.layoutPictureInPictures Tree.setFrame
 Tree.layoutPictureInPictures node.deleted
 Tree.layoutPictureInPictures node.layoutDirty
 Tree.layoutPictureInPictures nodeExtra.pip
@@ -1159,7 +1159,6 @@ fittedAttachmentNode.Measure node.Measure
 fittedAttachmentNode.apply Absolute
 fittedAttachmentNode.apply Static
 fittedAttachmentNode.apply Style.Position
-fittedAttachmentNode.apply Tree.setFrame
 fittedAttachmentNode.apply contentBox
 fittedAttachmentNode.firstBaseline Absolute
 fittedAttachmentNode.firstBaseline DisplayNone
@@ -1181,6 +1180,7 @@ Tree.applyLayoutBatch Tree.textBatcher
 Tree.applyLayoutBatch node
 Tree.applyLayoutBatch node.text
 Tree.applyLayoutBatch textNode.hash
+Tree.applyLayoutBatch textNode.noteLaidMiss
 Tree.applyLayoutBatch textNode.pending
 Tree.applyLayoutBatch textNode.setLaid
 Tree.applyLayoutBatch textNode.text
@@ -1315,6 +1315,7 @@ Tree.tryReuseSharedLayout Tree.measures
 Tree.tryReuseSharedLayout Tree.textColorAtDraw
 Tree.tryReuseSharedLayout textNode
 Tree.tryReuseSharedLayout textNode.hash
+Tree.tryReuseSharedLayout textNode.noteLaidHit
 Tree.tryReuseSharedLayout textNode.pending
 Tree.tryReuseSharedLayout textNode.setLaid
 Tree.tryReuseSharedLayout textNode.text
@@ -1328,6 +1329,7 @@ fittedAttachmentNode.Measure nodeExtra.icon
 fittedAttachmentNode.Measure nodeExtra.native
 fittedAttachmentNode.apply Tree
 fittedAttachmentNode.apply Tree.mark
+fittedAttachmentNode.apply Tree.setFrame
 fittedAttachmentNode.apply node.frame
 fittedAttachmentNode.apply node.isRoot
 fittedAttachmentNode.apply node.style
@@ -1694,6 +1696,7 @@ Tree.layout Tree.nav
 Tree.layout Tree.placeFollowers
 Tree.layout Tree.placeFrames
 Tree.layout Tree.placeHoisted
+Tree.layout Tree.setFrame
 Tree.layout Tree.size
 Tree.layout Tree.view
 Tree.layout anchored
@@ -1936,12 +1939,6 @@ Tree.setClassesRTL flagClassShared
 Tree.setClassesRTL node
 Tree.setClassesRTL node.cls
 Tree.setClassesRTL node.hasFlag
-Tree.setFrame Tree
-Tree.setFrame Tree.framesMoved
-Tree.setFrame Tree.invalidatePageOrigins
-Tree.setFrame Tree.mark
-Tree.setFrame node
-Tree.setFrame node.frame
 Tree.setRTL Tree
 Tree.setRTL Tree.nodes
 Tree.setRTL Tree.restyle
@@ -2006,6 +2003,7 @@ Tree.syncFramesWalk Tree.hoistedDirty
 Tree.syncFramesWalk Tree.laidFollower
 Tree.syncFramesWalk Tree.mark
 Tree.syncFramesWalk Tree.reorder
+Tree.syncFramesWalk Tree.setFrame
 Tree.syncFramesWalk Tree.view
 Tree.syncFramesWalk Tree.within
 Tree.syncFramesWalk node

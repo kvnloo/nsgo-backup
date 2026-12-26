@@ -208,3 +208,57 @@ func TestSharedPreparedAndLaidCachesBoundedAndReleaseCleanly(t *testing.T) {
 		t.Fatal("ClearSharedPrepared did not empty cache")
 	}
 }
+
+func TestMeasureCacheHashWithStyleMatchesHashAndZeroAllocs(t *testing.T) {
+	c := NewMeasureCache()
+	plain := driver.AttributedText{
+		Text:      "quote 123.45",
+		Style:     driver.TextStyle{Font: driver.Font{Size: 14}, Color: 0x112233ff},
+		MaxLines:  1,
+		Ellipsize: driver.EllipsizeTail,
+	}
+	sh := c.StyleHash(plain.Style)
+	if got, want := c.HashWithStyle(&plain, sh), c.Hash(&plain); got != want {
+		t.Fatalf("HashWithStyle(plain) = %x, want %x", got, want)
+	}
+	rich := plain
+	rich.Spans = []driver.TextSpan{{Start: 0, End: 5, Style: plain.Style}}
+	if got, want := c.HashWithStyle(&rich, sh), c.Hash(&rich); got != want {
+		t.Fatalf("HashWithStyle(rich) = %x, want %x", got, want)
+	}
+	if c.Hash(&plain) == c.Hash(&rich) {
+		t.Fatal("plain and span-bearing texts collided")
+	}
+
+	// Warm slab capacities once, then verify steady-state shared prepared & laid
+	// cache operations allocate zero heap objects.
+	measures, freed := 0, 0
+	prep := &stubPrepared{measures: &measures}
+	layout := &stubSharedLayout{refs: 1, freed: &freed}
+	h := c.HashWithStyle(&plain, sh)
+	c.PutLaid(h, driver.Size{Width: 100, Height: 20}, &plain, layout)
+	lease := c.NewLease(prep)
+	c.PutSharedPrepared(h, &plain, lease)
+	lease.Release()
+	c.ClearSharedPrepared()
+
+	allocs := testing.AllocsPerRun(100, func() {
+		hh := c.HashWithStyle(&plain, sh)
+		l := c.NewLease(prep)
+		c.PutSharedPrepared(hh, &plain, l)
+		if hit := c.GetSharedPrepared(hh, &plain, true); hit != nil {
+			hit.Release()
+		}
+		l.Release()
+		c.ClearSharedPrepared()
+		c.PutLaid(hh, driver.Size{Width: 100, Height: 20}, &plain, layout)
+		if got := c.LaidOut(hh, driver.Size{Width: 100, Height: 20}, &plain, true); got != nil {
+			got.Release()
+		}
+	})
+	layout.Release()
+	c.Clear()
+	if allocs != 0 {
+		t.Fatalf("steady-state MeasureCache operations allocated %v objects/op, want 0", allocs)
+	}
+}

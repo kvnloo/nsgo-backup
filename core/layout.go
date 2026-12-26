@@ -1034,19 +1034,6 @@ func (n *node) centeredZoomContent(l *layout.Layout) Size {
 	}
 }
 
-// setFrame sets n's frame, marking n when it moved or resized, and
-// reports whether it did.
-func (t *Tree) setFrame(n *node, f Bounds) bool {
-	if f == n.frame {
-		return false
-	}
-	n.frame = f
-	t.invalidatePageOrigins()
-	t.framesMoved = true
-	t.mark(n)
-	return true
-}
-
 // contentBox is the box inside a layout's padding and border.
 func contentBox(l *layout.Layout) Bounds {
 	return Bounds{

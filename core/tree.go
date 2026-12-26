@@ -59,6 +59,7 @@ type Tree struct {
 	textPreparer    driver.TextPreparer
 	textColorAtDraw bool
 	prepQueue       []prepPending
+	fastChanged     []prepPending
 	nodes           []*node // index is NodeID; 0 is unused
 	free            []NodeID
 	nodesCreated    uint64 // monotonic count of native view nodes allocated
@@ -923,6 +924,23 @@ type textFitState struct {
 	fitStale bool
 }
 
+// textAttachState holds attachment sizing and baseline state allocated only
+// when a text node contains inline attachments or participates in baseline
+// alignment inside an attachment.
+type textAttachState struct {
+	attachWidth, settledWidth Points
+	baselineY                 Points
+	attachLaid                bool
+	baselineSet               bool
+	baselineOK                bool
+}
+
+const (
+	tfColorAtDraw uint8 = 1 << iota
+	tfHasStyleHash
+	tfSingleFast
+)
+
 type textNode struct {
 	content   string
 	lines     func([]TextLine) // OnTextLayout
@@ -938,8 +956,8 @@ type textNode struct {
 	// fitState holds fit-to-box state, allocated lazily only when fit is used.
 	fitState *textFitState
 	// An attachment reads the line's baseline before the text is sent. Keep that layout for emission, and its baseline for later commits.
-	pending  *driver.TextContent
-	baseline *textBaseline
+	pending     *driver.TextContent
+	attachState *textAttachState
 	// mouse follows the mouse on its spans, made for the first that
 	// follows it.
 	mouse *spanMouse
@@ -947,8 +965,9 @@ type textNode struct {
 	// caches while it is not negative.
 	engine driver.TextEngine
 	// hash is text's layout hash, which measures keys its sizes by.
-	hash     uint64
-	measures *coretext.MeasureCache
+	hash      uint64
+	styleHash uint64
+	measures  *coretext.MeasureCache
 
 	// maxLines and attachments fit comfortably in int32 and keep textNode compact.
 	maxLines    int32
@@ -959,17 +978,11 @@ type textNode struct {
 	minScale float32
 	maxScale float32
 	// ratio is the device pixels per point its sizes round up to.
-	ratio float32
-	// attachWidth is the content width its attachments are laid out in,
-	// its box's in its last layout, once attachLaid says it has one; until
-	// then they take their max-content width. settledWidth is the width a
-	// text sized by its content took from attachments sized by its width,
-	// which fits them no more.
-	attachWidth, settledWidth Points
-	minWidth                  Points
-	box                       Bounds
-	sentBox                   Bounds
-	shownBox                  Bounds // where the layout went: box, moved by its vertical alignment
+	ratio    float32
+	minWidth Points
+	box      Bounds
+	sentBox  Bounds
+	shownBox Bounds // where the layout went: box, moved by its vertical alignment
 
 	ellipsize EllipsizeMode
 	alignV    TextAlignVertical
@@ -984,10 +997,28 @@ type textNode struct {
 	fontStale bool // a font family this text depends on changed
 	resent    bool // a new prepared text needs a new layout
 	// noWrap keeps the lines unwrapped (WhiteSpaceNoWrap).
-	noWrap      bool
-	attachLaid  bool
-	resolved    bool // tn.text has been resolved at least once (prepared may be lazy)
-	colorAtDraw bool // engine draws foreground colors from TextContent
+	noWrap     bool
+	resolved   bool  // tn.text has been resolved at least once (prepared may be lazy)
+	cacheFlags uint8 // tfColorAtDraw | tfHasStyleHash | tfSingleFast
+}
+
+func (tn *textNode) ensureAttachState() *textAttachState {
+	if tn.attachState == nil {
+		tn.attachState = &textAttachState{}
+	}
+	return tn.attachState
+}
+
+func (tn *textNode) setFlag(flag uint8, on bool) {
+	if on {
+		tn.cacheFlags |= flag
+	} else {
+		tn.cacheFlags &^= flag
+	}
+}
+
+func (tn *textNode) hasCacheFlag(flag uint8) bool {
+	return tn.cacheFlags&flag != 0
 }
 
 func (tn *textNode) ensureFitState() *textFitState {
@@ -1007,9 +1038,12 @@ func (tn *textNode) ensurePrepared() driver.PreparedText {
 		return nil
 	}
 	if tn.measures != nil {
-		if lease := tn.measures.GetSharedPrepared(tn.hash, &tn.text, tn.colorAtDraw); lease != nil {
-			tn.setPrepared(lease)
-			return lease.Prepared()
+		singleFast := tn.hasCacheFlag(tfSingleFast)
+		if !singleFast {
+			if lease := tn.measures.GetSharedPrepared(tn.hash, &tn.text, tn.hasCacheFlag(tfColorAtDraw)); lease != nil {
+				tn.setPrepared(lease)
+				return lease.Prepared()
+			}
 		}
 		tn.measures.Prepares++
 		var p driver.PreparedText
@@ -1020,8 +1054,10 @@ func (tn *textNode) ensurePrepared() driver.PreparedText {
 		} else {
 			p = tn.engine.Prepare(&tn.text)
 		}
-		lease := coretext.NewPreparedLease(p)
-		tn.measures.PutSharedPrepared(tn.hash, &tn.text, lease)
+		lease := tn.measures.NewLease(p)
+		if !singleFast {
+			tn.measures.PutSharedPrepared(tn.hash, &tn.text, lease)
+		}
 		tn.setPrepared(lease)
 		return p
 	}
@@ -1047,8 +1083,8 @@ func (tn *textNode) size(width Points) Size {
 // width, which their percentages are of and which they shrink to fit, and
 // their content's height. Before the text has a width, their max-content.
 func (tn *textNode) attachmentSpace() Size {
-	if tn.attachLaid {
-		return Size{Width: tn.attachWidth, Height: attachmentSpace}
+	if as := tn.attachState; as != nil && as.attachLaid {
+		return Size{Width: as.attachWidth, Height: attachmentSpace}
 	}
 	return Size{Width: maxContentWidth, Height: attachmentSpace}
 }
@@ -1241,18 +1277,15 @@ func wide(r rune) bool {
 		unicode.Is(unicode.Hangul, r)
 }
 
-type textBaseline struct {
-	y  Points
-	ok bool
-}
-
 // dropTextLayout releases a layout the platform has yet to take.
 func (tn *textNode) dropTextLayout() {
 	if tn.pending != nil {
 		tn.pending.Layout.Release()
 		tn.pending = nil
 	}
-	tn.baseline = nil
+	if tn.attachState != nil {
+		tn.attachState.baselineSet = false
+	}
 }
 
 // setPrepared replaces tn's prepared state with lease (taking ownership of
@@ -1270,46 +1303,76 @@ func (tn *textNode) releasePrepared() {
 	}
 }
 
-// LayoutStats implements layout.StatsNode so layout.Compute and layout.Relayout
+// LayoutStats implements layout.Node so layout.Compute and layout.Relayout
 // attribute cache hits and misses directly to the active tree.
 func (n *node) LayoutStats() *layout.Stats {
 	if n.owner == nil || n.owner.rt == nil {
 		return nil
 	}
-	s, _ := n.owner.rt.activeLayoutStats.(*layout.Stats)
-	return s
+	return n.owner.rt.layoutStyles.activeStats
 }
 
 // laidTextState holds a node's outgoing shareable layout out-of-line so
-// textNode stays compact.
+// textNode stays compact. The matching AttributedText and hash live on
+// textNode.text and textNode.hash until the next resolve overwrites them.
 type laidTextState struct {
-	layout driver.SharedTextLayout
-	hash   uint64
-	box    Size
-	text   driver.AttributedText
+	layout     driver.SharedTextLayout
+	box        Size
+	missStreak uint8
 }
 
 // setLaid retains layout as tn's outgoing shareable layout.
-func (tn *textNode) setLaid(hash uint64, box Size, text *driver.AttributedText, layout driver.SharedTextLayout) {
+func (tn *textNode) setLaid(box Size, layout driver.SharedTextLayout) {
 	if layout != nil {
 		layout.Retain()
 	}
 	tn.releaseLaid()
 	if layout != nil {
-		tn.laid = &laidTextState{
-			layout: layout,
-			hash:   hash,
-			box:    box,
-			text:   *text,
+		st := tn.laid
+		if st == nil {
+			st = &laidTextState{}
+			tn.laid = st
 		}
+		st.layout = layout
+		st.box = box
 	}
 }
 
-// releaseLaid drops tn's retained reference to its outgoing shareable layout.
-func (tn *textNode) releaseLaid() {
+// noteLaidHit resets tn's single-text cache miss streak after a LaidOut hit.
+func (tn *textNode) noteLaidHit() {
 	if tn.laid != nil {
+		tn.laid.missStreak = 0
+	}
+}
+
+// noteLaidMiss increments tn's single-text cache miss streak (saturating) and
+// reports whether tn is a monotonic single-text updater that should stop
+// churning LaidCache until it hits or updates alongside siblings.
+func (tn *textNode) noteLaidMiss(singleFast bool) bool {
+	if !singleFast {
+		if tn.laid != nil {
+			tn.laid.missStreak = 0
+		}
+		return false
+	}
+	st := tn.laid
+	if st == nil {
+		st = &laidTextState{}
+		tn.laid = st
+	}
+	if st.missStreak < 8 {
+		st.missStreak++
+		return false
+	}
+	return true
+}
+
+// releaseLaid drops tn's retained reference to its outgoing shareable layout,
+// keeping the laidTextState allocation for reuse across commits.
+func (tn *textNode) releaseLaid() {
+	if tn.laid != nil && tn.laid.layout != nil {
 		tn.laid.layout.Release()
-		tn.laid = nil
+		tn.laid.layout = nil
 	}
 }
 
@@ -1318,6 +1381,8 @@ func (tn *textNode) release() {
 	tn.dropTextLayout()
 	tn.releasePrepared()
 	tn.releaseLaid()
+	tn.laid = nil
+	tn.attachState = nil
 	if fs := tn.fitState; fs != nil {
 		if fs.fitted != nil {
 			fs.fitted.Release()
@@ -2081,6 +2146,27 @@ func (t *Tree) markContent(n *node) {
 	}
 }
 
+// setFrame sets n's frame, marking n when it moved or resized, and
+// reports whether it did. An already-created view whose size did not change
+// keeps flagPartsDirty clear so emit skips recomputing its ViewStyle, props
+// and event mask.
+func (t *Tree) setFrame(n *node, f Bounds) bool {
+	if f == n.frame {
+		return false
+	}
+	resized := f.Size != n.frame.Size
+	n.frame = f
+	t.invalidatePageOrigins()
+	t.framesMoved = true
+	if resized || !n.created {
+		t.mark(n)
+	} else {
+		t.fastTextsOverflow = true
+		t.markContent(n)
+	}
+	return true
+}
+
 // markResolve records that n's styles or content changed, so the next
 // commit resolves it and sends what changed.
 func (t *Tree) markResolve(n *node) {
@@ -2511,6 +2597,8 @@ func (t *Tree) restyle(n *node) bool {
 		case n.base == &zeroStyle && !n.cls.related && n.cls.important == &zeroStyle &&
 			!n.cls.normal.hasStateStyles() && !n.cls.normal.hasZeroSentinel():
 			shared = n.cls.normal
+		case !n.cls.related && t.rt != nil:
+			shared = t.rt.styles.resolveClassMerge(n.base, n.cls.normal, n.cls.important)
 		}
 		if shared != nil {
 			if f := n.nativeParent(); f != nil && f.showsExpanded {

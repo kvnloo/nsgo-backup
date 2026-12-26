@@ -241,8 +241,8 @@ func computeChildLayout(n Node, in layoutInput) layoutOutput {
 // its parent's block formatting context when bctx is set.
 func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput {
 	st := n.LayoutState()
-	if begin := st.beginWork(); begin != nil {
-		if end := begin(); end != nil {
+	if st.extra != nil && st.extra.beginWork != nil {
+		if end := st.extra.beginWork(); end != nil {
 			defer end()
 		}
 	}
@@ -252,16 +252,23 @@ func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput 
 		st.cache.final.oofCandidates = nil
 		return computeHiddenLayout(n)
 	}
+	childCount := -1
+	var style *Style
 	// Ignoring size constraints only changes a leaf with min or max sizes, so
 	// share cache entries with the clamped measurement everywhere else.
-	if in.ignoreSizeConstraints && (n.ChildCount() != 0 || !hasSizeConstraints(n.Style())) {
-		in.ignoreSizeConstraints = false
+	if in.ignoreSizeConstraints {
+		childCount = n.ChildCount()
+		if childCount != 0 {
+			in.ignoreSizeConstraints = false
+		} else {
+			style = n.Style()
+			if !hasSizeConstraints(style) {
+				in.ignoreSizeConstraints = false
+			}
+		}
 	}
 
-	var stats *Stats
-	if sn, ok := n.(StatsNode); ok {
-		stats = sn.LayoutStats()
-	}
+	stats := n.LayoutStats()
 	if stats != nil {
 		stats.Lookups++
 	}
@@ -270,7 +277,7 @@ func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput 
 		if stats != nil {
 			stats.Computed++
 		}
-		out = computeUncachedLayout(n, st, in, bctx)
+		out = computeUncachedLayout(n, st, style, childCount, in, bctx)
 		if in.runMode == performLayout {
 			st.performed = passes.Load()
 		}
@@ -282,13 +289,18 @@ func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput 
 }
 
 // computeUncachedLayout is computeNodeLayout on a cache miss.
-func computeUncachedLayout(n Node, st *State, in layoutInput, bctx *blockContext) layoutOutput {
-	style := n.Style()
+func computeUncachedLayout(n Node, st *State, style *Style, childCount int, in layoutInput, bctx *blockContext) layoutOutput {
+	if style == nil {
+		style = n.Style()
+	}
+	if childCount < 0 && style.Display != DisplayNone {
+		childCount = n.ChildCount()
+	}
 	var out layoutOutput
 	switch {
 	case style.Display == DisplayNone:
 		out = computeHiddenLayout(n)
-	case n.ChildCount() == 0:
+	case childCount == 0:
 		out = computeLeafLayout(in, style, n)
 		st.ask(&in, &out)
 	case style.Display == DisplayBlock:
