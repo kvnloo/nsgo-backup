@@ -322,6 +322,102 @@ func (p *Program) UsedBindings(entry *Block) []bool {
 	return used
 }
 
+// ComputeOnlyHelpers reports, by Func.Index, which of p.Funcs touch workgroup
+// variables or barriers, themselves or through a function they call.
+func (p *Program) ComputeOnlyHelpers() map[int]bool {
+	return p.transitiveHelpers(func(*Stmt) bool { return false }, func(e *Expr) bool {
+		if e.Type == WorkgroupVariable {
+			return true
+		}
+		return e.Type == BuiltinFuncExpr && (e.BuiltinFunc == WorkgroupBarrier || e.BuiltinFunc == StorageBarrier)
+	})
+}
+
+// FragmentOnlyHelpers reports, by Func.Index, which of p.Funcs discard or call
+// fragment-only derivative or implicit-LOD built-ins, themselves or through a
+// function they call. Vertex and compute stages in GLSL and HLSL omit them.
+func (p *Program) FragmentOnlyHelpers() map[int]bool {
+	return p.transitiveHelpers(func(s *Stmt) bool {
+		return s.Type == Discard
+	}, func(e *Expr) bool {
+		if e.Type == BuiltinInput && StageBuiltin(e.Index) == BuiltinFrontFacing {
+			return true
+		}
+		if e.Type != BuiltinFuncExpr {
+			return false
+		}
+		switch e.BuiltinFunc {
+		case DiscardF, FrontFacing,
+			Dfdx, Dfdy, Fwidth,
+			DfdxCoarse, DfdyCoarse, FwidthCoarse,
+			DfdxFine, DfdyFine, FwidthFine,
+			TextureSample, TextureSampleBias, TextureSampleCompare:
+			return true
+		}
+		return false
+	})
+}
+
+func (p *Program) transitiveHelpers(matchStmt func(*Stmt) bool, matchExpr func(*Expr) bool) map[int]bool {
+	if len(p.Funcs) == 0 {
+		return nil
+	}
+	matched := map[int]bool{}
+	callees := map[int][]int{}
+	var walkExpr func(fnIdx int, e *Expr)
+	walkExpr = func(fnIdx int, e *Expr) {
+		if matchExpr(e) {
+			matched[fnIdx] = true
+		}
+		if e.Type == FunctionExpr {
+			callees[fnIdx] = append(callees[fnIdx], e.Index)
+		}
+		for i := range e.Exprs {
+			walkExpr(fnIdx, &e.Exprs[i])
+		}
+	}
+	var walkBlock func(fnIdx int, b *Block)
+	walkBlock = func(fnIdx int, b *Block) {
+		if b == nil {
+			return
+		}
+		for i := range b.Stmts {
+			s := &b.Stmts[i]
+			if matchStmt(s) {
+				matched[fnIdx] = true
+			}
+			for j := range s.Exprs {
+				walkExpr(fnIdx, &s.Exprs[j])
+			}
+			for _, sub := range s.Blocks {
+				walkBlock(fnIdx, sub)
+			}
+		}
+	}
+	for i := range p.Funcs {
+		walkBlock(p.Funcs[i].Index, p.Funcs[i].Block)
+	}
+	if len(matched) == 0 {
+		return nil
+	}
+	for changed := true; changed; {
+		changed = false
+		for fnIdx, list := range callees {
+			if matched[fnIdx] {
+				continue
+			}
+			for _, c := range list {
+				if matched[c] {
+					matched[fnIdx] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	return matched
+}
+
 // FuncsInCallOrder returns p.Funcs with every function after the functions it calls, otherwise in source order. WGSL lets a function call one declared later, but MSL, HLSL and GLSL need a function declared before its first call, so their pipeline backends emit functions in this order. WGSL forbids recursion; a cycle, which the front end rejects, keeps the order in which it is first reached.
 func (p *Program) FuncsInCallOrder() []Func {
 	pos := make(map[int]int, len(p.Funcs))

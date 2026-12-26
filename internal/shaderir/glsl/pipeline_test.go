@@ -574,3 +574,71 @@ func TestDrawBasesOnlyWhereRead(t *testing.T) {
 		}
 	}
 }
+
+func TestCompilePipelinePrunesUnreachedStageHelpers(t *testing.T) {
+	const src = `
+@group(0) @binding(0) var<storage, read_write> out: array<f32>;
+var<workgroup> tile: array<f32, 4>;
+
+fn maybe_drop(x: f32) {
+	if (x < 0.0) {
+		discard;
+	}
+}
+
+fn frag_helper(x: f32) -> vec4<f32> {
+	maybe_drop(x);
+	return vec4<f32>(dpdx(x), 0.0, 0.0, 1.0);
+}
+
+fn touch_wg(i: u32) -> f32 {
+	return tile[i];
+}
+
+@vertex
+fn vs_main(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> {
+	return vec4<f32>(p, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+	return frag_helper(pos.x);
+}
+
+@compute @workgroup_size(4)
+fn cs_main(@builtin(local_invocation_index) idx: u32) {
+	tile[idx] = 1.0;
+	workgroupBarrier();
+	out[idx] = touch_wg(idx);
+}
+`
+	prog, err := wgsl.CompilePipeline(src)
+	if err != nil {
+		t.Fatalf("wgsl.CompilePipeline: %v", err)
+	}
+	for _, ver := range []glsl.GLSLVersion{glsl.GLSLVersion430, glsl.GLSLVersionES310} {
+		out, err := glsl.CompilePipeline(prog.IR, ver)
+		if err != nil {
+			t.Fatalf("glsl.CompilePipeline(%v): %v", ver, err)
+		}
+		for _, forbidden := range []string{"discard", "dFdx", "W0["} {
+			if strings.Contains(out.VertexSource, forbidden) {
+				t.Errorf("version %v vertex source contains %q:\n%s", ver, forbidden, out.VertexSource)
+			}
+		}
+		if !strings.Contains(out.FragmentSource, "discard;") || !strings.Contains(out.FragmentSource, "dFdx(") {
+			t.Errorf("version %v fragment source missing discard or dFdx:\n%s", ver, out.FragmentSource)
+		}
+		if strings.Contains(out.FragmentSource, "W0[") {
+			t.Errorf("version %v fragment source contains workgroup access:\n%s", ver, out.FragmentSource)
+		}
+		for _, forbidden := range []string{"discard", "dFdx"} {
+			if strings.Contains(out.ComputeSource, forbidden) {
+				t.Errorf("version %v compute source contains %q:\n%s", ver, forbidden, out.ComputeSource)
+			}
+		}
+		if !strings.Contains(out.ComputeSource, "W0[") {
+			t.Errorf("version %v compute source missing workgroup helper:\n%s", ver, out.ComputeSource)
+		}
+	}
+}

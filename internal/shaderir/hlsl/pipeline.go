@@ -175,13 +175,19 @@ func CompilePipeline(p *shaderir.Program) (PipelineSource, error) {
 
 	var common []string
 	common = append(common, utilFuncs, "")
-	wgHelpers := computeWorkgroupHelpers(p)
-	var helperLines, nonComputeHelpers []string
+	wgHelpers := p.ComputeOnlyHelpers()
+	fragHelpers := p.FragmentOnlyHelpers()
+	var vsHelpers, psHelpers, csHelpers []string
 	for _, f := range p.FuncsInCallOrder() {
 		fl := w.emitHelper(f)
-		helperLines = append(helperLines, fl...)
+		if !wgHelpers[f.Index] && !fragHelpers[f.Index] {
+			vsHelpers = append(vsHelpers, fl...)
+		}
 		if !wgHelpers[f.Index] {
-			nonComputeHelpers = append(nonComputeHelpers, fl...)
+			psHelpers = append(psHelpers, fl...)
+		}
+		if !fragHelpers[f.Index] {
+			csHelpers = append(csHelpers, fl...)
 		}
 	}
 
@@ -300,15 +306,15 @@ func CompilePipeline(p *shaderir.Program) (PipelineSource, error) {
 		}
 		wgDecls = append(wgDecls, fmt.Sprintf("groupshared %s W%d%s;", w.typeStr(elem), i, dims.String()))
 	}
-	headerWithHelpers := slices.Concat(types, w.declareBindings(graphicsReg), header, varyings, nonComputeHelpers)
-
-	hdr := strings.Join(headerWithHelpers, "\n")
+	graphicsHeader := slices.Concat(types, w.declareBindings(graphicsReg), header, varyings)
 	var vsSrc, psSrc, csSrc string
 	if len(vsBody) > 0 {
-		vsSrc = strings.TrimSpace(hdr+"\n"+strings.Join(vsBody, "\n")) + "\n"
+		vsLines := slices.Concat(graphicsHeader, vsHelpers, vsBody)
+		vsSrc = strings.TrimSpace(strings.Join(vsLines, "\n")) + "\n"
 	}
 	if len(psBody) > 0 {
-		psSrc = strings.TrimSpace(hdr+"\n"+strings.Join(psBody, "\n")) + "\n"
+		psLines := slices.Concat(graphicsHeader, psHelpers, psBody)
+		psSrc = strings.TrimSpace(strings.Join(psLines, "\n")) + "\n"
 	}
 	if len(csBody) > 0 {
 		csHeader := slices.Concat(types, w.declareBindings(w.bindingReg), header, wgDecls)
@@ -316,7 +322,7 @@ func CompilePipeline(p *shaderir.Program) (PipelineSource, error) {
 			csHeader = append(csHeader, "")
 		}
 		csHeader = append(csHeader, varyings...)
-		csHeader = append(csHeader, helperLines...)
+		csHeader = append(csHeader, csHelpers...)
 		csHdr := strings.Join(csHeader, "\n")
 		csSrc = strings.TrimSpace(csHdr+"\n"+strings.Join(csBody, "\n")) + "\n"
 	}
@@ -494,60 +500,6 @@ func (w *pipeWriter) emitFlatPrivAssignExpr(indent string, lhs shaderir.Expr, rh
 		return nil, false
 	}
 	return []string{fmt.Sprintf("%s%s(%s);", indent, w.flatPrivWriteHelper(ref), rhsExpr)}, true
-}
-
-func computeWorkgroupHelpers(p *shaderir.Program) map[int]bool {
-	if len(p.Workgroups) == 0 || len(p.Funcs) == 0 {
-		return nil
-	}
-	usesWG := map[int]bool{}
-	callees := map[int][]int{}
-	var walkExpr func(fnIdx int, e shaderir.Expr)
-	walkExpr = func(fnIdx int, e shaderir.Expr) {
-		switch e.Type {
-		case shaderir.WorkgroupVariable:
-			usesWG[fnIdx] = true
-		case shaderir.FunctionExpr:
-			callees[fnIdx] = append(callees[fnIdx], e.Index)
-		}
-		for _, sub := range e.Exprs {
-			walkExpr(fnIdx, sub)
-		}
-	}
-	var walkBlock func(fnIdx int, b *shaderir.Block)
-	walkBlock = func(fnIdx int, b *shaderir.Block) {
-		if b == nil {
-			return
-		}
-		for _, s := range b.Stmts {
-			for _, e := range s.Exprs {
-				walkExpr(fnIdx, e)
-			}
-			for _, sub := range s.Blocks {
-				walkBlock(fnIdx, sub)
-			}
-		}
-	}
-	for _, f := range p.Funcs {
-		walkBlock(f.Index, f.Block)
-	}
-	changed := true
-	for changed {
-		changed = false
-		for fnIdx, list := range callees {
-			if usesWG[fnIdx] {
-				continue
-			}
-			for _, c := range list {
-				if usesWG[c] {
-					usesWG[fnIdx] = true
-					changed = true
-					break
-				}
-			}
-		}
-	}
-	return usesWG
 }
 
 func (w *pipeWriter) valueTypeName(t shaderir.Type) string {
