@@ -238,7 +238,16 @@ func viewSnapshotCallback(widget, snapshot uintptr) {
 	if r.v.viewStyle().Hidden {
 		return // mapped for a page that loads in it
 	}
+	if gtkWidgetGetOverflow(widget) == gtkOverflowHidden {
+		dropOverflowClip(snapshot)
+	}
 	r.w.snapshotView(r.v, snapshot)
+}
+
+// dropOverflowClip takes back the clip GTK pushes right before the snapshot vfunc of a widget whose overflow is hidden. syncPickClip hides the overflow for GTK's picking alone: snapshotView clips the content itself, after the shadows and before the outline, which GTK's clip would cut to the widget's box. GTK pops once after the vfunc, so an opacity of one, which adds no node, takes the clip's place.
+func dropOverflowClip(snapshot uintptr) {
+	gtkSnapshotPop(snapshot)
+	gtkSnapshotPushOpacity(snapshot, 1)
 }
 
 // newViewWidget makes an NsgoView (or NsgoPassView for pass) for v (nil:
@@ -858,6 +867,7 @@ func (w *window) syncPickTarget(v *view) {
 // (Clip or a scroll) where the point is outside the view, so a child scrolled
 // out of sight does not take the pointer from what is visible there. A
 // box-none view's contains is always false, so it cannot clip GTK's pick.
+// GTK clips what such a widget draws too, which dropOverflowClip takes back.
 func (w *window) syncPickClip(v *view) {
 	if v.widget == 0 {
 		return

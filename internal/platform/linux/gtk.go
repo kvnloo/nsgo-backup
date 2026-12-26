@@ -200,6 +200,7 @@ var (
 	gtkWidgetSetHalign                     func(uintptr, int32)
 	gtkWidgetSetValign                     func(uintptr, int32)
 	gtkWidgetSetOverflow                   func(uintptr, int32)
+	gtkWidgetGetOverflow                   func(uintptr) int32
 	gtkWidgetSetSensitive                  func(uintptr, int32)
 	gtkWidgetSetCursor                     func(uintptr, uintptr)
 	gtkWidgetGetCursor                     func(uintptr) uintptr
@@ -635,6 +636,7 @@ func bind() {
 	purego.RegisterLibFunc(&gtkWidgetSetHalign, gtkLib, "gtk_widget_set_halign")
 	purego.RegisterLibFunc(&gtkWidgetSetValign, gtkLib, "gtk_widget_set_valign")
 	purego.RegisterLibFunc(&gtkWidgetSetOverflow, gtkLib, "gtk_widget_set_overflow")
+	purego.RegisterLibFunc(&gtkWidgetGetOverflow, gtkLib, "gtk_widget_get_overflow")
 	purego.RegisterLibFunc(&gtkWidgetSetSensitive, gtkLib, "gtk_widget_set_sensitive")
 	purego.RegisterLibFunc(&gtkWidgetSetCursor, gtkLib, "gtk_widget_set_cursor")
 	purego.RegisterLibFunc(&gtkWidgetGetCursor, gtkLib, "gtk_widget_get_cursor")
