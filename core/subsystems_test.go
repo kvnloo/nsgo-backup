@@ -89,6 +89,7 @@ var coreSubsystemAllowedImports = map[coreSubsystem][]string{
 		"internal/driver",
 		"internal/layout",
 		"internal/logging",
+		"internal/mdlist",
 	},
 	subServices: {
 		"internal/appdirs",
