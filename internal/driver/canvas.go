@@ -262,6 +262,41 @@ func DrawingUsesCurrentColor(d *Drawing) bool {
 	return d != nil && d.usesCurrent
 }
 
+// DrawingInColor reports whether d paints in several colors that are not all gray, and draws no image. Its pixels need the 8 bits a channel that a Color has: images may have more, while one color alone needs only its coverage, and grays one channel.
+func DrawingInColor(d *Drawing) bool {
+	if d == nil || len(d.Images) > 0 {
+		return false
+	}
+	var first Color
+	seen, several, tinted := false, false, false
+	paint := func(c Color) {
+		c |= 0xff // whatever its alpha
+		if !seen {
+			first, seen = c, true
+		}
+		several = several || c != first
+		tinted = tinted || uint8(c>>8) != uint8(c>>16) || uint8(c>>8) != uint8(c>>24)
+	}
+	for i := range d.Ops {
+		switch op := &d.Ops[i]; op.Kind {
+		case DrawShader:
+			return true
+		case DrawFillColor, DrawStrokeColor, DrawShadow:
+			paint(op.Color)
+		case DrawFillGradient, DrawStrokeGradient:
+			if g := d.OpGradient(op); g != nil {
+				for _, stop := range g.Stops {
+					paint(stop.Color)
+				}
+			}
+		}
+		if several && tinted {
+			return true
+		}
+	}
+	return false
+}
+
 // DrawingUsesPalette reports whether d recorded any deferred Color expression
 // depending on the active theme Palette.
 func DrawingUsesPalette(d *Drawing) bool {
