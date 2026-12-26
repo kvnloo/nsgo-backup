@@ -69,7 +69,7 @@ func (w *window) remakeWidget(v *view, pass bool) {
 		gtkWidgetInsertBefore(c, nw, 0)
 		gObjectUnref(c)
 	}
-	gtkWidgetSetChildVisible(nw, boolInt(!v.viewStyle().Hidden))
+	gtkWidgetSetChildVisible(nw, boolInt(!v.viewStyle().Hidden || v.loads > 0))
 	// Forgotten first, so that v keeps the keyboard focus as the old widget loses it.
 	forgetWidget(old)
 	if parent != 0 {

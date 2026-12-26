@@ -332,6 +332,7 @@ type web struct {
 	failed        bool                         // the navigation failed; WebKit still finishes it
 	stopped       bool                         // it failed as it was stopped, replaced or became a download, which is no error
 	pending       bool                         // a load waits for the page to be mapped
+	hiddenIn      []*view                      // the view and those around it while the page loads hidden, which keep it mapped (loadHidden)
 	ownNavigation bool                         // loadWeb started the app's source, until it commits or fails
 	ownStep       string                       // the URI of the entry a history command granted ownNavigation for, until a back-forward action to it; "" for loadWeb's load or a reload
 	aboutPending  bool                         // a refused about: action, possibly a frame's, may start the next top-level load
@@ -1027,6 +1028,9 @@ func (w *window) loadWeb(v *view) {
 	}
 	if gtkWidgetGetMapped(wv.widget) == 0 || wv.ruling {
 		wv.pending = true
+		if !w.applying { // or once the batch is applied, when v is in the tree and has its style
+			w.loadHiddenPages()
+		}
 		return
 	}
 	wv.pending = false
@@ -1067,6 +1071,56 @@ func (w *window) loadWeb(v *view) {
 		}
 		webkitWebViewLoadRequest(wv.widget, request)
 		gObjectUnref(request)
+	}
+}
+
+// loadHidden maps the page of v, whose load waits for that, where v or a view around it is hidden: they stay hidden, drawing nothing and taking no input, but their widgets are mapped until the load ends (loadedHidden). Mapping the page starts the load (webMapCallback), at once in a window that is shown.
+func (w *window) loadHidden(v *view) {
+	wv := v.web
+	if wv.hiddenIn != nil {
+		return
+	}
+	hidden := false
+	var in []*view
+	for p := v; p != nil; p = p.parent {
+		hidden = hidden || p.viewStyle().Hidden
+		in = append(in, p)
+	}
+	if !hidden {
+		return
+	}
+	wv.hiddenIn = in
+	for _, p := range in {
+		p.loads++
+		w.movedPlaced(p) // a hidden view has not been placed
+	}
+	w.queueAllocate(v.widget)
+	// From the outermost in, so that the page is mapped once, at the end.
+	for _, p := range slices.Backward(in) {
+		w.showWidget(p)
+	}
+}
+
+// loadedHidden lets the views loadHidden mapped for v's page go back to how they show.
+func (w *window) loadedHidden(v *view) {
+	in := v.web.hiddenIn
+	v.web.hiddenIn = nil
+	for _, p := range in {
+		if p.loads--; p.loads == 0 && !p.deleted {
+			w.showWidget(p)
+		}
+	}
+	if in != nil && !v.deleted {
+		w.queueAllocate(v.widget)
+	}
+}
+
+// loadHiddenPages starts the loads that wait in hidden pages.
+func (w *window) loadHiddenPages() {
+	for _, page := range webPages {
+		if v := page.view; page.window == w && !v.deleted && v.web != nil && v.web.pending && !v.web.ruling {
+			w.loadHidden(v)
+		}
 	}
 }
 
@@ -1171,6 +1225,7 @@ func (w *window) speakWebSelection(v *view, n uint64) {
 // closeWeb stops v's page, cancels its downloads and lets it go.
 func (w *window) closeWeb(v *view) {
 	wv := v.web
+	w.loadedHidden(v)
 	wv.processGen++
 	wv.terminated = false
 	wv.speech = 0
@@ -1435,6 +1490,9 @@ func webLoadChangedCallback(page uintptr, event uint32, data uintptr) {
 		if v.web.terminated {
 			return
 		}
+		if !v.web.pending {
+			w.loadedHidden(v)
+		}
 		if v.web.ownPage && !v.web.failed {
 			v.web.rememberHistory()
 		}
@@ -1483,6 +1541,7 @@ func webProcessTerminatedCallback(page uintptr, reason uint32, data uintptr) {
 	}
 	wv := v.web
 	wv.terminated = true
+	w.loadedHidden(v)
 	wv.processGen++
 	wv.failed = false
 	wv.speech = 0

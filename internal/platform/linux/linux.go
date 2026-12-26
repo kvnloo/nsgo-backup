@@ -2712,6 +2712,7 @@ func (w *window) apply(b *driver.MountBatch) {
 	if inputRegionDirty && w.input.mode != driver.WindowPointerAuto && w.surface != 0 {
 		gtkWidgetQueueDraw(w.surface)
 	}
+	w.loadHiddenPages()
 	if w.showFirst.consume(w.closing.Load()) {
 		w.presentFirst()
 	}
