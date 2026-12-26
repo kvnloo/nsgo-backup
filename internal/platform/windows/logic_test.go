@@ -133,6 +133,21 @@ func TestIsComposingKey(t *testing.T) {
 	}
 }
 
+func TestOriginalVirtualKeyRecoversProcessKeyScanCode(t *testing.T) {
+	w := &window{}
+	if got := w.originalVirtualKey('A', 1); got != 'A' {
+		t.Fatalf("originalVirtualKey('A') = %#x, want 'A'", got)
+	}
+	// Scan code 0x1E is physical KeyA on standard PC keyboards.
+	lParamKeyA := uintptr(1) | (0x1e << 16)
+	if got := w.originalVirtualKey(processKey, lParamKeyA); got == 0 || got == processKey {
+		t.Fatalf("originalVirtualKey(VK_PROCESSKEY, KeyA scan) = %#x, want mapped virtual key", got)
+	}
+	if got := w.originalVirtualKey(processKey, 1); got != processKey {
+		t.Fatalf("originalVirtualKey(VK_PROCESSKEY, no scan) = %#x, want VK_PROCESSKEY", got)
+	}
+}
+
 func TestGlobalHotKey(t *testing.T) {
 	for _, test := range []struct {
 		key        string

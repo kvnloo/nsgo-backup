@@ -44,6 +44,7 @@ var (
 
 	immAssociateContextEx    = imm32.NewProc("ImmAssociateContextEx")
 	immGetContext            = imm32.NewProc("ImmGetContext")
+	immGetVirtualKey         = imm32.NewProc("ImmGetVirtualKey")
 	immReleaseContext        = imm32.NewProc("ImmReleaseContext")
 	immNotifyIME             = imm32.NewProc("ImmNotifyIME")
 	immSetCompositionWindow  = imm32.NewProc("ImmSetCompositionWindow")

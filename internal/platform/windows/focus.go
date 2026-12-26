@@ -113,21 +113,53 @@ func (w *window) focusKeyUse() driver.KeyUse {
 	return 0
 }
 
+const processKey = 0xe5 // VK_PROCESSKEY: an input method pre-processed the key
+
+// originalVirtualKey recovers the virtual key an active IMM32 input method replaced with VK_PROCESSKEY.
+func (w *window) originalVirtualKey(vk, lParam uintptr) uintptr {
+	if vk != processKey {
+		return vk
+	}
+	if w.hwnd != 0 {
+		if orig, _, _ := immGetVirtualKey.Call(w.hwnd); orig != 0 && orig != processKey {
+			return orig
+		}
+	}
+	if scan := (lParam >> 16) & 0x1ff; scan&0xff != 0 {
+		if scan&0x100 != 0 {
+			scan = 0xe000 | (scan & 0xff)
+		}
+		layout, _, _ := activeKeyboardLayout.Call(0)
+		const scanToVirtualKeyEx = 3
+		if orig, _, _ := keyCodeVirtualKey.Call(scan, scanToVirtualKeyEx, layout); orig != 0 && orig != processKey {
+			if u, ok := unsidedKeys[orig]; ok {
+				return u
+			}
+			return orig
+		}
+	}
+	return vk
+}
+
 // focusOnTyping gives the focus to the field that takes typed text (driver.MountItem.Field) as a key message starts some while nothing has it, and reports whether the input method took the key there. Else the message goes on, and its character to the field.
 func (w *window) focusOnTyping(vk, lParam uintptr) bool {
+	return w.tryFocusOnTyping(vk, lParam, true)
+}
+
+func (w *window) tryFocusOnTyping(vk, lParam uintptr, offerTSF bool) bool {
 	v := w.view(w.typing)
-	const processKey = 0xe5 // the input method has it already
-	if v == nil || v.field == nil || vk == processKey || repeated(lParam) || w.editing() || w.focusedView() != nil || w.alert != nil || !w.focusableView(v) {
+	realVK := w.originalVirtualKey(vk, lParam)
+	if v == nil || v.field == nil || realVK == processKey || repeated(lParam) || w.editing() || w.focusedView() != nil || w.alert != nil || !w.focusableView(v) {
 		return false
 	}
-	name, _ := heldName(vk)
+	name, _ := heldName(realVK)
 	mods := keyMessageModifiers(lParam)
-	mods.AltGraph = mods.Control && mods.Alt && !mods.Platform && altGraphTypes(vk, lParam)
-	if !driver.KeyTypes(name, positionOfKey(vk, lParam), mods, false) {
+	mods.AltGraph = mods.Control && mods.Alt && !mods.Platform && altGraphTypes(realVK, lParam)
+	if !driver.KeyTypes(name, positionOfKey(realVK, lParam), mods, false) {
 		return false
 	}
 	w.setFocus(v.field)
-	return tsfKeyDown(vk, lParam)
+	return offerTSF && vk != processKey && tsfKeyDown(realVK, lParam)
 }
 
 // controlKey presses the focused pressable stop on Return or Space, once per physical press, after the keymap has had the key. A focusable view without press handlers leaves the key alone.

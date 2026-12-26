@@ -4239,6 +4239,10 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			w.skipChar = true
 			return 0
 		}
+		if w.embedded && w.focusOnTyping(wParam, lParam) {
+			w.skipChar = true
+			return 0
+		}
 		// The focused field first, then going back, then Tab between the fields.
 		if w.controlKey(wParam, lParam) || w.fieldKey(wParam) || w.selectKey(wParam) {
 			return 0
