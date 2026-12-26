@@ -572,6 +572,15 @@ func (p View) Render(cx *core.Scope) core.Node {
 			}
 		})
 	})
+	lastKB := core.Untracked(cx, cx.Env().KeyboardHeight)
+	cx.Effect(func() {
+		kb := cx.Env().KeyboardHeight()
+		if kb == lastKB {
+			return
+		}
+		lastKB = kb
+		cx.Untrack(v.closeEditMenu)
+	})
 	// A view built again in another's place takes its field with the focus it has, which no OnFocus says.
 	cx.Post(func() {
 		if v.sinkRef.HoldsFocus() {
