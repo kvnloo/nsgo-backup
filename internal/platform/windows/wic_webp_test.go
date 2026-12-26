@@ -16,7 +16,12 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/imagedecode"
 )
 
-const wicComponentNotFound = 0x88982f50
+// wicWebPUnavailable reports whether err says that this Windows has no WebP codec, or one that cannot start, as on the CI image windows-2025-vs2026 of December 2026. The Go decoder takes over then.
+func wicWebPUnavailable(err error) bool {
+	const componentNotFound, componentInitializeFailure = 0x88982f50, 0x88982f8b
+	hr := errHR(err)
+	return hr == componentNotFound || hr == componentInitializeFailure
+}
 
 func readWebPFixture(t *testing.T, name string) []byte {
 	t.Helper()
@@ -38,7 +43,7 @@ func TestWICWebPDecode(t *testing.T) {
 			probe, wicErr := decodeWIC(t.Context(), data, imageDecodeRequest{})
 			probe.free()
 			if wicErr != nil {
-				if errHR(wicErr) != wicComponentNotFound {
+				if !wicWebPUnavailable(wicErr) {
 					t.Fatal(wicErr)
 				}
 				t.Logf("checking Go fallback after WIC error: %v", wicErr)
@@ -73,7 +78,7 @@ func TestWICWebPResize(t *testing.T) {
 	data := readWebPFixture(t, "blue-half-2x2.webp")
 	probe, err := decodeWIC(t.Context(), data, imageDecodeRequest{})
 	if err != nil {
-		if errHR(err) != wicComponentNotFound {
+		if !wicWebPUnavailable(err) {
 			t.Fatal(err)
 		}
 		t.Skipf("WIC WebP codec unavailable: %v", err)
@@ -119,7 +124,7 @@ func TestWICWebPAnimationCanvas(t *testing.T) {
 		defer pic.free()
 		probe, wicErr := decodeWIC(t.Context(), data, imageDecodeRequest{still: still})
 		probe.free()
-		if wicErr != nil && errHR(wicErr) != wicComponentNotFound {
+		if wicErr != nil && !wicWebPUnavailable(wicErr) {
 			t.Fatal(wicErr)
 		}
 		if (pic.native != nil) != (wicErr == nil) {
@@ -178,7 +183,7 @@ func TestWICWebPAnimationResizeAndBudget(t *testing.T) {
 	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
 	probe, err := decodeWIC(t.Context(), readWebPFixture(t, "red-2x2.webp"), imageDecodeRequest{})
 	if err != nil {
-		if errHR(err) != wicComponentNotFound {
+		if !wicWebPUnavailable(err) {
 			t.Fatal(err)
 		}
 		t.Skipf("WIC WebP codec unavailable: %v", err)
@@ -297,7 +302,7 @@ func TestWICWebPAnimationBlendingAndDisposal(t *testing.T) {
 	}
 	pic, err := decodeWIC(t.Context(), data, imageDecodeRequest{})
 	if err != nil {
-		if errHR(err) != wicComponentNotFound {
+		if !wicWebPUnavailable(err) {
 			t.Fatal(err)
 		}
 		t.Skipf("WIC WebP codec unavailable: %v", err)
