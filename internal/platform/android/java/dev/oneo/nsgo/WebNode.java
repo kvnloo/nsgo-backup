@@ -148,6 +148,9 @@ final class WebNode {
     private String loadedSrc = "", loadedHTML = "", loadedBaseURL = "";
     /** The current page's bridge; read on the binder thread pages post from. */
     private volatile Page page;
+    /** A pre-seeded bridge page for an inline HTML load whose document-start script already holds its token. */
+    private Page pendingHtmlPage;
+    private boolean pendingInjectedBefore, pendingDownloadNames;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean configured;
     private String src = "", html = "", baseURL = "";
@@ -252,6 +255,9 @@ final class WebNode {
         generation++;
         endFullScreen();
         page = null;
+        pendingHtmlPage = null;
+        pendingInjectedBefore = false;
+        pendingDownloadNames = false;
         for (BlobAnswer waiting : new java.util.ArrayList<>(blobs.values())) {
             waiting.answer(null, "", "", "The page's renderer process is gone.");
         }
@@ -444,11 +450,21 @@ final class WebNode {
             // This runs after the page at url committed, and evaluateJavascript reaches the page committed last. The view shows url, or for HTML loadDataWithBaseURL loaded, whose commit is a data: URL, the history URL. Showing another URL, it has committed another page since, whose own start comes next, or the app started a load of the URL it shows, which the page here would report until it commits: so then no page gets a bridge.
             String shown = web.getUrl();
             if (shown != null && !shown.isEmpty()) lastUrl = shown;
-            boolean current = shown != null && (shown.equals(url) || url.startsWith("data:") && !shown.startsWith("data:"));
-            page = current ? new Page(UUID.randomUUID().toString(), shown) : null;
-            if (current) web.evaluateJavascript(bridge(page.token), null);
-            if (!injectedBefore.isEmpty()) web.evaluateJavascript(injectedBefore, null);
-            if (!downloadDir.isEmpty() || downloadStart) web.evaluateJavascript(DOWNLOAD_NAMES, null);
+            Page seeded = pendingHtmlPage;
+            if (seeded != null && (url.startsWith("data:") || url.equals("about:blank") || url.equals(seeded.url))) {
+                page = seeded;
+                if (!injectedBefore.isEmpty() && !pendingInjectedBefore) web.evaluateJavascript(injectedBefore, null);
+                if ((!downloadDir.isEmpty() || downloadStart) && !pendingDownloadNames) web.evaluateJavascript(DOWNLOAD_NAMES, null);
+            } else {
+                pendingHtmlPage = null;
+                pendingInjectedBefore = false;
+                pendingDownloadNames = false;
+                boolean current = shown != null && (shown.equals(url) || url.startsWith("data:") && !shown.startsWith("data:"));
+                page = current ? new Page(UUID.randomUUID().toString(), shown) : null;
+                if (current) web.evaluateJavascript(bridge(page.token), null);
+                if (!injectedBefore.isEmpty()) web.evaluateJavascript(injectedBefore, null);
+                if (!downloadDir.isEmpty() || downloadStart) web.evaluateJavascript(DOWNLOAD_NAMES, null);
+            }
             // A blob: URL lives as long as its document: the page leaving takes the downloads still reading theirs.
             for (BlobAnswer waiting : new java.util.ArrayList<>(blobs.values())) {
                 waiting.answer(null, "", "", "The page left before its blob: download was read.");
@@ -460,6 +476,9 @@ final class WebNode {
         @Override
         public void onPageFinished(WebView web, String url) {
             if (destroyed || web != view || terminated) return;
+            pendingHtmlPage = null;
+            pendingInjectedBefore = false;
+            pendingDownloadNames = false;
             recovering = false;
             if (!injected.isEmpty()) web.evaluateJavascript(injected, null);
             state(Protocol.EVENT_LOAD, url, false);
@@ -868,6 +887,9 @@ final class WebNode {
         loadedHTML = html;
         loadedBaseURL = baseURL;
         terminated = false;
+        pendingHtmlPage = null;
+        pendingInjectedBefore = false;
+        pendingDownloadNames = false;
         media.leave();
         // Apps load their own files; pages from elsewhere may not.
         WebSettings settings = view.getSettings();
@@ -875,11 +897,62 @@ final class WebNode {
             settings.setAllowFileAccess(baseURL.startsWith("file:"));
             // The base URL is also the page's in history, so that the view shows the page at it, as other platforms do, rather than about:blank.
             String base = baseURL.isEmpty() ? null : baseURL;
-            view.loadDataWithBaseURL(base, html, "text/html", "UTF-8", base);
+            String data = html;
+            if (!injectedBefore.isEmpty() || containsIgnoreCase(html, "<script")) {
+                Page seeded = new Page(UUID.randomUUID().toString(), base != null ? base : "about:blank");
+                page = seeded;
+                pendingHtmlPage = seeded;
+                boolean inlineBefore = !injectedBefore.isEmpty() && !containsIgnoreCase(injectedBefore, "</script");
+                boolean inlineDownloads = !downloadDir.isEmpty() || downloadStart;
+                pendingInjectedBefore = inlineBefore;
+                pendingDownloadNames = inlineDownloads;
+                StringBuilder pre = new StringBuilder("<script>(function(){var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s);");
+                pre.append(bridge(seeded.token));
+                if (inlineBefore) pre.append(injectedBefore).append("\n;");
+                if (inlineDownloads) pre.append(DOWNLOAD_NAMES);
+                pre.append("})();</script>");
+                data = prependAfterDoctype(html, pre.toString());
+            }
+            view.loadDataWithBaseURL(base, data, "text/html", "UTF-8", base);
         } else if (!src.isEmpty()) {
             settings.setAllowFileAccess(src.startsWith("file:"));
             view.loadUrl(src, headers);
         }
+    }
+
+    private static boolean containsIgnoreCase(String s, String needle) {
+        int n = needle.length();
+        for (int i = 0, limit = s.length() - n; i <= limit; i++) {
+            if (s.regionMatches(true, i, needle, 0, n)) return true;
+        }
+        return false;
+    }
+
+    /** Inserts script at the start of html, right after any leading BOM, comments, and <!DOCTYPE ...> so the document keeps its standards or quirks mode. */
+    static String prependAfterDoctype(String html, String script) {
+        int i = 0, len = html.length();
+        if (i < len && html.charAt(i) == '\uFEFF') i++;
+        while (i < len) {
+            char c = html.charAt(i);
+            if (c <= ' ') {
+                i++;
+                continue;
+            }
+            if (html.startsWith("<!--", i)) {
+                int close = html.indexOf("-->", i + 4);
+                if (close < 0) break;
+                i = close + 3;
+                continue;
+            }
+            break;
+        }
+        if (html.regionMatches(true, i, "<!doctype", 0, 9)) {
+            int end = html.indexOf('>', i + 9);
+            if (end >= 0) {
+                return html.substring(0, end + 1) + script + html.substring(end + 1);
+            }
+        }
+        return script + html;
     }
 
     /** Reloads the current page, falling back to reloadShown when a replacement WebView has no URL yet after renderer termination. */
@@ -1023,6 +1096,9 @@ final class WebNode {
         media.close();
         activeDownloads.cancelAll();
         page = null;
+        pendingHtmlPage = null;
+        pendingInjectedBefore = false;
+        pendingDownloadNames = false;
         blobs.clear();
         undecided.clear();
         // Detach clients and interfaces before stopLoading so teardown never emits
