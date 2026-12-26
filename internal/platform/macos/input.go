@@ -193,7 +193,7 @@ func registerInput() {
 	apple.ClassOf(objc.ID(classPlaceholderLabel)).AddMethod(sel("cellClass"),
 		objc.NewIMP(func(objc.ID, objc.SEL) objc.Class { return classPlaceholderCell }), "#@:")
 	classSecureEditor = register("NsgoSecureEditor", apple.Class("NSSecureTextView"), nil, slices.Concat(editorCursor(), pasteEditorMethods()))
-	classSecureFieldCell = register("NsgoSecureFieldCell", apple.Class("NSSecureTextFieldCell"), nil, append(editorAccessMethods(true), fieldCellDrawMethod()))
+	classSecureFieldCell = register("NsgoSecureFieldCell", apple.Class("NSSecureTextFieldCell"), nil, append(editorAccessMethods(true), fieldCellDrawMethod(), fieldCellEditorMethod()))
 	if superFrag := apple.Class("NSTextLayoutFragment"); superFrag != 0 {
 		classTextFragment = register("NsgoInputTextFragment", superFrag, nil, []objc.MethodDef{
 			{Cmd: sel("drawAtPoint:inContext:"), Fn: func(self objc.ID, cmd objc.SEL, pt apple.CGPoint, ctx uintptr) {
@@ -366,6 +366,22 @@ func fieldCellDrawMethod() objc.MethodDef {
 			apple.DrawWithFontSmoothing(currentCGContext(), inputOf(view).antialiased(), func() {
 				apple.Super(self, cmd, frame, view)
 			})
+		},
+	}
+}
+
+// fieldCellEditorMethod readies the field editor a cell is about to edit in to lay out its line as the cell draws it at rest, without the font's leading: counted in, a font that has some (Hiragino Sans, half its size) gets an editor taller than the field, which AppKit centers over it, and the text rises by half the leading as the field takes the focus.
+func fieldCellEditorMethod() objc.MethodDef {
+	return objc.MethodDef{
+		Cmd: sel("setUpFieldEditorAttributes:"),
+		Fn: func(self objc.ID, cmd objc.SEL, editor objc.ID) objc.ID {
+			e := apple.SendSuper[objc.ID](self, cmd, editor)
+			lm := textKit2(e)
+			if lm == 0 {
+				lm = e.Send(sel("layoutManager"))
+			}
+			lm.Send(sel("setUsesFontLeading:"), false)
+			return e
 		},
 	}
 }
