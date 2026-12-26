@@ -225,11 +225,16 @@ func (s *surface) applyWindowCommand(c *driver.WindowCommand) {
 			// A request queued for the first show goes with it.
 			s.fullScreenTransition.next = nil
 		}
+		waited := s.showFirst
 		s.showFirst = false
 		if s.kind == driver.SurfacePanel {
 			s.hidePanel(false)
 		} else {
 			s.hideWindow()
+			if waited {
+				// It was to open as the key window (opensKey), and AppKit reports nothing for one that never showed.
+				s.reportFrameWindow(s.env)
+			}
 		}
 	case driver.WindowSetControls:
 		hidden := s.controls.Hidden
