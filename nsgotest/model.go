@@ -189,10 +189,14 @@ func (v *View) placed() driver.Bounds {
 	if v.barPlace != nil && v.barPlace.shown {
 		b.Origin = v.barPlace.at
 	}
-	if p := v.Parent; p != nil && p.Kind == KindScroll && len(p.Sticky) > 0 {
-		shift := p.StickyShiftPoint(v.ID)
-		b.Origin.X += shift.X
-		b.Origin.Y += shift.Y
+	// A Position Sticky node sticks in the nearest scroll view above it, however many views lie between.
+	for p := v.Parent; p != nil; p = p.Parent {
+		if p.Kind == KindScroll {
+			shift := p.StickyShiftPoint(v.ID)
+			b.Origin.X += shift.X
+			b.Origin.Y += shift.Y
+			break
+		}
 	}
 	return b
 }
