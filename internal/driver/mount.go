@@ -496,10 +496,7 @@ const (
 	ItemViewMenu
 	// ItemCommitComposition ends the input method's composition in text field ID as the user's commit would: what it composed stays in the text, then a value set during the composition applies, as at any composition's end. Nothing happens without a composition.
 	ItemCommitComposition
-	// ItemTreeOrder gives view ID's native children in the tree's order
-	// (TreeOrder), which Tab and screen readers follow, when a ZIndex has
-	// them stack in another, or nil once they stack in the tree's order
-	// again. Core sends it only where Environment.TreeOrder is set.
+	// ItemTreeOrder gives view ID's native children in the tree's order (TreeOrder), which Tab and screen readers follow, when they stack in another, by a ZIndex or as a list's cells that took other rows, or nil once they stack in the tree's order again. Core sends it only where Environment.TreeOrder is set.
 	ItemTreeOrder
 	// ItemHoldBackgroundTime asks the system to keep the app running after it leaves the screen, as hold Count, for the reason Value; ItemReleaseBackgroundTime ends hold Count, and does nothing for one that ended. A platform that grants no such time ignores both; one that does reports EventBackgroundTimeExpired when it refuses the hold or takes the time back, and by then ends it itself.
 	ItemHoldBackgroundTime

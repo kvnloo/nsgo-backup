@@ -779,7 +779,7 @@ type window struct {
 	droppingCapture bool
 	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
 	focusStart, focusStartIn driver.NodeID
-	// treeOrders are the children's ids in the tree's order of the views whose children a ZIndex stacks in another (driver.ItemTreeOrder), kept off view, which most never need.
+	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
 	treeOrders map[*view][]driver.NodeID
 	// uia are the UI Automation elements made for the views (uia.go).
 	uia                map[uint64]*uiaElement

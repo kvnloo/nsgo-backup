@@ -1864,7 +1864,7 @@ func (t *Tree) SetEnvironment(env Environment) {
 	}
 	t.updateAppAddress(previous, env)
 	if env.TreeOrder && !previous.TreeOrder && t.hasStacked {
-		// The platform takes the tree's order now: tell it where a ZIndex stacks children in another.
+		// The platform takes the tree's order now: tell it where a ZIndex stacks children in another. The lists whose cells took other rows are told of by the next commit (syncRowOrders).
 		for _, n := range t.nodes {
 			if n != nil && !n.deleted && n.created && len(n.sent.children) > 1 {
 				t.reorder(n)
@@ -5268,6 +5268,15 @@ func appendNative(out []*node, children []*node) []*node {
 // text's attachments, a multiline input's scrollbar host, then the overlays and modals it hosts, last on top.
 func (n *node) nativeChildren() []*node {
 	return n.nativeChildrenWith(true)
+}
+
+// treeChildren returns n's native children in the tree's order, which Tab and screen readers follow: not the order a ZIndex stacks them in, and a list's cells in the order of their rows, whichever order they were made in.
+func (n *node) treeChildren() []*node {
+	kids := n.nativeChildrenWith(false)
+	if n.list != nil {
+		return n.list.inRowOrder(kids)
+	}
+	return kids
 }
 
 func (n *node) nativeChildrenWith(mayStack bool) []*node {

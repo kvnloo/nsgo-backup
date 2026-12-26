@@ -191,8 +191,7 @@ type Environment struct {
 	CanSkipTaskbar            bool
 	// CanSetAppIcon says ItemAppIcon changes the running app's icon: the Dock's on macOS, and every window's, its taskbar button's and Alt+Tab's on Windows; false in an embedded view, whose icon is its host's, and elsewhere (see desktop.CanSetAppIcon).
 	CanSetAppIcon bool
-	// TreeOrder says the platform takes ItemTreeOrder, as its Tab or its
-	// screen reader walks the native children, which a ZIndex reorders.
+	// TreeOrder says the platform takes ItemTreeOrder, as its Tab or its screen reader walks the native children, which a ZIndex or a list's reuse of its cells has in another order.
 	TreeOrder bool
 	// FocusStart says the platform takes ItemFocusStart, as it moves the focus on Tab itself and knows no place of a view that is gone.
 	FocusStart bool

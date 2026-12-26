@@ -1,6 +1,9 @@
 package core
 
 import (
+	"iter"
+	"maps"
+	"math"
 	"slices"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -11,6 +14,9 @@ type focusStart struct {
 	parent *node // the view or region left around the place
 	after  *node // the last of parent's children before the place, nil at their start
 	hosted bool  // the place is among the overlays parent hosts
+	// list is the list whose row went, and row the one the place is before now: parent is where its cells are, and after its cell, which may show another row by now.
+	list *listNode
+	row  int
 	// rect is the view that went, from the origin of what the native view around the place scrolls.
 	rect Bounds
 }
@@ -85,9 +91,17 @@ func (s *focusStart) before() (last, in *node) {
 	if p == nil {
 		return nil, nil
 	}
+	if s.list != nil {
+		p, after = s.list.cells, nil
+	}
 	in = p
 	if in.kind == 0 {
 		in = in.nativeParent()
+	}
+	if s.list != nil {
+		if last = s.list.lastShownBefore(s.row); last != nil {
+			return last, in
+		}
 	}
 	if s.hosted {
 		for i := slices.Index(p.hosted, after); i >= 0; i-- {
@@ -129,8 +143,13 @@ func lastShown(n *node) *node {
 	if nodeHiddenForFocus(n) || n.kind == driver.KindModal {
 		return nil
 	}
+	if n.list != nil {
+		if last := n.list.lastShownBefore(math.MaxInt); last != nil {
+			return last
+		}
+	}
 	for _, c := range slices.Backward(n.children) {
-		if c.hoist == nil {
+		if c.hoist == nil && (n.list == nil || c != n.list.cells && c != n.list.stuck) {
 			if last := lastShown(c); last != nil {
 				return last
 			}
@@ -140,6 +159,29 @@ func lastShown(n *node) *node {
 		return nil
 	}
 	return n
+}
+
+// lastShownBefore returns the last view in the rows of ln before row, in their order whichever cells show them, nil when those show none.
+func (ln *listNode) lastShownBefore(row int) *node {
+	for _, i := range slices.Backward(slices.Sorted(maps.Keys(ln.byIndex))) {
+		if i < row {
+			if last := lastShown(ln.byIndex[i].node); last != nil {
+				return last
+			}
+		}
+	}
+	return nil
+}
+
+// placeAfter returns the row after the nearest one of rows before row that stays, which to gives the new index of, or none without one.
+func placeAfter(row, none int, rows iter.Seq[int], to func(int) (int, bool)) int {
+	nearest := -1
+	for i := range rows {
+		if at, ok := to(i); ok && i < row && i > nearest {
+			nearest, none = i, at+1
+		}
+	}
+	return none
 }
 
 // dropFocusStart forgets the place, as something takes the focus or the user presses elsewhere.

@@ -372,8 +372,8 @@ func (t *Tree) focusEntriesFrom(host *node, above ...*node) []focusEntry {
 			childOrigin.X -= n.scroll.Offset.X
 			childOrigin.Y -= n.scroll.Offset.Y
 		}
-		// The tree's order, not the order a ZIndex stacks them in.
-		for _, c := range n.nativeChildrenWith(false) {
+		// The tree's order, not the order a ZIndex stacks them in nor the one a list made its cells in.
+		for _, c := range n.treeChildren() {
 			nextOrigin := childOrigin
 			if c.hoist != nil {
 				// Hosted overlays are positioned in their host's coordinates.

@@ -508,7 +508,7 @@ type window struct {
 	focus     *view  // the entry with keyboard focus
 	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
 	focusStart, focusStartIn driver.NodeID
-	// treeOrders are the children's ids in the tree's order of the views whose children a ZIndex stacks in another (driver.ItemTreeOrder), kept off view, which most never need.
+	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
 	treeOrders   map[*view][]driver.NodeID
 	controlFocus *view // the ordinary widget with keyboard focus
 	// nativeFocus is the native view whose component holds the focus, focusDir the direction Tab moves the focus to a view in now, and adoptingFocus set while a component's widget took it by itself (nativefocus.go).

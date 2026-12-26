@@ -393,10 +393,12 @@ type surface struct {
 	// transparent leaves the window borderless and clear behind the app's views (look.go), or has a panel draw nothing of its own (newPanel); skipTaskbar keeps a window out of the Window menu and Cmd+` (look.go).
 	transparent, skipTaskbar bool
 	keys                     []driver.KeyBinding // the keymap's bindings
-	keyMatcher               driver.KeyMatcher
-	keyLayout                driver.KeyLayout
-	keyRepeats               bool          // the key going down last is a held key's auto-repeat
-	typing                   driver.NodeID // ItemKeymap's Field: the text field that takes typed text while nothing has the focus
+	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
+	treeOrders map[*view][]driver.NodeID
+	keyMatcher driver.KeyMatcher
+	keyLayout  driver.KeyLayout
+	keyRepeats bool          // the key going down last is a held key's auto-repeat
+	typing     driver.NodeID // ItemKeymap's Field: the text field that takes typed text while nothing has the focus
 	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
 	focusStart, focusStartIn driver.NodeID
 	heldKeys                 bool // ItemKeymap's HeldKeys: report every key going down and up, not only a focused view's
@@ -1919,6 +1921,7 @@ func (s *surface) buildEnvironment(lazy bool) driver.Environment {
 		CustomCursor:        true,
 		HardwareKeyboard:    true,
 		FocusStart:          true,
+		TreeOrder:           true,
 
 		// The center serves only an app in a bundle.
 		ScheduledNotifications: notifOK,
@@ -3839,7 +3842,17 @@ func (s *surface) apply(b *driver.MountBatch) {
 		}
 		v := s.views[it.ID]
 		switch it.Kind {
+		case driver.ItemTreeOrder:
+			if order := it.TreeOrder(); len(order) > 0 {
+				if s.treeOrders == nil {
+					s.treeOrders = map[*view][]driver.NodeID{}
+				}
+				s.treeOrders[v] = order
+			} else {
+				delete(s.treeOrders, v)
+			}
 		case driver.ItemDelete:
+			delete(s.treeOrders, v)
 			if v.screen != nil {
 				v.screen = nil
 				s.searchDirty = true

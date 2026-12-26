@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -282,6 +283,66 @@ func TestFocusGoesOnFromTheRemovedListRow(t *testing.T) {
 		f.app.Settle()
 		if f.app.Key(c.key); !f.refs[c.want].HoldsFocus() {
 			t.Errorf("%s does not reach row %d:\n%s", c.key, c.want, f.app.Dump())
+		}
+	}
+}
+
+// A long list shows other rows in the removed row's cell at once, and Tab and Shift+Tab still go to the rows after and before it.
+func TestFocusGoesOnFromTheRemovedRowOfALongList(t *testing.T) {
+	without := func(f *focusList, ids ...int) {
+		f.rows.Set(slices.DeleteFunc(slices.Clone(f.rows.GetUntracked()), func(i int) bool { return slices.Contains(ids, i) }))
+		f.app.Settle()
+	}
+	for _, count := range []int{100, 6000} {
+		for _, c := range []struct {
+			name            string
+			from            core.Points // scrolled to before
+			row, next, prev int
+			change          func(f *focusList)
+		}{
+			{"removed", 0, 3, 4, 2, func(f *focusList) { without(f, 3) }},
+			{"removed after a scroll", 1000, 22, 23, 21, func(f *focusList) { without(f, 22) }},
+			{"the first row", 0, 0, 1, -1, func(f *focusList) { without(f, 0) }},
+			{"with the rows around it", 0, 3, 5, 1, func(f *focusList) { without(f, 2, 3, 4) }},
+			{"the rows around it later", 0, 3, 5, 1, func(f *focusList) { without(f, 3); without(f, 2); without(f, 4) }},
+			{"with a row far away", 0, 3, 4, 2, func(f *focusList) { without(f, 3, 60) }},
+			{"rows put before it later", 0, 3, 4, 2, func(f *focusList) {
+				without(f, 3)
+				f.rows.Set(slices.Insert(slices.Clone(f.rows.GetUntracked()), 0, 9000, 9001))
+				f.app.Settle()
+			}},
+			{"a row in its place later", 0, 3, 9000, 2, func(f *focusList) {
+				without(f, 3)
+				f.rows.Set(slices.Insert(slices.Clone(f.rows.GetUntracked()), 3, 9000))
+				f.app.Settle()
+			}},
+			{"scrolled away and back", 0, 3, 4, 2, func(f *focusList) {
+				without(f, 3)
+				f.list.ScrollTo(core.Point{Y: 2000}, false)
+				f.app.Settle()
+				f.list.ScrollTo(core.Point{}, false)
+				f.app.Settle()
+			}},
+		} {
+			for _, back := range []bool{false, true} {
+				if back && c.prev < 0 {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s of %d, back %v", c.name, count, back), func(t *testing.T) {
+					f := startFocusList(t, count, true, false)
+					f.list.ScrollTo(core.Point{Y: c.from}, false)
+					f.app.Settle()
+					f.focus(t, c.row)
+					c.change(f)
+					key, want := "tab", c.next
+					if back {
+						key, want = "shift+tab", c.prev
+					}
+					if f.app.Key(key); !f.refs[want].HoldsFocus() {
+						t.Errorf("%s does not reach row %d:\n%s", key, want, f.app.Dump())
+					}
+				})
+			}
 		}
 	}
 }

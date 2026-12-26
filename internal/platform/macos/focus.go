@@ -228,7 +228,8 @@ func (s *surface) tabInFocusScope(current, start *view, backward bool) bool {
 				kids = append(kids, p.v)
 			}
 		}
-		for _, c := range kids {
+		// The subviews stack; Tab follows the tree's order.
+		for _, c := range driver.InTreeOrder(kids, s.treeOrders[v], func(c *view) driver.NodeID { return c.id }) {
 			collect(c, dis)
 		}
 	}

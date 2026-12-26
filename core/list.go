@@ -1,6 +1,7 @@
 package core
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -302,7 +303,11 @@ type listNode struct {
 	byIndex     map[int]*listCell
 	nextByIndex map[int]*listCell
 	free        []*listCell
-	cmds        []listCommand
+	// reordered is set as cells take other rows, until syncRowOrders tells the platform their order, order the last one told.
+	reordered bool
+	order     []NodeID
+	rowBuf    []*listCell // inRowOrder's
+	cmds      []listCommand
 	// keyScrolls holds the indices in cmds of queued keyboard document keys
 	// so a relative scroll key before updateList cancels them.
 	keyScrolls []int
@@ -581,8 +586,17 @@ func (t *Tree) spliceList(ln *listNode, at, removed, inserted int, kept keptInde
 			c.key, c.hasKey = Untracked(ln.owner, func() any { return ln.spec.Key(to) }), true
 		}
 	}
+	if s := &t.focusStart; s.list == ln && s.row > at {
+		// Rows put at the place itself come after it.
+		if s.row >= at+removed {
+			s.row += inserted - removed
+		} else {
+			s.row = placeAfter(s.row, at, maps.Keys(cells), kept.get)
+		}
+	}
 	clear(cells)
 	ln.nextByIndex = cells
+	ln.reordered = true
 	ln.loadAt = -1
 }
 
@@ -616,16 +630,23 @@ func (ln *listNode) spare(c *listCell) {
 	})
 	t := c.scope.tree()
 	t.anim.suspend(c.scope)
-	t.blurSpared(c.node)
+	t.blurSpared(ln, c)
 	ln.free = append(ln.free, c)
 }
 
-// blurSpared takes the keyboard focus from cell, whose row went: a removed view loses it with its native view (blurRemoved), but this one stays, hidden or showing another row by the end of the commit. The blur goes ahead of the queued commands, so a focus the app asked for since holds, and the platform's report of it runs OnBlur. A row that only scrolls away is not spared while it has the focus (heldRows).
-func (t *Tree) blurSpared(cell *node) {
-	if f := t.focus; f != nil && cell.holds(f) {
-		// Tab goes on from the cell, whose place in the tree stays.
+// blurSpared takes the keyboard focus from c, whose row went: a removed view loses it with its native view (blurRemoved), but this one stays, hidden or showing another row by the end of the commit. The blur goes ahead of the queued commands, so a focus the app asked for since holds, and the platform's report of it runs OnBlur. A row that only scrolls away is not spared while it has the focus (heldRows).
+func (t *Tree) blurSpared(ln *listNode, c *listCell) {
+	cell := c.node
+	f := t.focus
+	focused := f != nil && cell.holds(f)
+	if s := &t.focusStart; focused || s.parent != nil && cell.holds(s.parent) {
+		// Tab goes on from the row's place, not from the cell's, which other rows take.
 		t.leaves(cell)
-		t.focusStart.after = cell
+		if s.parent != nil {
+			s.after, s.list, s.row = cell, ln, c.index
+		}
+	}
+	if focused {
 		t.commands = slices.Insert(t.commands, 0, driver.MountItem{Kind: driver.ItemBlur, ID: f.id})
 		t.changed = true
 	}
@@ -679,6 +700,9 @@ func (ln *listNode) freeFrom(count int) {
 			delete(ln.byIndex, i)
 			ln.spare(c)
 		}
+	}
+	if s := &ln.owner.tree().focusStart; s.list == ln {
+		s.row = min(s.row, count)
 	}
 }
 
@@ -1038,6 +1062,7 @@ func (t *Tree) updateList(v *node) bool {
 			ln.newCellNodes += t.nodesCreated - before
 		}
 		c.index = i
+		ln.reordered = true
 		if ln.spec.Key != nil {
 			c.key, c.hasKey = Untracked(ln.owner, func() any { return ln.spec.Key(i) }), true
 		}
@@ -1257,9 +1282,52 @@ func (t *Tree) restick(ln *listNode, c *listCell, sticky bool) {
 	from.children = slices.DeleteFunc(from.children, func(n *node) bool { return n == c.node })
 	addChild(to, c.node)
 	c.node.parent = to
+	ln.reordered = true
 	t.invalidatePageOrigins()
 	t.carry(c.node)
 	t.childrenChanged(from)
+}
+
+// inRowOrder returns kids, the native children of ln's view in the order of the tree's nodes, with the cells in the order of the rows they show, sticky ones among them, and the spare ones after. Cells keep the place they were made at as they take other rows, so a scroll moves no native views.
+func (ln *listNode) inRowOrder(kids []*node) []*node {
+	isCell := func(k *node) bool { return k.parent == ln.cells || k.parent == ln.stuck }
+	at := slices.IndexFunc(kids, isCell)
+	if at < 0 {
+		return kids
+	}
+	count := 1
+	for at+count < len(kids) && isCell(kids[at+count]) {
+		count++
+	}
+	if count != len(ln.byIndex)+len(ln.free) {
+		// A row is being built: its cell is in neither, and the end of the commit orders them all.
+		return kids
+	}
+	rows := ln.rowBuf[:0]
+	for _, c := range ln.byIndex {
+		rows = append(rows, c)
+	}
+	slices.SortFunc(rows, func(a, b *listCell) int { return a.index - b.index })
+	rows = append(rows, ln.free...)
+	out := slices.Clone(kids)
+	for i, c := range rows {
+		out[at+i] = c.node
+	}
+	clear(rows)
+	ln.rowBuf = rows[:0]
+	return out
+}
+
+// syncRowOrders tells a platform that follows the tree's order (Environment.TreeOrder) of the lists whose cells took other rows, after the views they need are there.
+func (t *Tree) syncRowOrders() {
+	if !t.reported.TreeOrder {
+		return
+	}
+	for _, l := range t.lists {
+		if l.list.reordered && l.created && !l.deleted {
+			t.syncTreeOrder(l)
+		}
+	}
 }
 
 // reportViewable reports the viewable rows when they changed, once they

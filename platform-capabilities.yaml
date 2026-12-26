@@ -209,9 +209,10 @@ domains:
       views in the active modal; Ref.Blur and unmounting a focused view always
       clear focus and emit EventBlur so no stale NodeID retains focus. Where a
       platform sets Environment.TreeOrder, ItemTreeOrder keeps Tab in the
-      tree's order when a ZIndex stacks siblings in another. Where it sets
-      Environment.FocusStart, ItemFocusStart has Tab go on from the place of a
-      focused view that left the tree while nothing has the focus.
+      tree's order when a ZIndex stacks siblings in another or a list's
+      cells took other rows. Where it sets Environment.FocusStart,
+      ItemFocusStart has Tab go on from the place of a focused view that
+      left the tree while nothing has the focus.
     items:
       - ItemFocus
       - ItemBlur
@@ -221,7 +222,7 @@ domains:
     targets:
       macos:
         status: supported
-        notes: AppKit's key view loop is geometric; a FocusScope's Tab follows the stacking order (#5278).
+        notes: AppKit's key view loop is geometric; a FocusScope's Tab follows ItemTreeOrder, VoiceOver the stacking order (#5278).
       ios:
         status: partial
         notes: Text fields and explicitly focused pressable/Focusable views accept Ref.Focus and hardware-keyboard Return/Space activation; general desktop Tab traversal between arbitrary views is platform-gated.

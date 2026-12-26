@@ -721,6 +721,7 @@ func (t *Tree) commitRound(last bool) {
 	t.lap(phaseMount)
 	t.cull.reflow = false
 	t.syncCulled()
+	t.syncRowOrders()
 	for _, id := range t.released {
 		if n := t.nodes[id]; n != nil {
 			t.queueParentOverflow(n)
@@ -1700,7 +1701,7 @@ func (t *Tree) emit(n *node) bool {
 		} else {
 			t.syncChildren(n, kids)
 		}
-		if t.hasStacked && t.reported.TreeOrder {
+		if (t.hasStacked || n.list != nil) && t.reported.TreeOrder {
 			t.syncTreeOrder(n)
 		}
 		n.childrenDirty = false
@@ -2435,12 +2436,14 @@ func (t *Tree) emitDeletes() {
 	}
 }
 
-// syncTreeOrder tells the platform the tree's order of n's native
-// children when a ZIndex has them stack in another (ItemTreeOrder), and
-// that they no longer do.
+// syncTreeOrder tells the platform the tree's order of n's native children when they stack in another (ItemTreeOrder), by a ZIndex or as the cells of a list that show other rows than they were made for, and that they no longer do.
 func (t *Tree) syncTreeOrder(n *node) {
 	sent := n.sent.children
-	order := n.nativeChildrenWith(false)
+	order := madeChildren(n.treeChildren())
+	ln := n.list
+	if ln != nil {
+		ln.reordered = false
+	}
 	if slices.Equal(order, sent) || len(order) != len(sent) {
 		if n.sent.treeOrder {
 			n.sent.treeOrder = false
@@ -2448,9 +2451,15 @@ func (t *Tree) syncTreeOrder(n *node) {
 		}
 		return
 	}
+	if ln != nil && n.sent.treeOrder && slices.EqualFunc(ln.order, order, func(id NodeID, c *node) bool { return id == c.id }) {
+		return
+	}
 	ids := make([]NodeID, len(order))
 	for i, c := range order {
 		ids[i] = c.id
+	}
+	if ln != nil {
+		ln.order = ids
 	}
 	n.sent.treeOrder = true
 	t.items = append(t.items, driver.MountItem{Kind: driver.ItemTreeOrder, ID: n.id, Payload: ids})
