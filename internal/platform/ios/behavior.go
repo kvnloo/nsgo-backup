@@ -382,6 +382,7 @@ func scrollLimits(n objc.ID) (start, end apple.CGPoint) {
 
 // pullBackResizedScrolls runs once the batch's scroll commands and the current layout animation step have placed the viewport and its content.
 func (s *surface) pullBackResizedScrolls() {
+	s.followKeyboardRoom()
 	resized := len(s.resizedScrolls) > 0
 	for _, v := range s.resizedScrolls {
 		if s.viewOf(v.id) != v || (v.sc != nil && v.sc.follow.Active()) {
