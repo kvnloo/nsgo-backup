@@ -1060,6 +1060,27 @@ func editModelOf(text string) *editModel {
 	return m
 }
 
+// TestEditModelKeepsUndoOverAValue undoes what was typed before and after the app changed the text.
+func TestEditModelKeepsUndoOverAValue(t *testing.T) {
+	m := editModelOf("")
+	m.insert("- 👋\n")
+	m.replaceText("- 👋\n- ")
+	if m.caret != len(m.text) || m.hasSelection() {
+		t.Errorf("the caret is at %d..%d of %q, want its end", m.anchor, m.caret, m.text)
+	}
+	m.insert("two")
+	for _, want := range []string{"- 👋\n- ", "- 👋\n", ""} {
+		if !m.undo() || m.text != want {
+			t.Fatalf("undo left %q, want %q", m.text, want)
+		}
+	}
+	for _, want := range []string{"- 👋\n", "- 👋\n- ", "- 👋\n- two"} {
+		if !m.redo() || m.text != want {
+			t.Fatalf("redo left %q, want %q", m.text, want)
+		}
+	}
+}
+
 func TestEditModelEdits(t *testing.T) {
 	eq := func(got, want any) {
 		t.Helper()

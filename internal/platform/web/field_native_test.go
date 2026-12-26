@@ -233,6 +233,40 @@ func TestFieldReportsSoftwareKeys(t *testing.T) {
 	f.want("the word's end")
 }
 
+// Undo takes back the text an app set while the user types, then what was typed before it.
+func TestFieldValueKeepsUndo(t *testing.T) {
+	for _, multiline := range []bool{false, true} {
+		t.Run(fmt.Sprint("multiline=", multiline), func(t *testing.T) {
+			f := openField(t, func(cx *core.Scope, f *fieldTest, in *core.Input) {
+				v := core.NewSignal(cx, "")
+				in.Value, in.Multiline = v.Get, multiline
+				in.OnChange = func(s string) {
+					f.add("%s", s)
+					if s == "a->" {
+						s = "a→ "
+					}
+					v.Set(s)
+				}
+			})
+			f.do(map[string]any{"op": "type", "text": "a->"})
+			f.want("typing", "a", "a-", "a->")
+			if got := f.selection(); f.value() != "a→ " || got != [2]int{3, 3} {
+				t.Fatalf("the app's text left %q with the caret at %v, want %q at 3", f.value(), got, "a→ ")
+			}
+			f.do(map[string]any{"op": "type", "text": "b"})
+			f.want("typing on", "a→ b")
+			// Browsers group what is typed in steps of their own, so undo runs until the app's text is gone.
+			for range 5 {
+				js.Global().Get("document").Call("execCommand", "undo", false, nil)
+				if log := f.heard(); slices.Contains(log, "a->") {
+					return
+				}
+			}
+			t.Errorf("undo does not bring back what was typed before the app's text; it left %q", f.value())
+		})
+	}
+}
+
 // paste dispatches a paste of text to the field and reports whether the browser would insert it.
 func (f *fieldTest) paste(text string) bool {
 	g := js.Global()

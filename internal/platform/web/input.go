@@ -276,9 +276,20 @@ func (s *surface) setFieldValue(v *view, text string) {
 		return
 	}
 	caret := el.Get("selectionEnd")
-	el.Set("value", text)
 	if caret.Type() != js.TypeNumber || !el.Equal(s.doc.Get("activeElement")) {
+		el.Set("value", text)
 		return
+	}
+	// Browsers forget the undo history of a field whose value is set, so the one the user types in takes the part that differs as an edit.
+	if in := v.input; !in.fs.Config.Masked && !in.fs.Config.Readonly && !in.fs.Config.Disabled {
+		start, end, insert := field.Replaced(old, text)
+		in.inserting = true
+		el.Call("setSelectionRange", start, end)
+		s.execInsert(el, insert)
+		in.inserting = false
+	}
+	if el.Get("value").String() != text {
+		el.Set("value", text)
 	}
 	at := driver.CaretAfter(old, caret.Int(), text)
 	el.Call("setSelectionRange", at, at)
@@ -458,15 +469,7 @@ func (s *surface) insertInput(v *view, text string) {
 	if ss, se := el.Get("selectionStart"), el.Get("selectionEnd"); ss.Type() != js.TypeNumber || se.Type() != js.TypeNumber || ss.Int() != edit.Start || se.Int() != edit.End {
 		el.Call("setSelectionRange", edit.Start, edit.End)
 	}
-	usedExec := false
-	if el.Equal(s.doc.Get("activeElement")) && s.doc.Get("execCommand").Type() == js.TypeFunction {
-		if edit.Text == "" {
-			usedExec = s.doc.Call("execCommand", "delete", false, nil).Bool()
-		} else {
-			usedExec = s.doc.Call("execCommand", "insertText", false, edit.Text).Bool()
-		}
-	}
-	if !usedExec || el.Get("value").String() != edit.Value {
+	if !s.execInsert(el, edit.Text) || el.Get("value").String() != edit.Value {
 		if el.Get("value").String() == current && el.Get("setRangeText").Type() == js.TypeFunction {
 			el.Call("setRangeText", edit.Text, edit.Start, edit.End, "end")
 		}
@@ -486,6 +489,17 @@ func (s *surface) insertInput(v *view, text string) {
 		in.fs.SetSelection(driver.TextRange{Start: edit.Caret, End: edit.Caret})
 	}
 	s.caretMoved(v)
+}
+
+// execInsert replaces the selection of el, when it has the focus, with text through the browser's editing command, which keeps the undo history, and reports whether the browser took it.
+func (s *surface) execInsert(el js.Value, text string) bool {
+	if !el.Equal(s.doc.Get("activeElement")) || s.doc.Get("execCommand").Type() != js.TypeFunction {
+		return false
+	}
+	if text == "" {
+		return s.doc.Call("execCommand", "delete", false, nil).Bool()
+	}
+	return s.doc.Call("execCommand", "insertText", false, text).Bool()
 }
 
 // insertDocumentInput is insertInput in a field showing a document: the edit is the value's, made where the value stands in the document.

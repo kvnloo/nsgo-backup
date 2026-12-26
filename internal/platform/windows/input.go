@@ -2099,7 +2099,9 @@ func (in *textInput) setValue(text string, count uint32) {
 	}
 }
 
+// setText replaces the text, which empties the undo history except in the field the user types in, where undo takes the app's change back and then what was typed before.
 func (in *textInput) setText(text string) {
+	keep := in.focused && in.editable() && !in.config.Masked && in.model.composition == nil
 	if in.re != nil {
 		if in.model.text == text && in.re.getText() == text {
 			in.reBaseline = text
@@ -2110,7 +2112,12 @@ func (in *textInput) setText(text string) {
 		if open {
 			in.model.composition = &imeText{}
 		}
-		in.re.setText(text)
+		if keep {
+			in.re.replaceText(in.re.getText(), text)
+		}
+		if !keep || in.re.getText() != text {
+			in.re.setText(text)
+		}
 		in.reBaseline = in.re.getText()
 		caretU16 := driver.UTF16Units(text, in.model.caret)
 		in.re.setSel(caretU16, caretU16)
@@ -2130,7 +2137,11 @@ func (in *textInput) setText(text string) {
 	// A composition the IME opened with nothing in it yet stays open (a
 	// click or a return still completes it).
 	open := in.model.composition != nil
-	in.model.setText(text)
+	if keep {
+		in.model.replaceText(text)
+	} else {
+		in.model.setText(text)
+	}
 	if open {
 		in.model.composition = &imeText{}
 	}

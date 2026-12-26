@@ -17,6 +17,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/logging"
+	"github.com/nsgo-dev/nsgo/internal/platform/field"
 )
 
 var (
@@ -650,6 +651,24 @@ func (h *richEditHost) setText(text string) {
 		h.applyLCID(h.lcid)
 	}
 	h.sendMessage(emSetParaFormat, 0, uintptr(unsafe.Pointer(&h.pf)))
+	h.syncYOffset(false)
+}
+
+// replaceText turns the text old into text by replacing the part that differs, without firing user edit notifications, as an undo step of its own.
+func (h *richEditHost) replaceText(old, text string) {
+	if h == nil || h.ts2 == nil {
+		return
+	}
+	h.suppressNotify++
+	defer func() { h.suppressNotify-- }()
+	start, end, insert := field.Replaced(old, text)
+	h.setSel(start, end)
+	h.stopGroupTyping()
+	h.replaceSel(insert, true)
+	if h.lcid != 0 && insert != "" {
+		h.setRangeLCID(start, start+driver.UTF16Len(insert), h.lcid)
+	}
+	h.stopGroupTyping()
 	h.syncYOffset(false)
 }
 

@@ -11,9 +11,11 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/ebitengine/purego"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/platform/field"
 )
 
 // Text inputs are GTK's own: a GtkEntry for one line, or a GtkTextView in
@@ -399,6 +401,8 @@ func (w *window) configure(v *view, in *driver.InputConfig) {
 
 // GtkWrapMode: at words, and at words, then characters.
 const gtkWrapWord, gtkWrapWordChar = 2, 3
+
+const gtkDeleteChars = 0 // GTK_DELETE_CHARS
 
 // GTK's input purposes and hints.
 const (
@@ -800,10 +804,33 @@ func (w *window) setText(v *view, text string) {
 	_, oldEnd := w.selection(v)
 	v.setting = true
 	v.deleting = false
-	if v.buffer != 0 {
-		gtkTextBufferSetText(v.buffer, cstr(text), -1)
-	} else {
-		gtkEditableSetText(v.entry, cstr(text))
+	// GTK forgets the undo history of an editor whose whole text is set, so the field the user types in takes the part that differs as an edit.
+	if w.focus == v && !v.inputConfig().Masked {
+		from, to, insert := field.Replaced(old, text)
+		start, end := charsOf(old, from), charsOf(old, to)
+		if v.buffer != 0 {
+			replaceInBuffer(v.buffer, start, end, insert)
+		} else if delegate := gtkEditableGetDelegate(v.entry); delegate != 0 {
+			// Only what the keys' signals do comes into an entry's history. A selection would take the primary one from the user.
+			gtkEditableSetPosition(v.entry, int32(start))
+			if gone := old[driver.UTF16Offset(old, from):driver.UTF16Offset(old, to)]; gone != "" {
+				n := 0
+				for it := graphemes.FromString(gone); it.Next(); {
+					n++
+				}
+				gSignalEmitByName(delegate, cstr("delete-from-cursor"), int32(gtkDeleteChars), int32(n))
+			}
+			if insert != "" {
+				gSignalEmitByName(delegate, cstr("insert-at-cursor"), cstr(insert))
+			}
+		}
+	}
+	if w.editorText(v) != text {
+		if v.buffer != 0 {
+			gtkTextBufferSetText(v.buffer, cstr(text), -1)
+		} else {
+			gtkEditableSetText(v.entry, cstr(text))
+		}
 	}
 	u := driver.CaretAfter(old, unitsOf(old, oldEnd), text)
 	at := utf8.RuneCountInString(text[:driver.UTF16Offset(text, u)])
@@ -942,6 +969,24 @@ func resetInputMethod(v *view) {
 	}
 }
 
+// replaceInBuffer replaces the characters of a text view's buffer from start to end with text as one step of its undo history, with the caret behind it.
+func replaceInBuffer(buffer uintptr, start, end int, text string) {
+	gtkTextBufferBeginUserAction(buffer)
+	var s, e textIter
+	gtkTextBufferGetIterAtOffset(buffer, &s, int32(start))
+	if start != end {
+		gtkTextBufferGetIterAtOffset(buffer, &e, int32(end))
+		gtkTextBufferDelete(buffer, &s, &e)
+	}
+	if text != "" {
+		gtkTextBufferInsert(buffer, uintptr(unsafe.Pointer(&s)), cstr(text), int32(len(text)))
+	}
+	gtkTextBufferSelectRange(buffer, &s, &s)
+	runtime.KeepAlive(&s)
+	runtime.KeepAlive(&e)
+	gtkTextBufferEndUserAction(buffer)
+}
+
 // insertText is ItemInsertText: replaces the current selection (or inserts at
 // a collapsed caret) with text as a native edit obeying single-line,
 // MaxLength, Readonly and Disabled rules, preserving GTK undo history and
@@ -965,20 +1010,7 @@ func (w *window) insertText(v *view, text string) {
 	caretChar := startChar + utf8.RuneCountInString(edit.Text)
 	v.setting = true
 	if v.buffer != 0 {
-		gtkTextBufferBeginUserAction(v.buffer)
-		var s, e textIter
-		gtkTextBufferGetIterAtOffset(v.buffer, &s, int32(startChar))
-		if startChar != endChar {
-			gtkTextBufferGetIterAtOffset(v.buffer, &e, int32(endChar))
-			gtkTextBufferDelete(v.buffer, &s, &e)
-		}
-		if edit.Text != "" {
-			gtkTextBufferInsert(v.buffer, uintptr(unsafe.Pointer(&s)), cstr(edit.Text), int32(len(edit.Text)))
-		}
-		gtkTextBufferSelectRange(v.buffer, &s, &s)
-		runtime.KeepAlive(&s)
-		runtime.KeepAlive(&e)
-		gtkTextBufferEndUserAction(v.buffer)
+		replaceInBuffer(v.buffer, startChar, endChar, edit.Text)
 	} else {
 		gtkEditableSelectRegion(v.entry, int32(startChar), int32(endChar))
 		if delegate := gtkEditableGetDelegate(v.entry); delegate != 0 {
