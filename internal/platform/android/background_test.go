@@ -194,7 +194,7 @@ func runBackgroundCheck(t *testing.T, check string) {
 	javac, java := androidJDK(t)
 	classes := t.TempDir()
 	args := []string{"-d", classes}
-	for _, name := range []string{"BackgroundRefreshService", "GmsPush", "GmsPushReceiver", "Protocol", "Push", "PushReceiver"} {
+	for _, name := range []string{"BackgroundRefreshService", "GmsPush", "GmsPushReceiver", "GmsRequest", "Protocol", "Push", "PushReceiver"} {
 		args = append(args, "java/dev/oneo/nsgo/"+name+".java")
 	}
 	if err := filepath.WalkDir("testdata/backgroundrefresh", func(path string, entry fs.DirEntry, err error) error {
