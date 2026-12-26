@@ -268,6 +268,7 @@ func openGSTVideo(w *window, v *view, file uintptr, headers *driver.VideoHeaders
 	videoGST.refSink(p.sink)
 	videoGST.setObject(pipeline, cstr("video-sink"), p.sink, uintptr(0))
 	gSignalConnect(pipeline, "deep-element-added", videoGST.sourceAdded, 0)
+	honorNoProxy(pipeline)
 	p.stream = gObjectNew(videoGST.streamType, nil)
 	gstVideos[p.stream] = p
 	// GtkMediaStream and the play signal adapter both use the GTK main context. Register before setting the URI or prerolling.

@@ -70,7 +70,7 @@ core.Video{Source: "https://video.example/clip.mp4", Controls: true}
 - `core.MediaDecoders` takes the same type and names what decodes it, for diagnostics: on Linux, GStreamer's decoders of each codec named, such as `avdec_h264`, in the order it tries them, and on Android `MediaCodecList`'s, such as `c2.android.avc.decoder`, in the order `MediaPlayer` tries them; elsewhere the player, `mediafoundation`, `avfoundation` or `browser`, as those platforms do not say which decoder they pick. It is empty for an unsupported type.
 - Transparent video works with HEVC alpha on Apple platforms, VP9 alpha WebM on Linux and supporting browsers. Where alpha cannot be kept, `OnError` gets a `*core.MediaError` with `core.MediaErrorAlphaUnsupported`.
 
-On Linux, video needs GStreamer's plug-ins, including `playbin3`, `scaletempo` for rate changes and `souphttpsrc` for HTTP. Without `playbin3`, `OnError` gets a `*core.MediaError` with `core.MediaErrorNoPlayer` rather than the app aborting. If a Linux video stalls before loading with no preroll progress for 30 seconds, `OnError` receives a `*core.MediaError` rather than waiting indefinitely.
+On Linux, video needs GStreamer's plug-ins, including `playbin3`, `scaletempo` for rate changes and `souphttpsrc` for HTTP. Without `playbin3`, `OnError` gets a `*core.MediaError` with `core.MediaErrorNoPlayer` rather than the app aborting. If a Linux video stalls before loading with no preroll progress for 30 seconds, `OnError` receives a `*core.MediaError` rather than waiting indefinitely. Video and audio go through the proxy that `http_proxy` names, except to the addresses in `no_proxy`.
 
 ## Camera preview
 

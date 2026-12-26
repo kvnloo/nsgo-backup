@@ -87,6 +87,7 @@ func openTrackDecoder(uri string) (*trackDecoder, string) {
 	gstObjectUnref(source)
 	if remoteAudio(uri) {
 		patchMP3Stream(pipeline)
+		honorNoProxy(pipeline)
 	}
 	var state int32
 	if gstElementSetState(pipeline, gstStatePlaying) == gstStateChangeFail ||
