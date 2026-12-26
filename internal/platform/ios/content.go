@@ -154,8 +154,9 @@ func (v *view) contentNodeInfo() apple.ContentNodeInfo {
 	zooms := v.sc != nil && (v.sc.config.Zooms() || v.sc.zoom != 0)
 	blocksEvict := v.transformBlocksClip() || zooms
 	var at driver.Point
+	var zoom float64
 	if v.sc != nil {
-		at = v.sc.at
+		at, zoom = v.sc.at, v.sc.scale
 	}
 	alive := false
 	root := false
@@ -177,6 +178,7 @@ func (v *view) contentNodeInfo() apple.ContentNodeInfo {
 		Clip:        vs.Clip,
 		Scroll:      v.sc != nil,
 		ScrollAt:    at,
+		Zoom:        zoom,
 		BlocksClip:  blocksEvict,
 		BlocksEvict: blocksEvict,
 	}

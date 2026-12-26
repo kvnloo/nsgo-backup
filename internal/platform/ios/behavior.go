@@ -32,6 +32,7 @@ type scrollState struct {
 	content driver.Size  // unzoomed
 	at      driver.Point // last observed contentOffset
 	zoom    objc.ID      // the zoom view, while it zooms
+	scale   float64      // the zoom scale last observed, 0 while it does not zoom
 	refresh objc.ID      // the UIRefreshControl, while refreshable
 	tap     objc.ID      // the keyboard's tap recognizer
 	tapAt   float64      // when the touch it follows landed, in system uptime
@@ -239,7 +240,9 @@ func (v *view) configureScroll(c *driver.ScrollConfig) {
 	}
 	if s.zoom != 0 {
 		if c.ZoomScale != old.ZoomScale {
-			n.Send(sel("setZoomScale:animated:"), float64(c.ZoomScale), true)
+			// A new view starts at its scale, and one whose limits change with it, as in a rotation, takes it at once: an animation would still run while the batch lays the view and its content out, which then keep the place and the content size of that moment.
+			animated := old.ZoomScale != 0 && c.MinZoomScale == old.MinZoomScale && c.MaxZoomScale == old.MaxZoomScale
+			n.Send(sel("setZoomScale:animated:"), float64(c.ZoomScale), animated)
 		}
 		v.layoutZoom()
 	}
@@ -509,7 +512,7 @@ func (v *view) setZoomable(on bool) {
 		}
 		v.native.Send(sel("setZoomScale:"), 1.0)
 		z := s.zoom
-		s.zoom = 0
+		s.zoom, s.scale = 0, 0
 		for _, child := range subviews(z) {
 			host.Send(selInsertBelow, child, z)
 		}
@@ -524,6 +527,7 @@ func (v *view) setZoomable(on bool) {
 func (v *view) layoutZoom() {
 	s := v.sc
 	z := objc.Send[float64](v.native, selZoomScale)
+	s.scale = z
 	w, h := float64(s.content.Width), float64(s.content.Height)
 	// Bounds and center, never the frame: the view has a zoom transform.
 	s.zoom.Send(sel("setBounds:"), apple.Rect(0, 0, w, h))
@@ -696,8 +700,9 @@ func scrollDidZoom(self objc.ID, _ objc.SEL, _ objc.ID) {
 	if v == nil || v.sc.zoom == 0 {
 		return
 	}
+	z := objc.Send[float64](self, selZoomScale)
+	v.sc.scale = z
 	if v.sc.config.CenterContent {
-		z := objc.Send[float64](self, selZoomScale)
 		seen := objc.Send[apple.CGRect](self, selBounds).Size
 		in := v.sc.config.Behavior.ContentInset
 		w, h := float64(v.sc.content.Width)*z, float64(v.sc.content.Height)*z
