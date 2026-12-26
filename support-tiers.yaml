@@ -534,6 +534,7 @@ features:
       - cloud
       - gameservices
       - gameservices/verify
+      - systemproxy
       - updater
       - updater/component
       - updater/locales

@@ -75,6 +75,7 @@ func TestMain(m *testing.M) {
 ### 模拟
 
 - `nsgotest.NewHTTPTransport` 在进程内应答 HTTP 请求，无窗口模式和 Web 上都能用。
+- `nsgotest.SystemProxy` 代替 `systemproxy.ForRequest` 读取的系统代理设置。
 - `nsgotest.Storage` 带着已保存的数据启动；`nsgotest.Environment` 设置平台、外观、设备形态等；`nsgotest.Locale` 和 `nsgotest.Idiom` 单独设置一项。
 - 无窗口运行默认是手机形态；测试桌面布局请传 `nsgotest.Idiom(core.IdiomDesktop)`。
 

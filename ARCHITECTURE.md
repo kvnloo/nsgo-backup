@@ -21,6 +21,7 @@ Apps import public packages; `internal/` is module-private ([boundaries](#bounda
 | `audio/*`, `microphone`, `camera`, `screencapture` | Sounds, players, `stream`, `sequence`, experimental `voice` 3A, input recording, camera frames and display/window capture |
 | `cloud`, `ble`, `gamepad`, `gameservices`, `attest` | Cloud KV/files, BlueZ LE/Classic, W3C gamepads, Game Center / Play Games (`verify`) and App Attest / Play Integrity (`appattest`) |
 | `updater`, `updater/*` | Signed `nsgo-update.yaml` self-updater, `updatekey`, `updatehttp` and `component` staging |
+| `systemproxy` | The proxy of the system's settings for an app's `net/http` transports |
 | `widget`, `keyboard`, `miniprogram`, `apple`, `nativeext` | Widgets/Live Activities, custom keyboards, mini-program host APIs, GC-safe ObjC blocks/pools and desktop C-ABI extensions |
 | `nsgotest`, `automation`, `devtools` | Headless/target tests, app MCP tools and release-stripped in-app DevTools |
 | `targets`, `project`, `toolplugin`, `cmd/nsgo` | Target matrix, `nsgo.yaml` loader, plugin contract and the `nsgo` CLI/packagers |

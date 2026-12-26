@@ -583,6 +583,25 @@ Apple, Windows, Linux, web and HarmonyOS providers implement the optional `Netwo
 
 Apple reads the default path with Network.framework. Windows reads Network List Manager's connectivity and cost, wakes on interface changes, and rechecks validation and cost while observed. Linux follows GIO's default-route availability and metered properties. The web follows `navigator.onLine` and the browser's online and offline events. HarmonyOS follows ArkWeb's `navigator.onLine` and the page's online and offline events, so it reports the route and cannot tell metered cost. These observers start on the app's first read and stop when its graph ends. Android carries its validated route and metered state in the environment through its existing default network callback, which also sends DNS settings. Mini programs and mini games carry the host's network status in the environment: `wifi` and `ethernet` are unmetered, cellular types are expensive, and `none` (Alipay's `NOTREACHABLE`) is offline; an `unknown` status leaves the fallback. No backend probes the app's servers.
 
+## The system's proxy
+
+`systemproxy.ForRequest` is an `http.Transport`'s `Proxy` that follows the system's settings ([#6468](https://github.com/nsgo-dev/nsgo/issues/6468)). It is a package of its own, not part of `nsgo` or `core.Env`: it names `net/http`, which an app that makes no requests must not link, and transports call it from any goroutine, with no surface and before one exists. It imports only `internal/driver`, for Android's host and the tests' fake, and `internal/logging`.
+
+| Platform | Source | A change of the settings | PAC files |
+| --- | --- | --- | --- |
+| macOS, iOS, tvOS, watchOS | `CFNetworkCopySystemProxySettings` and `CFNetworkCopyProxiesForURL`, on the caller's thread | Read for each request | `CFNetworkExecuteProxyAutoConfigurationURL` in a run loop mode of its own, on a thread held for the run |
+| Windows | `WinHttpGetIEProxyConfigForCurrentUser`, whose bypass list NSGo matches | Read for each request | `WinHttpGetProxyForUrlEx` with an asynchronous session, discovery included; the user's credentials go out only after the server refuses a request without them |
+| Linux | `g_proxy_resolver_lookup` of GIO's default resolver | GIO's module hears it in the main context GTK runs | GIO's module |
+| Android | `ProxySelector.getDefault` in the Java runtime, asked over the pipe | Android updates the selector | Android's local PAC proxy |
+| Elsewhere | `http.ProxyFromEnvironment` | — | — |
+
+- On macOS, Windows and Linux, `HTTPS_PROXY` or `HTTP_PROXY` hands every request to `http.ProxyFromEnvironment`, exceptions included.
+- `scripts` runs a PAC file once for each URL at a time, off the caller's goroutine, and keeps its answer for 30 seconds. A request waits ten seconds at most. A file that hangs or is missing counts as failed for 30 seconds for every host, and requests go directly meanwhile, with one warning in the log.
+- The system hears a URL without its user and fragment, and an https URL without its path and query, as browsers do, since a PAC file can come over plain HTTP. Logs and errors name no proxy, as its URL can hold a password.
+- `http.Transport` takes one proxy, so a list's later proxies serve only when `net/http` cannot use the earlier ones, not when one is down. SOCKS 4 is passed over.
+- Automatic discovery (WPAD) counts as no proxy on Apple platforms, where `CFNetworkCopyProxiesForURL` answers a direct connection for it.
+- `nsgotest.SystemProxy` sets `driver.SetTestSystemProxies`, which takes the place of both the settings and the environment.
+
 ## The device
 
 `Env.DeviceName` is the name the user gave the device, as the system's settings show it, and `Env.DeviceModel` its hardware model, so an app that pairs devices can tell two of a kind apart. Each is empty where the platform does not give it, and `nsgotest.Environment` sets both, also under `nsgo test -target`. The name is read with the rest of the environment, so a rename reaches the app at its next refresh; the model is read once.

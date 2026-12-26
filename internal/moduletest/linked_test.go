@@ -35,6 +35,8 @@ var unlinked = map[string][]string{
 		"golang.org/x/text/language",
 		// YAML links only when an app asks for it.
 		"go.yaml.in/yaml/v3",
+		// The system's proxy serves only an app's own net/http requests.
+		"github.com/nsgo-dev/nsgo/systemproxy",
 		// Device attestation and its server-side App Attest verifier link only when imported.
 		"github.com/nsgo-dev/nsgo/attest", "github.com/nsgo-dev/nsgo/attest/appattest",
 	},

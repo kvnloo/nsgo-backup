@@ -182,6 +182,8 @@ const (
 	msgGPUFrameDone = 58
 	// msgClipboardReply answers an extClipboard clipboardSet that asked for its outcome (flag bit 2): surface, request count and error ("" when written; clipboard.go, Clipboard.java).
 	msgClipboardReply = 59
+	// msgSystemProxyReply answers extSystemProxy: its request ID, an error ("" for none), then the proxies' URLs in the order to try them (systemproxy.go).
+	msgSystemProxyReply = 60
 )
 
 // Extended Go-to-Java message kinds, the sub-kind byte of a msgExtended message, kept in sync with Protocol.java's EXT_* constants (TestJavaExtendedKindsMatchGo). Each is extName = n, with n from 1 up: 0 is never a kind, so a msgExtended message whose sub-kind was left out is refused rather than read as one.
@@ -242,6 +244,8 @@ const (
 	extImageDecode = 31
 	// extDecoders asks the runtime for MediaCodecList's decoders and the types ImageDecoder reads (Decoders.java) for core.CanPlayMedia, core.MediaDecoders and core.NativeRuntime: request ID, answered by msgDecodersReply (mediasupport.go).
 	extDecoders = 32
+	// extSystemProxy asks the runtime's ProxySelector (SystemProxy.java) for the proxies of a URL for package systemproxy: request ID and URL, answered by msgSystemProxyReply (systemproxy.go).
+	extSystemProxy = 33
 	// extDownload carries a process-wide background download command as JSON, which NsgoEngine hands to BackgroundDownloadService.
 	extDownload = 5
 	// extGPUFrame submits an off-commit 3D GPU frame to GpuView.java, gpu.go's encoding.
@@ -540,6 +544,7 @@ func connect(opts Options) *surface {
 	videoFrames.surface.Store(s)
 	imageDecodes.surface.Store(s)
 	decoderLists.surface.Store(s)
+	systemProxies.surface.Store(s)
 	driver.ConnectDownloads(func(command driver.DownloadCommand) error {
 		msg := marshalDownloadCommandJSON(command)
 		err := s.sendExtended(extDownload, func(w *writer) { w.buf = append(w.buf, msg...) })
@@ -1010,6 +1015,8 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			deliverImageDecode(payload)
 		case msgDecodersReply:
 			deliverDecoders(payload)
+		case msgSystemProxyReply:
+			deliverSystemProxy(payload)
 		case msgAssetPacks:
 			playPacks.report(payload)
 		case msgGPUEvent:

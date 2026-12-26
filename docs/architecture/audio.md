@@ -156,7 +156,7 @@ Media Foundation reads none of that header's fields, whoever wrote them: it deco
 
 ## Streamed sources
 
-`audio/stream.Open` gives a native player a URI for an authenticated HTTP resource or a seekable reader supplied by the app. It listens on an ephemeral loopback port and accepts GET and HEAD for one private path. The HTTP path forwards byte ranges and drops supplied headers after an off-origin redirect. The reader path opens a fresh reader for each request and serves its ranges without buffering the whole source. Canceling the input context or closing it stops the listener and cancels outstanding reads. The optional package keeps the HTTP bridge out of native URI and byte playback. Android apps using it enable `android.loopback_cleartext`. The web and mini programs return `ErrUnsupported`, as Go's network there is an in-process fake the browser cannot reach.
+`audio/stream.Open` gives a native player a URI for an authenticated HTTP resource or a seekable reader supplied by the app. It listens on an ephemeral loopback port and accepts GET and HEAD for one private path. The HTTP path forwards byte ranges and drops supplied headers after an off-origin redirect, and goes by the [system's proxy](services.md#the-systems-proxy). The reader path opens a fresh reader for each request and serves its ranges without buffering the whole source. Canceling the input context or closing it stops the listener and cancels outstanding reads. The optional package keeps the HTTP bridge out of native URI and byte playback. Android apps using it enable `android.loopback_cleartext`. The web and mini programs return `ErrUnsupported`, as Go's network there is an in-process fake the browser cannot reach.
 
 ## Pull PCM output and output device selection
 

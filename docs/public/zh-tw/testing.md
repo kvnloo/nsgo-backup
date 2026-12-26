@@ -74,6 +74,7 @@ func TestMain(m *testing.M) {
 ### 模擬
 
 - `nsgotest.NewHTTPTransport` 在程序內應答 HTTP 請求，無視窗模式和 Web 上都能用。
+- `nsgotest.SystemProxy` 代替 `systemproxy.ForRequest` 讀取的系統代理設定。
 - `nsgotest.Storage` 帶著已儲存的資料啟動；`nsgotest.Environment` 設定平台、外觀、裝置形態等；`nsgotest.Locale` 和 `nsgotest.Idiom` 單獨設定一項。
 - 無視窗執行預設是手機形態；測試桌面版面配置請傳 `nsgotest.Idiom(core.IdiomDesktop)`。
 

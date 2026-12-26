@@ -1636,6 +1636,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                                 case Protocol.EXT_DECODERS:
                                     Decoders.handle(message.readInt(), reply -> engine.write(Protocol.DECODERS_REPLY, reply));
                                     return true;
+                                case Protocol.EXT_SYSTEM_PROXY: {
+                                    int id = message.readInt();
+                                    SystemProxy.handle(id, Protocol.readString(message), reply -> engine.write(Protocol.SYSTEM_PROXY_REPLY, reply));
+                                    return true;
+                                }
                                 case Protocol.EXT_AGE_SIGNALS:
                                     AgeSignals.handle(appContext, Arrays.copyOfRange(payload, 1, payload.length),
                                             report -> engine.write(Protocol.AGE_SIGNALS_REPLY, report));

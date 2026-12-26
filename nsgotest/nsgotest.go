@@ -39,6 +39,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -384,7 +385,9 @@ type App struct {
 	Voices []core.VoiceInfo
 	// microphone is MicrophoneInput's fake recorder.
 	microphone *Microphone
-	widgets    *widgetServices
+	// systemProxy is SystemProxy's stand-in for the system's proxy settings.
+	systemProxy func(target *url.URL) *url.URL
+	widgets     *widgetServices
 	// background is the BackgroundRefresh option's model of the system's schedule.
 	background *backgroundRefresh
 	// backgroundProcessing is the BackgroundProcessing option's model of BGProcessingTask / constrained JobScheduler runs.
@@ -935,6 +938,9 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	}
 	if a.microphone != nil && !onTarget() {
 		a.microphone.connect(t)
+	}
+	if a.systemProxy != nil {
+		connectSystemProxy(t, a.systemProxy)
 	}
 	if a.widgets != nil {
 		a.widgets.connect(a)
