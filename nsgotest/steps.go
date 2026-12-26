@@ -1973,6 +1973,11 @@ func (a *App) moveFocus(back bool) {
 			break
 		}
 	}
+	// Nothing has the focus: Tab goes on from where a view that had it was.
+	var start *View
+	if cur == nil {
+		start, cur = a.views[a.focusStart], a.views[a.focusStartIn]
+	}
 	if cur != nil {
 		var scope *View
 		// One around the modal confines nothing.
@@ -1992,22 +1997,31 @@ func (a *App) moveFocus(back bool) {
 			shown = filtered
 		}
 	}
+	if start != nil && !slices.Contains(shown, start) {
+		start = a.shownBefore(start, shown)
+	}
 	var stops []*View
-	at := -1
+	at, from := -1, -1
 	for _, v := range a.tabOrder(a.inTreeOrder(shown)) {
-		if !focusable(v) {
-			continue
+		if focusable(v) {
+			if v.Focused {
+				at = len(stops)
+			}
+			stops = append(stops, v)
 		}
-		if v.Focused {
-			at = len(stops)
+		if v == start && start != nil {
+			from = len(stops)
 		}
-		stops = append(stops, v)
 	}
 	if len(stops) == 0 {
 		return
 	}
 	next := 0
 	switch {
+	case at < 0 && from >= 0 && back:
+		next = (from + len(stops) - 1) % len(stops)
+	case at < 0 && from >= 0:
+		next = from % len(stops)
 	case at >= 0 && back:
 		next = (at + len(stops) - 1) % len(stops)
 	case at >= 0:
@@ -2021,6 +2035,24 @@ func (a *App) moveFocus(back bool) {
 		}
 	}
 	a.setFocus(stops[next], true)
+}
+
+// shownBefore returns the last of shown before v in the tree's order, nil for none.
+func (a *App) shownBefore(v *View, shown []*View) (last *View) {
+	var walk func(p *View) bool
+	walk = func(p *View) bool {
+		if p == v {
+			return true
+		}
+		if slices.Contains(shown, p) {
+			last = p
+		}
+		return slices.ContainsFunc(p.treeChildren(), walk)
+	}
+	if root := a.views[a.rootID]; root != nil {
+		walk(root)
+	}
+	return last
 }
 
 // inTreeOrder returns views in the tree's order, where a ZIndex has

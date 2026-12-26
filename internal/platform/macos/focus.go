@@ -189,13 +189,14 @@ func (s *surface) focusScopeOf(v *view) (*view, bool) {
 	return scope, ancestorDisabled
 }
 
-// tabInFocusScope confines Tab and Shift+Tab to the innermost enclosing FocusScope around current when one exists, returning false to leave Tab to the joined key view loop otherwise.
-func (s *surface) tabInFocusScope(current *view, backward bool) bool {
+// tabInFocusScope confines Tab and Shift+Tab to the innermost enclosing FocusScope around current when one exists, returning false to leave Tab to the joined key view loop otherwise. start, when set, is the view in it Tab goes on after, as no view of it has the focus.
+func (s *surface) tabInFocusScope(current, start *view, backward bool) bool {
 	scope, ancestorDisabled := s.focusScopeOf(current)
 	if scope == nil {
 		return false
 	}
 	var stops []*view
+	from := -1 // the stops before start's place
 	var collect func(v *view, disabled bool)
 	collect = func(v *view, disabled bool) {
 		if v == nil || v.native == 0 || objc.Send[bool](v.native, sel("isHidden")) {
@@ -207,6 +208,9 @@ func (s *surface) tabInFocusScope(current *view, backward bool) bool {
 		dis := disabled || v.viewProps().Disabled
 		if !dis && v.isTabStop() {
 			stops = append(stops, v)
+		}
+		if v == start {
+			from = len(stops)
 		}
 		// Collect native children plus any adopted overlay panels whose logical
 		// parent is v, splicing TabAfter overlays immediately after their trigger.
@@ -236,12 +240,15 @@ func (s *surface) tabInFocusScope(current *view, backward bool) bool {
 	if backward {
 		next = len(stops) - 1
 	}
-	if i := slices.Index(stops, current); i >= 0 {
-		if backward {
-			next = (i + len(stops) - 1) % len(stops)
-		} else {
-			next = (i + 1) % len(stops)
-		}
+	switch i := slices.Index(stops, current); {
+	case from >= 0 && backward:
+		next = (from + len(stops) - 1) % len(stops)
+	case from >= 0:
+		next = from % len(stops)
+	case i >= 0 && backward:
+		next = (i + len(stops) - 1) % len(stops)
+	case i >= 0:
+		next = (i + 1) % len(stops)
 	}
 	stops[next].tabTo()
 	return true
@@ -363,10 +370,15 @@ func (s *surface) tab(from objc.ID, backward bool) bool {
 		}
 	}
 	if cur := views[start]; cur != nil && cur.surface == s {
-		if s.tabInFocusScope(cur, backward) {
+		if s.tabInFocusScope(cur, nil, backward) {
 			return true
 		}
 	}
+	return s.tabInKeyLoop(from, start, backward)
+}
+
+// tabInKeyLoop is tab outside a FocusScope, from start in the joined key view loop, which is from or the field from edits.
+func (s *surface) tabInKeyLoop(from, start objc.ID, backward bool) bool {
 	w := start.Send(selWindow)
 	if w == 0 {
 		return false
@@ -412,6 +424,37 @@ func (s *surface) tab(from objc.ID, backward bool) bool {
 		}
 	}
 	return false
+}
+
+// tabFromFocusStart has Tab and Shift+Tab go on from where the view with the focus was as it left the tree (driver.ItemFocusStart), while nothing has the focus and AppKit would start at the window's first key view. It reports whether it moved the focus.
+func (s *surface) tabFromFocusStart(event objc.ID) bool {
+	const tab = 48
+	flags := apple.Modifiers(objc.Send[uint](event, sel("modifierFlags")))
+	if s.focusStart == 0 || objc.Send[uint16](event, sel("keyCode")) != tab || flags.Platform || flags.Control || flags.Alt {
+		return false
+	}
+	if first := s.firstResponder(); first != 0 && first != s.native && first != s.focusWindow() {
+		return false
+	}
+	var start, in *view
+	if int(s.focusStart) < len(s.views) && int(s.focusStartIn) < len(s.views) {
+		start, in = s.views[s.focusStart], s.views[s.focusStartIn]
+	}
+	if start == nil || start.native == 0 || in == nil {
+		return false
+	}
+	if s.tabInFocusScope(in, start, flags.Shift) {
+		return true
+	}
+	if flags.Shift && start.isTabStop() {
+		start.tabTo()
+		return true
+	}
+	from := start.native
+	if start.input != nil && start.input.field != 0 {
+		from = start.input.field
+	}
+	return s.tabInKeyLoop(from, from, flags.Shift)
 }
 
 // tabFromSurface enters the key view loop from the app's root. The content view

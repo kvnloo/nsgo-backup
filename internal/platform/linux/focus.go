@@ -349,20 +349,34 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 	if canvas, part := w.focusedCanvasPart(); part != nil && cur == w.focusedView() {
 		current = tabStop{canvas, part}
 	}
+	// Without a focus, Tab goes on from where a view that had it was.
+	in, start := current.view, (*view)(nil)
+	if in == nil {
+		in, start = w.view(w.focusStartIn), w.view(w.focusStart)
+		for p := start; p != nil; p = p.parent {
+			if p.viewProps().Disabled {
+				start = p // the walk leaves out what is in it
+			}
+		}
+	}
 	root, bound := w.view(w.root), modalScope
-	if current.view != nil && above(current.view, modalScope) {
+	if in != nil && above(in, modalScope) {
 		bound = root
 	}
-	scope := tabFocusScope(bound, current.view)
+	scope := tabFocusScope(bound, in)
 	for p := modalScope; p != nil; p = p.parent {
 		if p == scope {
 			scope = modalScope // around the modal, or none
 		}
 	}
 	var stops []tabStop
+	from := -1 // the stops before start's place
 	var walk func(*view)
 	walk = func(v *view) {
 		if v.deleted || v.viewStyle().Hidden || v.viewProps().Disabled || (v != scope && v.kind == driver.KindModal) {
+			if v == start {
+				from = len(stops)
+			}
 			return
 		}
 		if w.focusableIn(v, modalScope) {
@@ -373,6 +387,9 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 			if v.parts[i].node.EffectiveActions() != 0 {
 				stops = append(stops, tabStop{v, &v.parts[i]})
 			}
+		}
+		if v == start {
+			from = len(stops)
 		}
 		for _, c := range v.treeChildren() {
 			walk(c)
@@ -401,6 +418,12 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 			next = (i + len(stops) - 1) % len(stops)
 		} else {
 			next = (i + 1) % len(stops)
+		}
+	} else if from >= 0 {
+		if back {
+			next = (from + len(stops) - 1) % len(stops)
+		} else {
+			next = from % len(stops)
 		}
 	}
 	// Keyboard traversal supersedes any earlier programmatic accessibility focus.

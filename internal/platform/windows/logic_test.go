@@ -1249,6 +1249,56 @@ func TestFocusFollowsModalsAndTab(t *testing.T) {
 	}
 }
 
+// While nothing has the focus, Tab and Shift+Tab go on from the place of a view that had it (driver.ItemFocusStart), within the FocusScope it is in.
+func TestTabGoesOnFromTheFocusStart(t *testing.T) {
+	w := &window{root: 1}
+	visible := driver.ViewStyle{Opacity: 1}
+	mk := func(id driver.NodeID, kind driver.ViewKind, parent *view, scope bool) *view {
+		v := &view{id: id, kind: kind, style: new(visible), parent: parent, props: &driver.ViewProps{FocusScope: scope}}
+		if kind == driver.KindInput {
+			v.field = newTextInput(w, v)
+		}
+		if parent != nil {
+			parent.children = append(parent.children, v)
+		}
+		for len(w.views) <= int(id) {
+			w.views = append(w.views, nil)
+		}
+		w.views[id] = v
+		return v
+	}
+	root := mk(1, driver.KindView, nil, false)
+	mk(2, driver.KindInput, root, false)
+	scope := mk(3, driver.KindView, root, true)
+	mk(4, driver.KindInput, scope, false)
+	mk(5, driver.KindInput, scope, false)
+	mk(6, driver.KindInput, root, false)
+	for _, c := range []struct {
+		start, in driver.NodeID
+		back      bool
+		want      driver.NodeID
+	}{
+		{2, 1, false, 4},
+		{2, 1, true, 2},
+		{5, 1, false, 6}, // right after the scope
+		{5, 1, true, 5},
+		{6, 1, false, 2}, // past the last stop
+		{5, 3, false, 4}, // in the scope
+		{3, 3, true, 5},
+		{0, 0, false, 2},
+	} {
+		w.setFocus(nil)
+		w.focusStart, w.focusStartIn = c.start, c.in
+		if !w.tab(c.back) || w.focus != w.views[c.want].field {
+			t.Errorf("after view %d in %d, back %v: Tab does not reach view %d", c.start, c.in, c.back, c.want)
+		}
+	}
+	w.focusStart, w.focusStartIn = 2, 1
+	if w.setFocus(w.views[5].field); !w.tab(true) || w.focus != w.views[4].field {
+		t.Error("Shift+Tab does not go by the field with the focus")
+	}
+}
+
 func TestTabFocusScope(t *testing.T) {
 	w := &window{root: 1}
 	visible := driver.ViewStyle{Opacity: 1}

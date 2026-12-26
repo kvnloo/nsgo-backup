@@ -209,12 +209,15 @@ domains:
       views in the active modal; Ref.Blur and unmounting a focused view always
       clear focus and emit EventBlur so no stale NodeID retains focus. Where a
       platform sets Environment.TreeOrder, ItemTreeOrder keeps Tab in the
-      tree's order when a ZIndex stacks siblings in another.
+      tree's order when a ZIndex stacks siblings in another. Where it sets
+      Environment.FocusStart, ItemFocusStart has Tab go on from the place of a
+      focused view that left the tree while nothing has the focus.
     items:
       - ItemFocus
       - ItemBlur
       - ItemDismissKeyboard
       - ItemTreeOrder
+      - ItemFocusStart
     targets:
       macos:
         status: supported

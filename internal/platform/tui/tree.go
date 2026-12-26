@@ -155,6 +155,8 @@ func (v *view) ownProps() *driver.ViewProps {
 
 type tree struct {
 	views map[driver.NodeID]*view
+	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
+	focusStart, focusStartIn driver.NodeID
 	// treeOrders are the children's ids in the tree's order of the views whose children a ZIndex stacks in another (driver.ItemTreeOrder), kept off view, which most never need.
 	treeOrders              map[*view][]driver.NodeID
 	root                    driver.NodeID
@@ -241,6 +243,8 @@ func (t *tree) apply(b *driver.MountBatch) {
 		switch it.Kind {
 		case driver.ItemCreate:
 			t.views[it.ID] = &view{id: it.ID, kind: it.View, style: &driver.DefaultViewStyle}
+		case driver.ItemFocusStart:
+			t.focusStart, t.focusStartIn = it.ID, it.Parent
 		case driver.ItemKeymap:
 			t.keys = slices.Clone(it.Keys())
 			t.keyMatcher.SetKeymap(t.keys)

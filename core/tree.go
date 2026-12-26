@@ -349,6 +349,10 @@ type Tree struct {
 	blurredHidden *node
 	focusChain    []*node
 	focusMoved    bool
+	// focusStart is where the focus was as its view left the tree, until something takes it, and focusStartSent the views last sent for it (ItemFocusStart).
+	focusStart     focusStart
+	focusStartSent [2]NodeID
+	focusStarted   bool // TakeFocusStarted
 	// modality is what the user last gave the surface input with
 	// (driver.EventInputModality), 0 before any. focusVisible is whether
 	// the focus shows (focusShows), decided as it moves and again as a key
@@ -2259,6 +2263,9 @@ func (t *Tree) discard(n *node) {
 	if n.deleted {
 		return
 	}
+	if (t.focus != nil || t.focusStart.parent != nil) && (n.parent == nil || !n.parent.deleted) {
+		t.leaves(n)
+	}
 	t.invalidatePageOrigins()
 	t.invalidateBackPlacesFor(n)
 	if n.hasFlag(flagElement) {
@@ -2852,6 +2859,7 @@ func (t *Tree) focusReported(n *node, focused bool) {
 				t.focusByKeyboard = false
 			}
 			t.modalFocus = nil
+			t.dropFocusStart()
 		}
 		t.focus, t.blurredHidden, t.focusMoved = n, nil, true
 		t.changed = true
@@ -2880,6 +2888,9 @@ func (t *Tree) focusReported(n *node, focused bool) {
 // decides again.
 func (t *Tree) inputModality(m uint32) {
 	t.modality, t.modalFocus = m, nil
+	if m == driver.ModalityPointer {
+		t.dropFocusStart()
+	}
 	if m == driver.ModalityKeyboard && t.focus != nil && !t.focusVisible {
 		t.focusVisible = true
 		t.focusMoved, t.changed = true, true

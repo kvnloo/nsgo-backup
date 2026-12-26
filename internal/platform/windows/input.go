@@ -1226,9 +1226,14 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 		return false
 	}
 	scope := modalScope
-	if cur != nil && !cur.deleted && reaches(modalScope, cur) {
+	// Without a focus, Tab goes on from where a view that had it was.
+	in, start := cur, (*view)(nil)
+	if cur == nil {
+		in, start = w.view(w.focusStartIn), w.view(w.focusStart)
+	}
+	if in != nil && !in.deleted && reaches(modalScope, in) {
 		var found *view
-		for p := cur; p != nil; p = p.parent {
+		for p := in; p != nil; p = p.parent {
 			if p.deleted || p.viewStyle().Hidden {
 				found = nil
 				break
@@ -1246,6 +1251,7 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 		}
 	}
 	var stops []*view
+	from := -1 // the stops before start's place
 	var collect func(v *view)
 	collect = func(v *view) {
 		if v.viewStyle().Hidden || (v != scope && v.kind == driver.KindModal) {
@@ -1253,6 +1259,9 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 		}
 		if w.focusableIn(v, modalScope) {
 			stops = append(stops, v)
+		}
+		if v == start {
+			from = len(stops)
 		}
 		for _, c := range v.treeChildren() {
 			collect(c)
@@ -1279,6 +1288,12 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 			next = (i + len(stops) - 1) % len(stops)
 		} else {
 			next = (i + 1) % len(stops)
+		}
+	} else if from >= 0 {
+		if back {
+			next = (from + len(stops) - 1) % len(stops)
+		} else {
+			next = from % len(stops)
 		}
 	}
 	if in := stops[next].field; in != nil {

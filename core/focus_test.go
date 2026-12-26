@@ -564,7 +564,7 @@ func TestFocusScopeEdgeCasesDisabledHiddenRemovedAndProgrammaticExit(t *testing.
 	hideScope.Set(false)
 	h.commit()
 
-	// Unmounting the focused item inside the scope clears focus so navigation falls back cleanly.
+	// Unmounting the focused item inside the scope clears focus, and navigation goes on from its place, within the scope.
 	setFocus(&a)
 	removeItem.Set(true)
 	h.commit()
@@ -574,8 +574,8 @@ func TestFocusScopeEdgeCasesDisabledHiddenRemovedAndProgrammaticExit(t *testing.
 	if !MoveFocus(root, FocusDirNext, true) {
 		t.Fatal("MoveFocus failed after focused item unmounted")
 	}
-	if c := command(h.commit(), driver.ItemFocus); c == nil || c.ID != hud.n.id {
-		t.Fatalf("after unmounting focused item, ItemFocus = %+v, want hud (%d)", c, hud.n.id)
+	if c := command(h.commit(), driver.ItemFocus); c == nil || c.ID != b.n.id {
+		t.Fatalf("after unmounting focused item, ItemFocus = %+v, want b (%d)", c, b.n.id)
 	}
 	removeItem.Set(false)
 	h.commit()

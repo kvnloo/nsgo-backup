@@ -397,8 +397,10 @@ type surface struct {
 	keyLayout                driver.KeyLayout
 	keyRepeats               bool          // the key going down last is a held key's auto-repeat
 	typing                   driver.NodeID // ItemKeymap's Field: the text field that takes typed text while nothing has the focus
-	heldKeys                 bool          // ItemKeymap's HeldKeys: report every key going down and up, not only a focused view's
-	heldMouse                bool          // ItemKeymap's HeldMouseButtons: report every mouse button going down and up
+	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
+	focusStart, focusStartIn driver.NodeID
+	heldKeys                 bool // ItemKeymap's HeldKeys: report every key going down and up, not only a focused view's
+	heldMouse                bool // ItemKeymap's HeldMouseButtons: report every mouse button going down and up
 	keyLayoutID              string
 	keyLayoutType            uint8
 	webFocus                 *view  // the page holding the window's first responder
@@ -1916,6 +1918,7 @@ func (s *surface) buildEnvironment(lazy bool) driver.Environment {
 		CanStartDrag:        s.native != 0,
 		CustomCursor:        true,
 		HardwareKeyboard:    true,
+		FocusStart:          true,
 
 		// The center serves only an app in a bundle.
 		ScheduledNotifications: notifOK,
@@ -2374,6 +2377,10 @@ func (s *surface) filterEvent(event objc.ID) objc.ID {
 	case typeKeyDown:
 		s.keyRepeats = objc.Send[bool](event, sel("isARepeat"))
 		if !s.hasKeys() {
+			// A panel whose focused view left keeps the keys, with nothing in it focused.
+			if s.focusWindow() != s.window && s.tabFromFocusStart(event) {
+				return 0
+			}
 			break
 		}
 		if !apple.Modifiers(objc.Send[uint](event, sel("modifierFlags"))).HoldsShortcut(false) {
@@ -2414,6 +2421,9 @@ func (s *surface) filterEvent(event objc.ID) objc.ID {
 			return 0
 		}
 		if s.keyScroll(event) {
+			return 0
+		}
+		if s.tabFromFocusStart(event) {
 			return 0
 		}
 	case typeLeftDown:
@@ -3796,6 +3806,8 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 			announce(it.Value)
 			continue
+		case driver.ItemFocusStart:
+			s.focusStart, s.focusStartIn = it.ID, it.Parent
 		case driver.ItemKeymap:
 			started := it.HeldKeys && !s.heldKeys
 			s.keys, s.heldKeys, s.heldMouse, s.typing = it.Keys(), it.HeldKeys, it.HeldMouseButtons, it.Field

@@ -46,6 +46,7 @@ func (t *Tree) Remount() {
 		t.commands = append(t.commands, driver.MountItem{Kind: driver.ItemFocus, ID: t.focus.id})
 	}
 	t.remounting = true
+	t.focusStartSent = [2]NodeID{}
 	t.full, t.changed = true, true
 	t.cull.dirty = true
 	clear(t.cull.cols)

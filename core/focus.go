@@ -29,6 +29,8 @@ type focusStop struct {
 //
 // Directional moves (Up, Down, Left, Right) pick the nearest stop in that direction by layout geometry; when no stop has been laid out yet they fall back to Tab order. When wrap is true and no stop lies further in dir, focus wraps in Tab order.
 //
+// While nothing has the focus, it goes on from where the view that had it was, once that view has left the tree, as Tab does in browsers; a view that takes the focus since or a press of the pointer ends that. Otherwise it starts at the first stop, or at the last for FocusDirPrev, FocusDirUp and FocusDirLeft.
+//
 // MoveFocus is the core's part of package gamepad's focus navigation (gamepad.EnableFocusNavigation). It reports whether focus moved.
 func MoveFocus(cx *Scope, dir FocusDirection, wrap bool) bool {
 	if cx == nil || dir == FocusDirNone {
@@ -43,6 +45,9 @@ func MoveFocus(cx *Scope, dir FocusDirection, wrap bool) bool {
 	focused, bound := t.effectiveFocus(), modalHost
 	if slices.ContainsFunc(above, func(o *node) bool { return nodeVisibleInHost(focused, o) }) {
 		bound = t.view
+	}
+	if focused == nil {
+		_, focused = t.focusStart.before()
 	}
 	host := enclosingFocusScope(focused, bound)
 	if nodeVisibleInHost(modalHost, host) {
@@ -69,7 +74,8 @@ func MoveFocusWithin(cx *Scope, ref *Ref, dir FocusDirection, wrap bool) bool {
 }
 
 func (t *Tree) moveFocusIn(host *node, above []*node, dir FocusDirection, wrap bool) bool {
-	stops := t.focusStopsFrom(host, above...)
+	entries := t.focusEntriesFrom(host, above...)
+	stops := focusStopsOf(entries)
 	if len(stops) == 0 {
 		return false
 	}
@@ -82,7 +88,9 @@ func (t *Tree) moveFocusIn(host *node, above []*node, dir FocusDirection, wrap b
 		}
 	}
 	var target *node
-	if cur < 0 {
+	if at := t.focusStartAt(entries); focused == nil && at >= 0 {
+		target = t.focusFromStart(host, stops, at, dir, wrap)
+	} else if cur < 0 {
 		switch dir {
 		case FocusDirPrev, FocusDirUp, FocusDirLeft:
 			target = stops[len(stops)-1].n
@@ -100,7 +108,7 @@ func (t *Tree) moveFocusIn(host *node, above []*node, dir FocusDirection, wrap b
 				target = stops[(cur+len(stops)-1)%len(stops)].n
 			}
 		case FocusDirUp, FocusDirDown, FocusDirLeft, FocusDirRight:
-			target = pickDirectionalStop(stops, cur, dir, wrap)
+			target = pickDirectionalStop(stops, stops[cur].rect, cur-1, cur+1, dir, wrap)
 		}
 	}
 	if target == nil || target == focused {
@@ -320,6 +328,22 @@ func (t *Tree) focusStops() []focusStop {
 
 // focusStopsFrom collects the active, visible, enabled focus stops in Tab order within host, then within the overlays above it, together with their bounding boxes relative to host, which fills the window when overlays are given.
 func (t *Tree) focusStopsFrom(host *node, above ...*node) []focusStop {
+	return focusStopsOf(t.focusEntriesFrom(host, above...))
+}
+
+// focusStopsOf returns the focus stops among entries.
+func focusStopsOf(entries []focusEntry) []focusStop {
+	stops := make([]focusStop, 0, len(entries))
+	for _, e := range entries {
+		if !e.disabled && isNodeFocusStop(e.n) {
+			stops = append(stops, focusStop{n: e.n, rect: e.rect})
+		}
+	}
+	return stops
+}
+
+// focusEntriesFrom collects the visible views focusStopsFrom picks the stops from, in Tab order.
+func (t *Tree) focusEntriesFrom(host *node, above ...*node) []focusEntry {
 	if host == nil {
 		return nil
 	}
@@ -364,14 +388,7 @@ func (t *Tree) focusStopsFrom(host *node, above ...*node) []focusStop {
 	}
 
 	// Reorder entries honoring TabAfter overlays, matching nsgotest's tabOrder.
-	ordered := orderFocusEntries(raw)
-	stops := make([]focusStop, 0, len(ordered))
-	for _, e := range ordered {
-		if !e.disabled && isNodeFocusStop(e.n) {
-			stops = append(stops, focusStop{n: e.n, rect: e.rect})
-		}
-	}
-	return stops
+	return orderFocusEntries(raw)
 }
 
 type focusEntry struct {
@@ -460,7 +477,8 @@ func isNodeFocusStop(n *node) bool {
 	return props.FocusStop(n.events())
 }
 
-func pickDirectionalStop(stops []focusStop, cur int, dir FocusDirection, wrap bool) *node {
+// pickDirectionalStop returns the nearest stop in dir from a view at from, whose neighbours in Tab order are the stops prev and next, past either end of stops for none; those are where wrap and stops without geometry go. A stop at from itself is not ahead of it in any direction.
+func pickDirectionalStop(stops []focusStop, from Bounds, prev, next int, dir FocusDirection, wrap bool) *node {
 	hasGeometry := false
 	for _, s := range stops {
 		if s.rect.Size.Width > 0 || s.rect.Size.Height > 0 {
@@ -471,18 +489,17 @@ func pickDirectionalStop(stops []focusStop, cur int, dir FocusDirection, wrap bo
 	if !hasGeometry {
 		switch dir {
 		case FocusDirDown, FocusDirRight:
-			if wrap || cur+1 < len(stops) {
-				return stops[(cur+1)%len(stops)].n
+			if wrap || next < len(stops) {
+				return stops[next%len(stops)].n
 			}
 		case FocusDirUp, FocusDirLeft:
-			if wrap || cur > 0 {
-				return stops[(cur+len(stops)-1)%len(stops)].n
+			if wrap || prev >= 0 {
+				return stops[(prev+len(stops))%len(stops)].n
 			}
 		}
 		return nil
 	}
 
-	from := stops[cur].rect
 	fromCX := float64(from.Origin.X + from.Size.Width/2)
 	fromCY := float64(from.Origin.Y + from.Size.Height/2)
 	fromX0, fromX1 := float64(from.Origin.X), float64(from.Origin.X+from.Size.Width)
@@ -492,9 +509,6 @@ func pickDirectionalStop(stops []focusStop, cur int, dir FocusDirection, wrap bo
 	bestScore := math.MaxFloat64
 
 	for i, cand := range stops {
-		if i == cur {
-			continue
-		}
 		r := cand.rect
 		cx := float64(r.Origin.X + r.Size.Width/2)
 		cy := float64(r.Origin.Y + r.Size.Height/2)
@@ -556,9 +570,9 @@ func pickDirectionalStop(stops []focusStop, cur int, dir FocusDirection, wrap bo
 	if wrap {
 		switch dir {
 		case FocusDirDown, FocusDirRight:
-			return stops[(cur+1)%len(stops)].n
+			return stops[next%len(stops)].n
 		case FocusDirUp, FocusDirLeft:
-			return stops[(cur+len(stops)-1)%len(stops)].n
+			return stops[(prev+len(stops))%len(stops)].n
 		}
 	}
 	return nil

@@ -623,6 +623,9 @@ func (ln *listNode) spare(c *listCell) {
 // blurSpared takes the keyboard focus from cell, whose row went: a removed view loses it with its native view (blurRemoved), but this one stays, hidden or showing another row by the end of the commit. The blur goes ahead of the queued commands, so a focus the app asked for since holds, and the platform's report of it runs OnBlur. A row that only scrolls away is not spared while it has the focus (heldRows).
 func (t *Tree) blurSpared(cell *node) {
 	if f := t.focus; f != nil && cell.holds(f) {
+		// Tab goes on from the cell, whose place in the tree stays.
+		t.leaves(cell)
+		t.focusStart.after = cell
 		t.commands = slices.Insert(t.commands, 0, driver.MountItem{Kind: driver.ItemBlur, ID: f.id})
 		t.changed = true
 	}

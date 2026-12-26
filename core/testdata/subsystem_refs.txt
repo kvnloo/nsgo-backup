@@ -750,6 +750,7 @@ Holder.Place Node
 Holder.detach Tree.changed
 Holder.detach Tree.childrenChanged
 Holder.detach Tree.keysChanged
+Holder.detach Tree.leaves
 Holder.detach node
 Holder.detach node.children
 Holder.detach node.parent

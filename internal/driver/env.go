@@ -194,6 +194,8 @@ type Environment struct {
 	// TreeOrder says the platform takes ItemTreeOrder, as its Tab or its
 	// screen reader walks the native children, which a ZIndex reorders.
 	TreeOrder bool
+	// FocusStart says the platform takes ItemFocusStart, as it moves the focus on Tab itself and knows no place of a view that is gone.
+	FocusStart bool
 	// CanExcludeFromCapture says SurfaceConfig.ExcludeFromCapture and WindowSetExcludedFromCapture keep the surface's window or panel out of screenshots, screen recordings and screen sharing: on macOS, and on Windows 10 version 2004 and later; false without a desktop window or panel of the surface's own (an embedded view, the app's own hidden surface, a tray icon), on Windows before 2004, Linux, phones and the web (see desktop.CanExcludeWindowsFromCapture).
 	CanExcludeFromCapture bool
 	// VerticalBarEdge is the edge the system chose for a vertical bar where it may place one, as iOS 27.1 does; Unspecified elsewhere. It is not geometry: Tree.Resize reports that.
@@ -626,6 +628,7 @@ func (e Environment) Equal(other Environment) bool {
 		e.CanSkipTaskbar == other.CanSkipTaskbar &&
 		e.CanSetAppIcon == other.CanSetAppIcon &&
 		e.TreeOrder == other.TreeOrder &&
+		e.FocusStart == other.FocusStart &&
 		e.CanExcludeFromCapture == other.CanExcludeFromCapture &&
 		e.VerticalBarEdge == other.VerticalBarEdge &&
 		e.InterfaceOrientation == other.InterfaceOrientation &&

@@ -342,6 +342,7 @@ type App struct {
 	// modality is the input modality last reported, as a platform reports
 	// a key or a press before what it causes (inputBy).
 	modality                  uint32
+	focusStart, focusStartIn  driver.NodeID // driver.ItemFocusStart
 	pipSupported, pipPossible bool
 	// report takes what the app reports failing (Errors).
 	report func(error)
@@ -1179,6 +1180,7 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	env.ClipboardFiles = true
 	env.ClipboardWriteResult = true
 	env.TreeOrder = true
+	env.FocusStart = true
 	a.tree.SetEnvironment(env)
 	if desktop {
 		// The app's own surface runs the app's function, as on a desktop; a root view is one showing it as the main view, as nsgo.Run makes it.
@@ -1957,6 +1959,7 @@ func (a *App) surfaceEnv(surface *core.Tree, env driver.Environment) driver.Envi
 	env.ClipboardFiles = true
 	env.ClipboardWriteResult = true
 	env.TreeOrder = true
+	env.FocusStart = true
 	env.WindowTransparent = a.clear[surface.ID()]
 	if a.maximized[surface.ID()] {
 		env.Maximized = true
@@ -2113,6 +2116,7 @@ func (a *App) SetEnvironment(env driver.Environment) {
 	env.ClipboardFiles = true
 	env.ClipboardWriteResult = true
 	env.TreeOrder = true
+	env.FocusStart = true
 	if a.cloud != nil {
 		a.cloud.setAvailable(env.CloudStorage)
 	}

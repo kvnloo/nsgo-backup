@@ -253,6 +253,7 @@ func (e *Element) Remove(child *Element) {
 		return
 	}
 	if child.n.parent == e.n {
+		e.t.leaves(child.n)
 		e.t.detach(child.n)
 	}
 }
@@ -265,6 +266,7 @@ func (e *Element) Release() {
 	}
 	e.released = true
 	e.n.flags &^= flagElement
+	e.t.leaves(e.n)
 	e.t.detach(e.n)
 	e.t.discard(e.n)
 }
