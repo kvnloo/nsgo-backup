@@ -985,10 +985,16 @@ func (a *App) editTo(v *View, text string, caret int) {
 		return
 	}
 	a.edits[v.ID]++
-	v.Text = text
+	before, typed := v.Selection, driver.TextRange{Start: caret, End: caret}
+	v.Text, v.Selection = text, typed
 	a.syncInputContent(v)
 	a.dispatch(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: text, Count: a.edits[v.ID]})
-	a.moveSelection(v, driver.TextRange{Start: caret, End: caret})
+	if v.Text != text {
+		// The app answered with a value of its own, which moved the caret on from where the edit left it.
+		typed = v.Selection
+	}
+	v.Selection = before
+	a.moveSelection(v, typed)
 	if v.Events.Has(driver.EventCaretMove) && !a.noCaretMoves {
 		at, size := v.caret()
 		a.dispatch(driver.Event{Kind: driver.EventCaretMove, ID: v.ID, Point: at, Size: size})
