@@ -558,6 +558,26 @@ func (t *Tree) flushCommands() {
 	t.commands = t.commands[:0]
 }
 
+// flushNonScrollCommands flushes commands except scroll moves when placeholder
+// reflow is scheduling another commit round, so ItemScrollTo/ItemScrollBy run
+// after the reflowed ItemScrollContent instead of being clamped to the
+// pre-reflow content size.
+func (t *Tree) flushNonScrollCommands() {
+	kept := t.commands[:0]
+	for _, c := range t.commands {
+		if c.Kind == driver.ItemScrollTo || c.Kind == driver.ItemScrollBy {
+			kept = append(kept, c)
+			continue
+		}
+		if a, ok := c.Payload.(*driver.AlertConfig); ok && c.Kind == driver.ItemAlert {
+			a.FontScale = t.fontScale
+		}
+		t.items = append(t.items, c)
+	}
+	clear(t.commands[len(kept):])
+	t.commands = kept
+}
+
 func (t *Tree) commitRound(last bool) {
 	t.changed = false
 	t.fullRound, t.full = t.full, false
@@ -659,6 +679,15 @@ func (t *Tree) commitRound(last bool) {
 	t.updateClassKids()
 	t.updateContainerReaders()
 	t.resolve(t.view, textFields{Language: lang}, false)
+	for range 4 {
+		if !t.materializeIncompatiblePlaceholders() {
+			break
+		}
+		t.updatePeerStyles()
+		t.updateClassKids()
+		t.updateContainerReaders()
+		t.resolve(t.view, textFields{Language: lang}, false)
+	}
 	if t.updateLabels() {
 		t.tooltipsDirty = true
 		t.resolve(t.view, textFields{Language: lang}, false)
@@ -835,7 +864,11 @@ func (t *Tree) commitRound(last bool) {
 	t.emitPageHead()
 	t.emitHistory()
 	t.keepShownMenu()
-	t.flushCommands()
+	if last || !t.cull.reflow || !t.changed {
+		t.flushCommands()
+	} else {
+		t.flushNonScrollCommands()
+	}
 	t.lap(phaseCommands)
 	t.emitMatches()
 	t.emitReleased()
