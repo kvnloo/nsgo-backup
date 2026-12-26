@@ -193,13 +193,17 @@ type Plugin struct {
 	Extension Extension
 	Render    func(cx *core.Scope, node Custom) core.Node
 	// RenderCode draws each code block whose language is CodeLanguage, in
-	// any case ("mermaid"), in place of its code. TextView places the
-	// drawing as an attachment that a copy takes as the block's source
-	// between fences, centered in PartDrawing around a sideways
-	// PartDrawingScroll, whose width BlockWidth gives. A block still
-	// streaming behind the caret shows as code until it is complete.
-	CodeLanguage string
-	RenderCode   func(cx *core.Scope, code CodeBlock) core.Node
+	// any case ("mermaid"), in place of its code. By default TextView
+	// places the drawing as an attachment that a copy takes as the block's
+	// source between fences, centered in PartDrawing around a sideways
+	// PartDrawingScroll, whose width BlockWidth gives. With
+	// SelectableDrawing set, TextView mounts the drawing directly inside
+	// PartDrawingScroll without the attachment wrapper so selectable texts
+	// inside it join a selectable TextView's selection natively. A block
+	// still streaming behind the caret shows as code until it is complete.
+	CodeLanguage      string
+	RenderCode        func(cx *core.Scope, code CodeBlock) core.Node
+	SelectableDrawing bool
 	// RenderMath typesets formulas, which TextView places as attachments
 	// that a copy takes as their TeX between dollars: in their text, or,
 	// when Display is set ($$…$$ on lines of their own), centered in
@@ -528,7 +532,7 @@ func (r *renderer) frame(b Block) Block {
 	case List:
 		return List{Ordered: b.Ordered, Start: b.Start}
 	case CodeBlock:
-		if r.tv.RenderCodeBlock == nil && r.drawCode(b) == nil {
+		if _, ok := r.codePlugin(b); !ok && r.tv.RenderCodeBlock == nil {
 			b.Code = ""
 		}
 		return b
@@ -671,10 +675,13 @@ func (r *renderer) blockAt(cx *core.Scope, b Block, live func() Block, first boo
 		}
 		return r.list(cx, b, liveList, depth, caret, at)
 	case CodeBlock:
-		if draw := r.drawCode(b); draw != nil && !hasCaret(caret) {
+		if p, ok := r.codePlugin(b); ok && !hasCaret(caret) {
+			if p.SelectableDrawing {
+				return after(r.selectableDrawing(func(cx *core.Scope) core.Node { return p.RenderCode(cx, b) }))
+			}
 			return after(r.drawing(core.SelectionBlock{Kind: core.SelectionBlockCode, Language: b.Language, Meta: b.Meta,
 				Inlines: []core.SelectionInline{{Kind: core.SelectionInlineText, Text: b.Code, UTF16Len: 1}}},
-				"```"+b.Language+"\n"+b.Code+"\n```", func(cx *core.Scope) core.Node { return draw(cx, b) }))
+				"```"+b.Language+"\n"+b.Code+"\n```", func(cx *core.Scope) core.Node { return p.RenderCode(cx, b) }))
 		}
 		if r.tv.RenderCodeBlock != nil {
 			return after(r.tv.RenderCodeBlock(cx, b))
@@ -812,14 +819,14 @@ func (r *renderer) staticCustom(cx *core.Scope, b Custom, live func() Block, dep
 		SelectionBlock: &core.SelectionBlock{Kind: core.SelectionBlockParagraph, Inlines: customInlines}})
 }
 
-// drawCode is the plugins' first RenderCode for b's language, nil when none draws it.
-func (r *renderer) drawCode(b CodeBlock) func(*core.Scope, CodeBlock) core.Node {
+// codePlugin is the first plugin whose RenderCode draws b's language.
+func (r *renderer) codePlugin(b CodeBlock) (Plugin, bool) {
 	for _, p := range r.plugins {
 		if p.RenderCode != nil && p.CodeLanguage != "" && strings.EqualFold(p.CodeLanguage, b.Language) {
-			return p.RenderCode
+			return p, true
 		}
 	}
-	return nil
+	return Plugin{}, false
 }
 
 // math is the plugins' first RenderMath, nil when none typesets formulas.
