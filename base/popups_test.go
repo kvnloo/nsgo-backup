@@ -748,6 +748,27 @@ func TestCommandRowPoolsKindsAndUpdatesInPlace(t *testing.T) {
 	}
 }
 
+// A row is one element for assistive technology, so what its second line says is the element's description, which follows the item as the row is reused.
+func TestCommandRowsAreDescribed(t *testing.T) {
+	app := commandApp(t, base.Command{Items: func() []base.CommandItem {
+		return []base.CommandItem{{ID: "1", Label: "example.com", Description: "Website"}, {ID: "2", Label: "example.com", Description: "Worker route"}, {ID: "3", Label: "acme"}}
+	}})
+	rows := func() (out []string) {
+		for _, n := range app.Query("role:option") {
+			out = append(out, n.Props.Label+": "+n.Props.Description)
+		}
+		return
+	}
+	if got, want := rows(), []string{"example.com: Website", "example.com: Worker route", "acme: "}; !slices.Equal(got, want) {
+		t.Fatalf("rows = %q, want %q", got, want)
+	}
+	app.Type("label:Search", "acme")
+	app.Settle()
+	if got, want := rows(), []string{"acme: "}; !slices.Equal(got, want) {
+		t.Fatalf("rows after a query = %q, want %q", got, want)
+	}
+}
+
 // The keyboard moving the focus onto a view shows its tooltip at once,
 // until the focus leaves or Escape is pressed; a press that focuses it
 // leaves it to the pointer.

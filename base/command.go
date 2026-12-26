@@ -13,8 +13,7 @@ import (
 // CommandItem is a command of a Command.
 type CommandItem struct {
 	ID, Label string
-	// Description says more of it, for the app's row to draw. Queries do
-	// not match it.
+	// Description says more of it, for the app's row to draw and a screen reader to read after the Label. Queries do not match it.
 	Description string
 	// Keywords are found as its Label is, without showing.
 	Keywords []string
@@ -1186,6 +1185,7 @@ func (p *palette) itemRow(cx *core.Scope, r core.ListRow, row *core.Memo[command
 	disabled := core.NewMemo(cx, func() bool { it, _ := item(); return it.Disabled })
 	checked := core.NewMemo(cx, func() bool { it, _ := item(); return it.Checked })
 	label := core.NewMemo(cx, func() string { it, _ := item(); return it.Label })
+	description := core.NewMemo(cx, func() string { it, _ := item(); return it.Description })
 	highlighted := core.NewMemo(cx, func() bool { i := index(); return i >= 0 && p.lit[i%listLit].Get() == i })
 	me := new(core.Ref)
 	regItem := -1
@@ -1245,7 +1245,7 @@ func (p *palette) itemRow(cx *core.Scope, r core.ListRow, row *core.Memo[command
 	default:
 		content = core.Text{ContentFunc: label.Get}
 	}
-	return core.View{Ref: me, Role: core.RoleOption, NoFocus: true, Disabled: disabled.Get, Checked: checked.Get, LabelFunc: label.Get,
+	return core.View{Ref: me, Role: core.RoleOption, NoFocus: true, Disabled: disabled.Get, Checked: checked.Get, LabelFunc: label.Get, AccessibilityDescriptionFunc: description.Get,
 		PartStates: func() core.PartStates { return core.PartStates{Focused: highlighted.Get()} },
 		Class:      c.ItemClass, Style: c.ItemStyle, StyleFunc: c.ItemStyleFunc,
 		OnMouseMove: func(e core.MouseEvent) {
