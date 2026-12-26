@@ -479,9 +479,11 @@ type runner struct {
 	host        HostEnvironment
 	messageQueue
 	stopped bool // protected by mu; stopped engines reject new messages
-	wake    chan struct{}
-	done    chan struct{}
-	exited  chan struct{}
+	// focusTimer is whether a timer will wake the engine for a blur that waits for its focus (heldBlur), protected by mu.
+	focusTimer bool
+	wake       chan struct{}
+	done       chan struct{}
+	exited     chan struct{}
 	// app is the engine's part in syswait.Quitting.
 	app *syswait.App
 	// quitted is closed once the OnQuit handlers returned.
@@ -1626,11 +1628,23 @@ func (e *Engine) takeBatch(dst []message) (batch []message, more bool) {
 			}
 		}
 	}
+	now := time.Now()
+	waiting := false
 	if hitFence {
 		e.fenceCount--
+	} else if i := e.heldBlur(now); i < n {
+		n, waiting = i, true
+		hitCountBudget = false
+		if !e.focusTimer {
+			e.focusTimer = true
+			time.AfterFunc(focusMoveWait, e.endFocusWait)
+		}
+		if n == 0 {
+			e.mu.Unlock()
+			return dst[:0], false
+		}
 	}
 
-	now := time.Now()
 	var maxWait time.Duration
 	hasWait := false
 	for i := range n {
@@ -1682,7 +1696,8 @@ func (e *Engine) takeBatch(dst []message) (batch []message, more bool) {
 		}
 	}
 
-	more = len(e.queue)-e.head > 0
+	// What a blur holds back has its own wake: the focus that follows it, or the timer.
+	more = len(e.queue)-e.head > 0 && !waiting
 	if hitCountBudget && more {
 		e.stats.budgetSplits++
 	}
@@ -1692,6 +1707,37 @@ func (e *Engine) takeBatch(dst []message) (batch []message, more bool) {
 	}
 	e.mu.Unlock()
 	return batch, more
+}
+
+// focusMoveWait is how long a blur waits in the queue for the focus that a move reports right after it. It is far shorter than anyone sees, and far longer than a platform takes from one to the other.
+const focusMoveWait = 10 * time.Millisecond
+
+// heldBlur returns the index from the queue's head of the first blur that still waits for its focus, or the queue's length. A platform reports a move of the keyboard focus as a blur and then a focus. A commit between the two would see the focus nowhere: the views around both would hear OnFocusOut and OnFocusIn, and a control that shows only while they hold the focus would leave the tree with it. The caller holds mu.
+func (e *Engine) heldBlur(now time.Time) int {
+	queued := e.queue[e.head:]
+	held := len(queued)
+	for i, q := range slices.Backward(queued) {
+		switch q.event.Kind {
+		case driver.EventFocus:
+			return held
+		case driver.EventBlur:
+			if now.Sub(q.enqueuedAt) < focusMoveWait {
+				held = i
+			}
+		}
+	}
+	return held
+}
+
+// endFocusWait wakes the engine for a blur no focus followed.
+func (e *Engine) endFocusWait() {
+	e.mu.Lock()
+	e.focusTimer = false
+	e.mu.Unlock()
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Dispatch reports a platform event.
