@@ -12,6 +12,23 @@ public class PackageManager {
     public static boolean declared = true;
     public static Bundle metaData = null;
     public static final List<ResolveInfo> receivers = new ArrayList<>();
+    /** The packages whose services resolve, the app's application meta-data and other apps' labels. */
+    public static final java.util.Set<String> services = new java.util.HashSet<>();
+    public static Bundle applicationMetaData = null;
+    public static final java.util.Map<String, String> labels = new java.util.HashMap<>();
+    public ResolveInfo resolveService(Intent intent, int flags) {
+        return services.contains(intent.getPackage()) ? new ResolveInfo(intent.getPackage(), "Service", true) : null;
+    }
+    public ApplicationInfo getApplicationInfo(String pkg, int flags) throws NameNotFoundException {
+        ApplicationInfo info = new ApplicationInfo();
+        if (pkg.equals("dev.oneo.nsgo.test")) {
+            info.metaData = applicationMetaData;
+            return info;
+        }
+        if (!labels.containsKey(pkg)) throw new NameNotFoundException();
+        info.label = labels.get(pkg);
+        return info;
+    }
     public List<ResolveInfo> queryBroadcastReceivers(Intent intent, int flags) { return receivers; }
     public static class NameNotFoundException extends Exception {}
     public ServiceInfo getServiceInfo(ComponentName c, int flags) throws NameNotFoundException {
