@@ -35,10 +35,10 @@ type linuxPlayer struct {
 	streamSeekable bool
 	streamEnded    bool
 
-	// track is the decoded or streamed track, voice plays it and decoding cancels its decoding. noTrack says GStreamer could not read the track for the mixer, so playbin plays it; loadWanted that the player was asked to load.
+	// track is the decoded or streamed track, voice plays it and decoding cancels its decoding. noTrack says GStreamer could not read the track for the mixer, so playbin plays it; loadWanted that the player was asked to load. starting is the mixer asked for a voice, until it answers.
 	track                       trackFrames
 	voice                       *trackVoice
-	startingTrack               bool
+	starting                    *soundMixer
 	trackGen                    uint64
 	decoding                    context.CancelFunc
 	noTrack, loadWanted, opened bool
