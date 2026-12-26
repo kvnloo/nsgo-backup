@@ -1588,8 +1588,7 @@ func (s *Style) effectsWithPalette(size Size, color Color, pal driver.ColorLooku
 	// An animated background replaces the gradients, as a state's does.
 	if len(s.Gradients) > 0 && (s.Animated == nil || s.Animated.Background == nil) {
 		for i := range s.Gradients {
-			g := currentStops(s.Gradients[i], color, pal)
-			if p, ok := g.Paint(size); ok {
+			if p, ok := paintGradient(s.Gradients[i], size, color, pal); ok {
 				if gradients == nil {
 					gradients = make([]driver.GradientPaint, 0, len(s.Gradients)-i)
 				}
@@ -1601,8 +1600,7 @@ func (s *Style) effectsWithPalette(size Size, color Color, pal driver.ColorLooku
 	backdropFilters := resolveFilters(s.BackdropFilters, color, pal)
 	var mask *driver.GradientPaint
 	if s.Mask != nil {
-		g := currentStops(*s.Mask, color, pal)
-		if p, ok := g.Paint(size); ok {
+		if p, ok := paintGradient(*s.Mask, size, color, pal); ok {
 			mask = &p
 		}
 	}
@@ -1673,6 +1671,34 @@ func resolveFilters(in []Filter, color Color, pal driver.ColorLookup) []Filter {
 		}
 	}
 	return in
+}
+
+// paintGradient resolves any deferred stop colors in g against color and pal
+// and paints it against size, using a stack buffer for common small stop counts
+// so deferred gradients do not allocate a temporary ColorStop slice.
+func paintGradient(g Gradient, size Size, color Color, pal driver.ColorLookup) (driver.GradientPaint, bool) {
+	if len(g.Stops) == 0 {
+		return driver.GradientPaint{}, false
+	}
+	var buf [4]ColorStop
+	var stops []ColorStop
+	for i, st := range g.Stops {
+		if st.Color.IsDeferred() {
+			if stops == nil {
+				if len(g.Stops) <= len(buf) {
+					stops = buf[:len(g.Stops)]
+					copy(stops, g.Stops)
+				} else {
+					stops = slices.Clone(g.Stops)
+				}
+			}
+			stops[i].Color = driver.ResolveColor(st.Color, color, pal)
+		}
+	}
+	if stops != nil {
+		g.Stops = stops
+	}
+	return g.Paint(size)
 }
 
 // currentStops returns g with any deferred stop colors resolved against

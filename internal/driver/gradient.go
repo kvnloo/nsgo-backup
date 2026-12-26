@@ -3,6 +3,8 @@ package driver
 import (
 	"hash/maphash"
 	"math"
+
+	"github.com/nsgo-dev/nsgo/internal/geometry"
 )
 
 // Gradient is a gradient image, as CSS's linear-gradient(),
@@ -223,7 +225,12 @@ func radialRadii(circle bool, extent GradientExtent, cx, cy, w, h float64) (floa
 // and last at the ends when auto, each at least the one before it, the
 // rest spread evenly between their neighbors.
 func resolveStops(in []ColorStop, line float64) []GradientStop {
-	out := make([]GradientStop, len(in), len(in)+1)
+	n := len(in)
+	capN := n
+	if capN == 1 {
+		capN = 2
+	}
+	out := make([]GradientStop, n, capN)
 	nan := float32(math.NaN())
 	for i, s := range in {
 		out[i] = GradientStop{Color: s.Color, Offset: nan}
@@ -240,7 +247,6 @@ func resolveStops(in []ColorStop, line float64) []GradientStop {
 			}
 		}
 	}
-	n := len(out)
 	if out[0].Offset != out[0].Offset {
 		out[0].Offset = 0
 	}
@@ -286,7 +292,13 @@ func repeatStops(stops []GradientStop, period, reach float32) []GradientStop {
 	if start > 0 {
 		start -= period
 	}
-	var out []GradientStop
+	n := len(stops)
+	maxCopies := (maxStops + n - 1) / n
+	est := maxCopies
+	if copies := float64(reach-start) / float64(period); copies < float64(maxCopies) {
+		est = max(int(math.Ceil(copies)), 1)
+	}
+	out := make([]GradientStop, 0, est*n)
 	for offset := start - first; offset+first < reach && len(out) < maxStops; offset += period {
 		for _, s := range stops {
 			out = append(out, GradientStop{Color: s.Color, Offset: s.Offset + offset})
@@ -298,7 +310,19 @@ func repeatStops(stops []GradientStop, period, reach float32) []GradientStop {
 // clipStops cuts stops to the gradient from 0 to 1, with the colors
 // there in place of what lies outside.
 func clipStops(stops []GradientStop) []GradientStop {
-	out := stops[:0:0]
+	if len(stops) >= 2 && stops[0].Offset == 0 && stops[len(stops)-1].Offset == 1 {
+		inRange := true
+		for _, s := range stops[1 : len(stops)-1] {
+			if !(s.Offset >= 0 && s.Offset <= 1) {
+				inRange = false
+				break
+			}
+		}
+		if inRange {
+			return stops
+		}
+	}
+	out := make([]GradientStop, 0, len(stops)+2)
 	for i, s := range stops {
 		if i > 0 {
 			prev := stops[i-1]
@@ -330,37 +354,96 @@ func clipStops(stops []GradientStop) []GradientStop {
 	return out
 }
 
+// isChannelLinear reports whether blending a and b in space matches
+// unpremultiplied channel-by-channel sRGB blending within bisect's tolerance,
+// so no intermediate stops are ever inserted.
+func isChannelLinear(a, b Color, space ColorSpace) bool {
+	if a.IsDeferred() || b.IsDeferred() {
+		return false
+	}
+	if space == blendChannels {
+		return true
+	}
+	au, bu := uint32(a), uint32(b)
+	aa8, ba8 := uint8(au), uint8(bu)
+	if space == ColorSpaceSRGB && aa8 == ba8 {
+		return true
+	}
+	return aa8 > 0 && ba8 > 0 && au>>8 == bu>>8
+}
+
+// blendMid returns MixColors(a, b, 0.5, blendChannels) without dispatching
+// through the general color-space mixer.
+func blendMid(a, b Color) Color {
+	if a.IsDeferred() || b.IsDeferred() {
+		return MixColors(a, b, 0.5, blendChannels)
+	}
+	au, bu := uint32(a), uint32(b)
+	if au == bu {
+		return Color(au)
+	}
+	ar, ag, ab, aa := a.Components()
+	br, bg, bb, ba := b.Components()
+	return packColor([4]float64{
+		ar + float64((br-ar)*0.5),
+		ag + float64((bg-ag)*0.5),
+		ab + float64((bb-ab)*0.5),
+		aa + float64((ba-aa)*0.5),
+	})
+}
+
 // mixStops adds stops between each pair, so that blending them channel
 // by channel follows space within about one 8-bit step: bisected where
 // the curve strays, at most 32 per pair.
 func mixStops(stops []GradientStop, space ColorSpace) []GradientStop {
-	out := make([]GradientStop, 0, len(stops))
-	for i, s := range stops {
-		if i > 0 {
-			prev := stops[i-1]
-			if prev.Color != s.Color && s.Offset > prev.Offset {
-				budget := 32
-				out = bisect(out, prev, s, 0, 1, space, &budget)
+	var out []GradientStop
+	for i := 1; i < len(stops); i++ {
+		prev, s := stops[i-1], stops[i]
+		if prev.Color != s.Color && s.Offset > prev.Offset && !isChannelLinear(prev.Color, s.Color, space) {
+			mixer := geometry.NewColorMixer(prev.Color, s.Color, space)
+			c0, c1 := mixer.Mix(0), mixer.Mix(1)
+			const mid = float32(0.5)
+			want := mixer.Mix(mid)
+			if colorDistance(want, blendMid(c0, c1)) > 1 {
+				if out == nil {
+					extra := 14
+					if prev.Color&0xff == 0 || s.Color&0xff == 0 {
+						extra = 32
+					}
+					out = make([]GradientStop, 0, len(stops)+extra)
+					out = append(out, stops[:i]...)
+				}
+				budget := 31
+				out = bisect(out, prev, s, 0, mid, c0, want, &mixer, &budget)
+				out = append(out, GradientStop{Color: want, Offset: prev.Offset + float32((s.Offset-prev.Offset)*mid)})
+				out = bisect(out, prev, s, mid, 1, want, c1, &mixer, &budget)
 			}
 		}
-		out = append(out, s)
+		if out != nil {
+			out = append(out, s)
+		}
+	}
+	if out == nil {
+		return stops
 	}
 	return out
 }
 
 // bisect appends the stops strictly between t0 and t1 of the pair a, b
-// that sampling in space needs.
-func bisect(out []GradientStop, a, b GradientStop, t0, t1 float32, space ColorSpace, budget *int) []GradientStop {
-	c0, c1 := MixColors(a.Color, b.Color, t0, space), MixColors(a.Color, b.Color, t1, space)
+// that sampling in space needs. c0 and c1 are mixer.Mix(t0) and mixer.Mix(t1).
+func bisect(out []GradientStop, a, b GradientStop, t0, t1 float32, c0, c1 Color, mixer *geometry.ColorMixer, budget *int) []GradientStop {
+	if *budget <= 0 {
+		return out
+	}
 	mid := (t0 + t1) / 2
-	want := MixColors(a.Color, b.Color, mid, space)
-	if *budget <= 0 || colorDistance(want, MixColors(c0, c1, 0.5, blendChannels)) <= 1 {
+	want := mixer.Mix(mid)
+	if colorDistance(want, blendMid(c0, c1)) <= 1 {
 		return out
 	}
 	*budget--
-	out = bisect(out, a, b, t0, mid, space, budget)
+	out = bisect(out, a, b, t0, mid, c0, want, mixer, budget)
 	out = append(out, GradientStop{Color: want, Offset: a.Offset + float32((b.Offset-a.Offset)*mid)})
-	return bisect(out, a, b, mid, t1, space, budget)
+	return bisect(out, a, b, mid, t1, want, c1, mixer, budget)
 }
 
 // colorDistance is the largest difference between two colors' channels,
