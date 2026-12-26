@@ -26,7 +26,8 @@ import (
 // version from inside it. Both install the package's
 // directory in /opt/<slug>, a link to the app in /usr/bin and one to each
 // of its commands, its desktop entry, its AppStream metadata, its icon in
-// the hicolor theme and the files of linux.share under /usr/share.
+// the hicolor theme, the polkit policy of an app that authenticates its
+// user and the files of linux.share under /usr/share.
 
 // linuxPackageEntry is a file, directory or link a Linux package
 // installs, by its path from the root.
@@ -228,6 +229,13 @@ func linuxPackageFiles(p *project, dir string) ([]linuxPackageEntry, error) {
 	add("usr/share/applications/"+p.ID+".desktop", desktop, 0o644)
 	if len(definitions) > 0 {
 		add("usr/share/mime/packages/"+p.ID+".xml", definitions, 0o644)
+	}
+	if p.installsAuthenticationPolicy(share) {
+		policy, err := p.authenticationPolicy()
+		if err != nil {
+			return nil, err
+		}
+		add(p.authenticationPolicyPath(), policy, 0o644)
 	}
 	if p.Keyboard != nil {
 		installedExec := "/" + opt + "/" + linuxKeyboardBinaryName(p)

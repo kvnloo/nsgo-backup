@@ -64,6 +64,8 @@ var (
 	linuxCustomCursorClose driver.Service[func(*window)]
 	linuxMenuIconPNG       driver.Service[func(driver.MenuIcon, int, bool) []byte]
 	linuxAlerts            driver.Service[func(*window, *driver.AlertConfig)]
+	linuxBiometrics        driver.Service[func(*window, *driver.MountItem)]
+	linuxBiometricClose    driver.Service[func(*window)]
 
 	linuxNotifyCBOnce    sync.Once
 	linuxQuickLookCBOnce sync.Once
@@ -286,3 +288,9 @@ func (*window) EnableTrays() {
 
 // EnableAlerts implements driver.AlertEnabler.
 func (*window) EnableAlerts() { linuxAlerts.Enable((*window).showAlert) }
+
+// EnableBiometric implements driver.BiometricEnabler.
+func (*window) EnableBiometric() {
+	linuxBiometrics.Enable((*window).biometric)
+	linuxBiometricClose.Enable((*window).closeAuthentications)
+}

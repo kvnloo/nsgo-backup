@@ -1609,6 +1609,9 @@ func (w *window) shutdown(forced bool) {
 	if fn, ok := linuxAuthClose.Get(); ok {
 		fn(w)
 	}
+	if fn, ok := linuxBiometricClose.Get(); ok {
+		fn(w)
+	}
 	w.visible = false
 	if fn, ok := linuxTrayRemoveAll.Get(); ok {
 		fn(w)
@@ -1861,7 +1864,11 @@ func (w *window) apply(b *driver.MountBatch) {
 			}
 			continue
 		case driver.ItemBiometricAvailability, driver.ItemBiometricAuthenticate:
-			w.engine.Dispatch(driver.NoBiometric(it))
+			if fn, ok := linuxBiometrics.Get(); ok {
+				fn(w, it)
+			} else {
+				w.engine.Dispatch(driver.NoBiometric(it))
+			}
 			continue
 		case driver.ItemAuthSession:
 			if fn, ok := linuxAuthSessions.Get(); ok {

@@ -34,7 +34,7 @@ windows:
 ```
 
 - 背景图配一张 `@2x` 版本，在 Retina 屏上保持清晰。左边四分之一处放应用图标，右边四分之一处放"应用程序"，请留出位置。
-- Linux 软件包会根据 `linux.summary` 和 `linux.license` 写出 AppStream 元数据，让软件中心列出应用。`linux.share` 中的文件会安装到 `/usr/share` 下，比如 shell 补全。
+- Linux 软件包会根据 `linux.summary` 和 `linux.license` 写出 AppStream 元数据，让软件中心列出应用。`linux.share` 中的文件会安装到 `/usr/share` 下，比如 shell 补全。会[验证用户身份](../accounts.md#生物识别)的应用，它的 `.deb` 和 Arch 软件包还会安装一个 polkit 策略文件。
 
 ## 在 Windows 上退出与卸载
 

@@ -881,7 +881,7 @@ domains:
         fallback: Target-specific services are gated by Env flags and return deterministic unavailable results.
       linux:
         status: partial
-        notes: Full GTK alerts, XDG URL opening, freedesktop notifications, GeoClue location, inhibit keep-awake, disk space, Avahi/DNS-SD discovery, updates, loopback OAuth, and package install; biometrics and app-store services are absent.
+        notes: Full GTK alerts, XDG URL opening, freedesktop notifications, GeoClue location, inhibit keep-awake, disk space, Avahi/DNS-SD discovery, updates, loopback OAuth, package install, and user authentication through polkit in installed packages; biometric-only authentication and app-store services are absent.
         fallback: Missing services answer deterministically via driver.NoBiometric and Env capability guards.
       web:
         status: partial
