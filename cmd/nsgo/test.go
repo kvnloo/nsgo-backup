@@ -121,6 +121,12 @@ type testBuild struct {
 	failed, attached bool
 }
 
+// failedExample is an Example whose failure is not shown yet, and where its package's output stood when it failed.
+type failedExample struct {
+	test *testResult
+	from int
+}
+
 // testRun gathers what go test -json reports.
 type testRun struct {
 	// raw, when set, receives each line of go test's -json stream before it is read.
@@ -130,6 +136,8 @@ type testRun struct {
 	// packages hold what a package printed outside its tests, such as
 	// build errors, and whether it failed.
 	packages map[string]*testResult
+	// examples hold, by package, the Example that failed last, until the next event says whether the process went on. One that panics reports its failure first, and go test gives the panic to the package.
+	examples map[string]*failedExample
 	// builds hold the compiler's output by import path.
 	builds map[string]*testBuild
 	// unbuilt are the packages whose tests did not build.
@@ -923,10 +931,17 @@ func (r *testRun) read(in io.Reader) error {
 		}
 		r.event(ev)
 		if r.stopped {
+			for pkg := range r.examples {
+				r.showExample(pkg, false)
+			}
 			_, _ = io.Copy(io.Discard, in)
 			r.builds = nil
 			return nil
 		}
+	}
+	// A stream cut short leaves an Example without its package's end.
+	for pkg := range r.examples {
+		r.showExample(pkg, true)
 	}
 	for path, build := range r.builds {
 		if !build.failed || build.attached {
@@ -990,12 +1005,20 @@ func (r *testRun) event(ev testEvent) {
 				}
 				r.unbuilt[ev.Package] = true
 			}
+			r.showExample(ev.Package, true)
 			r.interrupted(ev.Package)
 			r.stopOnFailure()
 		case "pass", "skip":
 			pkg.Status = ev.Action
 		}
 		return
+	}
+	// The process went on after a failed Example, so what it printed is all there is.
+	if r.examples[ev.Package] != nil {
+		r.showExample(ev.Package, false)
+		if r.stopOnFailure() {
+			return
+		}
 	}
 	key := ev.Package + "\x00" + ev.Test
 	t := r.running[key]
@@ -1025,11 +1048,56 @@ func (r *testRun) event(ev testEvent) {
 		}
 		delete(r.running, key)
 		r.results = append(r.results, t)
+		if t.Status == "fail" && strings.HasPrefix(t.Name, "Example") {
+			if r.examples == nil {
+				r.examples = map[string]*failedExample{}
+			}
+			held := &failedExample{test: t}
+			if pkg := r.packages[ev.Package]; pkg != nil {
+				held.from = len(pkg.Output)
+			}
+			r.examples[ev.Package] = held
+			return
+		}
 		r.print(t)
 		if t.Status == "fail" && r.stopOnFailure() && strings.Contains(t.Name, "/") {
 			t.whole = true
 		}
 	}
+}
+
+// showExample prints the failed Example held for pkg, if any. When its process ended after it, it takes the panic that ended it.
+func (r *testRun) showExample(pkg string, ended bool) {
+	held := r.examples[pkg]
+	if held == nil {
+		return
+	}
+	delete(r.examples, pkg)
+	if p := r.packages[pkg]; ended && p != nil {
+		if crash := crashOutput(p.Output[held.from:]); crash != "" {
+			p.Output = p.Output[:held.from]
+			held.test.Output += crash
+		}
+	}
+	r.print(held.test)
+}
+
+// crashOutput is what a test process printed as it crashed, given what its package printed after a test: none when the tests went on to their closing PASS or FAIL.
+func crashOutput(output string) string {
+	var b strings.Builder
+	for line := range strings.Lines(output) {
+		switch text := strings.TrimRight(line, "\r\n"); {
+		case text == "PASS" || text == "FAIL":
+			return ""
+		case strings.HasPrefix(text, "FAIL\t"):
+		default:
+			b.WriteString(line)
+		}
+	}
+	if strings.TrimSpace(b.String()) == "" {
+		return ""
+	}
+	return b.String()
 }
 
 // stopOnFailure ends the run at its first failing test when -failfast asked for it, reporting whether it stopped the run.
