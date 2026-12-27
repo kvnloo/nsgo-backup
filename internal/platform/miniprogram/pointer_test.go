@@ -218,3 +218,81 @@ func TestFocusAgainAfterBlur(t *testing.T) {
 		t.Errorf("focusing again sent %s", got)
 	}
 }
+
+func TestCoreTreePressAndOutsideFollowKeyframes(t *testing.T) {
+	var pressed core.Point
+	var presses, outside int
+	var clock time.Duration
+	p := newMPHarness(t, func(*core.Scope) core.Node {
+		return core.View{
+			Style: core.Style{Width: core.Pt(375), Height: core.Pt(667)},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{
+						Width:  core.Pt(100),
+						Height: core.Pt(60),
+						Animation: core.KeyframeAnimation{
+							Keyframes: core.CustomKeyframes(
+								core.KeyframeStep{Offset: 0, TranslateX: 0},
+								core.KeyframeStep{Offset: 1, TranslateX: 2},
+							),
+							Duration: 400 * time.Millisecond,
+						},
+					},
+					OnPress: func(e core.PressEvent) {
+						presses++
+						pressed = e.Position
+					},
+				},
+				core.Overlay{
+					AnchorBounds:   func() core.Bounds { return core.Bounds{Origin: core.Point{X: 20, Y: 200}} },
+					OnPressOutside: func(core.Point) { outside++ },
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{
+								Width:  core.Pt(80),
+								Height: core.Pt(50),
+								Animation: core.KeyframeAnimation{
+									Keyframes: core.CustomKeyframes(
+										core.KeyframeStep{Offset: 0, TranslateX: 0},
+										core.KeyframeStep{Offset: 1, TranslateX: 2},
+									),
+									Duration: 400 * time.Millisecond,
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	})
+	p.m.clock = func() time.Duration { return clock }
+	// Halfway through 400ms: the 100x60 button is shifted +100pt to x=100..200, y=0..60,
+	// and the 80x50 overlay at (20,200) is shifted +80pt to x=100..180, y=200..250.
+	clock = 200 * time.Millisecond
+	in := newScreenInput(p.m)
+	tap := func(x, y driver.Points) {
+		in.touch(driver.GestureBegan, at(1, x, y), at(1, x, y), clock)
+		in.touch(driver.GestureEnded, at(1, x, y), nil, clock+16*time.Millisecond)
+		p.flush()
+	}
+
+	// Tap at (130, 25): hits the shifted button with local Position (30, 25), outside the overlay.
+	tap(130, 25)
+	if presses != 1 || !nearPoint(pressed, driver.Point{X: 30, Y: 25}) || outside != 1 {
+		t.Fatalf("shifted button tap: presses=%d pos=%v outside=%d, want 1, (30,25), 1", presses, pressed, outside)
+	}
+
+	// Tap at (40, 25) (untransformed button ghost): misses the button.
+	tap(40, 25)
+	if presses != 1 {
+		t.Fatalf("untransformed ghost tap triggered OnPress: presses=%d", presses)
+	}
+
+	// Tap at (130, 220): lands inside the keyframe-shifted overlay, so OnPressOutside does not fire.
+	beforeOutside := outside
+	tap(130, 220)
+	if outside != beforeOutside {
+		t.Fatalf("tap inside keyframe-shifted overlay fired OnPressOutside: %d -> %d", beforeOutside, outside)
+	}
+}

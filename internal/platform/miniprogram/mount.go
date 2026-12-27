@@ -208,8 +208,11 @@ type view struct {
 	video        *videoState
 	modal        driver.ModalAnimation
 	shown        bool // a modal was presented
-	// animationStart is when its keyframe animation last started, which a mini game's screen painter runs it from.
+	// animationStart is when its keyframe animation last started, which screen painting and pointer hit-testing evaluate it from.
 	animationStart time.Duration
+	// appearStart, appearDur and appearScale track a one-shot render-layer appear animation (op ka) from LayoutAnimation.Create.
+	appearStart, appearDur time.Duration
+	appearScale            bool
 }
 
 // border returns the width of each side of v's border.
@@ -250,9 +253,11 @@ type mounter struct {
 	// repaint are canvases whose drawing waits for an image.
 	repaint map[driver.NodeID]bool
 	// presenting holds modals currently playing their entrance keyframe animation until tick reaches their end and reports EventModalShown.
-	presenting map[driver.NodeID]modalPresent
-	now        time.Duration
-	hasNow     bool
+	presenting  map[driver.NodeID]modalPresent
+	now         time.Duration
+	hasNow      bool
+	touchNow    time.Duration
+	hasTouchNow bool
 	// Active text selection state across a SelectionArea or standalone SelectableOn text.
 	selecting       *textselect.Selection
 	selected        []*view
@@ -466,7 +471,12 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 		if parent == nil {
 			return
 		}
+		wasDetached := v.parent == nil
 		m.detach(v)
+		if wasDetached && v.viewStyle().Animation.Active() {
+			v.animationStart, _ = m.startTime()
+			v.appearDur, v.appearScale = 0, false
+		}
 		at := len(parent.children)
 		if before := m.view(it.Before); before != nil {
 			for k, c := range parent.children {
@@ -1431,6 +1441,7 @@ func (m *mounter) sendInput(v *view, c *driver.InputConfig) {
 
 // present animates a modal in as it is first inserted and schedules EventModalShown for when the entrance finishes (or at once when none runs); reduced motion fades what would slide.
 func (m *mounter) present(v *view) {
+	v.appearDur, v.appearScale = 0, false
 	anim := v.modal
 	if anim == driver.ModalSlide && m.reduce {
 		anim = driver.ModalFade
@@ -1468,6 +1479,11 @@ func (m *mounter) appear(v *view, tr *driver.LayoutTransition) {
 	if !m.emitOps || tr.Duration <= 0 {
 		return
 	}
+	if now, ok := m.startTime(); ok {
+		v.appearStart, v.appearDur, v.appearScale = now, tr.Duration, tr.Property == driver.LayoutScale
+	} else {
+		v.appearDur, v.appearScale = 0, false
+	}
 	from := `"opacity":0`
 	if tr.Property == driver.LayoutScale {
 		from = `"scale":[0,0]`
@@ -1480,6 +1496,7 @@ func (m *mounter) appear(v *view, tr *driver.LayoutTransition) {
 // it going with no work here.
 func (m *mounter) keyframes(v *view) {
 	v.animationStart, _ = m.startTime()
+	v.appearDur, v.appearScale = 0, false
 	if !m.emitOps {
 		m.dirty = true
 		return
@@ -1663,12 +1680,33 @@ func (m *mounter) requestFrame() {
 	m.startTicking()
 }
 
-// startTime is when an animation or entrance mounted now starts, and whether it is known: the clock's time where the surface has one, else the last frame's.
+// startTime is when an animation or entrance mounted now starts, and whether it is known: the clock's time where the surface has one, else the latest frame or touch time.
 func (m *mounter) startTime() (time.Duration, bool) {
 	if m.clock != nil {
 		return m.clock(), true
 	}
-	return m.now, m.hasNow
+	if m.hasNow || m.hasTouchNow {
+		if !m.hasNow || (m.hasTouchNow && m.touchNow > m.now) {
+			return m.touchNow, true
+		}
+		return m.now, true
+	}
+	return 0, false
+}
+
+// currentTime is the monotonic time now: the surface clock's where set, else the latest frame or touch time.
+func (m *mounter) currentTime() time.Duration {
+	if m.clock != nil {
+		c := m.clock()
+		if !m.hasNow || c >= m.now {
+			return c
+		}
+		return m.now
+	}
+	if m.hasNow && (!m.hasTouchNow || m.now >= m.touchNow) {
+		return m.now
+	}
+	return m.touchNow
 }
 
 // tick runs one frame at now, a monotonic time.
