@@ -771,6 +771,26 @@ func TestDataTableSortControlTakesATapOnPhones(t *testing.T) {
 	if len(resized) == 0 || resized[len(resized)-1] != "symbol 116" {
 		t.Fatalf("dragging sortable column resize handle: resized = %v, want symbol 116", resized)
 	}
+
+	// The title cell has the actions of the controls inside it, which VoiceOver on iOS cannot reach.
+	header := func(title string) *nsgotest.View { return app.Find("text:" + title + " >> nth=0").Parent.Parent }
+	if got := header("Symbol").Props.ActionList(); len(got) != 3 || got[0].Label != app.Find("id:sort:symbol").Props.Label || got[1].Name != core.ActionIncrement || got[2].Name != core.ActionDecrement {
+		t.Fatalf("the title cell of a sortable column has the actions %+v", got)
+	}
+	if got := header("Plain").Props.ActionList(); len(got) != 2 || got[0].Name != core.ActionIncrement {
+		t.Fatalf("the title cell of a column that does not sort has the actions %+v", got)
+	}
+	n := len(sorts)
+	app.AccessibilityAction("role:columnheader Symbol", "sort")
+	if len(sorts) != n+1 || sorts[n].Key != "symbol" {
+		t.Fatalf("the sort action asked for %v", sorts[n:])
+	}
+	for _, c := range []struct{ action, want string }{{core.ActionIncrement, "symbol 126"}, {core.ActionDecrement, "symbol 116"}} {
+		app.AccessibilityAction("role:columnheader Symbol", c.action)
+		if got := resized[len(resized)-1]; got != c.want {
+			t.Fatalf("%s: the column is %q, want %q", c.action, got, c.want)
+		}
+	}
 }
 
 func makeColumns(n int) []datatable.Column {

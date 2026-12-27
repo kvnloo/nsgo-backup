@@ -1353,10 +1353,39 @@ func (t *dataTable) titleCell(cx *core.Scope, def int, which tableRegion, w tabl
 			StyleFunc:   func() core.Style { return t.styles().ResizeHandle },
 		})
 	}
+	// An element of iOS hides what is inside it from VoiceOver, so the cell has the actions of its controls too.
+	actions := func() (list []core.AccessibilityAction) {
+		if col.Sortable {
+			list = append(list, core.AccessibilityAction{Name: "sort", Label: locales.SortBy(t.cx, t.title(def))})
+		}
+		if resizable {
+			list = append(list, core.AccessibilityAction{Name: core.ActionIncrement}, core.AccessibilityAction{Name: core.ActionDecrement})
+		}
+		return list
+	}
+	act := func(name string) {
+		by := parts.HandleStep
+		switch name {
+		case "sort":
+			t.sortNext(def)
+			return
+		case core.ActionDecrement:
+			by = -by
+		case core.ActionIncrement:
+		default:
+			return
+		}
+		if t.resizable(def) {
+			t.resizeStart(def)
+			t.resizeMove(by)
+			t.resizeEnd(by)
+		}
+	}
 	return core.View{
-		Role:     core.RoleColumnHeader,
-		Selected: selected.Get,
-		NoFocus:  true,
+		Role:                     core.RoleColumnHeader,
+		Selected:                 selected.Get,
+		NoFocus:                  true,
+		AccessibilityActionsFunc: actions, OnAccessibilityAction: act,
 		ClassFunc: func() string {
 			tc := &t.p.Classes
 			out := tc.HeaderCell

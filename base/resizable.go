@@ -39,7 +39,7 @@ const (
 // points a step.
 const (
 	handleSlop  core.Points = 10
-	handleStep  core.Points = 10
+	handleStep              = parts.HandleStep
 	handleGroup             = "resize-handle"
 )
 
