@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 // fruits is a list's rows in the tests.
@@ -166,4 +167,38 @@ func TestListStyleFuncRestylesInPlace(t *testing.T) {
 			t.Fatalf("the rows' background is %v, want ListStyle's %v", after.Style.Background, tint)
 		}
 	})
+}
+
+// TestListPullsToRefresh has a pull past the top ask the app for a refresh, whose spinner shows while it runs, and leaves a list without OnRefresh as it was.
+func TestListPullsToRefresh(t *testing.T) {
+	var refreshing *core.Signal[bool]
+	refreshes := 0
+	rows := func(id string) List {
+		return List{TestID: id, Count: func() int { return 40 }, Style: core.Style{Height: core.Pt(300)},
+			Row: func(_ *core.Scope, r core.ListRow) core.Node {
+				return core.Text{ContentFunc: func() string { return fmt.Sprint(id, " ", r.Index()) }}
+			}}
+	}
+	app, _ := start(t, phoneEnv, func(cx *core.Scope) core.Node {
+		refreshing = core.NewSignal(cx, false)
+		fresh := rows("fresh")
+		fresh.OnRefresh, fresh.Refreshing = func() { refreshes++; refreshing.Set(true) }, refreshing.Get
+		return core.View{Children: []core.Node{fresh, rows("plain")}}
+	})
+	scroll := func(id string) nsgotest.ScrollConfig { return app.Find(id).Children[0].Scroll }
+	if s := scroll("plain"); s.Refreshable || s.Refreshing {
+		t.Fatalf("a list without OnRefresh is refreshable: %+v", s)
+	}
+	if s := scroll("fresh"); !s.Refreshable || s.Refreshing {
+		t.Fatalf("at rest Refreshable is %v and Refreshing %v", s.Refreshable, s.Refreshing)
+	}
+	app.Drag("text:fresh 0", core.Point{Y: 200})
+	if refreshes != 1 || !scroll("fresh").Refreshing {
+		t.Fatalf("a pull asked for %d refreshes, spinner %v", refreshes, scroll("fresh").Refreshing)
+	}
+	refreshing.Set(false)
+	app.Settle()
+	if scroll("fresh").Refreshing {
+		t.Fatal("the spinner stays after the refresh")
+	}
 }
