@@ -302,7 +302,7 @@ func TestTouchRoutingPresses(t *testing.T) {
 			return []core.Node{core.View{Style: boxAt(0, 0, 360, 600), OnPress: s.press("behind")},
 				base.Dialog{DefaultOpen: true, BackdropStyle: core.Style{Background: core.RGB(0x808080)},
 					OnOpenChange: func(open bool, why base.Reason) { s.say(fmt.Sprint(open, " ", why)) },
-					PopupStyle:   core.Style{Width: core.Pt(300), Height: core.Pt(500)},
+					PopupStyle:   core.Style{Width: core.Pt(280), Height: core.Pt(500)}, // leaves 20 beside it on the 320 of CI's emulator
 					Children:     []core.Node{core.Text{Content: "Some words"}}}}
 		})
 		s.wait(500 * time.Millisecond)

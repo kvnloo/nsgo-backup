@@ -238,6 +238,9 @@ func waitOpenInSheet(t *testing.T, shown bool) {
 	}
 }
 
+// launchServicesWait is how long UIKit gets to ask Launch Services about a document or a link. That follows the host's load as the receiver's launch below does: a hosted runner that had just booted its simulator took more than 30 seconds.
+const launchServicesWait = 2 * time.Minute
+
 func TestSystemDocumentOpenInRoutesToRegisteredApp(t *testing.T) {
 	which := os.Getenv("NSGO_IOS_DOCUMENT_CASE")
 	if which != "cold" && which != "warm" && which != "link" {
@@ -273,7 +276,7 @@ func TestSystemDocumentOpenInRoutesToRegisteredApp(t *testing.T) {
 			if !ok {
 				t.Fatal("UIKit did not open the receiver's custom link")
 			}
-		case <-time.After(30 * time.Second):
+		case <-time.After(launchServicesWait):
 			t.Fatal("UIKit did not answer the custom-link request")
 		}
 		return
@@ -297,7 +300,7 @@ func TestSystemDocumentOpenInRoutesToRegisteredApp(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(launchServicesWait):
 		t.Fatal("UIKit did not present Open In")
 	}
 	sent := make(chan string, 1)

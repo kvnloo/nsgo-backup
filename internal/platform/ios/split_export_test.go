@@ -67,7 +67,9 @@ func Split() SplitState {
 		}
 		for i, name := range []string{"minimum%sColumnWidth", "preferred%sColumnWidth", "maximum%sColumnWidth"} {
 			st.Primary[i] = objc.Send[float64](c, sel(sprintf(name, "Primary")))
-			st.Supplementary[i] = objc.Send[float64](c, sel(sprintf(name, "Supplementary")))
+			if sp.triple { // UIKit throws for a split of two columns.
+				st.Supplementary[i] = objc.Send[float64](c, sel(sprintf(name, "Supplementary")))
+			}
 		}
 		if sp.item != 0 {
 			st.ButtonLabel = apple.GoString(sp.item.Send(sel("accessibilityLabel")))

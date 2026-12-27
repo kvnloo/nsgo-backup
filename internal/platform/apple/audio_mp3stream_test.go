@@ -188,7 +188,8 @@ func TestMP3StreamsPlayWithoutTheirEncodersDelay(t *testing.T) {
 				if (length - mp3tagtest.Length).Abs() > 2*time.Millisecond {
 					t.Errorf("played %v, want %v", length, mp3tagtest.Length)
 				}
-				if (silence - local).Abs() > 2*time.Millisecond {
+				// AVFoundation on macOS 26 starts any player up to 4 ms sooner or later, the local file's too, so two of them differ by up to 8. The shortest delay of an encoder here is 12 ms.
+				if (silence - local).Abs() > 8*time.Millisecond {
 					t.Errorf("started after %v of silence, the local file after %v", silence, local)
 				}
 			})

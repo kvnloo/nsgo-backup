@@ -103,7 +103,7 @@ func TestLongPressSelectsWhatIsUnderIt(t *testing.T) {
 		{290, 510, "One"}, // turned
 	} {
 		s.press(c.x, c.y, 900*time.Millisecond, "selected "+c.word)
-		s.press(10, 660, 0, "selected ")
+		s.press(10, 450, 0, "selected ") // beside the texts, within the 640 of CI's emulator
 	}
 	// Held on another word, the touch that clears a selection selects there.
 	s.press(10, 110, 900*time.Millisecond, "selected One")
