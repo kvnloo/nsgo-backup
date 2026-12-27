@@ -1773,16 +1773,15 @@ class CanvasNode extends View {
             if (Build.VERSION.SDK_INT >= 26) paint.setFontVariationSettings(variations);
             canvas.save();
             canvas.concat(state.ctm);
-            boolean color = geometric && colorGlyphs(text);
-            int[] emoji = color ? emojiRuns(text) : null;
-            if (geometric && (!color || emoji.length > 0)) {
+            if (geometric) {
                 // Skia places glyphs at quarter pixels across, while their
                 // unhinted outlines, filled or stroked, go where they are
                 // on the backing bitmap (geometricText).
                 paint.setHinting(Paint.HINTING_OFF);
                 Path outline = new Path();
                 paint.getTextPath(text, 0, text.length(), x, y, outline);
-                ArrayList<GlyphRun> glyphs = color ? glyphRuns(text, emoji, x) : new ArrayList<>();
+                int[] emoji = emojiRuns(text);
+                ArrayList<GlyphRun> glyphs = emoji.length > 0 ? glyphRuns(text, emoji, x) : new ArrayList<>();
                 for (GlyphRun run : glyphs) dropOutline(outline, text, run, y);
                 draw(() -> {
                     canvas.drawPath(outline, paint);
@@ -1794,7 +1793,6 @@ class CanvasNode extends View {
                     }
                 }, true);
             } else {
-                if (geometric) shearText(x + paint.measureText(text) / 2f);
                 draw(() -> canvas.drawText(text, x, y, paint), true);
             }
             canvas.restore();
@@ -1816,20 +1814,6 @@ class CanvasNode extends View {
             }
         }
 
-        /**
-         * Reports whether text may draw color glyphs, such as emoji, or
-         * holds a character emoji are made with, such as a joiner.
-         */
-        private static boolean colorGlyphs(String text) {
-            for (int i = 0; i < text.length(); ) {
-                int cp = text.codePointAt(i);
-                // ASCII's digits, # and * draw as emoji only when U+FE0F, which this finds, follows.
-                if (emojiPart(cp)) return true;
-                i += Character.charCount(cp);
-            }
-            return false;
-        }
-
         private static boolean emojiPart(int cp) {
             return cp > 0x7F && (UCharacter.hasBinaryProperty(cp, UProperty.EMOJI)
                     || UCharacter.hasBinaryProperty(cp, UProperty.EMOJI_COMPONENT));
@@ -1839,6 +1823,8 @@ class CanvasNode extends View {
          * Returns the starts and ends of text's emoji, which have no
          * outlines to fill, each run as long as they follow one another
          * and whole sequences: joined ones, skin tones, flags and keycaps.
+         * A joiner or selector without an emoji before it shapes letters,
+         * such as Persian's and Hindi's, and stays with them.
          */
         private static int[] emojiRuns(String text) {
             int[] runs = new int[0];
@@ -1847,8 +1833,9 @@ class CanvasNode extends View {
                 int cp = text.codePointAt(i);
                 int end = i + Character.charCount(cp);
                 char next = end < n ? text.charAt(end) : 0;
-                // A joiner or selector without an emoji before it shapes letters, such as Persian's.
-                if (!UCharacter.hasBinaryProperty(cp, UProperty.EMOJI)
+                // ASCII's digits, # and * draw as emoji only before U+FE0F or a keycap,
+                // whose glyph is a color font's after a letter too.
+                if (cp != 0x20E3 && !UCharacter.hasBinaryProperty(cp, UProperty.EMOJI)
                         || cp <= 0x7F && next != 0xFE0F && next != 0x20E3) {
                     i = end;
                     continue;

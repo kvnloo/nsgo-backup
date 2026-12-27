@@ -34,8 +34,18 @@ func TestCanvasTextEmojiRunsOnJVM(t *testing.T) {
 		{"text selector", "Go ❤\ufe0e!", []string{"outline", "❤\ufe0e"}},
 		{"right to left", "אב " + grin + " גד " + thumb, []string{"outline", "rtl " + thumb, "rtl " + grin}},
 		{"both directions", "Go " + grin + " אב " + thumb + " גד", []string{"outline", grin, "rtl " + thumb}},
-		// The joiner is an emoji's too, but shapes letters here, so nothing changes for text without emoji.
-		{"joiner without emoji", "می\u200d", []string{"می\u200d"}},
+		// Joiners and selectors shape letters here (#6691).
+		{"Persian joiner", "می\u200d", []string{"outline"}},
+		{"Persian non-joiner", "می\u200cخواهم", []string{"outline"}},
+		{"Hindi joiner", "क्\u200dष", []string{"outline"}},
+		{"Hindi non-joiner", "क्\u200cष", []string{"outline"}},
+		{"selectors after letters", "a\ufe0f ا\ufe0e 1\ufe0e", []string{"outline"}},
+		{"Persian joiner and emoji", "ه\u200d می\u200cخواهم " + grin, []string{"outline", "rtl " + grin}},
+		{"Hindi joiner and emoji", "क्\u200dष " + thumb + " क्\u200dष", []string{"outline", thumb}},
+		{"family", "क्\u200dष 👨\u200d👩\u200d👧", []string{"outline", "👨\u200d👩\u200d👧"}},
+		{"emoji selector", "क्\u200dष ❤\ufe0f 5\ufe0f\u20e3", []string{"outline", "❤\ufe0f", "5\ufe0f\u20e3"}},
+		// Only the color font has a keycap, whatever comes before it.
+		{"letter keycap", "a\u20e3 b", []string{"outline", "\u20e3"}},
 		{"joiner before emoji", "ه\u200d" + grin, []string{"outline", "rtl " + grin}},
 	}
 	var input bytes.Buffer

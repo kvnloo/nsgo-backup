@@ -27,12 +27,12 @@ import (
 func TestTextRPCCanvasEmojiKeepsLetters(t *testing.T) {
 	const (
 		// Multiples of 8 points are whole pixels at every common density, such as 2.625.
-		rowH, colW, left = 40, 136, 6
+		rowH, colW, left = 40, 104, 6 // within a phone emulator's narrow screen
 		layeredFamily    = "NSGoTestLayered"
 		thumb            = "\U0001F44D\U0001F3FD"
 	)
-	plain := core.Font{Size: 24}
-	layered := core.Font{Size: 24, Family: layeredFamily}
+	plain := core.Font{Size: 20}
+	layered := core.Font{Size: 20, Family: layeredFamily}
 	half := func(d *core.Drawing) { d.SetFillColor(core.RGB(0)).SetAlpha(0.5) }
 	black := func(d *core.Drawing) { d.SetFillColor(core.RGB(0)) }
 	stroked := func(d *core.Drawing) { d.SetStrokeColor(core.RGB(0)).SetLineWidth(1.5) }
@@ -55,8 +55,8 @@ func TestTextRPCCanvasEmojiKeepsLetters(t *testing.T) {
 		{name: "alpha", text: "Go  " + thumb, letters: "Go", font: plain, setup: half},
 		{name: "kerned", text: "AVAT  " + thumb, letters: "AVAT", font: plain, setup: black},
 		{name: "axes and features", text: "AV11  " + thumb, letters: "AV11", setup: black,
-			font: core.Font{Size: 24, Axes: map[string]float32{"wght": 650}, Features: map[string]int{"tnum": 1}}},
-		{name: "language", text: "骨直  " + thumb, letters: "骨直", setup: black, font: core.Font{Size: 24, Language: "ja"}},
+			font: core.Font{Size: 20, Axes: map[string]float32{"wght": 650}, Features: map[string]int{"tnum": 1}}},
+		{name: "language", text: "骨直  " + thumb, letters: "骨直", setup: black, font: core.Font{Size: 20, Language: "ja"}},
 		{name: "stroke", text: "Go  " + thumb, letters: "Go", font: plain, stroke: true, setup: stroked},
 		{name: "gradient", text: "Go  " + thumb, letters: "Go", font: plain,
 			setup: func(d *core.Drawing) { d.SetFillGradient(gradient) }},
@@ -170,7 +170,8 @@ func TestTextRPCCanvasEmojiKeepsLetters(t *testing.T) {
 				differ := 0
 				for py := px(float64(i * rowH)); py < px(float64((i+1)*rowH)); py++ {
 					for p := range px(left + lettersTo) {
-						if rgb(p, py) != rgb(px(colW)+p, py) {
+						// Rounding differs by a few levels from place to place, a snapped glyph by dozens.
+						if got, want := rgb(p, py), rgb(px(colW)+p, py); max(got[0]-want[0], want[0]-got[0]) > 4 || max(got[1]-want[1], want[1]-got[1]) > 4 || max(got[2]-want[2], want[2]-got[2]) > 4 {
 							differ++
 						}
 					}
