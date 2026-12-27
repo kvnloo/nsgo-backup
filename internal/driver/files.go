@@ -136,8 +136,7 @@ type DirectoriesRequest struct {
 	Write bool
 }
 
-// Directory is a folder the user picked, which reads what it holds as
-// an fs.FS: names are slash-separated inside it, "." for itself.
+// Directory is a folder the user picked, which reads what it holds as an fs.FS: names are slash-separated inside it, "." for itself. The Size of a file is -1 when the platform does not know it, as on Android for a document whose provider does not say; reading the file to its end tells.
 type Directory struct {
 	// Name is its name as the user saw it.
 	Name string

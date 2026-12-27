@@ -24,6 +24,7 @@ cx.PickImages(core.PickOptions{Limit: 1, MaxDimension: 2048}, func(files []core.
 - `cx.ChooseSaveDestination` 像 `cx.SaveFile` 一样显示保存对话框，但不写入文件，只回答用户选择的路径，适用于自行写入文件的应用（例如显示进度的下载）；macOS、Windows 和 Linux 会给出路径，其它平台返回不可用错误。
 - `PickDirectoriesOptions.Persist` 在多次启动之间保留文件夹的访问权限：保存它的 `Token`，之后用 `cx.OpenDirectory` 重新打开。
 - `PickDirectoriesOptions.Write` 让应用用 `Directory` 的 `Create`、`Mkdir`、`Rename` 和 `Remove` 写入文件夹，在文件夹没有 `Path` 的 Android 上也可以用；在 Android 上要在应用的 goroutine 之外调用，并且只能在同一文件夹内重命名。没有 `Write` 时它们返回 `fs.ErrPermission`，Web 不能写入文件夹。
+- 在 Android 上，文件夹里可能有提供方不说明大小的文件，例如某些云端文件：它们的 `fs.FileInfo` 的 `Size()` 是 -1，只有空文件才是 0。不要把这样的文件计入总量，或者在显示它的进度时不带总量。
 - `cx.PickScreenColor` 从屏幕任意位置取色。
 
 测试通过 `app.PickImages`、`app.PickMedia`、`app.PickFiles` 等代替系统界面应答选择器。

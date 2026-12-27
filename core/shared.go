@@ -529,7 +529,7 @@ type (
 	// File is a file the user picked: its name, type, size, modification
 	// time and where it is on disk.
 	File = driver.File
-	// Directory is a folder the user picked, or dropped and DirectoryFromURL opened, read as an fs.FS: its name, and where it is on disk where it has a path. One picked with PickDirectoriesOptions.Write is Writable, and its Create, Mkdir, Rename and Remove write into it.
+	// Directory is a folder the user picked, or dropped and DirectoryFromURL opened, read as an fs.FS: its name, and where it is on disk where it has a path. A file's fs.FileInfo.Size is -1 when nobody knows it, as on Android when the file's provider does not say; an empty file's is 0. One picked with PickDirectoriesOptions.Write is Writable, and its Create, Mkdir, Rename and Remove write into it.
 	Directory = driver.Directory
 	// SharedFile is a file the app hands another app, with OpenFile or
 	// Share: its path on disk (or, for Share, its bytes in Data), and the
