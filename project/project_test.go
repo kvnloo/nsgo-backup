@@ -143,6 +143,21 @@ func TestLoadWebCompress(t *testing.T) {
 	}
 }
 
+func TestLoadWebBrotliQuality(t *testing.T) {
+	dir := t.TempDir()
+	for value, want := range map[string]int{"1": 1, "11": 11, "0": 0, "12": -1, "-1": -1, "best": -1} {
+		writeYAML(t, dir, "name: My Game\nweb:\n  brotli_quality: "+value+"\n")
+		cfg, err := project.Load(dir)
+		if want < 0 {
+			if err == nil || !strings.Contains(err.Error(), "brotli_quality") && value != "best" {
+				t.Errorf("web.brotli_quality %s: error = %v, want one naming it", value, err)
+			}
+		} else if err != nil || cfg.Web.BrotliQuality != want {
+			t.Errorf("web.brotli_quality %s: config = %+v, error = %v", value, cfg, err)
+		}
+	}
+}
+
 func TestLoadWebMount(t *testing.T) {
 	dir := t.TempDir()
 	for _, tc := range []struct{ web, mount, err string }{
