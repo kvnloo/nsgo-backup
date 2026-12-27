@@ -13,9 +13,9 @@ var yFromLinrgb = [3]float64{0.2126, 0.7152, 0.0722}
 // HCT returns c in HCT; c is clamped to the gamut first.
 func (c RGB) HCT() HCT {
 	c = c.Clamped()
-	lin := [3]float64{Linearize(c[0]) * 100, Linearize(c[1]) * 100, Linearize(c[2]) * 100}
-	_, chroma, hue := cam16(lin)
-	return HCT{H: hue, C: chroma, T: LstarFromY(c.Luminance() * 100)}
+	lr, lg, lb := Linearize(c[0]), Linearize(c[1]), Linearize(c[2])
+	_, chroma, hue := cam16([3]float64{lr * 100, lg * 100, lb * 100})
+	return HCT{H: hue, C: chroma, T: LstarFromY(LuminanceFromLinear(lr, lg, lb) * 100)}
 }
 
 // RGB returns c in sRGB. A color past the gamut becomes the one of its
@@ -44,9 +44,10 @@ func (c HCT) RGB() RGB {
 func findByJ(hue, chroma, y float64) ([3]float64, bool) {
 	vc := defaultViewing
 	j := math.Sqrt(y) * 11
-	tInner := 1 / math.Pow(1.64-math.Pow(0.29, vc.n), 0.73)
+	tInner := vc.tInner
 	eHue := 0.25 * (math.Cos(hue+2) + 3.8)
 	p1 := eHue * (50000.0 / 13) * vc.nc * vc.ncb
+	p1_23 := float64(23 * p1)
 	hSin, hCos := math.Sincos(hue)
 	for round := range 5 {
 		jn := j / 100
@@ -55,8 +56,8 @@ func findByJ(hue, chroma, y float64) ([3]float64, bool) {
 			alpha = chroma / math.Sqrt(jn)
 		}
 		t := math.Pow(alpha*tInner, 1/0.9)
-		p2 := vc.aw * math.Pow(jn, 1/vc.c/vc.z) / vc.nbb
-		gamma := 23 * (p2 + 0.305) * t / (float64(23*p1) + float64(11*t*hCos) + float64(108*t*hSin))
+		p2 := vc.aw * math.Pow(jn, vc.invCZ) / vc.nbb
+		gamma := 23 * (p2 + 0.305) * t / (p1_23 + float64(11*t*hCos) + float64(108*t*hSin))
 		a, b := gamma*hCos, gamma*hSin
 		rA := (float64(460*p2) + float64(451*a) + float64(288*b)) / 1403
 		gA := (float64(460*p2) - float64(891*a) - float64(261*b)) / 1403

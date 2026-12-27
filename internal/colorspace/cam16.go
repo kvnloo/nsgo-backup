@@ -26,6 +26,7 @@ var xyzToCAM16 = [3][3]float64{
 // viewingConditions are CAM16's parameters for where a color is seen.
 type viewingConditions struct {
 	n, aw, nbb, ncb, c, nc, fl, flRoot, z float64
+	cz, invCZ, chromaScale, tInner        float64
 	rgbD                                  [3]float64
 }
 
@@ -79,10 +80,12 @@ func newViewingConditions() viewingConditions {
 		af := math.Pow(fl*rgbD[i]*w[i]/100, 0.42)
 		rgbA[i] = 400 * af / (af + 27.13)
 	}
+	z := 1.48 + math.Sqrt(n)
+	chromaScale := math.Pow(1.64-math.Pow(0.29, n), 0.73)
 	return viewingConditions{
 		n: n, aw: (float64(2*rgbA[0]) + rgbA[1] + float64(0.05*rgbA[2])) * nbb,
 		nbb: nbb, ncb: nbb, c: c, nc: f, fl: fl, flRoot: math.Pow(fl, 0.25),
-		z: 1.48 + math.Sqrt(n), rgbD: rgbD,
+		z: z, cz: c * z, invCZ: 1 / c / z, chromaScale: chromaScale, tInner: 1 / chromaScale, rgbD: rgbD,
 	}
 }
 
@@ -97,7 +100,7 @@ func cam16(linrgb [3]float64) (j, chroma, hue float64) {
 	u := (float64(20*rA) + float64(20*gA) + float64(21*bA)) / 20
 	p2 := (float64(40*rA) + float64(20*gA) + bA) / 20
 	hue = degrees(math.Atan2(b, a))
-	j = 100 * math.Pow(p2*vc.nbb/vc.aw, vc.c*vc.z)
+	j = 100 * math.Pow(p2*vc.nbb/vc.aw, vc.cz)
 	huePrime := hue
 	if huePrime < 20.14 {
 		huePrime += 360
@@ -105,7 +108,7 @@ func cam16(linrgb [3]float64) (j, chroma, hue float64) {
 	eHue := 0.25 * (math.Cos(huePrime*math.Pi/180+2) + 3.8)
 	p1 := 50000.0 / 13 * eHue * vc.nc * vc.ncb
 	t := p1 * math.Hypot(a, b) / (u + 0.305)
-	alpha := math.Pow(t, 0.9) * math.Pow(1.64-math.Pow(0.29, vc.n), 0.73)
+	alpha := math.Pow(t, 0.9) * vc.chromaScale
 	return j, alpha * math.Sqrt(j/100), hue
 }
 

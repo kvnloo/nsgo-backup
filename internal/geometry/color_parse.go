@@ -23,90 +23,232 @@ func ParseSVGColor(v string) (c Color, ok bool, err error) {
 }
 
 func parseColor(v string, allowCurrent bool) (c Color, ok bool, err error) {
-	v = strings.TrimSpace(v)
-	if allowCurrent && strings.EqualFold(v, "currentColor") {
-		return CurrentColor, true, nil
+	if len(v) > 0 && (v[0] <= ' ' || v[len(v)-1] <= ' ' || v[0] >= 0x80 || v[len(v)-1] >= 0x80) {
+		v = strings.TrimSpace(v)
 	}
-	if strings.HasPrefix(v, "#") {
+	if len(v) == 0 {
+		return 0, false, nil
+	}
+	if v[0] == '#' {
 		c, err := parseSVGHex(v[1:])
 		return c, err == nil, err
 	}
-	lower := strings.ToLower(v)
-	if open := strings.IndexByte(lower, '('); open > 0 && strings.HasSuffix(lower, ")") && strings.TrimSpace(lower[:open]) == "color-mix" {
-		return cssColorMix(lower[open+1:len(lower)-1], allowCurrent)
+	if allowCurrent && len(v) == len("currentColor") && equalFoldASCII(v, "currentcolor") {
+		return CurrentColor, true, nil
 	}
-	if open := strings.IndexByte(lower, '('); open > 0 && strings.HasSuffix(lower, ")") {
-		args := strings.FieldsFunc(lower[open+1:len(lower)-1], func(r rune) bool {
-			return r == ',' || r == '/' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
-		})
-		switch strings.TrimSpace(lower[:open]) {
-		case "rgb", "rgba":
-			c, ok, err = cssRGB(args)
-		case "hsl", "hsla":
-			c, ok, err = cssHSL(args)
-		case "oklab":
-			c, ok, err = cssOklab(args, ColorSpaceOklab)
-		case "oklch":
-			c, ok, err = cssOklab(args, ColorSpaceOklch)
-		default:
+	if open := strings.IndexByte(v, '('); open > 0 && v[len(v)-1] == ')' {
+		fn := trimSpaceFast(v[:open])
+		body := v[open+1 : len(v)-1]
+		if equalFoldASCII(fn, "color-mix") {
+			return cssColorMix(body, allowCurrent)
+		}
+		var argsBuf [4]string
+		n := splitCSSArgs(body, &argsBuf)
+		if n < 3 || n > 4 {
 			return 0, false, nil
 		}
-		return c, ok, err
+		args := argsBuf[:n]
+		switch len(fn) {
+		case 3:
+			if equalFoldASCII(fn, "rgb") {
+				return cssRGB(args)
+			}
+			if equalFoldASCII(fn, "hsl") {
+				return cssHSL(args)
+			}
+		case 4:
+			if equalFoldASCII(fn, "rgba") {
+				return cssRGB(args)
+			}
+			if equalFoldASCII(fn, "hsla") {
+				return cssHSL(args)
+			}
+		case 5:
+			if equalFoldASCII(fn, "oklab") {
+				return cssOklab(args, ColorSpaceOklab)
+			}
+			if equalFoldASCII(fn, "oklch") {
+				return cssOklab(args, ColorSpaceOklch)
+			}
+		}
+		return 0, false, nil
 	}
-	if lower == "transparent" {
-		return 0, true, nil
+	if c, ok := cssNamedColors[v]; ok {
+		return c, true, nil
 	}
-	if i := strings.Index(cssColorNames, " "+lower+":"); i >= 0 {
-		hex := cssColorNames[i+len(lower)+2:]
-		n, err := strconv.ParseUint(hex[:6], 16, 32)
-		if err == nil {
-			return RGB(uint32(n)), true, nil
+	if len(v) <= 24 {
+		var buf [24]byte
+		hasUpper := false
+		for i := range len(v) {
+			ch := v[i]
+			if ch >= 'A' && ch <= 'Z' {
+				ch += 'a' - 'A'
+				hasUpper = true
+			}
+			buf[i] = ch
+		}
+		if hasUpper {
+			if c, ok := cssNamedColors[string(buf[:len(v)])]; ok {
+				return c, true, nil
+			}
 		}
 	}
 	return 0, false, nil
 }
 
+func trimSpaceFast(s string) string {
+	if len(s) > 0 && (s[0] <= ' ' || s[len(s)-1] <= ' ' || s[0] >= 0x80 || s[len(s)-1] >= 0x80) {
+		return strings.TrimSpace(s)
+	}
+	return s
+}
+
+// equalFoldASCII reports whether s equals lowerASCII (which must be all lowercase ASCII)
+// under ASCII case folding.
+func equalFoldASCII(s, lowerASCII string) bool {
+	if len(s) != len(lowerASCII) {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerASCII[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func hasSuffixFoldASCII(s, lowerSuffix string) bool {
+	if len(s) < len(lowerSuffix) {
+		return false
+	}
+	return equalFoldASCII(s[len(s)-len(lowerSuffix):], lowerSuffix)
+}
+
+func isCSSArgSep(c byte) bool {
+	return c == ',' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+// splitCSSArgs splits s on CSS color argument delimiters into out without
+// allocating. Returns 5 if more than 4 tokens are present.
+func splitCSSArgs(s string, out *[4]string) int {
+	n := 0
+	i := 0
+	for i < len(s) {
+		for i < len(s) && isCSSArgSep(s[i]) {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		if n == len(out) {
+			return len(out) + 1
+		}
+		start := i
+		for i < len(s) && !isCSSArgSep(s[i]) {
+			i++
+		}
+		out[n] = s[start:i]
+		n++
+	}
+	return n
+}
+
+func hexDigit(c byte) (uint32, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return uint32(c - '0'), true
+	case c >= 'a' && c <= 'f':
+		return uint32(c - 'a' + 10), true
+	case c >= 'A' && c <= 'F':
+		return uint32(c - 'A' + 10), true
+	default:
+		return 0, false
+	}
+}
+
 func parseSVGHex(h string) (Color, error) {
-	var r, g, b, a uint32
-	a = 0xff
 	switch len(h) {
-	case 3, 4:
-		v, err := strconv.ParseUint(h, 16, 16)
-		if err != nil {
-			return 0, err
+	case 3:
+		r, ok0 := hexDigit(h[0])
+		g, ok1 := hexDigit(h[1])
+		b, ok2 := hexDigit(h[2])
+		if !(ok0 && ok1 && ok2) {
+			return 0, fmt.Errorf("bad color %q", h)
 		}
-		n := func(shift uint) uint32 { return uint32(v>>shift&0xf) * 0x11 }
-		r, g, b = n(8), n(4), n(0)
-		if len(h) == 4 {
-			r, g, b = n(12), n(8), n(4)
-			a = n(0)
+		return Color((r*0x11)<<24 | (g*0x11)<<16 | (b*0x11)<<8 | 0xff), nil
+	case 4:
+		r, ok0 := hexDigit(h[0])
+		g, ok1 := hexDigit(h[1])
+		b, ok2 := hexDigit(h[2])
+		a, ok3 := hexDigit(h[3])
+		if !(ok0 && ok1 && ok2 && ok3) {
+			return 0, fmt.Errorf("bad color %q", h)
 		}
-	case 6, 8:
-		v, err := strconv.ParseUint(h, 16, 64)
-		if err != nil {
-			return 0, err
+		return Color((r*0x11)<<24 | (g*0x11)<<16 | (b*0x11)<<8 | (a * 0x11)), nil
+	case 6:
+		d0, ok0 := hexDigit(h[0])
+		d1, ok1 := hexDigit(h[1])
+		d2, ok2 := hexDigit(h[2])
+		d3, ok3 := hexDigit(h[3])
+		d4, ok4 := hexDigit(h[4])
+		d5, ok5 := hexDigit(h[5])
+		if !(ok0 && ok1 && ok2 && ok3 && ok4 && ok5) {
+			return 0, fmt.Errorf("bad color %q", h)
 		}
-		if len(h) == 8 {
-			r, g, b, a = uint32(v>>24&0xff), uint32(v>>16&0xff), uint32(v>>8&0xff), uint32(v&0xff)
-		} else {
-			v <<= 8
-			r, g, b = uint32(v>>24&0xff), uint32(v>>16&0xff), uint32(v>>8&0xff)
+		return Color(d0<<28 | d1<<24 | d2<<20 | d3<<16 | d4<<12 | d5<<8 | 0xff), nil
+	case 8:
+		d0, ok0 := hexDigit(h[0])
+		d1, ok1 := hexDigit(h[1])
+		d2, ok2 := hexDigit(h[2])
+		d3, ok3 := hexDigit(h[3])
+		d4, ok4 := hexDigit(h[4])
+		d5, ok5 := hexDigit(h[5])
+		d6, ok6 := hexDigit(h[6])
+		d7, ok7 := hexDigit(h[7])
+		if !(ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7) {
+			return 0, fmt.Errorf("bad color %q", h)
 		}
+		return Color(d0<<28 | d1<<24 | d2<<20 | d3<<16 | d4<<12 | d5<<8 | d6<<4 | d7), nil
 	default:
 		return 0, fmt.Errorf("bad color %q", h)
 	}
-	return Color(r<<24 | g<<16 | b<<8 | a), nil
+}
+
+// parseFastUint parses a short unsigned ASCII decimal integer without strconv overhead.
+func parseFastUint(s string) (uint64, bool) {
+	if len(s) == 0 || len(s) > 9 {
+		return 0, false
+	}
+	var v uint64
+	for i := range len(s) {
+		d := s[i] - '0'
+		if d > 9 {
+			return 0, false
+		}
+		v = v*10 + uint64(d)
+	}
+	return v, true
 }
 
 // cssChannel reads a channel: a number up to scale, or a percentage.
 func cssChannel(v string, scale float64) (float64, bool) {
-	pct := strings.HasSuffix(v, "%")
+	pct := len(v) > 0 && v[len(v)-1] == '%'
 	if pct {
 		v = v[:len(v)-1]
 	}
-	n, err := strconv.ParseFloat(v, 64)
-	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
-		return 0, false
+	var n float64
+	if u, ok := parseFastUint(v); ok {
+		n = float64(u)
+	} else {
+		var err error
+		n, err = strconv.ParseFloat(v, 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return 0, false
+		}
 	}
 	if pct {
 		n = n / 100 * scale
@@ -142,24 +284,37 @@ func cssRGB(args []string) (Color, bool, error) {
 	return PackColor(ch), true, nil
 }
 
+var hslAngleUnits = [...]struct {
+	suffix string
+	turns  float64
+}{
+	{"deg", 1.0 / 360},
+	{"grad", 1.0 / 400},
+	{"rad", 1 / (2 * math.Pi)},
+	{"turn", 1},
+}
+
 func cssHSL(args []string) (Color, bool, error) {
 	if len(args) < 3 || len(args) > 4 {
 		return 0, false, nil
 	}
 	hue := args[0]
 	turns := 1.0 / 360
-	for _, u := range []struct {
-		suffix string
-		turns  float64
-	}{{"deg", 1.0 / 360}, {"grad", 1.0 / 400}, {"rad", 1 / (2 * math.Pi)}, {"turn", 1}} {
-		if strings.HasSuffix(hue, u.suffix) {
+	for _, u := range hslAngleUnits {
+		if hasSuffixFoldASCII(hue, u.suffix) {
 			hue, turns = hue[:len(hue)-len(u.suffix)], u.turns
 			break
 		}
 	}
-	h, err := strconv.ParseFloat(hue, 64)
-	if err != nil || h != h || math.IsInf(h, 0) {
-		return 0, false, nil
+	var h float64
+	if u, ok := parseFastUint(hue); ok {
+		h = float64(u)
+	} else {
+		var err error
+		h, err = strconv.ParseFloat(hue, 64)
+		if err != nil || h != h || math.IsInf(h, 0) {
+			return 0, false, nil
+		}
 	}
 	// Each float64 conversion here rounds a product before what is added to it, so arm64 fuses none into a multiply-add and the channels match amd64's (#6079).
 	h = float64(h * turns)
@@ -234,6 +389,16 @@ func ParseColor(s string) (Color, error) {
 	return c, nil
 }
 
+var oklabHueUnits = [...]struct {
+	suffix string
+	scale  float64
+}{
+	{"deg", 1},
+	{"grad", 0.9},
+	{"rad", 180 / math.Pi},
+	{"turn", 360},
+}
+
 // cssOklab reads oklab(L a b [/ alpha]) or oklch(L C H [/ alpha]): L a
 // number from 0 to 1 or a percentage, a and b or C numbers (a percentage
 // of 0.4), H an angle (deg, rad, grad, turn), bare number, or none.
@@ -242,7 +407,7 @@ func cssOklab(args []string, space ColorSpace) (Color, bool, error) {
 		return 0, false, nil
 	}
 	parseComponent := func(raw string, pctScale float64) (float64, bool) {
-		if raw == "none" {
+		if equalFoldASCII(raw, "none") {
 			return 0, true
 		}
 		num, pct := strings.CutSuffix(raw, "%")
@@ -256,23 +421,26 @@ func cssOklab(args []string, space ColorSpace) (Color, bool, error) {
 		return n, !math.IsInf(n, 0) && !math.IsNaN(n)
 	}
 	parseHue := func(raw string) (float64, bool) {
-		if raw == "none" {
+		if equalFoldASCII(raw, "none") {
 			return 0, true
 		}
 		scale := 1.0
 		num := raw
-		for _, u := range []struct {
-			suffix string
-			scale  float64
-		}{{"deg", 1}, {"grad", 0.9}, {"rad", 180 / math.Pi}, {"turn", 360}} {
-			if cut, ok := strings.CutSuffix(raw, u.suffix); ok {
-				num, scale = cut, u.scale
+		for _, u := range oklabHueUnits {
+			if hasSuffixFoldASCII(raw, u.suffix) {
+				num, scale = raw[:len(raw)-len(u.suffix)], u.scale
 				break
 			}
 		}
-		n, err := strconv.ParseFloat(num, 64)
-		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
-			return 0, false
+		var n float64
+		if u, ok := parseFastUint(num); ok {
+			n = float64(u)
+		} else {
+			var err error
+			n, err = strconv.ParseFloat(num, 64)
+			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+				return 0, false
+			}
 		}
 		deg := n * scale
 		return deg, !math.IsInf(deg, 0) && !math.IsNaN(deg)
@@ -310,52 +478,112 @@ func cssOklab(args []string, space ColorSpace) (Color, bool, error) {
 		alpha = a
 	}
 	r, g, b := fromSpace(v, space)
-	clamp := func(x float64) float64 { return math.Min(math.Max(x, 0), 1) }
-	return PackColor([4]float64{clamp(r), clamp(g), clamp(b), clamp(alpha)}), true, nil
+	return PackColor([4]float64{min(max(r, 0), 1), min(max(g, 0), 1), min(max(b, 0), 1), min(max(alpha, 0), 1)}), true, nil
+}
+
+func parseColorMixSpace(s string) (ColorSpace, bool) {
+	switch len(s) {
+	case 3:
+		if equalFoldASCII(s, "xyz") {
+			return ColorSpaceLinearSRGB, true
+		}
+		if equalFoldASCII(s, "hsl") || equalFoldASCII(s, "hwb") {
+			return ColorSpaceSRGB, true
+		}
+		if equalFoldASCII(s, "lab") {
+			return ColorSpaceOklab, true
+		}
+		if equalFoldASCII(s, "lch") {
+			return ColorSpaceOklch, true
+		}
+	case 4:
+		if equalFoldASCII(s, "srgb") {
+			return ColorSpaceSRGB, true
+		}
+	case 5:
+		if equalFoldASCII(s, "oklab") {
+			return ColorSpaceOklab, true
+		}
+		if equalFoldASCII(s, "oklch") {
+			return ColorSpaceOklch, true
+		}
+	case 7:
+		if equalFoldASCII(s, "xyz-d65") {
+			return ColorSpaceLinearSRGB, true
+		}
+	case 11:
+		if equalFoldASCII(s, "srgb-linear") {
+			return ColorSpaceLinearSRGB, true
+		}
+	}
+	return 0, false
 }
 
 // cssColorMix reads color-mix()'s arguments: "in <space>, <color> [p%],
 // <color> [p%]", as CSS Color 5 mixes them.
 func cssColorMix(args string, allowCurrent bool) (Color, bool, error) {
-	var parts []string
+	var parts [3]string
+	partCount := 0
 	depth, start := 0, 0
-	for i, c := range args {
-		switch c {
+	for i := range len(args) {
+		switch args[i] {
 		case '(':
 			depth++
 		case ')':
 			depth--
 		case ',':
 			if depth == 0 {
-				parts = append(parts, strings.TrimSpace(args[start:i]))
+				if partCount >= 2 {
+					return 0, false, nil
+				}
+				parts[partCount] = trimSpaceFast(args[start:i])
+				partCount++
 				start = i + 1
 			}
 		}
 	}
-	parts = append(parts, strings.TrimSpace(args[start:]))
-	if len(parts) != 3 || !strings.HasPrefix(parts[0], "in ") {
+	if partCount != 2 {
 		return 0, false, nil
 	}
-	method := strings.Fields(parts[0])
-	if len(method) < 2 {
+	parts[2] = trimSpaceFast(args[start:])
+	head := parts[0]
+	if len(head) < 3 || !equalFoldASCII(head[:2], "in") || head[2] != ' ' {
 		return 0, false, nil
 	}
-	space := map[string]ColorSpace{"srgb": ColorSpaceSRGB, "srgb-linear": ColorSpaceLinearSRGB,
-		"oklab": ColorSpaceOklab, "oklch": ColorSpaceOklch, "xyz": ColorSpaceLinearSRGB,
-		"xyz-d65": ColorSpaceLinearSRGB, "hsl": ColorSpaceSRGB, "hwb": ColorSpaceSRGB, "lab": ColorSpaceOklab,
-		"lch": ColorSpaceOklch}
-	sp, ok := space[method[1]]
+	rest := head[3:]
+	i := 0
+	for i < len(rest) && (rest[i] == ' ' || rest[i] == '\t' || rest[i] == '\n' || rest[i] == '\r') {
+		i++
+	}
+	j := i
+	for j < len(rest) && rest[j] != ' ' && rest[j] != '\t' && rest[j] != '\n' && rest[j] != '\r' {
+		j++
+	}
+	if i == j {
+		return 0, false, nil
+	}
+	sp, ok := parseColorMixSpace(rest[i:j])
 	if !ok {
 		return 0, false, nil
 	}
 	read := func(p string) (Color, float64, bool, bool) {
 		pct, has := 0.0, false
-		if i := strings.LastIndexByte(p, ' '); i > 0 && strings.HasSuffix(p, "%") && !strings.HasSuffix(p, ")") {
-			n, err := strconv.ParseFloat(strings.TrimSuffix(p[i+1:], "%"), 64)
-			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || n < 0 || n > 100 {
+		if idx := strings.LastIndexByte(p, ' '); idx > 0 && p[len(p)-1] == '%' {
+			rawPct := p[idx+1 : len(p)-1]
+			var n float64
+			if u, ok := parseFastUint(rawPct); ok {
+				n = float64(u)
+			} else {
+				var err error
+				n, err = strconv.ParseFloat(rawPct, 64)
+				if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+					return 0, 0, false, false
+				}
+			}
+			if n < 0 || n > 100 {
 				return 0, 0, false, false
 			}
-			pct, has, p = n/100, true, strings.TrimSpace(p[:i])
+			pct, has, p = n/100, true, trimSpaceFast(p[:idx])
 		}
 		c, ok, err := parseColor(p, allowCurrent)
 		if err != nil || !ok {
@@ -391,6 +619,7 @@ func cssColorMix(args string, allowCurrent bool) (Color, bool, error) {
 			scale:       scale,
 			space:       sp,
 			usesPalette: ColorUsesPalette(c1) || ColorUsesPalette(c2),
+			usesCurrent: ColorUsesCurrent(c1) || ColorUsesCurrent(c2),
 		}), true, nil
 	}
 	return mixScaled(c1, c2, t, scale, sp), true, nil
@@ -455,13 +684,15 @@ var paletteRoles = [...]paletteRoleSpec{
 var (
 	paletteRoleByCamel map[string]uint8
 	paletteRoleByAny   map[string]uint8
+	cssNamedColors     map[string]Color
 )
 
 const (
-	deferredCurrentID uint32 = 1
-	deferredRoleBase  uint32 = 2
-	deferredRoleCount uint32 = 17
-	deferredMaxBaseID uint32 = math.MaxUint32 - 1
+	deferredCurrentID  uint32 = 1
+	deferredRoleBase   uint32 = 2
+	deferredRoleCount  uint32 = 17
+	deferredMaxBaseID  uint32 = math.MaxUint32 - 1
+	deferredOpaqueBits uint32 = 0x3f800000 // math.Float32bits(1)
 
 	deferredPageShift = 8
 	deferredPageSize  = 1 << deferredPageShift
@@ -514,6 +745,16 @@ var (
 )
 
 func init() {
+	cssNamedColors = make(map[string]Color, 152)
+	cssNamedColors["transparent"] = 0
+	for entry := range strings.FieldsSeq(cssColorNames) {
+		if name, hex, ok := strings.Cut(entry, ":"); ok {
+			if c, err := parseSVGHex(hex); err == nil {
+				cssNamedColors[name] = c
+			}
+		}
+	}
+
 	paletteRoleByCamel = make(map[string]uint8, len(paletteRoles))
 	paletteRoleByAny = make(map[string]uint8, len(paletteRoles)*2)
 	for _, r := range paletteRoles {
@@ -525,7 +766,7 @@ func init() {
 	}
 
 	page0 := new([deferredPageSize]deferredColor)
-	page0[deferredCurrentID] = deferredColor{kind: deferredCurrent}
+	page0[deferredCurrentID] = deferredColor{kind: deferredCurrent, usesCurrent: true}
 	deferredMap[page0[deferredCurrentID]] = deferredCurrentID
 	for _, r := range paletteRoles {
 		id := deferredRoleBase + uint32(r.role-PaletteRoleBackground)
@@ -645,6 +886,7 @@ func ColorWithAlpha(c Color, a float32) Color {
 		a:           c,
 		t:           canonicalFloat32(a),
 		usesPalette: ColorUsesPalette(c),
+		usesCurrent: ColorUsesCurrent(c),
 	})
 }
 
@@ -667,6 +909,7 @@ type deferredColor struct {
 	kind        deferredColorKind
 	role        uint8
 	usesPalette bool
+	usesCurrent bool
 	name        string
 	a, b        Color
 	t           float32
@@ -687,19 +930,13 @@ func ColorUsesPalette(c Color) bool {
 // ColorUsesCurrent reports whether c carries a deferred expression that depends on the text color, currentColor.
 func ColorUsesCurrent(c Color) bool {
 	id := uint32(c >> 32)
+	if id == deferredCurrentID {
+		return true
+	}
 	if id == 0 || (id >= deferredRoleBase && id < deferredRoleBase+deferredRoleCount) {
 		return false
 	}
-	v := deferredValue(id)
-	switch v.kind {
-	case deferredCurrent:
-		return true
-	case deferredSetAlpha:
-		return ColorUsesCurrent(v.a)
-	case deferredMix, deferredOver:
-		return ColorUsesCurrent(v.a) || ColorUsesCurrent(v.b)
-	}
-	return false
+	return deferredValue(id).usesCurrent
 }
 
 func fadeDeferredColor(c Color, alpha float32) Color {
@@ -727,29 +964,39 @@ func ResolveColor(c, current Color, pal ColorLookup) Color {
 	if id == 0 {
 		return c
 	}
-	opacity := math.Float32frombits(uint32(c))
 	var out Color
-	v := deferredValue(id)
-	switch v.kind {
-	case deferredCurrent:
+	if id == deferredCurrentID {
 		out = current
-	case deferredRole:
+	} else if id >= deferredRoleBase && id < deferredRoleBase+deferredRoleCount {
 		if pal != nil {
-			out = pal.LookupColorRole(v.role, v.name)
+			out = pal.LookupColorRole(uint8(id-deferredRoleBase+uint32(PaletteRoleBackground)), "")
 		}
-	case deferredMix:
-		a, b := ResolveColor(v.a, current, pal), ResolveColor(v.b, current, pal)
-		out = mixScaled(a, b, v.t, v.scale, v.space)
-	case deferredSetAlpha:
-		a := ResolveColor(v.a, current, pal)
-		out = Color(uint32(a)&^0xff | uint32(float32(v.t*255)+0.5))
-	case deferredOver:
-		a, b := ResolveColor(v.a, current, pal), ResolveColor(v.b, current, pal)
-		out = a.Over(b)
-	default:
-		return 0
+	} else {
+		v := deferredValue(id)
+		switch v.kind {
+		case deferredCurrent:
+			out = current
+		case deferredRole:
+			if pal != nil {
+				out = pal.LookupColorRole(v.role, v.name)
+			}
+		case deferredMix:
+			a, b := ResolveColor(v.a, current, pal), ResolveColor(v.b, current, pal)
+			out = mixScaled(a, b, v.t, v.scale, v.space)
+		case deferredSetAlpha:
+			a := ResolveColor(v.a, current, pal)
+			out = Color(uint32(a)&^0xff | uint32(float32(v.t*255)+0.5))
+		case deferredOver:
+			a, b := ResolveColor(v.a, current, pal), ResolveColor(v.b, current, pal)
+			out = a.Over(b)
+		default:
+			return 0
+		}
 	}
-	return fadeColor(out, opacity)
+	if uint32(c) == deferredOpaqueBits {
+		return out
+	}
+	return fadeColor(out, math.Float32frombits(uint32(c)))
 }
 
 func mixScaled(a, b Color, t, scale float32, space ColorSpace) Color {

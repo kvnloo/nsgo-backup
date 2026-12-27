@@ -102,28 +102,51 @@ func (p PhaseStats) Named() [9]NamedPhaseStat {
 	}
 }
 
-func phaseStatsOf(commits []commit) PhaseStats {
-	if len(commits) == 0 {
+func phaseStatsOfRing(commits *perfRing[commit]) PhaseStats {
+	n := commits.len()
+	if n == 0 {
 		return PhaseStats{}
 	}
-	buf := make([]time.Duration, len(commits))
-	stat := func(get func(driver.CommitPhases) time.Duration) Stat {
-		for i, c := range commits {
-			buf[i] = get(c.timing.Phases)
-		}
-		return statOf(buf)
+	var buf [perfCapacity]time.Duration
+	s := buf[:n]
+	var out PhaseStats
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Apply
 	}
-	return PhaseStats{
-		Apply:      stat(func(p driver.CommitPhases) time.Duration { return p.Apply }),
-		Components: stat(func(p driver.CommitPhases) time.Duration { return p.Components }),
-		Flush:      stat(func(p driver.CommitPhases) time.Duration { return p.Flush }),
-		Layout:     stat(func(p driver.CommitPhases) time.Duration { return p.Layout }),
-		Cull:       stat(func(p driver.CommitPhases) time.Duration { return p.Cull }),
-		Lists:      stat(func(p driver.CommitPhases) time.Duration { return p.Lists }),
-		Text:       stat(func(p driver.CommitPhases) time.Duration { return p.Text }),
-		Commands:   stat(func(p driver.CommitPhases) time.Duration { return p.Commands }),
-		Mount:      stat(func(p driver.CommitPhases) time.Duration { return p.Mount }),
+	out.Apply = statOfInPlace(s)
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Components
 	}
+	out.Components = statOfInPlace(s)
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Flush
+	}
+	out.Flush = statOfInPlace(s)
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Layout
+	}
+	out.Layout = statOfInPlace(s)
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Cull
+	}
+	out.Cull = statOfInPlace(s)
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Lists
+	}
+	out.Lists = statOfInPlace(s)
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Text
+	}
+	out.Text = statOfInPlace(s)
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Commands
+	}
+	out.Commands = statOfInPlace(s)
+	for i := range n {
+		s[i] = commits.at(i).timing.Phases.Mount
+	}
+	out.Mount = statOfInPlace(s)
+	return out
 }
 
 // Stat is the mean, median, 95th percentile, 99th percentile and maximum of a
@@ -146,31 +169,60 @@ type GCStats struct {
 	Pause Stat
 }
 
-// statOf returns the statistics of samples.
+// statOf returns the statistics of samples without mutating samples.
 func statOf(samples []time.Duration) Stat {
 	if len(samples) == 0 {
 		return Stat{}
 	}
-	sorted := append([]time.Duration(nil), samples...)
+	var stackBuf [perfCapacity]time.Duration
+	var sorted []time.Duration
+	if len(samples) <= len(stackBuf) {
+		sorted = stackBuf[:len(samples)]
+		copy(sorted, samples)
+	} else {
+		sorted = append([]time.Duration(nil), samples...)
+	}
+	return statOfInPlace(sorted)
+}
+
+// statOfInPlace sorts samples in place and returns its statistics without allocating.
+func statOfInPlace(sorted []time.Duration) Stat {
+	if len(sorted) == 0 {
+		return Stat{}
+	}
 	slices.Sort(sorted)
 	var sum time.Duration
 	for _, d := range sorted {
 		sum += d
 	}
+	n := len(sorted)
 	at := func(q float64) int {
-		i := max(int(math.Ceil(float64(len(sorted))*q))-1, 0)
-		if i >= len(sorted) {
-			i = len(sorted) - 1
+		i := max(int(math.Ceil(float64(n)*q))-1, 0)
+		if i >= n {
+			i = n - 1
 		}
 		return i
 	}
 	return Stat{
-		Mean: sum / time.Duration(len(sorted)),
+		Mean: sum / time.Duration(n),
 		P50:  sorted[at(0.5)],
 		P95:  sorted[at(0.95)],
 		P99:  sorted[at(0.99)],
-		Max:  sorted[len(sorted)-1],
+		Max:  sorted[n-1],
 	}
+}
+
+func statOfDurationRing(r *perfRing[time.Duration]) Stat {
+	n := r.len()
+	if n == 0 {
+		return Stat{}
+	}
+	var buf [perfCapacity]time.Duration
+	s := buf[:n]
+	for i := range n {
+		s[i] = *r.at(i)
+	}
+	return statOfInPlace(s)
 }
 
 // ProcessSample is the process' resource use.
@@ -279,13 +331,52 @@ type PerfMonitor struct {
 	inner perfInner
 }
 
+// perfRing is a fixed-capacity FIFO ring buffer holding up to perfCapacity samples.
+type perfRing[T any] struct {
+	buf   [perfCapacity]T
+	head  int
+	count int
+}
+
+func (r *perfRing[T]) push(value T) {
+	if r.count < perfCapacity {
+		idx := r.head + r.count
+		if idx >= perfCapacity {
+			idx -= perfCapacity
+		}
+		r.buf[idx] = value
+		r.count++
+		return
+	}
+	r.buf[r.head] = value
+	r.head++
+	if r.head == perfCapacity {
+		r.head = 0
+	}
+}
+
+func (r *perfRing[T]) len() int { return r.count }
+
+func (r *perfRing[T]) reset() {
+	r.head = 0
+	r.count = 0
+}
+
+func (r *perfRing[T]) at(i int) *T {
+	idx := r.head + i
+	if idx >= perfCapacity {
+		idx -= perfCapacity
+	}
+	return &r.buf[idx]
+}
+
 type perfInner struct {
 	// Main-thread work since the last refresh, and whether it changed
 	// anything.
 	pending time.Duration
 	dirty   bool
 	// Shown frames: when, and their main-thread cost.
-	frames        []frame
+	frames        perfRing[frame]
 	frameWarmup   int
 	refresh       float32
 	refreshPeriod time.Duration
@@ -293,15 +384,16 @@ type perfInner struct {
 	// The previous refresh, and the gaps between refreshes as they were
 	// delivered (a late or skipped one shows as a long gap).
 	lastVsync time.Time
-	ticks     []time.Duration
-	commits   []commit
+	ticks     perfRing[time.Duration]
+	commits   perfRing[commit]
 	// Commits not counted after the monitor is installed.
 	commitWarmup int
-	latencies    []time.Duration
-	text         []time.Duration
+	latencies    perfRing[time.Duration]
+	text         perfRing[time.Duration]
 	// Engine wake-ups: when they ended, and how long they were busy.
-	busy    []busy
-	process ProcessSample
+	busy     []busy
+	busyHead int
+	process  ProcessSample
 	// GC sampling state, read on Snapshot (never on the per-frame hot path).
 	gcStartedAt time.Time
 	gcLastAt    time.Time
@@ -378,16 +470,6 @@ func (inner *perfInner) sampleGC(now time.Time) GCStats {
 	}
 }
 
-// push appends value to queue, dropping the oldest sample when it is full.
-func push[T any](queue []T, value T) []T {
-	if len(queue) == perfCapacity {
-		copy(queue, queue[1:])
-		queue[perfCapacity-1] = value
-		return queue
-	}
-	return append(queue, value)
-}
-
 // RecordWork records main-thread work on the surface: cost was spent, and
 // dirty reports whether it changed what the screen shows (a batch was
 // applied, an animation stepped, a scroll view moved).
@@ -422,7 +504,7 @@ func (m *PerfMonitor) Vsync(at time.Time, interval time.Duration) {
 		// A pause (nothing wanted frames, the link stopped) is not a late
 		// refresh.
 		if gap < 100*time.Millisecond {
-			inner.ticks = push(inner.ticks, gap)
+			inner.ticks.push(gap)
 		}
 	}
 	inner.lastVsync = at
@@ -437,7 +519,7 @@ func (m *PerfMonitor) Vsync(at time.Time, interval time.Duration) {
 		inner.frameWarmup--
 		return
 	}
-	inner.frames = push(inner.frames, frame{at: at, cost: cost})
+	inner.frames.push(frame{at: at, cost: cost})
 	inner.sampleSeq++
 }
 
@@ -455,7 +537,7 @@ func (m *PerfMonitor) RecordLatency(latency time.Duration) {
 	defer m.mu.Unlock()
 	// The first batches wait for the cold first frames.
 	if m.inner.frameWarmup == 0 {
-		m.inner.latencies = push(m.inner.latencies, latency)
+		m.inner.latencies.push(latency)
 		m.inner.sampleSeq++
 	}
 }
@@ -464,7 +546,7 @@ func (m *PerfMonitor) RecordLatency(latency time.Duration) {
 func (m *PerfMonitor) RecordTextRoundTrip(cost time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.inner.text = push(m.inner.text, cost)
+	m.inner.text.push(cost)
 	m.inner.sampleSeq++
 }
 
@@ -476,7 +558,7 @@ func (m *PerfMonitor) RecordCommit(timing CommitTiming) {
 		m.inner.commitWarmup--
 		return
 	}
-	m.inner.commits = push(m.inner.commits, commit{at: time.Now(), timing: timing})
+	m.inner.commits.push(commit{at: time.Now(), timing: timing})
 	m.inner.sampleSeq++
 }
 
@@ -487,8 +569,16 @@ func (m *PerfMonitor) RecordBusy(d time.Duration) {
 	defer m.mu.Unlock()
 	inner := &m.inner
 	inner.busy = append(inner.busy, busy{at: now, d: d})
-	for len(inner.busy) > 0 && now.Sub(inner.busy[0].at) > perfRateWindow {
-		inner.busy = inner.busy[1:]
+	for inner.busyHead < len(inner.busy) && now.Sub(inner.busy[inner.busyHead].at) > perfRateWindow {
+		inner.busyHead++
+	}
+	if inner.busyHead == len(inner.busy) {
+		inner.busy = inner.busy[:0]
+		inner.busyHead = 0
+	} else if inner.busyHead >= 64 && inner.busyHead*2 >= len(inner.busy) {
+		n := copy(inner.busy, inner.busy[inner.busyHead:])
+		inner.busy = inner.busy[:n]
+		inner.busyHead = 0
 	}
 	inner.sampleSeq++
 }
@@ -510,7 +600,7 @@ func normalizeMark(name string) string {
 }
 
 func (inner *perfInner) hasSamplesLocked() bool {
-	return len(inner.frames) > 0 || len(inner.commits) > 0 || len(inner.busy) > 0 || len(inner.latencies) > 0 || len(inner.text) > 0
+	return inner.frames.len() > 0 || inner.commits.len() > 0 || inner.busyHead < len(inner.busy) || inner.latencies.len() > 0 || inner.text.len() > 0
 }
 
 func (inner *perfInner) markLocked(name string) {
@@ -518,15 +608,16 @@ func (inner *perfInner) markLocked(name string) {
 	inner.mark = normalizeMark(name)
 	inner.pending = 0
 	inner.dirty = false
-	inner.frames = inner.frames[:0]
+	inner.frames.reset()
 	inner.frameWarmup = 0
 	inner.lastVsync = time.Time{}
-	inner.ticks = inner.ticks[:0]
-	inner.commits = inner.commits[:0]
+	inner.ticks.reset()
+	inner.commits.reset()
 	inner.commitWarmup = 0
-	inner.latencies = inner.latencies[:0]
-	inner.text = inner.text[:0]
+	inner.latencies.reset()
+	inner.text.reset()
 	inner.busy = inner.busy[:0]
+	inner.busyHead = 0
 	var curGC debug.GCStats
 	debug.ReadGCStats(&curGC)
 	gcNow := time.Now()
@@ -610,10 +701,29 @@ func (inner *perfInner) snapshotLocked(now time.Time) PerfSnapshot {
 	// rate does not flicker downward late in a refresh. Once two refreshes pass
 	// without a frame, the span runs to now so an idle app drops instead of
 	// holding its last burst.
-	shown := make([]time.Time, 0, len(inner.frames))
-	for _, f := range inner.frames {
+	nFrames := inner.frames.len()
+	var firstShown, lastShown time.Time
+	shownCount := 0
+	budget := time.Second / 60
+	if inner.hasRefresh && inner.refresh > 0 {
+		budget = time.Duration(float64(time.Second) / float64(inner.refresh))
+	}
+	var scratch [perfCapacity]time.Duration
+	frames := make([]time.Duration, nFrames)
+	over := 0
+	for i := range nFrames {
+		f := inner.frames.at(i)
 		if recent(f.at) {
-			shown = append(shown, f.at)
+			if shownCount == 0 {
+				firstShown = f.at
+			}
+			lastShown = f.at
+			shownCount++
+		}
+		scratch[i] = f.cost
+		frames[i] = f.cost
+		if f.cost > budget {
+			over++
 		}
 	}
 	refreshPeriod := time.Second / 60
@@ -623,34 +733,19 @@ func (inner *perfInner) snapshotLocked(now time.Time) PerfSnapshot {
 		refreshPeriod = time.Duration(float64(time.Second) / float64(inner.refresh))
 	}
 	var fps float32
-	if len(shown) >= 2 && shown[len(shown)-1].After(shown[0]) {
-		last := shown[len(shown)-1]
-		end := last
-		if now.Sub(last) > 2*refreshPeriod {
+	if shownCount >= 2 && lastShown.After(firstShown) {
+		end := lastShown
+		if now.Sub(lastShown) > 2*refreshPeriod {
 			end = now
 		}
-		if span := end.Sub(shown[0]); span > 0 {
-			fps = float32(len(shown)-1) / float32(span.Seconds())
+		if span := end.Sub(firstShown); span > 0 {
+			fps = float32(shownCount-1) / float32(span.Seconds())
 		}
 	}
-	costs := make([]time.Duration, len(inner.frames))
-	for i, f := range inner.frames {
-		costs[i] = f.cost
-	}
-	frameStat := statOf(costs)
-	budget := time.Second / 60
-	if inner.hasRefresh && inner.refresh > 0 {
-		budget = time.Duration(float64(time.Second) / float64(inner.refresh))
-	}
+	frameStat := statOfInPlace(scratch[:nFrames])
 	var dropped float32
-	if len(inner.frames) > 0 {
-		over := 0
-		for _, f := range inner.frames {
-			if f.cost > budget {
-				over++
-			}
-		}
-		dropped = float32(over) / float32(len(inner.frames))
+	if nFrames > 0 {
+		dropped = float32(over) / float32(nFrames)
 	}
 	var maxFPS float32
 	if frameStat.Mean > 0 {
@@ -659,44 +754,50 @@ func (inner *perfInner) snapshotLocked(now time.Time) PerfSnapshot {
 			maxFPS = min(maxFPS, inner.refresh)
 		}
 	}
+	nCommits := inner.commits.len()
 	commits := 0
-	for _, c := range inner.commits {
+	totalItems := 0
+	var workSum driver.WorkCounts
+	var appBuf, coreBuf [perfCapacity]time.Duration
+	for i := range nCommits {
+		c := inner.commits.at(i)
 		if recent(c.at) {
 			commits++
 		}
-	}
-	var items float32
-	if len(inner.commits) > 0 {
-		total := 0
-		for _, c := range inner.commits {
-			total += c.timing.Items
-		}
-		items = float32(total) / float32(len(inner.commits))
-	}
-	appSamples := make([]time.Duration, len(inner.commits))
-	coreSamples := make([]time.Duration, len(inner.commits))
-	var workSum driver.WorkCounts
-	for i, c := range inner.commits {
-		appSamples[i] = c.timing.App
-		coreSamples[i] = c.timing.Core
+		totalItems += c.timing.Items
+		appBuf[i] = c.timing.App
+		coreBuf[i] = c.timing.Core
 		workSum = workSum.Add(c.timing.Work)
 	}
-	phaseStats := phaseStatsOf(inner.commits)
-	frameIntervals := make([]time.Duration, 0, len(inner.frames))
-	for i := 1; i < len(inner.frames); i++ {
-		frameIntervals = append(frameIntervals, inner.frames[i].at.Sub(inner.frames[i-1].at))
+	var items float32
+	if nCommits > 0 {
+		items = float32(totalItems) / float32(nCommits)
 	}
-	frameJitters := make([]time.Duration, len(frameIntervals))
-	for i, iv := range frameIntervals {
-		d := iv - budget
-		if d < 0 {
-			d = -d
+	appStat := statOfInPlace(appBuf[:nCommits])
+	coreStat := statOfInPlace(coreBuf[:nCommits])
+	phaseStats := phaseStatsOfRing(&inner.commits)
+	var intervalStat, jitterStat Stat
+	if nFrames > 1 {
+		nIv := nFrames - 1
+		var jitterBuf [perfCapacity]time.Duration
+		prevAt := inner.frames.at(0).at
+		for i := 1; i < nFrames; i++ {
+			curAt := inner.frames.at(i).at
+			iv := curAt.Sub(prevAt)
+			prevAt = curAt
+			scratch[i-1] = iv
+			d := iv - budget
+			if d < 0 {
+				d = -d
+			}
+			jitterBuf[i-1] = d
 		}
-		frameJitters[i] = d
+		intervalStat = statOfInPlace(scratch[:nIv])
+		jitterStat = statOfInPlace(jitterBuf[:nIv])
 	}
 	var busyTime time.Duration
 	passes := 0
-	for _, b := range inner.busy {
+	for _, b := range inner.busy[inner.busyHead:] {
 		if recent(b.at) {
 			busyTime += b.d
 			passes++
@@ -707,13 +808,9 @@ func (inner *perfInner) snapshotLocked(now time.Time) PerfSnapshot {
 		rate := inner.refresh
 		refresh = &rate
 	}
-	frames := make([]time.Duration, len(inner.frames))
-	for i, f := range inner.frames {
-		frames[i] = f.cost
-	}
 	var text *Stat
-	if len(inner.text) > 0 {
-		stat := statOf(inner.text)
+	if inner.text.len() > 0 {
+		stat := statOfDurationRing(&inner.text)
 		text = &stat
 	}
 	process := inner.process
@@ -722,19 +819,19 @@ func (inner *perfInner) snapshotLocked(now time.Time) PerfSnapshot {
 		FPS:                 fps,
 		MaxFPS:              maxFPS,
 		RefreshRate:         refresh,
-		TickInterval:        statOf(inner.ticks),
-		FrameInterval:       statOf(frameIntervals),
-		FrameIntervalJitter: statOf(frameJitters),
+		TickInterval:        statOfDurationRing(&inner.ticks),
+		FrameInterval:       intervalStat,
+		FrameIntervalJitter: jitterStat,
 		Frame:               frameStat,
 		Dropped:             dropped,
 		Commits:             float32(commits),
-		App:                 statOf(appSamples),
-		Core:                statOf(coreSamples),
+		App:                 appStat,
+		Core:                coreStat,
 		Phases:              phaseStats,
 		Work:                workSum,
 		TextRoundTrip:       text,
 		Items:               items,
-		Latency:             statOf(inner.latencies),
+		Latency:             statOfDurationRing(&inner.latencies),
 		EngineBusy:          float32(busyTime) / float32(perfRateWindow) * 100,
 		Passes:              float32(passes),
 		Frames:              frames,

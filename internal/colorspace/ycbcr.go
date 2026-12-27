@@ -30,13 +30,25 @@ func ExpandVideoRange(m image.Image) {
 	default:
 		return
 	}
-	for i, v := range planes.Y {
-		planes.Y[i] = videoLuma[v]
+	remapPlane(planes.Y, &videoLuma)
+	remapPlane(planes.Cb, &videoChroma)
+	remapPlane(planes.Cr, &videoChroma)
+}
+
+func remapPlane(dst []byte, lut *[256]byte) {
+	i := 0
+	for ; i+7 < len(dst); i += 8 {
+		s := dst[i : i+8 : i+8]
+		s[0] = lut[s[0]]
+		s[1] = lut[s[1]]
+		s[2] = lut[s[2]]
+		s[3] = lut[s[3]]
+		s[4] = lut[s[4]]
+		s[5] = lut[s[5]]
+		s[6] = lut[s[6]]
+		s[7] = lut[s[7]]
 	}
-	for i, v := range planes.Cb {
-		planes.Cb[i] = videoChroma[v]
-	}
-	for i, v := range planes.Cr {
-		planes.Cr[i] = videoChroma[v]
+	for ; i < len(dst); i++ {
+		dst[i] = lut[dst[i]]
 	}
 }
