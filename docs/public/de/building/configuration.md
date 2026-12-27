@@ -17,7 +17,7 @@ build:
   targets: [macos, windows, linux, ios, android_arm64, web]
 ```
 
-`nsgo` lehnt unbekannte Schlüssel ab, sodass Tippfehler scheitern. Freie Maps wie `apple.info` bleiben offen. Go-Tools können die Datei mit `project.Load(dir)` aus `github.com/nsgo-dev/nsgo/project` lesen.
+`nsgo` lehnt unbekannte Schlüssel ab, sodass Tippfehler scheitern. Freie Maps wie `apple.info` bleiben offen. `apple.info` lehnt Schlüssel ab, die NSGo selbst schreibt, wie `UIDeviceFamily`, und nennt die Einstellung, die stattdessen gilt. Go-Tools können die Datei mit `project.Load(dir)` aus `github.com/nsgo-dev/nsgo/project` lesen.
 
 ## Ziele
 
@@ -121,6 +121,7 @@ build:
 # apple: { sign_in_with_apple: true }  # the Sign in with Apple entitlement, for iOS, tvOS and Mac App Store builds
 # apple: { purchases: true }  # StoreKit's library, which in-app purchases go through, in macOS, iOS and tvOS packages
 # apple: { privacy: { accessed_apis: { NSPrivacyAccessedAPICategoryDiskSpace: [E174.1] }, tracking: false } }  # add required-reason APIs and tracking declarations to PrivacyInfo.xcprivacy
+# apple: { devices: [iphone] }  # the devices the iOS app, its extensions and its App Clip support; both iphone and ipad when left out
 # apple: { requires_full_screen: false }  # let an iPad run the app in Split View, Slide Over and Stage Manager, in all four orientations
 # apple: { orientations: [portrait, landscape_left] }  # the orientations a full-screen app takes on an iPad
 # apple: { multiple_scenes: true }  # let an iPad open more than one window of the app, each showing the main view with its own state

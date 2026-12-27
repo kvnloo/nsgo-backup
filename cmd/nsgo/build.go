@@ -2758,6 +2758,16 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
 	}
 	plist := out.String()
 	if extra = strings.TrimSpace(extra); extra != "" {
+		// What Config.Validate cannot tell from nsgo.yaml alone, such as the icon's keys and those the catalogs write.
+		written, err := decodePartialPlist(extra)
+		if err != nil {
+			return err
+		}
+		for _, key := range slices.Sorted(maps.Keys(p.Apple.Info)) {
+			if _, ok := written[key]; ok {
+				return fmt.Errorf("nsgo.yaml: apple.info sets %s, which NSGo writes from the project's other settings; leave it out", key)
+			}
+		}
 		end := strings.LastIndex(plist, "</dict>")
 		plist = plist[:end] + "\t" + extra + "\n" + plist[end:]
 	}

@@ -455,6 +455,9 @@ func MatchSubpackageResource(pattern, rel string) bool {
 // AppleConfig is nsgo.yaml's apple section.
 type AppleConfig struct {
 	Info map[string]any `yaml:"info"`
+	// Devices are the device families the iOS app supports, iphone and ipad, both
+	// unless set.
+	Devices []string `yaml:"devices"`
 	// ShareTypes are the UTIs the iOS share extension accepts.
 	ShareTypes []string `yaml:"share_types"`
 	// ShareOpenApp has the share extension open the app through its first URL scheme, <scheme>://nsgo-share, once a share is saved, rather than say to open it; this calls UIApplication from the extension, outside Apple's extension APIs.
@@ -1109,6 +1112,12 @@ func (c *Config) Validate() error {
 	if err := c.validateAppleMinimums(); err != nil {
 		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
+	if err := c.validateAppleDevices(); err != nil {
+		return fmt.Errorf("nsgo.yaml: %w", err)
+	}
+	if err := c.validateAppleInfo(); err != nil {
+		return fmt.Errorf("nsgo.yaml: %w", err)
+	}
 	if err := c.validateIPadMultitasking(); err != nil {
 		return err
 	}
@@ -1505,6 +1514,11 @@ func (c *Config) TagPrefix() string {
 	return "v"
 }
 
+// IOSSupports says whether the iOS app supports device, iphone or ipad.
+func (c *Config) IOSSupports(device string) bool {
+	return len(c.Apple.Devices) == 0 || slices.Contains(c.Apple.Devices, device)
+}
+
 // IOSRequiresFullScreen is the iOS package's UIRequiresFullScreen value.
 func (c *Config) IOSRequiresFullScreen() bool {
 	return c.Apple.RequiresFullScreen == nil || *c.Apple.RequiresFullScreen
@@ -1517,7 +1531,7 @@ func (c *Config) IOSSupportsMultipleScenes() bool {
 
 // IOSHasIPadOrientations says whether the iOS package declares iPad orientations.
 func (c *Config) IOSHasIPadOrientations() bool {
-	return len(c.Apple.Orientations) > 0 || !c.IOSRequiresFullScreen()
+	return c.IOSSupports("ipad") && (len(c.Apple.Orientations) > 0 || !c.IOSRequiresFullScreen())
 }
 
 // MacOSCategory returns the bundle's category, with Games as the default for a

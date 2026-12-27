@@ -356,7 +356,7 @@ func runPackage(ctx context.Context, p *project, target, dir string) error {
 		return run(ctx, "xcrun", "devicectl", "device", "process", "launch", "--terminate-existing", "--device", device.UDID, p.ID)
 	case target == "ios_simulator" || target == "tvos_simulator" || target == "watchos_simulator":
 		sys, _, _ := appleOSOf(target)
-		udid, err := bootSimulator(ctx, sys, p.buildDevice)
+		udid, err := bootSimulator(ctx, sys, p.simulatorDevice(sys), p.buildDevice)
 		if err != nil {
 			return err
 		}

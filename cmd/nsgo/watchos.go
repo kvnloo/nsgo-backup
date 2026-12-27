@@ -342,7 +342,8 @@ func isMachOFatMagic(b [4]byte) bool {
 	return v == 0xcafebabe || v == 0xbebafeca || v == 0xcafebabf || v == 0xbfbabeca
 }
 
-// writeWatchStubPlist writes the iOS watch-only container's Info.plist,
+// writeWatchStubPlist writes the iOS watch-only container's Info.plist, which
+// never launches and so keeps both device families whatever apple.devices says,
 // matching Xcode's com.apple.product-type.application.watchapp2-container.
 func writeWatchStubPlist(ctx context.Context, p *project, stubApp, iconPlist, namesPlist string) error {
 	info := map[string]any{

@@ -17,7 +17,7 @@ build:
   targets: [macos, windows, linux, ios, android_arm64, web]
 ```
 
-`nsgo` refuses unknown keys, so typos fail. Free-form maps such as `apple.info` stay open. Go tools can read the file with `project.Load(dir)` from `github.com/nsgo-dev/nsgo/project`.
+`nsgo` refuses unknown keys, so typos fail. Free-form maps such as `apple.info` stay open. `apple.info` refuses keys NSGo writes itself, such as `UIDeviceFamily`, and names the setting to use instead. Go tools can read the file with `project.Load(dir)` from `github.com/nsgo-dev/nsgo/project`.
 
 ## Targets
 
@@ -168,6 +168,7 @@ build:
 # apple: { purchases: true }  # StoreKit's library, which in-app purchases go through, in macOS, iOS and tvOS packages
 # ios: { declared_age_range: true }  # Apple Declared Age Range helper framework and com.apple.developer.declared-age-range entitlement on iOS 26+
 # apple: { privacy: { accessed_apis: { NSPrivacyAccessedAPICategoryDiskSpace: [E174.1] }, tracking: false } }  # add required-reason APIs and tracking declarations to PrivacyInfo.xcprivacy
+# apple: { devices: [iphone] }  # the devices the iOS app, its extensions and its App Clip support; both iphone and ipad when left out
 # apple: { requires_full_screen: false }  # let an iPad run the app in Split View, Slide Over and Stage Manager, in all four orientations
 # apple: { orientations: [portrait, landscape_left] }  # the orientations a full-screen app takes on an iPad
 # apple: { multiple_scenes: true }  # let an iPad open more than one window of the app, each showing the main view with its own state

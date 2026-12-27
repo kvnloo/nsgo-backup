@@ -17,7 +17,7 @@ build:
   targets: [macos, windows, linux, ios, android_arm64, web]
 ```
 
-`nsgo` 拒绝未知的键，所以拼写错误会报错。`apple.info` 这样的自由映射保持开放。Go 工具可以用 `github.com/nsgo-dev/nsgo/project` 的 `project.Load(dir)` 读取这个文件。
+`nsgo` 拒绝未知的键，所以拼写错误会报错。`apple.info` 这样的自由映射保持开放。`apple.info` 拒绝由 NSGo 自己写入的键，比如 `UIDeviceFamily`，并指出应改用的设置。Go 工具可以用 `github.com/nsgo-dev/nsgo/project` 的 `project.Load(dir)` 读取这个文件。
 
 ## 目标
 
@@ -158,6 +158,7 @@ build:
 # apple: { sign_in_with_apple: true }  # 「通过 Apple 登录」的授权，用于 iOS、tvOS 和 Mac App Store 构建
 # apple: { purchases: true }  # App 内购买所经由的 StoreKit 库，放进 macOS、iOS 和 tvOS 包
 # apple: { privacy: { accessed_apis: { NSPrivacyAccessedAPICategoryDiskSpace: [E174.1] }, tracking: false } }  # 向 PrivacyInfo.xcprivacy 添加应用使用的 API 和跟踪声明
+# apple: { devices: [iphone] }  # iOS App 及其扩展和 App Clip 支持的设备；省略时 iphone 和 ipad 都支持
 # apple: { requires_full_screen: false }  # 让 iPad 在分屏、侧拉和台前调度中运行 App，支持全部四种方向
 # apple: { orientations: [portrait, landscape_left] }  # 全屏 App 在 iPad 上支持的方向
 # apple: { multiple_scenes: true }  # 允许在 iPad 上打开 App 的多个窗口，每个窗口显示主视图并有各自的状态

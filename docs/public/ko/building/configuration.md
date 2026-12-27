@@ -17,7 +17,7 @@ build:
   targets: [macos, windows, linux, ios, android_arm64, web]
 ```
 
-`nsgo`는 알 수 없는 키를 거부하므로 오타는 오류가 됩니다. `apple.info` 같은 자유로운 맵은 열려 있습니다. Go 도구는 `github.com/nsgo-dev/nsgo/project`의 `project.Load(dir)`로 이 파일을 읽을 수 있습니다.
+`nsgo`는 알 수 없는 키를 거부하므로 오타는 오류가 됩니다. `apple.info` 같은 자유로운 맵은 열려 있습니다. `apple.info`는 `UIDeviceFamily`처럼 NSGo가 직접 쓰는 키를 거부하고 대신 쓸 설정을 알려 줍니다. Go 도구는 `github.com/nsgo-dev/nsgo/project`의 `project.Load(dir)`로 이 파일을 읽을 수 있습니다.
 
 ## 타깃
 
@@ -121,6 +121,7 @@ build:
 # apple: { sign_in_with_apple: true }  # the Sign in with Apple entitlement, for iOS, tvOS and Mac App Store builds
 # apple: { purchases: true }  # StoreKit's library, which in-app purchases go through, in macOS, iOS and tvOS packages
 # apple: { privacy: { accessed_apis: { NSPrivacyAccessedAPICategoryDiskSpace: [E174.1] }, tracking: false } }  # add required-reason APIs and tracking declarations to PrivacyInfo.xcprivacy
+# apple: { devices: [iphone] }  # the devices the iOS app, its extensions and its App Clip support; both iphone and ipad when left out
 # apple: { requires_full_screen: false }  # let an iPad run the app in Split View, Slide Over and Stage Manager, in all four orientations
 # apple: { orientations: [portrait, landscape_left] }  # the orientations a full-screen app takes on an iPad
 # apple: { multiple_scenes: true }  # let an iPad open more than one window of the app, each showing the main view with its own state

@@ -25,7 +25,7 @@ func iosTestRunner(ctx context.Context, p *project, sys *appleOS, dir string, op
 	if err != nil {
 		return targetRunner{}, err
 	}
-	udid, err := bootSimulator(ctx, sys, opts.device)
+	udid, err := bootSimulator(ctx, sys, p.simulatorDevice(sys), opts.device)
 	if err != nil {
 		return targetRunner{}, err
 	}
