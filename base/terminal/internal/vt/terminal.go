@@ -34,6 +34,8 @@ type Terminal struct {
 	// reply gathers what the library writes while it answers a clipboard
 	// read, which WritePTY then gets at once.
 	reply *[]byte
+	// cellWidth and cellHeight are the pixels of a cell as the last Resize set them.
+	cellWidth, cellHeight int
 	// imageLimit and the image mediums enabled are what an a=q probe may
 	// be promised (see probe.go).
 	imageLimit                           uint64
@@ -323,7 +325,12 @@ func (t *Terminal) Write(p []byte) {
 
 // Resize sets the size of the screen in cells, and of a cell in pixels.
 func (t *Terminal) Resize(cols, rows, cellWidth, cellHeight int) error {
-	return result(call(fnTerminalResize, t.h, uintptr(clamp16(cols)), uintptr(clamp16(rows)), uintptr(max(cellWidth, 1)), uintptr(max(cellHeight, 1))))
+	cellWidth, cellHeight = max(cellWidth, 1), max(cellHeight, 1)
+	err := result(call(fnTerminalResize, t.h, uintptr(clamp16(cols)), uintptr(clamp16(rows)), uintptr(cellWidth), uintptr(cellHeight)))
+	if err == nil {
+		t.cellWidth, t.cellHeight = cellWidth, cellHeight
+	}
+	return err
 }
 
 // Size returns the size of the screen in cells.

@@ -84,17 +84,16 @@ type graphicsSnapshot struct {
 }
 
 // captureGraphicsLocked snapshots Kitty placements and any uncached raw image
-// bytes while Terminal.mu is held. Decoding and virtual placeholder scanning
+// bytes while Terminal.mu is held, after BeginUpdate. Decoding and virtual placeholder scanning
 // run afterward in finishGraphics, outside Terminal.mu.
 func (v *view) captureGraphicsLocked() graphicsSnapshot {
 	t := v.t
 	var snap graphicsSnapshot
-	t.term.Placements(func(p vt.Placement) {
-		if !p.Virtual && !p.Visible {
-			return
+	for _, p := range t.rs.Placements(t.term) {
+		if p.Virtual || p.Visible {
+			snap.placements = append(snap.placements, p)
 		}
-		snap.placements = append(snap.placements, p)
-	})
+	}
 	if len(snap.placements) == 0 {
 		return snap
 	}

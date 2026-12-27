@@ -141,7 +141,7 @@ func (t *Terminal) graphics() uintptr {
 	return g
 }
 
-// Placements calls fn with each placement of the screen that shows.
+// Placements calls fn with each placement of the screen that shows. One relative to a virtual placement, which has no position but that of its placeholder cells, is not Visible here: RenderState.Placements finds it.
 func (t *Terminal) Placements(fn func(Placement)) {
 	g := t.graphics()
 	if g == 0 {

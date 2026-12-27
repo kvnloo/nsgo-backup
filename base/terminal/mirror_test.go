@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"fmt"
+	"image"
 	"math/rand/v2"
 	"os"
 	"slices"
@@ -452,6 +453,47 @@ func TestMirrorPicture(t *testing.T) {
 	if a, b := images(x.src), images(x.dst); a != 1 || b != 1 {
 		t.Errorf("%d pictures, %d mirrored, want 1", a, b)
 	}
+}
+
+// Images relative to a virtual placement reach a mirror where its placeholder cells put them, and follow those.
+func TestMirrorRelativeToPlaceholders(t *testing.T) {
+	loadLib(t)
+	x := newMirrored(t, 20, 6, Options{})
+	placeholders := func(row, col int) string {
+		return fmt.Sprintf("\x1b[%d;%dH\x1b[38;5;1m%c\x1b[0m", row+1, col+1, vt.ImagePlaceholder)
+	}
+	want := func(want ...image.Point) {
+		t.Helper()
+		for _, term := range []*Terminal{x.src, x.dst} {
+			term.mu.Lock()
+			// One of its own, as Mirror.frame reads.
+			rs, err := vt.NewRenderState()
+			if err != nil {
+				t.Fatal(err)
+			}
+			rs.Update(term.term)
+			var got []image.Point
+			for _, p := range rs.Placements(term.term) {
+				if !p.Virtual && p.Visible {
+					got = append(got, image.Pt(p.Col, p.Row))
+				}
+			}
+			rs.Free()
+			term.mu.Unlock()
+			if !slices.Equal(got, want) {
+				t.Errorf("placements at %v, want %v (mirror %v)", got, want, term == x.dst)
+			}
+		}
+	}
+	x.feed("images", kittyImage(1, ",U=1,p=1,c=1,r=1", redImage...)+
+		kittyImage(2, ",p=1,P=1,Q=1,H=2,V=-1,c=2,r=2", greenImage...)+placeholders(2, 3))
+	want(image.Pt(5, 1))
+	x.feed("moved", "\x1b[2J"+placeholders(4, 6))
+	want(image.Pt(8, 3))
+	x.feed("scrolled", "\x1b[6;1H\r\n")
+	want(image.Pt(8, 2))
+	x.feed("erased", "\x1b[2J")
+	want()
 }
 
 func TestMirrorScrollbackLimit(t *testing.T) {

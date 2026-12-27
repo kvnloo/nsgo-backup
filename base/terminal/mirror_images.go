@@ -22,6 +22,9 @@ type imageKey struct {
 	virtual                    bool
 }
 
+// onScreen tells that the cursor can stand where the placement starts. One relative to another may start left of the screen, as others do above it.
+func (k imageKey) onScreen(top int) bool { return k.row >= top && k.col >= 0 }
+
 // mirroredImages are the images a Mirror sent of a screen, by id, at
 // their generations, and the placements it made, with their ids in the
 // other terminal.
@@ -34,9 +37,10 @@ type mirroredImages struct {
 // this one's (Kitty graphics): it sends the pixels of those placed, once
 // for each generation, places what shows that it has not, and deletes
 // what went. A placement whose top scrolled off before a frame saw it, as
-// when a Mirror starts over, does not show there. top is the screen's
+// when a Mirror starts over, does not show there, nor does one that starts
+// left of the screen. top is the screen's
 // first row from the top of the scrollback.
-func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, alt bool, top, rows int) {
+func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, rs *vt.RenderState, alt bool, top, rows int) {
 	st := &m.imgs[0]
 	if alt {
 		st = &m.imgs[1]
@@ -46,7 +50,7 @@ func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, alt bool, top, row
 	}
 	seen := map[imageKey]bool{}
 	var place []imageKey
-	term.Placements(func(pl vt.Placement) {
+	for _, pl := range rs.Placements(term) {
 		if pl.Virtual {
 			// Placed by its id, which the placeholder cells name.
 			k := imageKey{img: pl.ImageID, id: pl.ID, cols: pl.ParamCols, rows: pl.ParamRows, z: pl.Z, virtual: true}
@@ -54,10 +58,10 @@ func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, alt bool, top, row
 			if _, ok := st.placed[k]; !ok {
 				place = append(place, k)
 			}
-			return
+			continue
 		}
 		if !pl.Visible {
-			return
+			continue
 		}
 		k := imageKey{
 			img: pl.ImageID, id: pl.ID, row: top + pl.Row, col: pl.Col, xoff: pl.XOffset, yoff: pl.YOffset,
@@ -65,10 +69,10 @@ func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, alt bool, top, row
 			srcX: pl.ParamSrcX, srcY: pl.ParamSrcY, srcW: pl.ParamSrcW, srcH: pl.ParamSrcH, gr: max(pl.Rows, 1), z: pl.Z,
 		}
 		seen[k] = true
-		if _, ok := st.placed[k]; !ok && pl.Row >= 0 {
+		if _, ok := st.placed[k]; !ok && k.onScreen(top) {
 			place = append(place, k)
 		}
-	})
+	}
 	// Images gone, or of new pixels, which the other terminal's placements
 	// of them may not survive: placed again where they show.
 	for id, gen := range st.gens {
@@ -83,7 +87,7 @@ func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, alt bool, top, row
 		for k := range st.placed {
 			if k.img == id {
 				delete(st.placed, k)
-				if g != 0 && seen[k] && (k.virtual || k.row >= top) {
+				if g != 0 && seen[k] && (k.virtual || k.onScreen(top)) {
 					place = append(place, k)
 				}
 			}

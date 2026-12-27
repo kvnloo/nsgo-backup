@@ -27,6 +27,8 @@ const (
 	rsDataCursor      = 18
 	rsDataColors      = 19
 
+	rsDataImageIterator = 22
+
 	rowDataDirty     = 1
 	rowDataRaw       = 2
 	rowDataCells     = 3

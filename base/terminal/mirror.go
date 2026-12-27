@@ -189,7 +189,7 @@ func (m *Mirror) frame(out *bytes.Buffer) {
 	if !alt {
 		m.scrollback = scrollback
 	}
-	m.images(out, term, alt, top, rows)
+	m.images(out, term, rs, alt, top, rows)
 	m.state(out, rs.Cursor())
 }
 
