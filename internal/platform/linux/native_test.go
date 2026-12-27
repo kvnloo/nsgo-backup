@@ -14,8 +14,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,6 +77,26 @@ var testWindowCalls = sync.OnceValue(func() chan func() {
 	return calls
 })
 
+// testWindowOpen is set while a test's window runs GTK's loop, and offThreadChange holds the stack of the first widget removed meanwhile on another thread, which closing the window reports.
+var (
+	testWindowOpen  atomic.Bool
+	offThreadChange atomic.Pointer[string]
+)
+
+// watchWidgetTree has the calls every teardown makes record one off the GTK thread. GTK itself does not check, and crashes only now and then (#6733).
+var watchWidgetTree = sync.OnceFunc(func() {
+	for _, call := range []*func(uintptr){&gtkWidgetUnparent, &gtkWindowDestroy} {
+		remove := *call
+		*call = func(widget uintptr) {
+			if testWindowOpen.Load() && !onGtkThread() {
+				stack := string(debug.Stack())
+				offThreadChange.CompareAndSwap(nil, &stack)
+			}
+			remove(widget)
+		}
+	}
+})
+
 // startTestWindow opens the window on the shared GTK thread and returns it once its engine runs. The test skips where no display can open one, and fails when the previous test's window still holds the thread.
 func startTestWindow(t testing.TB, app engine.App, opts Options) *window {
 	t.Helper()
@@ -97,10 +119,15 @@ func openTestWindow(t testing.TB, app engine.App, opts Options) (*window, func()
 	open := func() {
 		defer close(done)
 		w, err := start(app, opts)
+		if err == nil {
+			watchWidgetTree()
+			testWindowOpen.Store(true)
+		}
 		ready <- result{w, err}
 		if err != nil {
 			return
 		}
+		defer testWindowOpen.Store(false)
 		defer func() {
 			w.stop()
 			// Close the window for good: its close request only stops the loop, and a tiling window manager shares the screen between the windows left open.
@@ -140,6 +167,9 @@ func openTestWindow(t testing.TB, app engine.App, opts Options) (*window, func()
 			case <-done:
 			case <-time.After(10 * time.Second):
 				t.Error("the window did not close")
+			}
+			if stack := offThreadChange.Swap(nil); stack != nil {
+				t.Errorf("a widget was removed off the GTK thread, which frees CSS nodes its frame clock is walking (use onLoop):\n%s", *stack)
 			}
 		})
 	}

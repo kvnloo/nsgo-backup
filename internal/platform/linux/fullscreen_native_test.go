@@ -304,8 +304,8 @@ func TestF11TogglesTheWindowItWentTo(t *testing.T) {
 	}
 	embSurface := embedded.Handle()
 	t.Cleanup(func() {
-		embedded.Close()
 		own.onLoop(t, func() {
+			embedded.Close()
 			if embSurface != 0 {
 				gtkWidgetUnparent(embSurface)
 			}

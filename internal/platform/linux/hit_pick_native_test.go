@@ -128,12 +128,14 @@ func TestNativePickingFollowsPointerEvents(t *testing.T) {
 		t.Fatal("box-none field never mounted an entry")
 	}
 	foundField := false
-	for p := pickedField; p != 0 && p != w.surface; p = gtkWidgetGetParent(p) {
-		if w.entries[p] == field {
-			foundField = true
-			break
+	w.onLoop(t, func() {
+		for p := pickedField; p != 0 && p != w.surface; p = gtkWidgetGetParent(p) {
+			if w.entries[p] == field {
+				foundField = true
+				break
+			}
 		}
-	}
+	})
 	if !foundField {
 		t.Errorf("picked %#x over box-none field, want its entry %#x", pickedField, field.entry)
 	}
@@ -279,7 +281,9 @@ func TestBoxNoneSwitchRemakesWidget(t *testing.T) {
 		}
 	}
 	waitFor("initial layout", func() bool {
+		mapped := false
 		w.onLoop(t, func() {
+			mapped = gtkWidgetGetMapped(w.surface) != 0
 			field, layer, badge = nil, nil, nil
 			for _, v := range w.views {
 				if v != nil && v.viewProps().TestID == "field" {
@@ -293,7 +297,7 @@ func TestBoxNoneSwitchRemakesWidget(t *testing.T) {
 				}
 			}
 		})
-		return field != nil && layer != nil && badge != nil && field.entry != 0 && field.allocated && layer.allocated && badge.allocated && gtkWidgetGetMapped(w.surface) != 0
+		return field != nil && layer != nil && badge != nil && field.entry != 0 && field.allocated && layer.allocated && badge.allocated && mapped
 	})
 	waitFor("box-none pick through", func() bool {
 		_, through := pickField()
@@ -358,7 +362,9 @@ func TestPlainViewOverNativeInputStopsPick(t *testing.T) {
 		}
 	}
 	waitFor("initial layout", func() bool {
+		mapped := false
 		w.onLoop(t, func() {
+			mapped = gtkWidgetGetMapped(w.surface) != 0
 			field, cover = nil, nil
 			for _, v := range w.views {
 				if v == nil {
@@ -372,7 +378,7 @@ func TestPlainViewOverNativeInputStopsPick(t *testing.T) {
 				}
 			}
 		})
-		return field != nil && cover != nil && field.entry != 0 && field.allocated && cover.allocated && gtkWidgetGetMapped(w.surface) != 0
+		return field != nil && cover != nil && field.entry != 0 && field.allocated && cover.allocated && mapped
 	})
 
 	pickAt := func(x, y float64) (picked uintptr, hitField bool) {
