@@ -64,7 +64,7 @@ dragdrop.Area{Children: []core.Node{
 
 Dragging is a shortcut: offer a menu item or button for the same action. Test it with `app.DragTo("id:poster", "id:playlist")` ([testing](testing.md)).
 
-Files dropped from other apps arrive through `OnFileDrop`.
+Files dropped from other apps arrive through `OnFileDrop`. `core.FileFromURL` opens the URL of a file as a `core.File`, and on desktops `core.DirectoryFromURL` that of a folder as a `core.Directory`, which reads as a picked one does.
 
 ## Files out of the app
 

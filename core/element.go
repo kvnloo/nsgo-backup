@@ -218,7 +218,7 @@ type View struct {
 	// OnDrop makes the view a target. CanDrop, when set, is asked once per drag when the pointer reaches the target.
 	CanDrop                                      func(value any) bool
 	OnDragEnter, OnDragOver, OnDragLeave, OnDrop func(DragEvent)
-	// OnFileDrop receives the URLs of files dropped on the view from another app, on desktops and the web: file: URLs on desktops, and on the web, which hides paths, blob: URLs with each file's name as the fragment; FileFromURL opens either. OnFileDragEnter and OnFileDragLeave follow them while they are dragged over it. The innermost view with OnFileDrop under the pointer takes them, unless it is Disabled.
+	// OnFileDrop receives the URLs of files dropped on the view from another app, on desktops and the web: file: URLs on desktops, and on the web, which hides paths, blob: URLs with each file's name as the fragment; FileFromURL opens either, and DirectoryFromURL a folder dropped on a desktop. OnFileDragEnter and OnFileDragLeave follow them while they are dragged over it. The innermost view with OnFileDrop under the pointer takes them, unless it is Disabled.
 	OnFileDrop      func(uris []string)
 	OnFileDragEnter func()
 	OnFileDragLeave func()

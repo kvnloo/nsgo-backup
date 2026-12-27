@@ -214,7 +214,7 @@ macOS applies a mouse's phaseless scroll events directly (40 points a line, or t
 
 ## File drops
 
-Files dragged from other apps follow NSH's `file-drop.md`. `View.OnFileDrop` receives `file:` URLs, which `core.FileFromURL` opens as a `File`; `OnFileDragEnter` and `OnFileDragLeave` follow the drag.
+Files dragged from other apps follow NSH's `file-drop.md`. `View.OnFileDrop` receives `file:` URLs, which `core.FileFromURL` opens as a `File` and `core.DirectoryFromURL`, for a folder, as a `Directory`; `OnFileDragEnter` and `OnFileDragLeave` follow the drag.
 
 - The destination is the innermost view under the pointer whose mask has `EventFileDrop`, unless it is disabled, in the topmost modal or above it, as a sheet the page opens over a dialog is. The platform decides on the main thread from the mounted views and answers Copy or nothing.
 - Leaving one destination for another reports a leave, then an enter; completing a drop reports the drop, then a leave on desktops. A deleted destination hears nothing more, since its ID may be reused.
