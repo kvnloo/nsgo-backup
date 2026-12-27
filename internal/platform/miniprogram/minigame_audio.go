@@ -652,11 +652,12 @@ func (a *gameAudio) updateClock() {
 		if v.paused || current >= v.startedAt {
 			continue
 		}
-		// A source starts only once, so the voice moves as a pause and a resume with the new delay.
+		// A source starts only once, so the voice moves as a pause and a resume at its new time.
 		a.pauseVoice(v)
 		if v.paused {
-			v.pendingDelay = max(a.clock.Time(v.startAt)-current, 0)
-			a.resumeVoice(v)
+			// A time on the context's clock, not a delay: the audio thread moves currentTime on while Go runs, so a delay counted from a later read would start late.
+			v.pendingDelay = 0
+			a.resumeVoice(v, a.clock.Time(v.startAt))
 		}
 	}
 }
@@ -768,7 +769,8 @@ func (a *gameAudio) pauseVoice(voice *gameVoice) {
 	voice.paused = true
 }
 
-func (a *gameAudio) resumeVoice(voice *gameVoice) {
+// resumeVoice starts a paused voice again once what is left of its delay has passed, and no earlier than notBefore on the context's clock.
+func (a *gameAudio) resumeVoice(voice *gameVoice, notBefore float64) {
 	if !voice.paused || !a.output.Truthy() {
 		return
 	}
@@ -789,7 +791,7 @@ func (a *gameAudio) resumeVoice(voice *gameVoice) {
 	})
 	source.Set("onended", voice.ended)
 	now := a.output.Get("currentTime").Float()
-	when := now + voice.pendingDelay
+	when := max(now+voice.pendingDelay, notBefore)
 	voice.startedAt = when
 	voice.pendingDelay = 0
 	voice.rampFade(when)
@@ -812,7 +814,7 @@ func (a *gameAudio) controlPlayback(id uint32, r *driver.AudioRequest) {
 			case driver.AudioPlaybackPause:
 				a.pauseVoice(voice)
 			case driver.AudioPlaybackResume:
-				a.resumeVoice(voice)
+				a.resumeVoice(voice, 0)
 			default:
 				if !voice.paused && a.output.Truthy() {
 					if now := a.output.Get("currentTime").Float(); now > voice.startedAt {
