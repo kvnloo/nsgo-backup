@@ -85,8 +85,8 @@ func TestIOSDocumentTypesEndToEnd(t *testing.T) {
 	send := func(which string) {
 		t.Helper()
 		if err := runTests(ctx, sender, testOptions{
-			// Leaves room around the sender's waits, two minutes for Launch Services and three for the receiver's cold launch.
-			target: "ios_simulator", device: udid, timeout: 7 * time.Minute,
+			// Leaves room around the sender's three-minute wait for the receiver's cold launch.
+			target: "ios_simulator", device: udid, timeout: 5 * time.Minute,
 			run: "^TestSystemDocumentOpenInRoutesToRegisteredApp$",
 			env: []string{"NSGO_IOS_DOCUMENT_CASE=" + which},
 		}); err != nil {

@@ -3,7 +3,6 @@
 package ios
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -238,19 +238,12 @@ func waitOpenInSheet(t *testing.T, shown bool) {
 	}
 }
 
-// launchServicesWait is how long UIKit gets to ask Launch Services about a document or a link. That follows the host's load as the receiver's launch below does: a hosted runner that had just booted its simulator took more than 30 seconds.
-const launchServicesWait = 2 * time.Minute
-
 func TestSystemDocumentOpenInRoutesToRegisteredApp(t *testing.T) {
 	which := os.Getenv("NSGO_IOS_DOCUMENT_CASE")
 	if which != "cold" && which != "warm" && which != "link" {
 		t.Skip("needs the owned iOS document receiver and NSGO_IOS_DOCUMENT_CASE=cold, warm or link")
 	}
-	ready := make(chan *core.Scope, 1)
-	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		ready <- cx
-		return core.Text{Content: "Send a system document"}
-	})
+	app := nsgotest.Start(t, func(*core.Scope) core.Node { return core.Text{Content: "Send a system document"} })
 	app.WaitFor("text:Send a system document", 5*time.Second)
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		active := false
@@ -265,18 +258,16 @@ func TestSystemDocumentOpenInRoutesToRegisteredApp(t *testing.T) {
 			t.Fatal("the document sender did not become active")
 		}
 	}
-	cx := <-ready
 	if which == "link" {
 		opened := make(chan bool, 1)
-		cx.Post(func() {
-			cx.OpenURL("nsgo1385documents://separate-link", func(ok bool) { opened <- ok })
-		})
+		// Through the backend: the test host answers the app's own OpenURL and OpenFile.
+		onMainSync(func() { openSystemURL("nsgo1385documents://separate-link", func(ok bool) { opened <- ok }) })
 		select {
 		case ok := <-opened:
 			if !ok {
 				t.Fatal("UIKit did not open the receiver's custom link")
 			}
-		case <-time.After(launchServicesWait):
+		case <-time.After(30 * time.Second):
 			t.Fatal("UIKit did not answer the custom-link request")
 		}
 		return
@@ -286,23 +277,7 @@ func TestSystemDocumentOpenInRoutesToRegisteredApp(t *testing.T) {
 	if err := os.WriteFile(source, []byte("NSGo system document "+which+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	shown := make(chan error, 1)
-	cx.Post(func() {
-		cx.OpenFile(core.SharedFile{Path: source}, func(opened bool, err error) {
-			if err == nil && !opened {
-				err = fmt.Errorf("UIKit has no app for the registered document")
-			}
-			shown <- err
-		})
-	})
-	select {
-	case err := <-shown:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(launchServicesWait):
-		t.Fatal("UIKit did not present Open In")
-	}
+	onMainSync(func() { runner.openFile(driver.SharedFile{Path: source, Name: name}, 0) })
 	sent := make(chan string, 1)
 	action := sel("openDocumentWithDefaultApplication")
 	var (
@@ -310,7 +285,7 @@ func TestSystemDocumentOpenInRoutesToRegisteredApp(t *testing.T) {
 		delegate    objc.ID
 		unavailable bool
 	)
-	// cx.OpenFile reports the Open In sheet once UIKit starts presenting it, which takes about a second more on a hosted runner. Dismissing it before then missed it: the sheet showed after the dismissal, stayed over this app, and the handoff below never reached the receiver (#4765).
+	// openFile returns once UIKit starts presenting the Open In sheet, which takes about a second more on a hosted runner. Dismissing it before then missed it: the sheet showed after the dismissal, stayed over this app, and the handoff below never reached the receiver (#4765).
 	waitOpenInSheet(t, true)
 	onMainSync(func() {
 		controller = runner.opening
