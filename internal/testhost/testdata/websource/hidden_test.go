@@ -30,7 +30,8 @@ func TestWebViewLoadsWhileHidden(t *testing.T) {
 				return core.Style{}
 			},
 			Children: []core.Node{core.WebView{
-				Source: core.WebHTML(`<script>
+				// Without a viewport iOS lays a page out for a desktop's width.
+				Source: core.WebHTML(`<meta name="viewport" content="width=device-width"><script>
 addEventListener('resize', () => innerWidth === 240 && window.nsgo.postMessage('shown'));
 window.nsgo.postMessage('loaded');
 </script>`, ""),
@@ -76,7 +77,7 @@ func TestWebViewLoadsInAHiddenLayer(t *testing.T) {
 	default:
 		t.Skip("checks the web views that load while hidden")
 	}
-	const first, second = `<!doctype html><title>First</title><style>html{background:#f00}</style>`, `<!doctype html><title>Second</title><style>html{background:#f00}</style>`
+	const first, second = `<!doctype html><meta name="viewport" content="width=device-width"><title>First</title><style>html{background:#f00}</style>`, `<!doctype html><meta name="viewport" content="width=device-width"><title>Second</title><style>html{background:#f00}</style>`
 	var ref core.Ref
 	var hidden *core.Signal[bool]
 	loads := make(chan struct{}, 8)
