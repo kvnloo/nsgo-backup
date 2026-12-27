@@ -1147,7 +1147,12 @@ func (t *testSurface) Commit(text string) error {
 // usages are the USB HID keyboard usages of the keys tests name.
 var usages = map[string]uint32{
 	"enter": 0x28, "return": 0x28, "escape": 0x29, "backspace": 0x2a, "tab": 0x2b, "space": 0x2c,
-	"right": 0x4f, "left": 0x50, "down": 0x51, "up": 0x52, "delete": 0x4c,
+	"printscreen": 0x46, "insert": 0x49, "home": 0x4a, "pageup": 0x4b, "delete": 0x4c, "end": 0x4d, "pagedown": 0x4e,
+	"right": 0x4f, "left": 0x50, "down": 0x51, "up": 0x52,
+	"f1": 0x3a, "f2": 0x3b, "f3": 0x3c, "f4": 0x3d, "f5": 0x3e, "f6": 0x3f,
+	"f7": 0x40, "f8": 0x41, "f9": 0x42, "f10": 0x43, "f11": 0x44, "f12": 0x45,
+	"f13": 0x68, "f14": 0x69, "f15": 0x6a, "f16": 0x6b, "f17": 0x6c, "f18": 0x6d,
+	"f19": 0x6e, "f20": 0x6f, "f21": 0x70, "f22": 0x71, "f23": 0x72, "f24": 0x73,
 	"+":     0x57, // keypad plus
 	"shift": 0xe1, "ctrl": 0xe0, "control": 0xe0, "alt": 0xe2, "option": 0xe2, "mod": 0xe3, "cmd": 0xe3, "command": 0xe3, "meta": 0xe3,
 }
@@ -1368,7 +1373,12 @@ func (t *testSurface) keyDevice(w objc.ID, key string) error {
 		consumed := false
 		var keyDownTarget driver.NodeID
 		keyDownSent := false
-		if !t.s.editing() {
+		if t.s.editing() {
+			if v := t.s.passingField(parsed, mods); v != nil {
+				keyDownTarget = v.id
+				consumed, keyDownSent, _ = t.s.engine.DispatchKeyDownTimeout(driver.Event{Kind: driver.EventKeyDown, ID: v.id, Text: parsed, Modifiers: mods}, apple.KeyDownWait)
+			}
+		} else {
 			v := t.s.focused
 			if v != nil && (int(v.id) >= len(t.s.views) || t.s.views[v.id] != v || !v.events.Has(driver.EventKeyDown)) {
 				v = nil
@@ -1486,7 +1496,13 @@ func (t *testSurface) holdKeyDevice(key, code string, isDown bool) error {
 			}
 			var targetID driver.NodeID
 			reportKey := false
-			if !t.s.editing() {
+			heldMods, _ := st.modifiers()
+			effMods, _ := applyDeviceModifier(heldMods, 0, parsed, true)
+			if t.s.editing() {
+				if v := t.s.passingField(parsed, effMods); v != nil {
+					targetID, reportKey = v.id, true
+				}
+			} else {
 				v := t.s.focused
 				if v != nil && int(v.id) < len(t.s.views) && t.s.views[v.id] == v && v.events.Has(driver.EventKeyDown) {
 					targetID, reportKey = v.id, true
@@ -1527,7 +1543,7 @@ func (t *testSurface) holdKeyDevice(key, code string, isDown bool) error {
 			return
 		}
 		prevID, wasHeld, mods, _ := st.up(parsed)
-		if wasHeld && !t.s.editing() && (prevID != 0 || t.s.heldKeys) {
+		if wasHeld && (prevID != 0 || !t.s.editing() && t.s.heldKeys) {
 			t.s.engine.Dispatch(driver.Event{Kind: driver.EventKeyUp, ID: prevID, Text: parsed, KeyCode: code, Modifiers: mods})
 		}
 	})

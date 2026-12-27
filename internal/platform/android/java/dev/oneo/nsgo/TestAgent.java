@@ -1354,7 +1354,10 @@ final class TestAgent {
             case "home": return KeyEvent.KEYCODE_MOVE_HOME;
             case "end": return KeyEvent.KEYCODE_MOVE_END;
             default:
-                if (name.matches("f([1-9]|1[0-2])")) return KeyEvent.KEYCODE_F1 + Integer.parseInt(name.substring(1)) - 1;
+                if (name.matches("f([1-9]|1\\d|2[0-4])")) {
+                    int fn = Integer.parseInt(name.substring(1));
+                    return fn <= 12 ? KeyEvent.KEYCODE_F1 + fn - 1 : 326 + fn - 13;
+                }
                 if (name.length() == 1) {
                     char c = name.charAt(0);
                     if (c >= 'a' && c <= 'z') return KeyEvent.KEYCODE_A + (c - 'a');
@@ -1390,11 +1393,13 @@ final class TestAgent {
         // A key with Control is offered to the keymap first, as NsgoView.dispatchKeyEvent offers it before the window's input stage tries it as a shortcut, so a KeyAlways binding takes Control+A before the field selects all. A consumed key is released at once so its consumed state cannot leak into the next test.
         view.inputGate.enterScripted();
         try {
-            if ((meta & KeyEvent.META_CTRL_ON) != 0 && view.keyBindingShortcut(down)) {
-                view.keyBindingShortcut(up);
-                return;
+            if ((meta & KeyEvent.META_CTRL_ON) != 0 && !view.capturesHardwareKey(down)) {
+                if (view.keyBindingShortcut(down)) {
+                    view.keyBindingShortcut(up);
+                    return;
+                }
+                if (a.dispatchKeyShortcutEvent(down)) return;
             }
-            if ((meta & KeyEvent.META_CTRL_ON) != 0 && a.dispatchKeyShortcutEvent(down)) return;
             if (!a.dispatchKeyEvent(down)) view.searchFocus(down);
             a.dispatchKeyEvent(up);
         } finally {

@@ -286,10 +286,10 @@ domains:
         status: supported
       ios:
         status: supported
-        notes: Full multi-touch, gestures, hardware keymaps, system gesture deferral, and Core Haptics; desktop-only global hotkeys, pointer lock/watch, cursor point, and idle time are gated off by Env.
+        notes: Full multi-touch, gestures, hardware keymaps, focused and input-passthrough hardware key interception, system gesture deferral, and Core Haptics; desktop-only global hotkeys, pointer lock/watch, cursor point, and idle time are gated off by Env.
       tvos:
         status: partial
-        notes: Supports Siri Remote select, directional focus, indirect scroll pans, and hardware keyboard shortcuts; direct touch, pinch/rotate, haptics, and desktop pointer services are unavailable.
+        notes: Supports Siri Remote select, directional focus, indirect scroll pans, and hardware keyboard shortcuts and focused/input-passthrough key interception; direct touch, pinch/rotate, haptics, and desktop pointer services are unavailable.
         fallback: Unsupported pointer/haptic/desktop items report unavailable or act as safe no-ops gated by Env flags.
       watchos:
         status: partial
@@ -297,7 +297,7 @@ domains:
         fallback: Desktop input items and multi-touch gestures are safe no-ops; modified key steps skip cleanly in nsgotest.
       android:
         status: supported
-        notes: Full touch, multi-touch pinch/pan/rotate, hardware keymaps, haptics, and system gesture exclusion; desktop-only global hotkeys, pointer lock/watch, and idle time are gated off by Env.
+        notes: Full touch, multi-touch pinch/pan/rotate, hardware keymaps, focused and input-passthrough hardware key interception, haptics, and system gesture exclusion; desktop-only global hotkeys, pointer lock/watch, and idle time are gated off by Env.
       windows:
         status: supported
         notes: Full mouse, touch, touchpad scroll, pinch, keymaps, global hotkeys, pointer lock/watch, cursor point, and idle time; haptics are absent on desktop hardware and degrade to no-ops.

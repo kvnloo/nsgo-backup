@@ -111,8 +111,15 @@ func registerInput() {
 	editorPress := objc.MethodDef{Cmd: sel("pressesBegan:withEvent:"), Fn: func(self objc.ID, cmd objc.SEL, presses, event objc.ID) {
 		in := inputOf(self)
 		if in != nil {
-			if v := views[self]; v != nil && v.surface != nil && !iosInputAllowed(v.surface.window, event) {
-				return
+			if v := views[self]; v != nil && v.surface != nil {
+				if !iosInputAllowed(v.surface.window, event) {
+					return
+				}
+				v.surface.noteModifiers(presses, true)
+				if v.surface.engine != nil && v.surface.fieldKeys(v, presses) {
+					v.surface.keyMatcher.Reset()
+					return
+				}
 			}
 			if in.fs.Config.ReportTextCommands && !in.fs.Config.Disabled {
 				consumed := false
@@ -407,6 +414,26 @@ func (v *view) setEditor(multiline bool) {
 }
 
 func (in *input) text() string { return apple.GoString(in.field.Send(selText)) }
+
+// hasMarkedText reports whether UIKit's UITextInput currently has a non-nil markedTextRange (active IME composition).
+func (in *input) hasMarkedText() bool {
+	return in != nil && in.field != 0 && in.field.Send(sel("markedTextRange")) != 0
+}
+
+// hasKeyAncestor reports whether a live mounted view around v hears keys (View.OnKeyDown or OnKeyUp).
+func (v *view) hasKeyAncestor() bool {
+	if v == nil || v.surface == nil {
+		return false
+	}
+	return iosAncestorHearsKeys(v, nil, func(cur *view) (*view, driver.EventMask, bool) {
+		p := cur.up
+		if p == nil {
+			return nil, 0, false
+		}
+		alive := int(p.id) < len(v.surface.views) && v.surface.views[p.id] == p
+		return p, p.events, alive
+	})
+}
 
 // markedText is what an input method composes in the editor, if it does.
 func (in *input) markedText() (string, bool) {

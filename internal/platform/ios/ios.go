@@ -322,6 +322,8 @@ type surface struct {
 	keyLayout  driver.KeyLayout
 	// keysHeld are the hardware keys whose down was reported, by UIKeyboardHIDUsage: the view the down went to, 0 for none, and the name it reported, which the key's up reports wherever the focus has gone since.
 	keysHeld map[int]heldKey
+	// modHeld tracks physically held hardware modifiers (including while a text editor has focus) so synthesized chords see held modifiers reliably.
+	modHeld  map[int]string
 	heldKeys bool // ItemKeymap's HeldKeys: report every hardware key going down and up, not only a focused view's
 	// commandMenuKeys are the commands UIKit's main menu was last asked to build.
 	commandMenuKeys []driver.KeyBinding
@@ -3066,6 +3068,8 @@ func (s *surface) delete(v *view, kept bool) {
 	delete(views, v.native)
 	if v.input != nil {
 		delete(views, v.input.field)
+		// The ups of the keys held in a removed editor may never reach the surface.
+		clear(s.modHeld)
 	}
 	v.native.Send(selRelease)
 	s.views[v.id] = nil
@@ -3265,21 +3269,15 @@ func (v *view) indexAt(p apple.CGPoint) int {
 		float64(box.Size.Width), float64(box.Size.Height)))
 }
 
-// UIKeyboardHIDUsage codes of the keys core.NormalizeKey names.
-var keyNames = map[int]string{
-	40: "enter", 88: "enter", 41: "escape", 43: "tab", 44: "space", 42: "backspace", 76: "delete",
-	82: "up", 81: "down", 80: "left", 79: "right", 74: "home", 77: "end", 75: "pageup", 78: "pagedown",
-	58: "f1", 59: "f2", 60: "f3", 61: "f4", 62: "f5", 63: "f6", 64: "f7", 65: "f8", 66: "f9",
-	67: "f10", 68: "f11", 69: "f12",
-	87: "+", // UIKeyboardHIDUsageKeypadPlus
-}
-
 // pressesBegan takes hardware key presses the keymap binds, as EventKey,
 // and passes the rest on.
 func pressesBegan(self objc.ID, cmd objc.SEL, presses, event objc.ID) {
 	app := pressSurface(self)
 	if app != nil && !iosInputAllowed(app.window, event) {
 		return
+	}
+	if app != nil {
+		app.noteModifiers(presses, true)
 	}
 	if app != nil && typesKey(presses) {
 		app.engine.InputModality(driver.ModalityKeyboard)
@@ -3309,7 +3307,7 @@ func pressesBegan(self objc.ID, cmd objc.SEL, presses, event objc.ID) {
 			if key := press.Send(sel("key")); key != 0 {
 				var ok bool
 				usage := objc.Send[int](key, sel("keyCode"))
-				name, ok = keyNames[usage]
+				name, ok = iosHIDKeyNames[usage]
 				if !ok {
 					name = strings.ToLower(apple.GoString(key.Send(sel("charactersIgnoringModifiers"))))
 				}
@@ -3348,27 +3346,16 @@ func pressesBegan(self objc.ID, cmd objc.SEL, presses, event objc.ID) {
 	}
 }
 
-// modifierUsages are the UIKeyboardHIDUsage codes of the modifier keys, by the name core.NormalizeKey gives a modifier pressed alone. The keymap leaves them out, as no binding takes a modifier alone.
-var modifierUsages = map[int]string{
-	224: "ctrl", 228: "ctrl", 225: "shift", 229: "shift", 226: "alt", 230: "alt", 227: "meta", 231: "meta",
-}
-
-// heldKey is a hardware key whose down was reported: the view it went to, 0 for none, and the name it reported.
+// heldKey is a hardware key whose down was reported: the view it went to, 0 for none, the name it reported, and whether a view around a field consumed it, which keeps a UIKeyCommand of the same press from firing.
 type heldKey struct {
-	id   driver.NodeID
-	name string
+	id       driver.NodeID
+	name     string
+	consumed bool
 }
 
 // pressesKey names a UIKey as driver.NormalizeKey does, without modifiers, a modifier pressed alone included, or "" for none.
 func pressesKey(key objc.ID) string {
-	code := objc.Send[int](key, sel("keyCode"))
-	if name, ok := modifierUsages[code]; ok {
-		return name
-	}
-	if name, ok := keyNames[code]; ok {
-		return name
-	}
-	return strings.ToLower(apple.GoString(key.Send(sel("charactersIgnoringModifiers"))))
+	return iosKeyName(objc.Send[int](key, sel("keyCode")), apple.GoString(key.Send(sel("charactersIgnoringModifiers"))))
 }
 
 // withModifier returns m with the modifier a key named name is, if it is one, held or not.
@@ -3435,9 +3422,98 @@ func (s *surface) pressKeys(presses objc.ID) bool {
 		if s.keysHeld == nil {
 			s.keysHeld = map[int]heldKey{}
 		}
-		s.keysHeld[code] = heldKey{ev.ID, name}
+		s.keysHeld[code] = heldKey{id: ev.ID, name: name}
 	})
 	return consumed
+}
+
+// passingField returns the focused text input view of s when key name (going
+// down with mods) passes on from it (driver.InputPassesKey) to a live ancestor
+// that hears keys, or nil.
+func (s *surface) passingField(name string, mods driver.Modifiers) *view {
+	for _, v := range s.views {
+		if v == nil || v.input == nil || !v.input.focused {
+			continue
+		}
+		if iosFieldPassesKey(name, mods, v.input.multiline, v.input.hasMarkedText(), v.hasKeyAncestor()) {
+			return v
+		}
+		return nil
+	}
+	return nil
+}
+
+// fieldKeys offers hardware keys going down in presses that focused input v
+// passes on (driver.InputPassesKey) to the views around v that hear keys,
+// before the keymap and UIKit's editing or Tab focus traversal, and reports
+// whether one consumed a key.
+func (s *surface) fieldKeys(v *view, presses objc.ID) bool {
+	if v == nil || v.input == nil || int(v.id) >= len(s.views) || s.views[v.id] != v {
+		return false
+	}
+	composing := v.input.hasMarkedText()
+	ancestorHears := v.hasKeyAncestor()
+	if composing || !ancestorHears {
+		return false
+	}
+	deadline := time.Now().Add(apple.KeyDownWait)
+	consumed := false
+	apple.ForEach(presses, func(press objc.ID) {
+		key := press.Send(sel("key"))
+		if key == 0 {
+			return
+		}
+		name := pressesKey(key)
+		if name == "" {
+			return
+		}
+		code := objc.Send[int](key, sel("keyCode"))
+		mods := withModifier(s.heldModifiers(apple.Modifiers(objc.Send[uint](key, sel("modifierFlags")))), name, true)
+		if !iosFieldPassesKey(name, mods, v.input.multiline, composing, ancestorHears) {
+			return
+		}
+		if !mods.HoldsShortcut(false) {
+			s.engine.InputModality(driver.ModalityKeyboard)
+		}
+		if held, ok := s.keysHeld[code]; ok {
+			delete(s.keysHeld, code)
+			s.engine.Dispatch(driver.Event{Kind: driver.EventKeyUp, ID: held.id, Text: held.name, KeyCode: driver.USBKeyCode(uint16(code)), Modifiers: withModifier(mods, held.name, false), Composing: false})
+		}
+		ev := driver.Event{Kind: driver.EventKeyDown, ID: v.id, Text: name, KeyCode: driver.USBKeyCode(uint16(code)), Modifiers: mods}
+		taken, reported, _ := s.engine.DispatchKeyDownTimeout(ev, time.Until(deadline))
+		if !reported {
+			return
+		}
+		if s.keysHeld == nil {
+			s.keysHeld = map[int]heldKey{}
+		}
+		s.keysHeld[code] = heldKey{id: v.id, name: name, consumed: taken}
+		consumed = consumed || taken
+	})
+	return consumed
+}
+
+// noteModifiers records or clears physically held hardware modifier keys in presses.
+func (s *surface) noteModifiers(presses objc.ID, down bool) {
+	apple.ForEach(presses, func(press objc.ID) {
+		key := press.Send(sel("key"))
+		if key == 0 {
+			return
+		}
+		code := objc.Send[int](key, sel("keyCode"))
+		name, ok := iosModifierUsages[code]
+		if !ok {
+			return
+		}
+		if down {
+			if s.modHeld == nil {
+				s.modHeld = map[int]string{}
+			}
+			s.modHeld[code] = name
+		} else {
+			delete(s.modHeld, code)
+		}
+	})
 }
 
 // releasePresses reports the up of each hardware key in presses whose down was reported, to the view its down went to, with the modifiers still held, the released one not among them while no other key of its name is held.
@@ -3466,11 +3542,14 @@ func (s *surface) releasePresses(presses, event objc.ID) {
 	})
 }
 
-// heldModifiers returns m with the modifier keys whose down the surface reported and that are still held: UIKit's flags can miss one, as they miss the first Shift a simulator's synthesized keyboard holds in a newly launched app.
+// heldModifiers returns m with the modifier keys whose down the surface observed and that are still held: UIKit's flags can miss one, as they miss the first Shift a simulator's synthesized keyboard holds in a newly launched app.
 func (s *surface) heldModifiers(m driver.Modifiers) driver.Modifiers {
 	for _, held := range s.keysHeld {
 		// withModifier leaves m as it is for a key that is no modifier.
 		m = withModifier(m, held.name, true)
+	}
+	for _, name := range s.modHeld {
+		m = withModifier(m, name, true)
 	}
 	return m
 }
@@ -3482,6 +3561,11 @@ func (s *surface) holds(name string) bool {
 			return true
 		}
 	}
+	for _, mod := range s.modHeld {
+		if mod == name {
+			return true
+		}
+	}
 	return false
 }
 
@@ -3489,6 +3573,7 @@ func (s *surface) holds(name string) bool {
 func (s *surface) releaseKeys() {
 	s.keyMatcher.Reset()
 	s.stopKeyRepeat()
+	clear(s.modHeld)
 	if s.engine == nil {
 		return
 	}
@@ -3539,6 +3624,9 @@ func pressesEnded(self objc.ID, cmd objc.SEL, presses, event objc.ID) {
 	app := pressSurface(self)
 	if app != nil && !iosInputAllowed(app.window, event) {
 		return
+	}
+	if app != nil {
+		app.noteModifiers(presses, false)
 	}
 	if app != nil && app.engine != nil {
 		app.releasePresses(presses, event)

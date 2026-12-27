@@ -432,9 +432,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** Set while a key Go did not consume re-enters the Activity's dispatch, so that no NSGo view asks Go about that same key again. UI thread only. */
     private static boolean deliveringHardwareContinuation;
     private final HardwareKeys hardwareKeys = new HardwareKeys(new HardwareKeys.Host() {
-        @Override public int target() {
+        @Override public int target(HardwareKeys.Event event, int modifiers) {
+            View focused = findFocus();
+            Node field = inputNodeOf(focused);
+            if (field != null) {
+                return field.field.passesKey(event.name, modifiers) && hasKeyAncestor(field) ? field.id : -1;
+            }
             if ((focusKeyUse() & Protocol.KEY_USE_TEXT) != 0) return -1;
-            Node node = byView.get(findFocus());
+            Node node = byView.get(focused);
             return node != null && node.has(Protocol.EVENT_KEY_DOWN) ? node.id : 0;
         }
         @Override public boolean heldKeys() { return reportHeldKeys; }
@@ -461,12 +466,19 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             // The key passed the test input gate as it arrived; its continuation may come after the scripted step that sent it.
             inputGate.enterScripted();
             try {
-                if (surface == 0 && activity != null) {
-                    deliveringHardwareContinuation = true;
-                    try { activity.dispatchKeyEvent(key); }
-                    finally { deliveringHardwareContinuation = false; }
-                } else {
-                    continueHardwareKey(key);
+                deliveringHardwareContinuation = true;
+                try {
+                    if (surface == 0 && activity != null) {
+                        if (!activity.dispatchKeyEvent(key)
+                                && (key.getMetaState() & KeyEvent.META_CTRL_ON) != 0
+                                && key.getAction() == KeyEvent.ACTION_DOWN) {
+                            activity.dispatchKeyShortcutEvent(key);
+                        }
+                    } else {
+                        continueHardwareKey(key);
+                    }
+                } finally {
+                    deliveringHardwareContinuation = false;
                 }
             } finally {
                 inputGate.leaveScripted();
@@ -8034,15 +8046,51 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         mouse.keyEvent(e);
         // A key the window delivers is the keyboard's input, unless it is a shortcut (HardwareKeys.holdsShortcut). An IME's action or committed Return, which a field offers to keyBinding, leaves the modality, as a software Return does on iOS.
         if (e.getAction() == KeyEvent.ACTION_DOWN && !KeyEvent.isModifierKey(e.getKeyCode()) && !HardwareKeys.holdsShortcut(e.getMetaState(), e.getUnicodeChar(e.getMetaState()), e.getUnicodeChar(0))) modality(Protocol.MODALITY_KEYBOARD);
-        if (!deliveringHardwareContinuation && e.isFromSource(android.view.InputDevice.SOURCE_KEYBOARD)
-                && (e.getAction() == KeyEvent.ACTION_DOWN || e.getAction() == KeyEvent.ACTION_UP)) {
-            int scan = e.getScanCode(), code = e.getKeyCode();
-            long identity = ((long) e.getDeviceId() << 32) | (scan != 0 ? scan : 0x10000 | code);
-            HardwareKeys.Event key = new HardwareKeys.Event(identity, scan, code, physicalKeyName(e), modifiers(e.getMetaState()),
-                    e.getAction() == KeyEvent.ACTION_DOWN, e.getRepeatCount() > 0, new KeyEvent(e));
-            if (hardwareKeys.dispatch(key)) return true;
-        }
+        if (e.isFromSource(android.view.InputDevice.SOURCE_KEYBOARD) && dispatchHardwareKey(e)) return true;
         return continueHardwareKey(e);
+    }
+
+    private boolean dispatchHardwareKey(KeyEvent e) {
+        if (deliveringHardwareContinuation || e == null
+                || (e.getAction() != KeyEvent.ACTION_DOWN && e.getAction() != KeyEvent.ACTION_UP)) {
+            return false;
+        }
+        int scan = e.getScanCode(), code = e.getKeyCode();
+        long identity = ((long) e.getDeviceId() << 32) | (scan != 0 ? scan : 0x10000 | code);
+        HardwareKeys.Event key = new HardwareKeys.Event(identity, scan, code, physicalKeyName(e), modifiers(e.getMetaState()),
+                e.getAction() == KeyEvent.ACTION_DOWN, e.getRepeatCount() > 0, new KeyEvent(e));
+        return hardwareKeys.dispatch(key);
+    }
+
+    boolean capturesHardwareKey(KeyEvent e) {
+        int scan = e.getScanCode(), code = e.getKeyCode();
+        long identity = ((long) e.getDeviceId() << 32) | (scan != 0 ? scan : 0x10000 | code);
+        HardwareKeys.Event key = new HardwareKeys.Event(identity, scan, code, physicalKeyName(e), modifiers(e.getMetaState()),
+                true, e.getRepeatCount() > 0, null);
+        return hardwareKeys.captures(key);
+    }
+
+    /** The live KindInput node owning view when view is an InputField, or null. */
+    private Node inputNodeOf(View view) {
+        if (!(view instanceof InputField)) return null;
+        if (focusedInput != null && focusedInput.field == view && nodes.get(focusedInput.id) == focusedInput) {
+            return focusedInput;
+        }
+        for (View v = view; v != null; ) {
+            Node n = byView.get(v);
+            if (n != null) return nodes.get(n.id) == n && n.field == view ? n : null;
+            ViewParent parent = v.getParent();
+            v = parent instanceof View ? (View) parent : null;
+        }
+        return null;
+    }
+
+    /** Whether any live mounted ancestor of node has EVENT_KEY_DOWN (set for both OnKeyDown and OnKeyUp). */
+    private boolean hasKeyAncestor(Node node) {
+        for (Node p = node == null ? null : node.up; p != null; p = p.up) {
+            if (nodes.get(p.id) == p && p.has(Protocol.EVENT_KEY_DOWN)) return true;
+        }
+        return false;
     }
 
     private boolean continueHardwareKey(KeyEvent event) {
@@ -8499,6 +8547,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             return String.valueOf((char) ('0' + code - KeyEvent.KEYCODE_NUMPAD_0));
         }
         if (code >= KeyEvent.KEYCODE_F1 && code <= KeyEvent.KEYCODE_F12) return "f" + (code - KeyEvent.KEYCODE_F1 + 1);
+        if (code >= 326 && code <= 337) return "f" + (code - 326 + 13); // KEYCODE_F13 .. KEYCODE_F24
+        if (code == 0) {
+            int scan = e.getScanCode();
+            if (scan >= 183 && scan <= 194) return "f" + (scan - 183 + 13); // Linux KEY_F13 .. KEY_F24
+        }
         switch (code) {
             case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_NUMPAD_ENTER: return "enter";
             case KeyEvent.KEYCODE_ESCAPE: return "escape";
@@ -9182,6 +9235,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 boolean consumed = NsgoView.this.keyBinding(down);
                 if (consumed) NsgoView.this.keyBinding(new KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0));
                 return consumed;
+            }
+
+            @Override public boolean passKey(KeyEvent event) {
+                return n.field != null && n.field.hasFocus() && dispatchHardwareKey(event);
             }
 
             @Override public void send(int kind, long count, int index, String text, boolean finished) {
