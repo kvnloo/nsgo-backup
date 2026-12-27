@@ -1,8 +1,6 @@
 package base
 
 import (
-	"slices"
-
 	"github.com/nsgo-dev/nsgo/base/internal/parts"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -144,7 +142,7 @@ func (s Select) Render(cx *core.Scope) core.Node {
 	}
 	current := core.NewMemoFunc(cx, value, sameValue)
 	searchable := func() bool { return is(s.Searchable) }
-	lb := newListbox(cx, s.Items, searchable, listQuery{controlled: s.Query, def: func() string { return s.DefaultQuery }})
+	lb := newListbox(cx, s.Items, searchable, listQuery{controlled: s.Query, def: func() string { return s.DefaultQuery }}, false)
 	anchor := s.Ref
 	if anchor == nil {
 		anchor = new(core.Ref)
@@ -231,10 +229,9 @@ func (s Select) Render(cx *core.Scope) core.Node {
 			}
 			asked := how
 			how = openedByPress
-			lb.opened(func(shown *listShown, items []SelectItem) int {
+			lb.opened(func(shown *listShown, _ []SelectItem) int {
 				if v := current.GetUntracked(); v != nil {
-					i := slices.IndexFunc(items, func(it SelectItem) bool { return it.Value == *v && !it.Disabled })
-					if i >= 0 && shown.rowOf(i) >= 0 {
+					if i := lb.index.GetUntracked().findEnabledValue(*v); i >= 0 && shown.rowOf(i) >= 0 {
 						return i
 					}
 				}
@@ -269,7 +266,7 @@ func (s Select) Render(cx *core.Scope) core.Node {
 		}
 		from := -1
 		if v := core.Untracked(cx, value); v != nil {
-			from = slices.IndexFunc(lb.index.GetUntracked().items, func(it SelectItem) bool { return it.Value == *v })
+			from = lb.index.GetUntracked().findValue(*v)
 		}
 		if next := choosable(lb.typed(r, from)); next != nil {
 			choose(next)
@@ -319,7 +316,7 @@ func (s Select) Render(cx *core.Scope) core.Node {
 		Controls: []*core.Ref{lb.listboxRef},
 		AccessibilityValue: func() core.AccessibilityValue {
 			if v := current.Get(); v != nil {
-				return selectedTitles(s.Items(), []string{*v})
+				return core.AccessibilityValue{Text: lb.index.Get().titleOf(*v)}
 			}
 			return core.AccessibilityValue{}
 		},

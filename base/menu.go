@@ -49,6 +49,10 @@ type menuContext struct {
 	// keys is this level's items and keys in a desktop popup; nil in a
 	// sheet.
 	keys *menuLevel
+	// hideStyle caches hiddenUnlessShown for this level so sheet items share
+	// one closure instead of allocating per MenuItem/MenuSeparator.
+	hideStyle func() core.Style
+	hideLevel int
 }
 
 // shown reports, tracked, whether a sheet shows this level's items.
@@ -66,12 +70,18 @@ func (m *menuContext) hiddenUnlessShown() func() core.Style {
 	if m == nil || !m.sheet {
 		return nil
 	}
-	return func() core.Style {
+	if m.hideStyle != nil && m.hideLevel == m.level {
+		return m.hideStyle
+	}
+	fn := func() core.Style {
 		if m.shown() {
 			return core.Style{}
 		}
 		return core.Style{Display: core.DisplayNone}
 	}
+	m.hideStyle = fn
+	m.hideLevel = m.level
+	return fn
 }
 
 var menuKey = core.NewKey[*menuContext]("menu", nil)
@@ -309,8 +319,11 @@ func (i MenuItem) Render(cx *core.Scope) core.Node {
 	children := i.Children
 	if i.Indicator != nil {
 		states := func() core.PartStates { return core.PartStates{Checked: is(i.Checked), Disabled: is(i.Disabled)} }
-		children = append([]core.Node{core.View{Class: i.IndicatorClass, Style: i.IndicatorStyle, PartStates: states,
-			NoFocus: true, Children: []core.Node{i.Indicator}}}, children...)
+		out := make([]core.Node, len(children)+1)
+		out[0] = core.View{Class: i.IndicatorClass, Style: i.IndicatorStyle, PartStates: states,
+			NoFocus: true, Children: []core.Node{i.Indicator}}
+		copy(out[1:], children)
+		children = out
 	}
 	if menu != nil && menu.sheet {
 		// Only the items of the level shown are there, for screen readers

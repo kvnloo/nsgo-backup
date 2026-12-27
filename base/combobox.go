@@ -147,9 +147,8 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 	var latest []string
 	cx.Effect(func() { latest = current.Get() })
 	searching := func() bool { return true }
-	lb := newListbox(cx, c.Items, searching, listQuery{controlled: c.Query, def: func() string { return c.DefaultQuery }})
+	lb := newListbox(cx, c.Items, searching, listQuery{controlled: c.Query, def: func() string { return c.DefaultQuery }}, c.NoFilter)
 	lb.announce = true
-	lb.noFilter = c.NoFilter
 	anchor, field, panel := new(core.Ref), new(core.Ref), new(core.Ref)
 	// typed: something was typed since the list opened, so the input shows
 	// the query, else one value's title. pending is what was typed while
@@ -267,18 +266,27 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 			selected := current.GetUntracked()
 			selSet := selectedSet.GetUntracked()
 			lb.opened(func(shown *listShown, items []SelectItem) int {
-				for i, it := range items {
-					if it.Disabled {
-						continue
+				if selSet != nil {
+					for _, e := range shown.enabled {
+						if _, match := selSet[items[e.item].Value]; match {
+							return e.item
+						}
 					}
-					var match bool
-					if selSet != nil {
-						_, match = selSet[it.Value]
-					} else {
-						match = len(selected) == 1 && selected[0] == it.Value
-					}
-					if match && shown.rowOf(i) >= 0 {
-						return i
+					return asked.initial(shown)
+				}
+				if len(selected) != 1 {
+					return asked.initial(shown)
+				}
+				x := lb.index.GetUntracked()
+				if i := x.findEnabledValue(selected[0]); i >= 0 && shown.rowOf(i) >= 0 {
+					return i
+				}
+				if x.byValue != nil && !x.hasDupValues {
+					return asked.initial(shown)
+				}
+				for _, e := range shown.enabled {
+					if items[e.item].Value == selected[0] {
+						return e.item
 					}
 				}
 				return asked.initial(shown)
@@ -341,12 +349,7 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 		if len(v) == 0 {
 			return ""
 		}
-		for _, it := range c.Items() {
-			if it.Value == v[0] {
-				return it.Title
-			}
-		}
-		return ""
+		return lb.index.Get().titleOf(v[0])
 	}
 	text := core.Input{Ref: field, Placeholder: c.Placeholder, AutoFocus: c.AutoFocus, NoAutoCorrect: true, ReadonlyFunc: disabled, Disabled: c.Disabled,
 		Role: core.RoleCombobox, Invalid: c.Invalid, Label: c.Label, Expanded: shown, Class: c.InputClass, Style: c.InputStyle,
@@ -357,7 +360,7 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 			}
 			return chosenTitle()
 		},
-		AccessibilityValue: func() core.AccessibilityValue { return selectedTitles(c.Items(), current.Get()) },
+		AccessibilityValue: func() core.AccessibilityValue { return lb.index.Get().selectedTitles(current.Get()) },
 		OnFocus: func() {
 			if core.Untracked(cx, disabled) {
 				byApp = false
@@ -421,7 +424,7 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 				c.OnQueryChange(text)
 			}
 		}}
-	children := []core.Node{}
+	children := make([]core.Node, 0, 10)
 	if c.Prefix != nil {
 		children = append(children, withDisabled(c.Prefix, c.Disabled))
 	}

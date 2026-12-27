@@ -1,12 +1,12 @@
 package base
 
 import (
-	"reflect"
-	"slices"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+func noopPress(core.PressEvent) {}
 
 // Tab is one tab of a tab list, in Tabs with the others. The app keeps
 // which is selected and shows its content beside the list.
@@ -41,7 +41,7 @@ type Tab struct {
 func (t Tab) Render(cx *core.Scope) core.Node {
 	press := t.OnPress
 	if press == nil {
-		press = func(core.PressEvent) {}
+		press = noopPress
 	}
 	return rovingView(cx, core.View{Class: t.Class, Style: t.Style, StyleFunc: t.StyleFunc, Role: core.RoleTab, Label: t.Label, LabelFunc: t.LabelFunc, Hint: t.Hint, HintFunc: t.HintFunc, TestID: t.TestID, OnLayout: t.OnLayout, OnFocusIn: t.OnFocusIn, OnFocusOut: t.OnFocusOut, Tooltip: t.Tooltip,
 		AccessibilityValue: t.AccessibilityValue, Controls: t.Controls, ControlsFunc: t.ControlsFunc, Disabled: t.Disabled, Invalid: t.Invalid, Selected: t.Selected, OnPress: press, Children: t.Children}, t.Selected, func() { press(core.PressEvent{}) })
@@ -93,10 +93,17 @@ func (t Tabs) Render(cx *core.Scope) core.Node {
 	if t.Axis != nil {
 		group.axis, group.hasAxis = *t.Axis, true
 	}
-	children := append(slices.Clip(t.Children), group.keys())
-	if t.IndicatorClass != "" || !reflect.ValueOf(t.IndicatorStyle).IsZero() {
-		children = append([]core.Node{t.indicator(group)}, children...)
+	hasIndicator := t.IndicatorClass != "" || !t.IndicatorStyle.IsZero()
+	extra := 1
+	if hasIndicator {
+		extra = 2
 	}
+	children := make([]core.Node, 0, len(t.Children)+extra)
+	if hasIndicator {
+		children = append(children, t.indicator(group))
+	}
+	children = append(children, t.Children...)
+	children = append(children, group.keys())
 	return core.View{Class: t.Class, Style: t.Style, StyleFunc: t.StyleFunc, Role: core.RoleTabList, Invalid: t.Invalid, Label: t.Label, LabelFunc: t.LabelFunc, TestID: t.TestID, OnLayout: t.OnLayout, OnFocusIn: t.OnFocusIn, OnFocusOut: t.OnFocusOut, Tooltip: t.Tooltip,
 		Children: children}
 }

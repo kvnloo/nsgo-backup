@@ -3,7 +3,6 @@ package base
 import (
 	"cmp"
 	"slices"
-	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -78,8 +77,9 @@ type List struct {
 type listKeys struct {
 	list    *List
 	columns int
-	// at is where the cursor's key was found last, to look there first.
-	at int
+	// at and anchorAt are where the cursor's and anchor's keys were found last,
+	// to look there first before falling back to a scan.
+	at, anchorAt int
 	// first and last are the rows wholly shown, -1 before the list
 	// reports them.
 	first, last int
@@ -107,6 +107,13 @@ func (k *listKeys) cursor() int {
 		return -1
 	}
 	n := k.list.Count()
+	if k.list.Key == nil {
+		if idx, ok := c.(int); ok && idx >= 0 && idx < n {
+			k.at = idx
+			return idx
+		}
+		return -1
+	}
 	if k.at >= 0 && k.at < n && k.key(k.at) == c {
 		return k.at
 	}
@@ -145,6 +152,7 @@ func (k *listKeys) moveTo(i int, extend bool) {
 		if extend && s.Multiple() && s.Anchor() != nil {
 			k.extendTo(i)
 		} else {
+			k.anchorAt = i
 			s.Set(k.key(i))
 		}
 	})
@@ -162,11 +170,22 @@ func (k *listKeys) moveTo(i int, extend bool) {
 func (k *listKeys) extendTo(i int) {
 	s := k.list.Selection
 	anchor := s.Anchor()
+	n := k.list.Count()
 	from := i
-	for j := range k.list.Count() {
-		if k.key(j) == anchor {
-			from = j
-			break
+	if k.list.Key == nil {
+		if idx, ok := anchor.(int); ok && idx >= 0 && idx < n {
+			from = idx
+			k.anchorAt = idx
+		}
+	} else if k.anchorAt >= 0 && k.anchorAt < n && k.key(k.anchorAt) == anchor {
+		from = k.anchorAt
+	} else {
+		for j := range n {
+			if k.key(j) == anchor {
+				from = j
+				k.anchorAt = j
+				break
+			}
 		}
 	}
 	lo, hi := min(from, i), max(from, i)
@@ -179,28 +198,47 @@ func (k *listKeys) extendTo(i int) {
 
 // changeSelection runs fn, a user's change to the selection, and reports it to OnSelectionChange when the chosen rows differ after it. The Selection methods themselves stay silent, so the app's own writes do not look like the user's choices.
 func (k *listKeys) changeSelection(fn func()) {
+	if k.list.OnSelectionChange == nil {
+		fn()
+		return
+	}
 	s := k.list.Selection
-	before := s.Keys()
+	nBefore := len(s.order)
+	var before0 any
+	var before []any
+	if nBefore == 1 {
+		before0 = s.order[0]
+	} else if nBefore > 1 {
+		before = slices.Clone(s.order)
+	}
 	fn()
-	if k.list.OnSelectionChange != nil && !sameRows(before, s.Keys()) {
+	var changed bool
+	switch {
+	case nBefore != len(s.order):
+		changed = true
+	case nBefore == 0:
+		changed = false
+	case nBefore == 1:
+		changed = s.order[0] != before0
+	default:
+		changed = !sameSelectionRows(before, s)
+	}
+	if changed {
 		k.list.OnSelectionChange(s)
 	}
 }
 
-// sameRows reports whether a and b, keys a Selection holds and so without repeats, are the same rows in any order.
-func sameRows(a, b []any) bool {
-	if len(a) != len(b) {
+// sameSelectionRows reports whether before (unique keys snapshotted from s.order)
+// holds the same set of rows as s currently holds, in any order, without allocating.
+func sameSelectionRows(before []any, s *Selection) bool {
+	if len(before) != len(s.order) {
 		return false
 	}
-	if slices.Equal(a, b) {
+	if slices.Equal(before, s.order) {
 		return true
 	}
-	in := make(map[any]struct{}, len(a))
-	for _, key := range a {
-		in[key] = struct{}{}
-	}
-	for _, key := range b {
-		if _, ok := in[key]; !ok {
+	for _, key := range before {
+		if _, ok := s.chosen[key]; !ok {
 			return false
 		}
 	}
@@ -237,21 +275,18 @@ func (k *listKeys) activate(i int) {
 // from the row after the cursor when one character repeats, as a tree's.
 func (k *listKeys) typed(prefix string) {
 	n := k.list.Count()
-	chars := []rune(prefix)
-	repeated := true
-	for _, c := range chars {
-		repeated = repeated && c == chars[0]
+	if n == 0 || prefix == "" {
+		return
 	}
-	if repeated {
-		prefix = string(chars[0])
-	}
-	start := max(k.cursor(), 0)
-	if repeated && k.cursor() >= 0 {
+	prefix, repeated := repeatedRunePrefix(prefix)
+	cur := k.cursor()
+	start := max(cur, 0)
+	if repeated && cur >= 0 {
 		start++
 	}
 	for i := range n {
 		row := (start + i) % n
-		if strings.HasPrefix(strings.ToLower(k.list.RowLabel(row)), prefix) {
+		if hasFoldPrefix(k.list.RowLabel(row), prefix) {
 			k.moveTo(row, false)
 			return
 		}
@@ -322,8 +357,10 @@ func (k *listKeys) press(i int, e core.PressEvent, touch bool) {
 		case s.Multiple() && m.Shift && s.Anchor() != nil:
 			k.extendTo(i)
 		case s.Multiple() && (m.Platform || m.Control || touch):
+			k.anchorAt = i
 			s.Toggle(k.key(i))
 		default:
+			k.anchorAt = i
 			s.Set(k.key(i))
 		}
 	})
@@ -343,7 +380,7 @@ func (l List) Render(cx *core.Scope) core.Node {
 	}
 	// spoken is the row the screen reader's focus goes to, -1 for none.
 	spoken := core.NewSignal(cx, -1)
-	k := &listKeys{list: &l, columns: columns, first: -1, last: -1, loadAt: -1, ref: ref, animate: !core.Untracked(cx, env.ReduceMotion),
+	k := &listKeys{list: &l, columns: columns, at: -1, anchorAt: -1, first: -1, last: -1, loadAt: -1, ref: ref, animate: !core.Untracked(cx, env.ReduceMotion),
 		announce: func(i int) {
 			if core.Untracked(cx, env.ScreenReader) {
 				spoken.Set(i)
@@ -361,9 +398,9 @@ func (l List) Render(cx *core.Scope) core.Node {
 	focused, held := core.NewSignal(cx, false), core.NewSignal(cx, 0)
 	take := func() { held.Update(func(n int) int { return n + 1 }) }
 	cell := func(cx *core.Scope, r core.ListRow) core.Node {
-		content := []core.Node{}
+		var content []core.Node
 		if l.Row != nil {
-			content = append(content, l.Row(cx, r))
+			content = []core.Node{l.Row(cx, r)}
 		}
 		v := core.View{Class: l.ItemClass, Style: l.ItemStyle, StyleFunc: l.ItemStyleFunc, Children: content}
 		if l.RowLabel != nil {
