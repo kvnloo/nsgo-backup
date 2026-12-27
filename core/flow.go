@@ -41,6 +41,13 @@ type Catch struct {
 // Render implements Node.
 func (c Catch) Render(*Scope) Node { return c }
 
+var eagerRowsKey = NewKey[func() bool]("eager rows", nil)
+
+// ProvideEagerRows makes Each under cx build every row while enabled is true, for operations such as searching text that a row supplies. Native views are still culled. Rows already built keep their state when enabled becomes false.
+func ProvideEagerRows(cx *Scope, enabled func() bool) {
+	eagerRowsKey.Provide(cx, enabled)
+}
+
 // EachFunc builds a row per item like Each, using equal to decide whether
 // an existing key's item changed and should notify its row's item getter.
 // When equal is nil, EachFunc behaves identically to Each.
@@ -216,6 +223,10 @@ type eachState[T any, K comparable] struct {
 // disablePlaceholders stops creating lazy placeholders for this Each and materializes any placeholders already mounted.
 func (st *eachState[T, K]) disablePlaceholders(t *Tree) {
 	st.disabled = true
+	st.buildPending(t)
+}
+
+func (st *eachState[T, K]) buildPending(t *Tree) {
 	if st.pending == 0 || st.region.deleted {
 		return
 	}
@@ -508,7 +519,9 @@ func (e *each[T, K]) mount(t *Tree, region *node, owner *Scope) {
 	}
 	// In a culling scroll view, rows not yet built wait as placeholders until the cull brings them near the viewport, when the parent lays flow children out in a single vertical column.
 	var st *eachState[T, K]
+	var eager func() bool
 	if t.cullScope(region) != nil && !t.views.off && region.verticalFlowParent() {
+		eager = eagerRowsKey.Use(owner)
 		st = &eachState[T, K]{e: e, owner: owner, region: region, same: same, est: eachPlaceholderHeight}
 		t.placeholderSizers = append(t.placeholderSizers, st)
 	}
@@ -520,6 +533,7 @@ func (e *each[T, K]) mount(t *Tree, region *node, owner *Scope) {
 	var gen uint64
 	owner.renderEffect(func() {
 		items := e.items()
+		all := eager != nil && eager()
 		rt := owner.rt
 		prevObs := rt.observer
 		rt.observer = nil
@@ -562,7 +576,7 @@ func (e *each[T, K]) mount(t *Tree, region *node, owner *Scope) {
 		} else {
 			order = order[:0]
 		}
-		lazy := st != nil && !st.disabled && !t.views.off
+		lazy := st != nil && !st.disabled && !t.views.off && !all
 		if lazy && !region.verticalFlowParent() {
 			st.disabled = true
 			lazy = false
@@ -676,8 +690,8 @@ func (e *each[T, K]) mount(t *Tree, region *node, owner *Scope) {
 		}
 		clear(order)
 		order = order[:0]
-		if st != nil && st.disabled && st.pending > 0 {
-			st.disablePlaceholders(t)
+		if st != nil && (st.disabled || all) && st.pending > 0 {
+			st.buildPending(t)
 		}
 		rt.observer = prevObs
 	})
