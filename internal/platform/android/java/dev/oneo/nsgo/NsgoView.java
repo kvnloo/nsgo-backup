@@ -12317,6 +12317,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
 
             @Override
+            public boolean nativeBlocked() {
+                return blockNativeId != 0;
+            }
+
+            @Override
             public void scrollTouch(MotionEvent e, boolean scrolled) {
                 handleScrollTouch(n, e, scrolled);
             }

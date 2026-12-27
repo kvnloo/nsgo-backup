@@ -301,6 +301,9 @@ final class Scrolling {
         /** A finger landing stopped a glide or an eased move, so the touch is the scroll view's from the start. */
         default void braked() {}
 
+        /** Whether a touch responder currently blocks native scrolling (ITEM_BLOCK_NATIVE). */
+        default boolean nativeBlocked() { return false; }
+
         /** Reports a touch the scroll view itself took (not a child inside) for press forwarding (#6129). */
         default void scrollTouch(MotionEvent e, boolean scrolled) {}
     }
@@ -768,11 +771,11 @@ final class Scrolling {
             leader = null;
         }
 
-        /** Whether the view leaves the touch alone: from when NoScroll or PointerEventsBoxNone is set, which ends a drag, until the next touch. */
+        /** Whether the view leaves the touch alone: from when NoScroll, PointerEventsBoxNone or ITEM_BLOCK_NATIVE is set, which ends a drag, until the next touch. */
         boolean skips(MotionEvent e) {
             boolean down = e.getActionMasked() == MotionEvent.ACTION_DOWN;
             if (down) skipping = false;
-            if ((config.noScroll || host.boxNone()) && !skipping) {
+            if ((config.noScroll || host.boxNone() || host.nativeBlocked()) && !skipping) {
                 skipping = true;
                 if (!down) cancel(e);
             }
@@ -1689,7 +1692,7 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (config.noScroll || host.boxNone() || left) return false;
+            if (config.noScroll || host.boxNone() || left || host.nativeBlocked()) return false;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = lastX = e.getX();
@@ -1755,7 +1758,7 @@ final class Scrolling {
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (config.noScroll || host.boxNone()) return false;
+            if (config.noScroll || host.boxNone() || host.nativeBlocked()) return false;
             if (tracker[0] == null) tracker[0] = android.view.VelocityTracker.obtain();
             tracker[0].addMovement(e);
             if (left && e.getActionMasked() == MotionEvent.ACTION_MOVE) return true;
