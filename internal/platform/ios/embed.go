@@ -311,26 +311,25 @@ func embedInit(self objc.ID, cmd objc.SEL, frame apple.CGRect) objc.ID {
 		if embedOpts.OnError != nil {
 			embedOpts.OnError(err)
 		}
-		apple.OnMain(func() {
-			if s.embed.onError != 0 {
-				apple.CallBlock(s.embed.onError, uintptr(apple.NSString(err.Error())))
-			}
-		})
+		s.report(&s.embed.onError, err)
 	}
-	s.host.OnStopped = func(err error) {
-		apple.OnMain(func() {
-			block := s.embed.onStopped
-			if s.closed || block == 0 {
-				return
-			}
-			// The host replaces the view here, which releases the block as it runs.
-			block.Send(sel("retain"))
-			defer block.Send(selRelease)
-			apple.CallBlock(block, uintptr(apple.NSString(err.Error())))
-		})
-	}
+	s.host.OnStopped = func(err error) { s.report(&s.embed.onStopped, err) }
 	views[self] = &view{surface: s}
 	return self
+}
+
+// report calls the host's block in slot with err on the main thread, unless the view has closed by then.
+func (s *surface) report(slot *objc.ID, err error) {
+	apple.OnMain(func() {
+		block := *slot
+		if s.closed || block == 0 {
+			return
+		}
+		// The host may release the view here, which releases the block as it runs.
+		block.Send(sel("retain"))
+		defer block.Send(selRelease)
+		apple.CallBlock(block, uintptr(apple.NSString(err.Error())))
+	})
 }
 
 // embedMoved starts an NSGoView's app once it is in a window, and stops
