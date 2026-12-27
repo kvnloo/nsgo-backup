@@ -938,6 +938,66 @@ func TestWindowlessGeometricTextMovesSmoothly(t *testing.T) {
 	}
 }
 
+// TestWindowlessGeometricTextBesideEmojiMovesSmoothly draws "Go" and "Go 👍🏽"
+// at 32 points and 2x scale, moving both axes by 1/16 point (0.125 px) per
+// frame, and checks that the ink center of "Go" moves smoothly and matches
+// "Go" drawn without the emoji (#6230).
+func TestWindowlessGeometricTextBesideEmojiMovesSmoothly(t *testing.T) {
+	requireWindowlessHost(t)
+	const (
+		w, h   = 160, 80
+		scale  = 2
+		stepPx = 0.125
+		steps  = 9
+	)
+	font := core.Font{Size: 32}
+	probe := core.NewDrawing(PlatformTextEngine())
+	goBoxMaxX := int(math.Ceil(float64(12+2+probe.MeasureText("Go", font)))) + 2
+
+	centroid := func(text string, at float32) (float64, float64) {
+		t.Helper()
+		d := core.NewDrawing(PlatformTextEngine())
+		d.SetFillColor(core.RGB(0xffffff)).FillRect(0, 0, w, h)
+		d.SetTextRendering(core.TextRenderingGeometricPrecision)
+		d.SetFillColor(core.RGB(0x000000)).FillText(text, 12+at, 52+at, font)
+		img, err := Render(d, core.Size{Width: w, Height: h}, scale)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sum, sx, sy float64
+		maxX := min(goBoxMaxX*scale, w*scale)
+		for y := range h * scale {
+			for x := range maxX {
+				c := img.RGBAAt(x, y)
+				ink := (255 - float64(int(c.R)+int(c.G)+int(c.B))/3) / 255
+				sum, sx, sy = sum+ink, sx+ink*float64(x), sy+ink*float64(y)
+			}
+		}
+		if sum == 0 {
+			t.Fatalf("%q at +%v drew no ink", text, at)
+		}
+		return sx / sum, sy / sum
+	}
+
+	var prevX, prevY float64
+	for i := range steps {
+		at := float32(i) * stepPx / scale
+		px, py := centroid("Go", at)
+		mx, my := centroid("Go \U0001F44D\U0001F3FD", at)
+		if math.Abs(mx-px) > 0.06 || math.Abs(my-py) > 0.06 {
+			t.Errorf("frame %d (+%v px): \"Go 👍🏽\" ink center (%.3f, %.3f) drifted from \"Go\" (%.3f, %.3f)",
+				i, float64(i)*stepPx, mx, my, px, py)
+		}
+		if i > 0 {
+			if dx, dy := mx-prevX, my-prevY; math.Abs(dx-stepPx) > 0.06 || math.Abs(dy-stepPx) > 0.06 {
+				t.Errorf("frame %d moved \"Go\" in \"Go 👍🏽\" by (%.3f, %.3f) pixels, want (%v, %v)",
+					i, dx, dy, stepPx, stepPx)
+			}
+		}
+		prevX, prevY = mx, my
+	}
+}
+
 // Translucent draws under shadows of different colors, and others beside them without one, rendered at once, match their renders one at a time (#3030).
 func TestWindowlessConcurrentShadowedRenders(t *testing.T) {
 	requireWindowlessHost(t)

@@ -30,9 +30,6 @@ func hiddenEffectQueryInterface(h *hiddenEffect, iid *guid, out *unsafe.Pointer)
 
 func hiddenEffectKeep(*hiddenEffect) uintptr { return 1 }
 
-// textRange is a UTF-16 range on an IDWriteTextLayout.
-type textRange struct{ start, length uint32 }
-
 // textDrawContext is passed as clientDrawingContext to IDWriteTextLayout::Draw.
 type textDrawContext struct {
 	shifts       map[*comObject]float32
@@ -60,6 +57,13 @@ var (
 			return nil
 		}
 		return f.query(&iidDWriteFactory2)
+	})
+	theDWriteFactory4 = sync.OnceValue(func() *comObject {
+		f := dwriteFactory()
+		if f == nil {
+			return nil
+		}
+		return f.query(&iidDWriteFactory4)
 	})
 )
 

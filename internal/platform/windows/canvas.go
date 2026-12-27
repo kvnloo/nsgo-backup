@@ -612,7 +612,11 @@ func (c *canvasPlayer) geometry(evenOdd bool) *comObject {
 
 // color applies the global alpha to col.
 func (c *canvasPlayer) color(col driver.Color) driver.Color {
-	a := math.Round(float64(col&0xff) * float64(c.st.alpha))
+	return scaleColorAlpha(col, c.st.alpha)
+}
+
+func scaleColorAlpha(col driver.Color, alpha float32) driver.Color {
+	a := math.Round(float64(col&0xff) * float64(alpha))
 	return col&^0xff | driver.Color(a)
 }
 
@@ -620,12 +624,16 @@ func (c *canvasPlayer) color(col driver.Color) driver.Color {
 // alpha, its space mapped to the view's points by to; the caller
 // releases it. Nil paints nothing.
 func (c *canvasPlayer) brush(col driver.Color, g *driver.CanvasGradient, to matrix) *comObject {
+	return c.brushWithAlpha(col, g, to, c.st.alpha)
+}
+
+func (c *canvasPlayer) brushWithAlpha(col driver.Color, g *driver.CanvasGradient, to matrix, alpha float32) *comObject {
 	props := struct {
 		opacity   float32
 		transform matrix3x2
-	}{opacity: c.st.alpha, transform: identity.d2d()}
+	}{opacity: alpha, transform: identity.d2d()}
 	if g == nil {
-		col = c.color(col)
+		col = scaleColorAlpha(col, alpha)
 		if !visible(col) {
 			return nil
 		}
@@ -1045,7 +1053,7 @@ func (c *canvasPlayer) clear(op *driver.DrawOp) {
 	p.dc.call(dcSetPrimitiveBlend, 0)
 }
 
-// text draws op's text with its baseline at its point, moved by its alignment, in the drawing's transform: filled by DirectWrite in the fill paint, or stroked, and filled with geometric precision, as the outlines of its glyphs.
+// text draws op's text with its baseline at its point, moved by its alignment, in the drawing's transform: filled by DirectWrite in the fill paint, or stroked, and filled with geometric precision, as the outlines of its monochrome glyphs while color-glyph runs still draw through DirectWrite.
 func (c *canvasPlayer) text(op *driver.DrawOp) {
 	text := c.drawing.OpText(op)
 	if text == "" {
@@ -1062,20 +1070,8 @@ func (c *canvasPlayer) text(op *driver.DrawOp) {
 	x, y := op.X+op.X1, op.Y+op.Y1-line.baseline
 	at := translation(float64(x), float64(y)).then(c.st.ctm)
 	fill := op.Kind == driver.DrawFillText
-	var runs []*comObject
-	color := false
 	outlined := !fill || op.TextRendering() == driver.TextRenderingGeometricPrecision
-	if outlined {
-		// Stroked glyphs, and geometric-precision filled ones, are their outlines: a window's ClearType and DirectWrite's rendering modes put glyphs on whole or half pixels even with D2D1_DRAW_TEXT_OPTIONS_NO_SNAP.
-		runs, color = glyphOutlines(c.p.g.factory, layout, line.baseline, fill)
-		defer func() {
-			for _, r := range runs {
-				r.release()
-			}
-		}()
-	}
-	if fill && (!outlined || color) {
-		// Outlines lose color glyphs' layers, so text with them is filled by DirectWrite.
+	if fill && !outlined {
 		b := c.brush(c.st.fill, c.st.fillGrad, translation(-float64(x), -float64(y)))
 		if b == nil {
 			return
@@ -1087,16 +1083,67 @@ func (c *canvasPlayer) text(op *driver.DrawOp) {
 		})
 		return
 	}
+	// Stroked glyphs, and geometric-precision filled ones, are their outlines: a window's ClearType and DirectWrite's rendering modes put glyphs on whole or half pixels even with D2D1_DRAW_TEXT_OPTIONS_NO_SNAP. Outlines lose color glyphs' layers, so a fill keeps only those runs on DirectWrite.
+	runs, nonColor, color := glyphOutlines(c.p.g.factory, layout, line.baseline, fill)
+	defer func() {
+		for _, r := range runs {
+			r.release()
+		}
+	}()
 	paint, grad := c.st.stroke, c.st.strokeGrad
 	if fill {
 		paint, grad = c.st.fill, c.st.fillGrad
 	}
 	b := c.brush(paint, grad, translation(-float64(x), -float64(y)))
-	if b == nil || len(runs) == 0 {
+	if b == nil || (len(runs) == 0 && !(fill && color)) {
 		return
 	}
 	defer b.release()
-	style := c.strokeStyle()
+	drawnRuns := runs
+	var colorBrush *comObject
+	if fill && color {
+		if len(nonColor) > 0 {
+			clearBrush := c.clearTextBrush()
+			if clearBrush == nil {
+				drawnRuns = nil
+			} else {
+				defer clearBrush.release()
+				for _, rng := range nonColor {
+					layout.callRange(layoutSetDrawingEffect, 0, rng.start, rng.length, clearBrush.ptr())
+				}
+			}
+		}
+		colorBrush = c.colorRunBrush(x, y, b)
+		if colorBrush != b {
+			defer colorBrush.release()
+		}
+	}
+	var style *comObject
+	if !fill {
+		style = c.strokeStyle()
+	}
+	c.drawTextRuns(layout, drawnRuns, fill, fill && color, at, b, colorBrush, style, d2dDrawTextNoSnap|d2dDrawTextEnableColorFont)
+}
+
+func (c *canvasPlayer) clearTextBrush() *comObject {
+	var zero colorF
+	props := struct {
+		opacity   float32
+		transform matrix3x2
+	}{opacity: 0, transform: identity.d2d()}
+	var b *comObject
+	c.p.dc.call(rtCreateSolidColorBrush, uintptr(unsafe.Pointer(&zero)), uintptr(unsafe.Pointer(&props)), uintptr(unsafe.Pointer(&b)))
+	return b
+}
+
+func (c *canvasPlayer) colorRunBrush(x, y float32, b *comObject) *comObject {
+	if c.st.alpha >= 1 {
+		return b
+	}
+	return c.brushWithAlpha(c.st.fill, c.st.fillGrad, translation(-float64(x), -float64(y)), 1)
+}
+
+func (c *canvasPlayer) drawTextRuns(layout *comObject, runs []*comObject, fill, color bool, at matrix, b, colorBrush, style *comObject, textOpts uintptr) {
 	c.paint(func(dc *comObject, base matrix) {
 		c.setTransform(dc, at.then(base))
 		for _, r := range runs {
@@ -1104,6 +1151,17 @@ func (c *canvasPlayer) text(op *driver.DrawOp) {
 				dc.call(rtFillGeometry, r.ptr(), b.ptr(), 0)
 			} else {
 				dc.callF(rtDrawGeometry, 0b100, r.ptr(), b.ptr(), f32(max(c.st.width, 0)), style.ptr())
+			}
+		}
+		if color {
+			if c.st.alpha < 1 && colorBrush != nil {
+				params := layerParameters1{contentBounds: infinite, maskAntialias: d2dAntialiasPerPrimitive,
+					maskTransform: identity.d2d(), opacity: c.st.alpha}
+				dc.call(dcPushLayer, uintptr(unsafe.Pointer(&params)), 0)
+				dc.callPoint(rtDrawTextLayout, 0, 0, layout.ptr(), colorBrush.ptr(), textOpts)
+				dc.call(rtPopLayer)
+			} else {
+				dc.callPoint(rtDrawTextLayout, 0, 0, layout.ptr(), b.ptr(), textOpts)
 			}
 		}
 	})
