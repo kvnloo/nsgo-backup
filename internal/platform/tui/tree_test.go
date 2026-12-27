@@ -518,3 +518,63 @@ func TestTypingFocusesTheFieldTheKeymapNames(t *testing.T) {
 		t.Fatalf("typed %q with the focus on %+v, want the whole text in the field", field.value, tr.focus)
 	}
 }
+
+func TestCellTextDecorationStylesAndColors(t *testing.T) {
+	styles := []driver.TextDecorationStyle{
+		0,
+		driver.DecorationSolid,
+		driver.DecorationDouble,
+		driver.DecorationDotted,
+		driver.DecorationDashed,
+		driver.DecorationWavy,
+		driver.DecorationZigzag,
+	}
+
+	tr := newTree(nil)
+	base := driver.TextStyle{Color: driver.RGB(0xe2e8f0)}
+	var spans []driver.TextSpan
+	text := ""
+	for i, style := range styles {
+		start := len(text)
+		text += "a "
+		st := base
+		st.Decoration = driver.TextDecorationUnderline
+		st.DecorationStyle = style
+		if i == len(styles)-1 {
+			st.Decoration |= driver.TextDecorationLineThrough
+			st.DecorationColor = driver.RGB(0xf43f5e)
+		}
+		spans = append(spans, driver.TextSpan{Start: start, End: start + 1, Style: st})
+	}
+	at := &driver.AttributedText{Text: text, Style: base, Spans: spans}
+	layout := (textEngine{}).Prepare(at).Layout(driver.Size{Width: 320, Height: 16})
+	tr.apply(&driver.MountBatch{Root: 1, Items: []driver.MountItem{
+		{Kind: driver.ItemCreate, ID: 1, View: driver.KindText},
+		{Kind: driver.ItemFrame, ID: 1, Frame: driver.Bounds{Size: driver.Size{Width: 320, Height: 16}}},
+		{Kind: driver.ItemText, ID: 1, Text: &driver.TextContent{
+			Text:    text,
+			Style:   base,
+			Spans:   spans,
+			Layout:  layout,
+			Content: driver.Bounds{Size: driver.Size{Width: 320, Height: 16}},
+		}},
+	}})
+	g := tr.render(40, 1)
+	for i, wantStyle := range styles {
+		c := g.at(i*2, 0)
+		if !c.underline || c.underlineStyle != wantStyle {
+			t.Errorf("case %d: underline=%v style=%v, want true/%v", i, c.underline, c.underlineStyle, wantStyle)
+		}
+		if i == len(styles)-1 {
+			if !c.strike || c.underlineColor != driver.RGB(0xf43f5e) {
+				t.Errorf("zigzag cell strike=%v underlineColor=%#x", c.strike, c.underlineColor)
+			}
+		} else if c.underlineColor != 0 {
+			t.Errorf("case %d default underlineColor=%#x, want 0", i, c.underlineColor)
+		}
+		gap := g.at(i*2+1, 0)
+		if gap.underline || gap.underlineStyle != 0 || gap.underlineColor != 0 {
+			t.Errorf("gap after case %d kept underline: %+v", i, *gap)
+		}
+	}
+}

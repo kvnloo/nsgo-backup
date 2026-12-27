@@ -397,6 +397,30 @@ func (w *surface) tick() {
 	})
 }
 
+func underlineStyleOf(s driver.TextDecorationStyle) tcell.UnderlineStyle {
+	switch s {
+	case driver.DecorationDouble:
+		return tcell.UnderlineStyleDouble
+	case driver.DecorationDotted:
+		return tcell.UnderlineStyleDotted
+	case driver.DecorationDashed:
+		return tcell.UnderlineStyleDashed
+	case driver.DecorationWavy, driver.DecorationZigzag:
+		return tcell.UnderlineStyleCurly
+	default:
+		return tcell.UnderlineStyleSolid
+	}
+}
+
+func cellStyle(c *cell) tcell.Style {
+	style := tcell.StyleDefault.Foreground(termColor(c.fg)).Background(termColor(c.bg)).
+		Bold(c.bold).Italic(c.italic).StrikeThrough(c.strike).Reverse(c.reverse).Dim(c.dim)
+	if c.underline {
+		style = style.Underline(underlineStyleOf(c.underlineStyle), termColor(c.underlineColor))
+	}
+	return style
+}
+
 func (w *surface) paint() {
 	running := w.tree.step(time.Since(w.epoch))
 	w.animating.Store(running)
@@ -414,8 +438,7 @@ func (w *surface) paint() {
 				if old := w.previous; old != nil && old.width == g.width && old.height == g.height && *old.at(x, y) == *c {
 					continue
 				}
-				style := tcell.StyleDefault.Foreground(termColor(c.fg)).Background(termColor(c.bg)).Bold(c.bold).Italic(c.italic).StrikeThrough(c.strike).Underline(c.underline).Reverse(c.reverse).Dim(c.dim)
-				w.screen.Put(x, y, c.text, style)
+				w.screen.Put(x, y, c.text, cellStyle(c))
 			}
 		}
 		w.screen.ShowCursor(g.cursorX, g.cursorY)

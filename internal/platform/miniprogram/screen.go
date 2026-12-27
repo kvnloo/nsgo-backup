@@ -665,19 +665,87 @@ func (p *screenPainter) text(v *view) {
 			continue
 		}
 		width := c.textWidth(r.text)
+		if width <= 0 {
+			continue
+		}
 		col := pt.decorationColor
 		if col == 0 {
 			col = pt.color
 		}
 		size := float64(pt.size)
-		thick := math.Max(1, size/14)
-		c.set("fillStyle", webstyle.Color(col))
+		defaultThick := math.Max(1, size/14)
+		thick := float64(pt.decorationThickness)
+		if thick <= 0 {
+			thick = defaultThick
+		}
 		if pt.decoration&driver.TextDecorationUnderline != 0 {
-			c.call("fillRect", x, base+size*0.1, width, thick)
+			p.textDecorationLine(x, base+float64(pt.underlineTop), width, thick, col, pt.decorationStyle)
 		}
 		if pt.decoration&driver.TextDecorationLineThrough != 0 {
-			c.call("fillRect", x, base-size*0.3, width, thick)
+			p.textDecorationLine(x, base-size*0.3+defaultThick/2-thick/2, width, thick, col, pt.decorationStyle)
 		}
+	}
+}
+
+// textDecorationLine draws one underline or strikethrough of width and thick
+// with its nominal top edge at top, matching Tier 1 backends across styles.
+func (p *screenPainter) textDecorationLine(x, top, width, thick float64, col driver.Color, style driver.TextDecorationStyle) {
+	c := p.ctx
+	color := webstyle.Color(col)
+	switch style {
+	case driver.DecorationDouble:
+		c.set("fillStyle", color)
+		c.call("fillRect", x, top-thick, width, thick)
+		c.call("fillRect", x, top+thick, width, thick)
+	case driver.DecorationDotted, driver.DecorationDashed:
+		c.set("fillStyle", color)
+		on, step := thick, 2*thick
+		if style == driver.DecorationDashed {
+			dash, gap := driver.DecorationDashes(width, thick)
+			if gap <= 0 {
+				c.call("fillRect", x, top, width, thick)
+				return
+			}
+			on, step = dash, dash+gap
+		}
+		for a := x; a < x+width-1e-6; a += step {
+			c.call("fillRect", a, top, min(on, x+width-a), thick)
+		}
+	case driver.DecorationWavy:
+		mid := top + thick/2
+		segs := driver.DecorationWavySegments(x, x+width, mid, thick)
+		if len(segs) == 0 {
+			return
+		}
+		c.set("strokeStyle", color)
+		c.set("lineWidth", thick)
+		c.set("lineCap", "butt")
+		c.set("lineJoin", "miter")
+		c.call("beginPath")
+		c.call("moveTo", x, mid)
+		for _, s := range segs {
+			c.call("quadraticCurveTo", s.CX, s.CY, s.X, s.Y)
+		}
+		c.call("stroke")
+	case driver.DecorationZigzag:
+		mid := top + thick/2
+		pts := driver.DecorationZigzagPoints(x, x+width, mid, thick)
+		if len(pts) < 2 {
+			return
+		}
+		c.set("strokeStyle", color)
+		c.set("lineWidth", thick)
+		c.set("lineCap", "butt")
+		c.set("lineJoin", "miter")
+		c.call("beginPath")
+		c.call("moveTo", pts[0][0], pts[0][1])
+		for _, pt := range pts[1:] {
+			c.call("lineTo", pt[0], pt[1])
+		}
+		c.call("stroke")
+	default:
+		c.set("fillStyle", color)
+		c.call("fillRect", x, top, width, thick)
 	}
 }
 

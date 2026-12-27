@@ -1193,10 +1193,21 @@ func (m *mounter) text(id driver.NodeID, t *driver.TextContent) {
 	case driver.TextAlignEnd:
 		align = 2
 	}
+	decLines := decorationLines(st.Decoration)
+	decColor := ""
+	if decLines != 0 {
+		dc := st.DecorationColor
+		if dc == 0 {
+			dc = st.Color
+		}
+		decColor = webstyle.Color(dc)
+	}
 	m.o.op("t", id).str(drawnText(t.Text)).num(float64(f.Size)).num(float64(f.Weight)).
 		boolean(f.Italic).str(f.Family).str(webstyle.Color(st.Color)).
 		num(float64(st.LineHeight)).num(float64(align)).num(float64(t.MaxLines)).
-		num(float64(max(st.Indent, 0)))
+		num(float64(max(st.Indent, 0))).
+		num(float64(decLines)).num(float64(st.DecorationStyle)).str(decColor).
+		num(float64(max(st.DecorationThickness, 0)))
 	runs := textRunsJSON(t)
 	v := m.views[id]
 	if runs == "" && v != nil && v.runs {

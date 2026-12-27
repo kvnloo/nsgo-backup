@@ -24,7 +24,12 @@ import {
   folderError,
   checkFolderReadSize
 } from './FolderBridge';
-import { SpanBackgroundPaint, SpanRectangle, backgroundBand, spanLineRange, joinSpanBoxes } from './SpanBackground';
+import {
+  SpanBackgroundPaint, SpanRectangle,
+  DEC_STYLE_DOUBLE, DEC_STYLE_DOTTED, DEC_STYLE_DASHED, DEC_STYLE_WAVY, DEC_STYLE_ZIGZAG,
+  backgroundBand, spanLineRange, joinSpanBoxes,
+  decorationThickness, underlineTopOffset, zigzagPoints, wavySegments, decorationDashes
+} from './SpanBackground';
 import {
   CoalescingDispatcher, MeasureTextRequest, MeasureTextSize, clipPathCommands, measureTextJSON, POINTER_PEN, POINTER_TOUCH, setClipboardWith, textShear, touchDeviceJSON
 } from './HostBridge';
@@ -255,6 +260,11 @@ interface TextRun {
   w?: number;
   i?: boolean;
   f?: string;
+  d?: number;
+  ds?: number;
+  dc?: string;
+  dt?: number;
+  uo?: number;
   b?: SpanBackgroundPaint;
 }
 
@@ -517,6 +527,11 @@ class VNode {
   clipPath: number[] = [];
   // indent starts each paragraph's first line in from its leading edge.
   indent: number = 0;
+  // A plain text's decoration lines (1 underline, 2 line-through, 3 both), style, color and thickness.
+  dec: number = 0;
+  decStyle: number = 0;
+  decColor: string = '';
+  decThick: number = 0;
   // A text's styled runs, when it has spans.
   runs: TextRun[] = [];
   press: boolean = false;
@@ -882,16 +897,29 @@ class Tree {
           }
           v.clipPath = clipPath;
         } else if (code === 't') {
-          v.text = o[2] as string;
-          v.fs = o[3] as number;
-          v.fw = o[4] as number;
-          v.italic = o[5] as boolean;
-          v.family = o[6] as string;
-          v.color = o[7] as string;
-          v.lh = o[8] as number;
-          v.align = o[9] as number;
-          v.maxLines = o[10] as number;
-          v.indent = o[11] as number;
+          if (o[2] === null) {
+            v.text = '';
+            v.runs = [];
+            v.dec = 0;
+            v.decStyle = 0;
+            v.decColor = '';
+            v.decThick = 0;
+          } else {
+            v.text = o[2] as string;
+            v.fs = o[3] as number;
+            v.fw = o[4] as number;
+            v.italic = o[5] as boolean;
+            v.family = o[6] as string;
+            v.color = o[7] as string;
+            v.lh = o[8] as number;
+            v.align = o[9] as number;
+            v.maxLines = o[10] as number;
+            v.indent = o[11] as number;
+            v.dec = o.length > 12 ? (o[12] as number) : 0;
+            v.decStyle = o.length > 13 ? (o[13] as number) : 0;
+            v.decColor = o.length > 14 ? (o[14] as string) : '';
+            v.decThick = o.length > 15 ? (o[15] as number) : 0;
+          }
         } else if (code === 'e') {
           v.press = o[2] as boolean;
           v.long = o[3] as boolean;
@@ -4264,7 +4292,7 @@ struct WebView {
 // The builders for the leaves typeNode cannot make: rich text (Span), an
 // image drawn from its bytes, and a canvas.
 @Builder function spanBuilder(v: VNode) {
-  SpanTextView({ runs: v.runs, textAlignment: v.align, maxLines: v.maxLines, indent: v.indent })
+  SpanTextView({ runs: v.runs, textAlignment: v.align, maxLines: v.maxLines, indent: v.indent, viewWidth: v.w, viewHeight: v.h })
 }
 
 // Native layout is available after the frame's layout task. Redraw once there rather than measuring the span again or moving its glyphs.
@@ -4281,46 +4309,152 @@ class SpanBackgroundFrame extends FrameCallback {
   }
 }
 
-// SpanTextView paints each native line's band below the Text component, keeping selection and glyphs above it. Neither Canvas nor the bands take input or change the text's layout.
+// SpanTextView paints each native line's background band below the Text component (keeping selection and glyphs above it) and any custom decoration strokes (such as 45° DecorationZigzag polylines or combined underline + strikethrough) above it. Neither Canvas layer takes input or changes the text's layout.
 @Component
 struct SpanTextView {
   @Prop @Watch('schedulePaint') runs: TextRun[] = [];
   @Prop @Watch('schedulePaint') textAlignment: number = 0;
   @Prop @Watch('schedulePaint') maxLines: number = 0;
   @Prop @Watch('schedulePaint') indent: number = 0;
+  @Prop @Watch('schedulePaint') viewWidth: number = 0;
+  @Prop @Watch('schedulePaint') viewHeight: number = 0;
   private controller: TextController = new TextController();
-  private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
-  private ready: boolean = false;
+  private bgCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+  private fgCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+  private bgReady: boolean = false;
+  private fgReady: boolean = false;
   private pending: boolean = false;
 
   private hasBackground(): boolean {
     return this.runs.some((r: TextRun) => r.b !== undefined);
   }
 
+  private runDrawsCanvasDecoration(r: TextRun): boolean {
+    const lines = r.d ?? 0;
+    if (lines === 0) {
+      return false;
+    }
+    const style = r.ds ?? 0;
+    return style === DEC_STYLE_ZIGZAG || lines === 3;
+  }
+
+  private hasDecorationCanvas(): boolean {
+    return this.runs.some((r: TextRun) => this.runDrawsCanvasDecoration(r));
+  }
+
+  private decorationOverhang(): number {
+    let maxExtra = 12;
+    for (let i = 0; i < this.runs.length; i++) {
+      const r = this.runs[i];
+      if (!this.runDrawsCanvasDecoration(r)) {
+        continue;
+      }
+      const fs = r.s ?? 16;
+      const t = decorationThickness(r.dt ?? 0, fs);
+      const uo = r.uo !== undefined ? Math.max(r.uo, 0) : 0;
+      maxExtra = Math.max(maxExtra, uo + 3 * Math.max(t, 1) + 8);
+    }
+    return maxExtra;
+  }
+
   aboutToDisappear(): void {
-    this.ready = false;
+    this.bgReady = false;
+    this.fgReady = false;
   }
 
   private schedulePaint(): void {
-    if (!this.ready || this.pending) {
+    if ((!this.bgReady && !this.fgReady) || this.pending) {
       return;
     }
     this.pending = true;
     this.getUIContext().postFrameCallback(new SpanBackgroundFrame(() => {
       this.pending = false;
-      if (this.ready) {
+      if (this.bgReady || this.fgReady) {
         this.paint();
       }
     }));
   }
 
+  private paintDecorationLine(ctx: CanvasRenderingContext2D, x0: number, x1: number,
+    top: number, thick: number, color: string, style: number): void {
+    if (x1 <= x0) {
+      return;
+    }
+    if (style === DEC_STYLE_ZIGZAG) {
+      const pts = zigzagPoints(x0, x1, top + thick / 2, thick);
+      if (pts.length < 2) {
+        return;
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = thick;
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'miter';
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let k = 1; k < pts.length; k++) {
+        ctx.lineTo(pts[k].x, pts[k].y);
+      }
+      ctx.stroke();
+      return;
+    }
+    if (style === DEC_STYLE_WAVY) {
+      const mid = top + thick / 2;
+      const segs = wavySegments(x0, x1, mid, thick);
+      if (segs.length === 0) {
+        return;
+      }
+      ctx.strokeStyle = color;
+      ctx.lineWidth = thick;
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'miter';
+      ctx.beginPath();
+      ctx.moveTo(x0, mid);
+      for (let k = 0; k < segs.length; k++) {
+        ctx.quadraticCurveTo(segs[k].cx, segs[k].cy, segs[k].x, segs[k].y);
+      }
+      ctx.stroke();
+      return;
+    }
+    if (style === DEC_STYLE_DOUBLE) {
+      ctx.fillStyle = color;
+      ctx.fillRect(x0, top - thick, x1 - x0, thick);
+      ctx.fillRect(x0, top + thick, x1 - x0, thick);
+      return;
+    }
+    if (style === DEC_STYLE_DOTTED || style === DEC_STYLE_DASHED) {
+      ctx.fillStyle = color;
+      let on = thick;
+      let step = 2 * thick;
+      if (style === DEC_STYLE_DASHED) {
+        const pat = decorationDashes(x1 - x0, thick);
+        if (!(pat.gap > 0)) {
+          ctx.fillRect(x0, top, x1 - x0, thick);
+          return;
+        }
+        on = pat.dash;
+        step = pat.dash + pat.gap;
+      }
+      for (let a = x0; a < x1 - 1e-6; a += step) {
+        ctx.fillRect(a, top, Math.min(on, x1 - a), thick);
+      }
+      return;
+    }
+    ctx.fillStyle = color;
+    ctx.fillRect(x0, top, x1 - x0, thick);
+  }
+
   private paint(): void {
-    const ctx = this.ctx;
-    ctx.clearRect(0, 0, ctx.width, ctx.height);
+    if (this.bgReady) {
+      this.bgCtx.clearRect(0, 0, this.bgCtx.width, this.bgCtx.height);
+    }
+    if (this.fgReady) {
+      this.fgCtx.clearRect(0, 0, this.fgCtx.width, this.fgCtx.height);
+    }
     const layout = this.controller.getLayoutManager();
     if (layout === undefined) {
       return;
     }
+    const ui = this.getUIContext();
     let value = '';
     this.runs.forEach((r: TextRun) => { value += r.t; });
     let start = 0;
@@ -4328,8 +4462,14 @@ struct SpanTextView {
     for (let i = 0; i < this.runs.length; i++) {
       const run = this.runs[i];
       const end = start + run.t.length;
-      const bg = run.b;
-      if (bg !== undefined) {
+      const bg = this.bgReady ? run.b : undefined;
+      const drawDec = this.fgReady && this.runDrawsCanvasDecoration(run);
+      if (bg !== undefined || drawDec) {
+        const fs = run.s ?? 16;
+        const style = run.ds ?? 0;
+        const lines = run.d ?? 0;
+        const thick = decorationThickness(run.dt ?? 0, fs);
+        const decColor = (run.dc !== undefined && run.dc !== '') ? run.dc : (run.c ?? '#000000');
         for (let line = 0; line < count; line++) {
           const metrics = layout.getLineMetrics(line);
           const range = spanLineRange(value, metrics.startIndex, metrics.endIndex, start, end);
@@ -4340,31 +4480,48 @@ struct SpanTextView {
           const rects = boxes.map((box: text.TextBox): SpanRectangle => {
             return { left: box.rect.left, top: box.rect.top, right: box.rect.right, bottom: box.rect.bottom };
           });
+          const baselineVp = ui.px2vp(metrics.baseline);
+          const lineDescentVp = ui.px2vp(metrics.descent);
           joinSpanBoxes(rects).forEach((rect: SpanRectangle) => {
-            const ui = this.getUIContext();
-            const band = backgroundBand(ui.px2vp(rect.left), ui.px2vp(rect.top),
-              ui.px2vp(rect.right), ui.px2vp(rect.bottom), bg);
-            if (band === undefined) {
-              return;
+            const left = ui.px2vp(rect.left);
+            const top = ui.px2vp(rect.top);
+            const right = ui.px2vp(rect.right);
+            const bottom = ui.px2vp(rect.bottom);
+            if (bg !== undefined) {
+              const band = backgroundBand(left, top, right, bottom, bg);
+              if (band !== undefined) {
+                const x = band.x;
+                const y = band.y;
+                const w = band.width;
+                const h = band.height;
+                const r = band.radius;
+                this.bgCtx.beginPath();
+                this.bgCtx.moveTo(x + r, y);
+                this.bgCtx.lineTo(x + w - r, y);
+                this.bgCtx.quadraticCurveTo(x + w, y, x + w, y + r);
+                this.bgCtx.lineTo(x + w, y + h - r);
+                this.bgCtx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+                this.bgCtx.lineTo(x + r, y + h);
+                this.bgCtx.quadraticCurveTo(x, y + h, x, y + h - r);
+                this.bgCtx.lineTo(x, y + r);
+                this.bgCtx.quadraticCurveTo(x, y, x + r, y);
+                this.bgCtx.closePath();
+                this.bgCtx.fillStyle = band.color;
+                this.bgCtx.fill();
+              }
             }
-            const x = band.x;
-            const y = band.y;
-            const w = band.width;
-            const h = band.height;
-            const r = band.radius;
-            ctx.beginPath();
-            ctx.moveTo(x + r, y);
-            ctx.lineTo(x + w - r, y);
-            ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-            ctx.lineTo(x + w, y + h - r);
-            ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-            ctx.lineTo(x + r, y + h);
-            ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-            ctx.lineTo(x, y + r);
-            ctx.quadraticCurveTo(x, y, x + r, y);
-            ctx.closePath();
-            ctx.fillStyle = band.color;
-            ctx.fill();
+            if (drawDec) {
+              const descent = Math.max(bottom - baselineVp, lineDescentVp, 0);
+              if (style === DEC_STYLE_ZIGZAG && (lines & 1) !== 0) {
+                const uTop = baselineVp + underlineTopOffset(fs, thick, descent, style, run.uo);
+                this.paintDecorationLine(this.fgCtx, left, right, uTop, thick, decColor, style);
+              }
+              if ((lines & 2) !== 0 && (style === DEC_STYLE_ZIGZAG || (lines & 1) !== 0)) {
+                const defaultThick = Math.max(fs / 14, 1);
+                const sTop = baselineVp - fs * 0.3 + defaultThick / 2 - thick / 2;
+                this.paintDecorationLine(this.fgCtx, left, right, sTop, thick, decColor, style);
+              }
+            }
           });
         }
       }
@@ -4375,19 +4532,19 @@ struct SpanTextView {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       if (this.hasBackground()) {
-        Canvas(this.ctx)
+        Canvas(this.bgCtx)
           .width('100%')
           .height('100%')
           .hitTestBehavior(HitTestMode.None)
           .onReady(() => {
-            this.ready = true;
+            this.bgReady = true;
             this.schedulePaint();
           })
           .onAreaChange(() => { this.schedulePaint(); })
-          .onDisAppear(() => { this.ready = false; })
+          .onDisAppear(() => { this.bgReady = false; })
       }
       Text(undefined, { controller: this.controller }) {
-        // Key by paint too so same-size text and background changes rebuild.
+        // Key by paint too so same-size text and background/decoration changes rebuild.
         ForEach(this.runs, (r: TextRun) => {
           Span(r.t)
             .fontSize(r.s ?? 16)
@@ -4395,6 +4552,9 @@ struct SpanTextView {
             .fontColor(r.c ?? '#000000')
             .fontFamily(r.f ?? '')
             .fontStyle(r.i === true ? FontStyle.Italic : FontStyle.Normal)
+            .decoration(textDecorationOf(r.d ?? 0, r.ds ?? 0,
+              (r.dc !== undefined && r.dc !== '') ? r.dc : (r.c ?? '#000000'),
+              r.dt ?? 0, r.s ?? 16))
         }, (r: TextRun, i: number) => i + ':' + JSON.stringify(r))
       }
       .textAlign(this.textAlignment === 1 ? TextAlign.Center :
@@ -4404,9 +4564,22 @@ struct SpanTextView {
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .width('100%')
       .onAreaChange(() => { this.schedulePaint(); })
+      if (this.hasDecorationCanvas()) {
+        Canvas(this.fgCtx)
+          .position({ x: 0, y: 0 })
+          .width(this.viewWidth > 0 ? this.viewWidth : '100%')
+          .height(this.viewHeight > 0 ? this.viewHeight + this.decorationOverhang() : '100%')
+          .hitTestBehavior(HitTestMode.None)
+          .onReady(() => {
+            this.fgReady = true;
+            this.schedulePaint();
+          })
+          .onAreaChange(() => { this.schedulePaint(); })
+          .onDisAppear(() => { this.fgReady = false; })
+      }
     }
-    .width('100%')
-    .height('100%')
+    .width(this.viewWidth > 0 ? this.viewWidth : '100%')
+    .height(this.viewHeight > 0 ? this.viewHeight : '100%')
   }
 }
 
@@ -4966,6 +5139,38 @@ function layoutCurve(c: number): Curve {
     return Curve.Friction;
   }
   return Curve.EaseInOut;
+}
+
+// textDecorationStyleOf maps driver.TextDecorationStyle (1..5) to ArkUI's TextDecorationStyle; DecorationZigzag (6) is drawn on SpanTextView's Canvas instead.
+function textDecorationStyleOf(style: number): TextDecorationStyle {
+  if (style === 2) {
+    return TextDecorationStyle.DOUBLE;
+  }
+  if (style === 3) {
+    return TextDecorationStyle.DOTTED;
+  }
+  if (style === 4) {
+    return TextDecorationStyle.DASHED;
+  }
+  if (style === 5) {
+    return TextDecorationStyle.WAVY;
+  }
+  return TextDecorationStyle.SOLID;
+}
+
+// textDecorationOf builds ArkUI's DecorationStyleInterface for native Text and Span nodes.
+function textDecorationOf(lines: number, style: number, color: string, thick: number, fontSize: number): DecorationStyleInterface {
+  if (lines === 0 || style === 6) {
+    return { type: TextDecorationType.None, color: Color.Transparent, style: TextDecorationStyle.SOLID };
+  }
+  const kind = (lines & 1) !== 0 ? TextDecorationType.Underline : TextDecorationType.LineThrough;
+  const scale = thick > 0 ? thick / Math.max(fontSize / 14, 1) : 1;
+  return {
+    type: kind,
+    color: color !== '' ? color : '#000000',
+    style: textDecorationStyleOf(style),
+    thicknessScale: scale
+  };
 }
 
 // Renderer mounts the engine's views on FrameNodes, one node per view: a
@@ -5603,7 +5808,7 @@ class Renderer {
       t.initialize(v.text);
       this.shown.set(v.id, v.text);
     }
-    const font = v.fs + '|' + v.fw + '|' + v.color + '|' + v.align + '|' + v.maxLines + '|' + v.indent + '|' + v.family + '|' + v.italic + '|' + v.lh;
+    const font = v.fs + '|' + v.fw + '|' + v.color + '|' + v.align + '|' + v.maxLines + '|' + v.indent + '|' + v.family + '|' + v.italic + '|' + v.lh + '|' + v.dec + '|' + v.decStyle + '|' + v.decColor + '|' + v.decThick;
     const st = this.styled.get(v.id);
     if (st !== undefined && st.node === node && st.font === font) {
       return;
@@ -5618,6 +5823,7 @@ class Renderer {
     a.fontSize(v.fs).fontWeight(v.fw).fontColor(v.color)
       .fontFamily(v.family)
       .fontStyle(v.italic ? FontStyle.Italic : FontStyle.Normal)
+      .decoration(textDecorationOf(v.dec, v.decStyle, v.decColor !== '' ? v.decColor : v.color, v.decThick, v.fs))
       .lineHeight(v.lh)
       .textAlign(v.align === 1 ? TextAlign.Center :
         (v.align === 2 ? TextAlign.End : TextAlign.Start))
