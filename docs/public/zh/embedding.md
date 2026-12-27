@@ -54,6 +54,8 @@ view.register(component: "host.badge") { context in Badge(context) }
 
 - `params`、`dataDirectory` 等启动参数要在视图加入窗口前设置。
 - 宿主的隐私清单需要声明 NSGo 使用的 API：`CA92.1`、`C617.1` 和 `35F9.1`（`-dynamic` framework 自带声明）。
+- Go 代码要链接 C 库时，照 cgo 的方式传：`CGO_LDFLAGS="-L<目录> -l<库>"`。`-slices` 只构建该库具备的切片：`device`、`simulator` 或 `catalyst`，可以带架构（`-slices device,simulator/arm64`）。
+- 一个进程只能有一份 Go 运行时。宿主如果已经链接了一个 Go 静态库，改为在应用的 main 包里引入那个库的导出包，让 `NSGoStart` 和宿主自己的导出都来自这一个 framework。
 - 使用 `base/terminal` 的应用还需要 `GhosttyVT.xcframework`，选择 **Embed & Sign**。
 
 ## Android

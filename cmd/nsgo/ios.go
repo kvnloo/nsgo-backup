@@ -119,8 +119,7 @@ func iosEnv(ctx context.Context, sys *appleOS, simulator bool) ([]string, error)
 	}
 	flags := "-isysroot " + sdk + " -target " + sys.triple(simulator)
 	goarch, _ := appleArch(runtime.GOARCH, simulator)
-	return []string{"GOOS=ios", "GOARCH=" + goarch, "CGO_ENABLED=1",
-		"CC=" + clang + " " + flags, "CGO_CFLAGS=" + flags, "CGO_LDFLAGS=" + flags}, nil
+	return append([]string{"GOOS=ios", "GOARCH=" + goarch}, appleCgoEnv(clang, flags)...), nil
 }
 
 // appleBuildInfo returns the toolchain metadata Xcode writes into a device bundle's Info.plist, which App Store Connect reads to tell the SDK and Xcode an upload was built with (#889), and the arm64 requirement it asks of an app. Simulator bundles go to no store and leave it out.

@@ -92,8 +92,10 @@ type project struct {
 	// buildPanel embeds the in-app DevTools debug panel into nsgo build packages (-panel).
 	buildPanel bool
 	// buildAll records that the targets were given as all.
-	buildAll               bool
-	buildDynamic           bool
+	buildAll     bool
+	buildDynamic bool
+	// buildSlices are the Apple slices -embed builds (-slices), empty for all.
+	buildSlices            []string
 	buildDevice, buildTeam string
 	// androidChannel is build's -android-channel flag ("all", a single name, or comma-separated names).
 	androidChannel string
