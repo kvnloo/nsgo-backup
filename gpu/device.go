@@ -2096,22 +2096,23 @@ func (g *BindGroup) Close() error {
 //
 // ID, Valid, Ready, Epoch, Closed and OnClose may be called from any goroutine, concurrently with Close and with a device loss or restore on the engine goroutine.
 type Pipeline struct {
-	dev          atomic.Pointer[Device]
-	id           handleID
-	epoch        atomic.Uint32
-	desc         PipelineDesc
-	cacheKey     string
-	retained     bool
-	retainedIdx  int
-	ready        atomic.Bool
-	done         chan struct{}
-	asyncClaimed atomic.Bool
-	doneOnce     sync.Once
-	onReady      func(*Pipeline, error)
-	compileErr   error
-	cleanup      func()
-	closed       atomic.Bool
-	onClose      closeHooks
+	dev            atomic.Pointer[Device]
+	id             handleID
+	epoch          atomic.Uint32
+	desc           PipelineDesc
+	cacheKey       string
+	requiredGroups int
+	retained       bool
+	retainedIdx    int
+	ready          atomic.Bool
+	done           chan struct{}
+	asyncClaimed   atomic.Bool
+	doneOnce       sync.Once
+	onReady        func(*Pipeline, error)
+	compileErr     error
+	cleanup        func()
+	closed         atomic.Bool
+	onClose        closeHooks
 }
 
 func (p *Pipeline) retainedSlot() *int { return &p.retainedIdx }
@@ -3771,11 +3772,12 @@ func (d *Device) CreatePipeline(cx *core.Scope, desc PipelineDesc) (*Pipeline, e
 	d.enqueueOp(driver.GPUResourceOp{Kind: driver.GPUOpCreatePipeline, ID: id, Pipeline: &dd})
 	retained := desc.Retained || d.retainResources
 	p := &Pipeline{
-		desc:        desc,
-		cacheKey:    key,
-		retained:    retained,
-		retainedIdx: -1,
-		done:        make(chan struct{}),
+		desc:           desc,
+		cacheKey:       key,
+		requiredGroups: pipelineBindGroups(len(desc.Layouts), dd.Vertex.IR, dd.Fragment.IR),
+		retained:       retained,
+		retainedIdx:    -1,
+		done:           make(chan struct{}),
 	}
 	p.id.Store(id)
 	p.epoch.Store(d.generation)
@@ -3831,12 +3833,13 @@ func (d *Device) CreatePipelineAsync(cx *core.Scope, desc PipelineDesc, onReady 
 	id := d.nextID()
 	retained := desc.Retained || d.retainResources
 	p := &Pipeline{
-		desc:        desc,
-		cacheKey:    key,
-		retained:    retained,
-		retainedIdx: -1,
-		done:        make(chan struct{}),
-		onReady:     onReady,
+		desc:           desc,
+		cacheKey:       key,
+		requiredGroups: pipelineBindGroups(len(desc.Layouts), dd.Vertex.IR, dd.Fragment.IR),
+		retained:       retained,
+		retainedIdx:    -1,
+		done:           make(chan struct{}),
+		onReady:        onReady,
 	}
 	p.id.Store(id)
 	p.epoch.Store(d.generation)
@@ -5181,9 +5184,8 @@ type RenderPass struct {
 	ended     bool
 	invalid   bool
 	pipeValid bool
-	// pipe is the pipeline a draw records with, whose vertex and bind group slots a draw needs, and requiredGroups is the number of group slots it reads.
-	pipe           *Pipeline
-	requiredGroups int
+	// pipe is the pipeline a draw records with, whose vertex and bind group slots a draw needs.
+	pipe *Pipeline
 	// vertexMissing and bindGroupsMissing hold the slots a rejected bind left without a usable resource, and indexMissing says the same of the index buffer; a draw skips only while one of the slots its pipeline declares is missing.
 	vertexMissing     map[uint32]bool
 	bindGroupsMissing map[uint32]bool
@@ -5283,7 +5285,6 @@ func (p *RenderPass) SetPipeline(pipe *Pipeline) {
 	}
 	p.pipeValid = true
 	p.pipe = pipe
-	p.requiredGroups = pipelineBindGroups(pipe)
 	p.pass.Commands = append(p.pass.Commands, driver.GPUCommand{
 		Kind: driver.GPUCmdSetPipeline,
 		ID:   pipe.id.Load(),
@@ -5400,18 +5401,27 @@ func (p *RenderPass) SetBlendConstant(r, g, b, a float32) {
 	})
 }
 
-// pipelineBindGroups returns the @group slots a pipeline reads: the layouts it declares, or every group its shaders bind when it declares fewer, as an automatic layout leaves them implicit.
-func pipelineBindGroups(pipe *Pipeline) int {
-	n := len(pipe.desc.Layouts)
-	for _, stage := range []ShaderStage{pipe.desc.Vertex, pipe.desc.Fragment} {
-		if stage.Module == nil || stage.Module.ir == nil {
-			continue
+// pipelineBindGroups returns the @group slots a pipeline reads: the layouts it declares, or the groups its selected vertex and fragment entries statically reference when it declares none, as an automatic layout derives on WebGPU.
+func pipelineBindGroups(layouts int, vs, fs *shaderir.Program) int {
+	if layouts > 0 {
+		return layouts
+	}
+	n := 0
+	count := func(ir *shaderir.Program, entry *shaderir.Block) {
+		if ir == nil || entry == nil {
+			return
 		}
-		for _, b := range stage.Module.ir.Bindings {
-			if int(b.Group)+1 > n {
-				n = int(b.Group) + 1
+		for i, used := range ir.UsedBindings(entry) {
+			if used && int(ir.Bindings[i].Group)+1 > n {
+				n = int(ir.Bindings[i].Group) + 1
 			}
 		}
+	}
+	if vs != nil {
+		count(vs, vs.VertexFunc.Block)
+	}
+	if fs != nil {
+		count(fs, fs.FragmentFunc.Block)
 	}
 	return n
 }
@@ -5427,7 +5437,7 @@ func (p *RenderPass) drawnBound(indexed bool) bool {
 		}
 	}
 	for slot := range p.bindGroupsMissing {
-		if int(slot) < p.requiredGroups {
+		if int(slot) < p.pipe.requiredGroups {
 			return false
 		}
 	}
