@@ -57,6 +57,7 @@ Les lignes sont recyclées : lisez `r.Index()` dans des fonctions comme `Content
 - `NumColumns` fait une grille ; `Horizontal` défile en travers.
 - `StickyHeaderIndices` épingle des lignes, comme les en-têtes de section.
 - `OnLoadMore` s'exécute près de la fin, pour charger la page suivante.
+- `OnRefresh` et `Refreshing` ajoutent le tirer pour actualiser ; `base.List` et `ui.List` les transmettent.
 - `Alignment: core.ListAlignEnd` commence à la fin et suit les nouvelles lignes, comme un chat.
 - `Ref.ScrollToIndex` fait défiler jusqu'à une ligne.
 

@@ -53,4 +53,4 @@ ui.List{
 
 ## Carga y desplazamiento
 
-`OnLoadMore` se ejecuta cerca del final. `Ref` desplaza con `ScrollToIndex` y `ScrollToEnd`. Más en [Listas y desplazamiento](../lists.md).
+`OnLoadMore` se ejecuta cerca del final. `Ref` desplaza con `ScrollToIndex` y `ScrollToEnd`. Establece `OnRefresh`, y `Refreshing` mientras corre el trabajo, para añadir tirar para actualizar. Más en [Listas y desplazamiento](../lists.md).

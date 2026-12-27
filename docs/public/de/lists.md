@@ -57,6 +57,7 @@ Zeilen werden wiederverwendet: Lies `r.Index()` in Funktionen wie `ContentFunc`,
 - `NumColumns` macht ein Raster; `Horizontal` scrollt quer.
 - `StickyHeaderIndices` heftet Zeilen an, etwa Abschnittsüberschriften.
 - `OnLoadMore` läuft nahe dem Ende, um die nächste Seite zu laden.
+- `OnRefresh` und `Refreshing` fügen Ziehen zum Aktualisieren hinzu; `base.List` und `ui.List` reichen sie weiter.
 - `Alignment: core.ListAlignEnd` beginnt am Ende und folgt neuen Zeilen, wie ein Chat.
 - `Ref.ScrollToIndex` scrollt zu einer Zeile.
 

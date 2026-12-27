@@ -57,6 +57,7 @@ core.List{
 - `NumColumns` 排成網格；`Horizontal` 橫向捲動。
 - `StickyHeaderIndices` 固定某些行，比如分組標題。
 - `OnLoadMore` 在接近末尾時執行，用於載入下一頁。
+- `OnRefresh` 和 `Refreshing` 實現下拉重新整理；`base.List` 和 `ui.List` 會轉傳它們。
 - `Alignment: core.ListAlignEnd` 從末尾開始並跟隨新行，就像聊天那樣。
 - `Ref.ScrollToIndex` 捲動到某一行。
 

@@ -57,6 +57,7 @@ core.List{
 - `NumColumns` でグリッドに、`Horizontal` で横スクロールにします。
 - `StickyHeaderIndices` はセクション見出しなどの行を固定します。
 - `OnLoadMore` は末尾に近づくと実行され、次のページの読み込みに使います。
+- `OnRefresh` と `Refreshing` で引っ張って更新します。`base.List` と `ui.List` もこれらを渡します。
 - `Alignment: core.ListAlignEnd` はチャットのように末尾から始まり、新しい行についていきます。
 - `Ref.ScrollToIndex` で行までスクロールします。
 

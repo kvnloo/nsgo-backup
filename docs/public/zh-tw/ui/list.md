@@ -53,4 +53,4 @@ ui.List{
 
 ## 載入與捲動
 
-`OnLoadMore` 在接近末尾時執行。`Ref` 用 `ScrollToIndex` 和 `ScrollToEnd` 捲動。更多內容見[清單與捲動](../lists.md)。
+`OnLoadMore` 在接近末尾時執行。`Ref` 用 `ScrollToIndex` 和 `ScrollToEnd` 捲動。設定 `OnRefresh`，並在工作進行時設定 `Refreshing`，即可實現下拉重新整理。更多內容見[清單與捲動](../lists.md)。

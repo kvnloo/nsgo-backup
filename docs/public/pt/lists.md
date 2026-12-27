@@ -57,6 +57,7 @@ As linhas são recicladas: leia `r.Index()` dentro de funções como `ContentFun
 - `NumColumns` faz uma grade; `Horizontal` rola na horizontal.
 - `StickyHeaderIndices` fixa linhas, como cabeçalhos de seção.
 - `OnLoadMore` roda perto do fim, para carregar a próxima página.
+- `OnRefresh` e `Refreshing` adicionam puxar para atualizar; `base.List` e `ui.List` os repassam.
 - `Alignment: core.ListAlignEnd` começa no fim e segue as novas linhas, como um chat.
 - `Ref.ScrollToIndex` rola até uma linha.
 

@@ -308,6 +308,50 @@ func TestListInUnplacedContentLeavesTheKeys(t *testing.T) {
 	}
 }
 
+// TestListPullToRefresh has a pull past the list's top call OnRefresh and
+// show the platform's spinner while Refreshing returns true, and leaving
+// OnRefresh unset keeps the list unreachable by a pull.
+func TestListPullToRefresh(t *testing.T) {
+	var refreshing *core.Signal[bool]
+	refreshes := 0
+	app := startDesktop(t, func(cx *core.Scope) core.Node {
+		refreshing = core.NewSignal(cx, false)
+		l := rowsOf(nil, nil)
+		l.OnRefresh = func() { refreshes++; refreshing.Set(true) }
+		l.Refreshing = refreshing.Get
+		return l
+	})
+	scroll := app.Find("id:list").Children[0]
+	if !scroll.Scroll.Refreshable {
+		t.Fatal("a list with OnRefresh is not refreshable")
+	}
+	selector := "view:" + strconv.FormatUint(uint64(scroll.ID), 10)
+	app.PullToRefresh(selector)
+	if refreshes != 1 || !app.Find(selector).Scroll.Refreshing {
+		t.Fatalf("after a pull OnRefresh ran %d times and Refreshing is %v, want once and true", refreshes, app.Find(selector).Scroll.Refreshing)
+	}
+	refreshing.Set(false)
+	app.Settle()
+	if app.Find(selector).Scroll.Refreshing {
+		t.Fatal("the spinner stays after Refreshing returns false")
+	}
+
+	refreshes = 0
+	plain := startDesktop(t, func(cx *core.Scope) core.Node {
+		l := rowsOf(nil, nil)
+		l.Refreshing = refreshing.Get
+		return l
+	})
+	plainScroll := plain.Find("id:list").Children[0]
+	if plainScroll.Scroll.Refreshable {
+		t.Fatal("a list without OnRefresh is refreshable")
+	}
+	plain.PullToRefresh("view:" + strconv.FormatUint(uint64(plainScroll.ID), 10))
+	if refreshes != 0 {
+		t.Fatal("pulling a list without OnRefresh called OnRefresh")
+	}
+}
+
 // TestListKeysLoadMoreAtTheLastRow runs OnLoadMore once as the keys reach
 // the last row, which a list that shows every row never scrolls near.
 func TestListKeysLoadMoreAtTheLastRow(t *testing.T) {

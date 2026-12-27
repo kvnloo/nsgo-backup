@@ -57,6 +57,7 @@ core.List{
 - `NumColumns` делает сетку; `Horizontal` прокручивает горизонтально.
 - `StickyHeaderIndices` закрепляет строки, например заголовки разделов.
 - `OnLoadMore` срабатывает у конца, чтобы загрузить следующую страницу.
+- `OnRefresh` и `Refreshing` добавляют «потянуть для обновления»; `base.List` и `ui.List` передают их дальше.
 - `Alignment: core.ListAlignEnd` начинает с конца и следует за новыми строками, как чат.
 - `Ref.ScrollToIndex` прокручивает к строке.
 

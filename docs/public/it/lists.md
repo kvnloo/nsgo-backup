@@ -57,6 +57,7 @@ Le righe vengono riciclate: leggi `r.Index()` dentro funzioni come `ContentFunc`
 - `NumColumns` crea una griglia; `Horizontal` scorre in orizzontale.
 - `StickyHeaderIndices` fissa delle righe, come le intestazioni di sezione.
 - `OnLoadMore` scatta vicino alla fine, per caricare la pagina successiva.
+- `OnRefresh` e `Refreshing` aggiungono il trascina per aggiornare; `base.List` e `ui.List` li inoltrano.
 - `Alignment: core.ListAlignEnd` parte dalla fine e segue le nuove righe, come una chat.
 - `Ref.ScrollToIndex` scorre fino a una riga.
 

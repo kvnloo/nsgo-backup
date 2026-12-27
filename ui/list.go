@@ -35,6 +35,11 @@ type List struct {
 	Empty core.Node
 	// OnLoadMore runs as the end of the rows comes near, for the next page.
 	OnLoadMore func()
+	// OnRefresh makes the list refreshable, as base.List's: pulling past its
+	// top calls it and shows the platform's spinner while Refreshing returns
+	// true. Set Refreshing in OnRefresh, clear it when done.
+	OnRefresh  func()
+	Refreshing func() bool
 	// Label names the list for assistive technology.
 	Label  string
 	Ref    *core.Ref
@@ -75,7 +80,7 @@ func (l List) Render(cx *core.Scope) core.Node {
 	}
 	return base.List{Count: l.Count, Key: l.Key, Row: l.Row, Selection: l.Selection, OnSelectionChange: l.OnSelectionChange, OnActivate: l.OnActivate, TapSelects: l.TapSelects,
 		RowLabel: l.RowLabel, Columns: l.Columns, EstimatedSize: size, Gap: l.Gap, Header: l.Header, Footer: l.Footer, Empty: l.Empty,
-		OnLoadMore: l.OnLoadMore, Label: l.Label, Ref: l.Ref, TestID: l.TestID,
+		OnLoadMore: l.OnLoadMore, OnRefresh: l.OnRefresh, Refreshing: l.Refreshing, Label: l.Label, Ref: l.Ref, TestID: l.TestID,
 		Style:         core.Style{CornerRadius: RadiusControl, FocusVisible: FocusRing(2)}.Merge(l.Style),
 		ListStyle:     core.Style{Padding: core.All(4)}.Merge(l.ListStyle),
 		ListStyleFunc: l.ListStyleFunc,

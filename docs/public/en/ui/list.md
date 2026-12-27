@@ -53,7 +53,7 @@ ui.List{
 
 ## Loading and scrolling
 
-`OnLoadMore` runs near the end. `Ref` scrolls with `ScrollToIndex` and `ScrollToEnd`. More in [Lists and scrolling](../lists.md).
+`OnLoadMore` runs near the end. `Ref` scrolls with `ScrollToIndex` and `ScrollToEnd`. Set `OnRefresh`, and `Refreshing` while the work runs, to add pull to refresh. More in [Lists and scrolling](../lists.md).
 
 ## Two-line rows
 

@@ -53,7 +53,7 @@ ui.List{
 
 ## 加载与滚动
 
-`OnLoadMore` 在接近末尾时运行。`Ref` 用 `ScrollToIndex` 和 `ScrollToEnd` 滚动。更多内容见[列表与滚动](../lists.md)。
+`OnLoadMore` 在接近末尾时运行。`Ref` 用 `ScrollToIndex` 和 `ScrollToEnd` 滚动。设置 `OnRefresh`，并在工作进行时设置 `Refreshing`，即可实现下拉刷新。更多内容见[列表与滚动](../lists.md)。
 
 ## 双行列表项
 

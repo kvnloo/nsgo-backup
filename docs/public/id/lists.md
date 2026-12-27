@@ -57,6 +57,7 @@ Baris didaur ulang: baca `r.Index()` di dalam fungsi seperti `ContentFunc`, buka
 - `NumColumns` membuat grid; `Horizontal` menggulir mendatar.
 - `StickyHeaderIndices` menyematkan baris, seperti header bagian.
 - `OnLoadMore` berjalan di dekat akhir, untuk memuat halaman berikutnya.
+- `OnRefresh` dan `Refreshing` menambahkan tarik untuk menyegarkan; `base.List` dan `ui.List` meneruskannya.
 - `Alignment: core.ListAlignEnd` mulai dari akhir dan mengikuti baris baru, seperti chat.
 - `Ref.ScrollToIndex` menggulir ke sebuah baris.
 

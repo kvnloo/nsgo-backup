@@ -53,4 +53,4 @@ ui.List{
 
 ## 로딩과 스크롤
 
-`OnLoadMore`는 끝에 가까워지면 실행됩니다. `Ref`의 `ScrollToIndex`와 `ScrollToEnd`로 스크롤합니다. 자세한 내용은 [리스트와 스크롤](../lists.md)을 보세요.
+`OnLoadMore`는 끝에 가까워지면 실행됩니다. `Ref`의 `ScrollToIndex`와 `ScrollToEnd`로 스크롤합니다. `OnRefresh`를 설정하고 작업 중에는 `Refreshing`을 설정하면 당겨서 새로고침합니다. 자세한 내용은 [리스트와 스크롤](../lists.md)을 보세요.

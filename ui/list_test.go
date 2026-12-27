@@ -126,6 +126,51 @@ func TestListFocus(t *testing.T) {
 	}
 }
 
+// TestListPullToRefresh passes OnRefresh and Refreshing through ui.List to its scroll view, and without OnRefresh a pull does nothing.
+func TestListPullToRefresh(t *testing.T) {
+	var refreshing *core.Signal[bool]
+	refreshes := 0
+	rows := fruits(40)
+	app, _ := start(t, desktopEnv, func(cx *core.Scope) core.Node {
+		refreshing = core.NewSignal(cx, false)
+		return List{TestID: "list", Count: func() int { return len(rows) }, RowLabel: func(i int) string { return rows[i] },
+			Row: func(cx *core.Scope, r core.ListRow) core.Node {
+				return core.Text{ContentFunc: func() string { return rows[r.Index()] }}
+			}, Style: core.Style{Height: core.Pt(300)},
+			OnRefresh: func() { refreshes++; refreshing.Set(true) }, Refreshing: refreshing.Get}
+	})
+	scroll := app.Find("id:list").Children[0]
+	if !scroll.Scroll.Refreshable {
+		t.Fatal("a list with OnRefresh is not refreshable")
+	}
+	selector := fmt.Sprintf("view:%d", scroll.ID)
+	app.PullToRefresh(selector)
+	if refreshes != 1 || !app.Find(selector).Scroll.Refreshing {
+		t.Fatalf("after a pull OnRefresh ran %d times and Refreshing is %v, want once and true", refreshes, app.Find(selector).Scroll.Refreshing)
+	}
+	refreshing.Set(false)
+	app.Settle()
+	if app.Find(selector).Scroll.Refreshing {
+		t.Fatal("the spinner stays after Refreshing returns false")
+	}
+
+	refreshes = 0
+	plain, _ := start(t, desktopEnv, func(cx *core.Scope) core.Node {
+		return List{TestID: "list", Count: func() int { return len(rows) },
+			Row: func(cx *core.Scope, r core.ListRow) core.Node {
+				return core.Text{ContentFunc: func() string { return rows[r.Index()] }}
+			}, Style: core.Style{Height: core.Pt(300)}, Refreshing: refreshing.Get}
+	})
+	plainScroll := plain.Find("id:list").Children[0]
+	if plainScroll.Scroll.Refreshable {
+		t.Fatal("a list without OnRefresh is refreshable")
+	}
+	plain.PullToRefresh(fmt.Sprintf("view:%d", plainScroll.ID))
+	if refreshes != 0 {
+		t.Fatal("pulling a list without OnRefresh called OnRefresh")
+	}
+}
+
 // TestListStyleFuncRestylesInPlace has ListStyleFunc merge over ui's padding and the app's ListStyle as what it reads changes, keeping the scroll view and its offset.
 func TestListStyleFuncRestylesInPlace(t *testing.T) {
 	each(t, func(t *testing.T, e core.Environment) {

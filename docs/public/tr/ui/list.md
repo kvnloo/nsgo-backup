@@ -53,4 +53,4 @@ ui.List{
 
 ## Yükleme ve kaydırma
 
-`OnLoadMore` sona yakın çalışır. `Ref`, `ScrollToIndex` ve `ScrollToEnd` ile kaydırır. Daha fazlası [Listeler ve kaydırma](../lists.md) bölümünde.
+`OnLoadMore` sona yakın çalışır. `Ref`, `ScrollToIndex` ve `ScrollToEnd` ile kaydırır. `OnRefresh`'i ve iş sürerken `Refreshing`'i ayarlayarak yenilemek için çekmeyi ekleyin. Daha fazlası [Listeler ve kaydırma](../lists.md) bölümünde.

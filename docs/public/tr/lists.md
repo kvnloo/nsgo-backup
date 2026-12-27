@@ -57,6 +57,7 @@ Satırlar yeniden kullanılır: `r.Index()`'i satırı oluştururken bir kez de�
 - `NumColumns` bir ızgara yapar; `Horizontal` yatay kaydırır.
 - `StickyHeaderIndices`, bölüm başlıkları gibi satırları sabitler.
 - `OnLoadMore`, sonraki sayfayı yüklemek için sona yakın çalışır.
+- `OnRefresh` ve `Refreshing` yenilemek için çekmeyi ekler; `base.List` ve `ui.List` bunları iletir.
 - `Alignment: core.ListAlignEnd` sondan başlar ve bir sohbet gibi yeni satırları izler.
 - `Ref.ScrollToIndex` bir satıra kaydırır.
 

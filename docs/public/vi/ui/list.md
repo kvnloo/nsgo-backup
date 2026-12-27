@@ -53,4 +53,4 @@ ui.List{
 
 ## Tải và cuộn
 
-`OnLoadMore` chạy khi gần cuối. `Ref` cuộn bằng `ScrollToIndex` và `ScrollToEnd`. Xem thêm [Danh sách và cuộn](../lists.md).
+`OnLoadMore` chạy khi gần cuối. `Ref` cuộn bằng `ScrollToIndex` và `ScrollToEnd`. Đặt `OnRefresh`, và `Refreshing` khi công việc đang chạy, để thêm kéo để làm mới. Xem thêm [Danh sách và cuộn](../lists.md).

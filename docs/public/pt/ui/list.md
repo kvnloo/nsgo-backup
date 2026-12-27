@@ -53,4 +53,4 @@ ui.List{
 
 ## Carregamento e rolagem
 
-`OnLoadMore` roda perto do fim. `Ref` rola com `ScrollToIndex` e `ScrollToEnd`. Mais em [Listas e rolagem](../lists.md).
+`OnLoadMore` roda perto do fim. `Ref` rola com `ScrollToIndex` e `ScrollToEnd`. Defina `OnRefresh`, e `Refreshing` enquanto o trabalho roda, para adicionar puxar para atualizar. Mais em [Listas e rolagem](../lists.md).

@@ -57,6 +57,7 @@ Dòng được tái sử dụng: đọc `r.Index()` bên trong các hàm như `C
 - `NumColumns` tạo lưới; `Horizontal` cuộn ngang.
 - `StickyHeaderIndices` ghim dòng, như tiêu đề mục.
 - `OnLoadMore` chạy khi gần cuối, để tải trang tiếp.
+- `OnRefresh` và `Refreshing` thêm kéo để làm mới; `base.List` và `ui.List` truyền chúng qua.
 - `Alignment: core.ListAlignEnd` bắt đầu từ cuối và theo dòng mới, như khung chat.
 - `Ref.ScrollToIndex` cuộn đến một dòng.
 

@@ -57,6 +57,7 @@ core.List{
 - `NumColumns`는 그리드를, `Horizontal`은 가로 스크롤을 만듭니다.
 - `StickyHeaderIndices`는 섹션 제목 같은 행을 고정합니다.
 - `OnLoadMore`는 끝에 가까워지면 실행되어 다음 페이지를 불러옵니다.
+- `OnRefresh`와 `Refreshing`으로 당겨서 새로고침합니다. `base.List`와 `ui.List`도 이를 전달합니다.
 - `Alignment: core.ListAlignEnd`는 채팅처럼 끝에서 시작해 새 행을 따라갑니다.
 - `Ref.ScrollToIndex`는 행으로 스크롤합니다.
 

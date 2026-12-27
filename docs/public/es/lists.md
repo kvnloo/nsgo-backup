@@ -57,6 +57,7 @@ Las filas se reciclan: lee `r.Index()` dentro de funciones como `ContentFunc`, n
 - `NumColumns` crea una cuadrícula; `Horizontal` desplaza en horizontal.
 - `StickyHeaderIndices` fija filas, como encabezados de sección.
 - `OnLoadMore` se ejecuta cerca del final, para cargar la página siguiente.
+- `OnRefresh` y `Refreshing` añaden tirar para actualizar; `base.List` y `ui.List` los reenvían.
 - `Alignment: core.ListAlignEnd` empieza por el final y sigue las filas nuevas, como un chat.
 - `Ref.ScrollToIndex` desplaza hasta una fila.
 

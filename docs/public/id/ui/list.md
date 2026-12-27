@@ -53,4 +53,4 @@ ui.List{
 
 ## Memuat dan menggulir
 
-`OnLoadMore` berjalan di dekat akhir. `Ref` menggulir dengan `ScrollToIndex` dan `ScrollToEnd`. Selengkapnya di [Daftar dan gulir](../lists.md).
+`OnLoadMore` berjalan di dekat akhir. `Ref` menggulir dengan `ScrollToIndex` dan `ScrollToEnd`. Atur `OnRefresh`, dan `Refreshing` selama pekerjaan berjalan, untuk menambahkan tarik untuk menyegarkan. Selengkapnya di [Daftar dan gulir](../lists.md).
