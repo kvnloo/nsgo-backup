@@ -1686,7 +1686,8 @@ type Screen struct {
 	StyleFunc func() Style
 	Children  []Node
 	// NoPopOnBack keeps the screen when back is pressed;
-	// NoPopOnBackFunc, when set, says so as the graph changes.
+	// NoPopOnBackFunc, when set, says so as the graph changes and is
+	// read before OnBackPress runs on a back press.
 	NoPopOnBack     bool
 	NoPopOnBackFunc func() bool
 	// NoPopOnSwipe turns off iOS's swipe from the leading edge back to
