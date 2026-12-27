@@ -414,6 +414,7 @@ var (
 	pangoLayoutLineGetXRanges          func(uintptr, int32, int32, *uintptr, *int32)
 	pangoCairoCreateLayout             func(uintptr) uintptr
 	pangoCairoShowLayout               func(uintptr, uintptr)
+	pangoCairoShowLayoutLine           func(uintptr, uintptr)
 	pangoCairoShowGlyphItem            func(uintptr, uintptr, uintptr)
 	pangoCairoUpdateLayout             func(uintptr, uintptr)
 	pangoCairoUpdateContext            func(uintptr, uintptr)
@@ -907,6 +908,7 @@ func bindCanvasLibs() {
 	bindPango150(pangoLib)
 	bindSyscall(&pangoCairoCreateLayout, pangocairoLib, "pango_cairo_create_layout")
 	bindSyscall(&pangoCairoShowLayout, pangocairoLib, "pango_cairo_show_layout")
+	bindSyscall(&pangoCairoShowLayoutLine, pangocairoLib, "pango_cairo_show_layout_line")
 	bindSyscall(&pangoCairoShowGlyphItem, pangocairoLib, "pango_cairo_show_glyph_item")
 	bindSyscall(&pangoCairoUpdateLayout, pangocairoLib, "pango_cairo_update_layout")
 	bindSyscall(&pangoCairoUpdateContext, pangocairoLib, "pango_cairo_update_context")

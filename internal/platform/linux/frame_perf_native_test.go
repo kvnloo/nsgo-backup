@@ -14,6 +14,16 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/engine"
 )
 
+// initGTK initializes GTK on the tests' GTK thread, or skips the test without a display. GTK 4.14 aborts when a render node is made earlier.
+func initGTK(t *testing.T) {
+	t.Helper()
+	ready := make(chan bool, 1)
+	testWindowCalls() <- func() { ready <- gtkDisplayReady() }
+	if !<-ready {
+		t.Skip("no display")
+	}
+}
+
 // renderNodePixels draws a GskRenderNode into a fresh Cairo ARGB32 surface and
 // returns its bytes copy (BGRA premultiplied) and stride.
 func renderNodePixels(t *testing.T, node uintptr, width, height int) ([]byte, int) {
@@ -46,6 +56,7 @@ func TestDirectTextNodeMatchesPangoLayoutPixels(t *testing.T) {
 	if err := openLibs(); err != nil {
 		t.Skip(err)
 	}
+	initGTK(t)
 	w := &window{}
 	defer w.releaseTextContexts()
 
@@ -209,6 +220,7 @@ func TestTextNodeCacheReuseAndInvalidation(t *testing.T) {
 	if err := openLibs(); err != nil {
 		t.Skip(err)
 	}
+	initGTK(t)
 	w := &window{}
 	defer w.releaseTextContexts()
 
