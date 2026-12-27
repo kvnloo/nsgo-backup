@@ -188,7 +188,7 @@ Where a release is hosted is the app's, and where its users can reach it from ma
 - **Install** hands the staged package to the installer (`core.InstallStagedUpdate`), then restarts on Linux, Windows and macOS through `RequestRestart`, which asks `OnQuitRequest` first, Windows' restart running the setup of a copy it installed and macOS's swapping the staged bundle in as it exits; Android's installer restarts the app itself. A failed install keeps the update staged.
 - **InstallOnQuit** marks the staged update to install once every `OnQuitRequest` handler approved a quit: `core`'s quit request installs it, the request still pending, before replying, so the app quits after its package manager or AppImage replacement finished, Windows' portable executable was replaced or its setup staged, which runs as the process exits, or macOS staged the bundle it swaps in once the app exits, and the next launch runs the new version.
 
-One update downloads or installs at a time, which `core` tracks (`UpdateActive`), and the staged update is the runtime's, not a package variable, so headless tests of several apps do not share it.
+One update downloads or installs at a time, which `core` tracks (`UpdateActive`), and the staged update is the runtime's, not a package variable, so headless tests of several apps do not share it. Update chosen in the alert while a copy with automatic downloads fetches a package without asking is kept in the runtime too (`core.ChooseUpdate`), and goes on once that download ended: it installs what is ready and restarts, or says that the update failed ([#6659](https://github.com/nsgo-dev/nsgo/issues/6659)).
 
 ## Runtime configuration
 

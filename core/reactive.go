@@ -465,6 +465,8 @@ type runtime struct {
 	// updateStaged is the update a download staged, which waits to be installed, and updateOnQuit hears it installed as the app quits (InstallStagedUpdateOnQuit).
 	updateStaged *stagedUpdate
 	updateOnQuit func(app *Scope, update UpdateCheck, path string, err error)
+	// updateChosen is what the user chose while an update downloads (ChooseUpdate)
+	updateChosen func(app *Scope)
 	// updateNotes are the release notes files LoadUpdateNotes read, by their SHA-256.
 	updateNotes map[string]string
 	// windows are the main window's options where the platform opens
