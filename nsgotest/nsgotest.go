@@ -461,9 +461,12 @@ type App struct {
 	ReleasedDirectories  []string
 	// Saves are the saves the app asked for, oldest first. Headless and
 	// on macOS, Windows and Linux, SaveFile supplies the path to write
-	// after any preflight check. A nil hook or "" cancels the save.
-	Saves            []FileSave
-	SaveFile         func(r FileSave) string
+	// after any preflight check. A nil hook or "" cancels the save, and
+	// SetPickError makes it fail, as it does the picks above.
+	Saves    []FileSave
+	SaveFile func(r FileSave) string
+	// pickErr is what SetPickError set.
+	pickErr          error
 	saveDestinations map[saveKey]saveDestination
 	// OpenedFiles are the files the app opened in other apps, oldest
 	// first. OpenFile answers whether an app opens each; every one does

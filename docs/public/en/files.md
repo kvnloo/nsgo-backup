@@ -27,7 +27,7 @@ cx.PickImages(core.PickOptions{Limit: 1, MaxDimension: 2048}, func(files []core.
 - On Android a folder may hold files whose provider does not say how large they are, such as some in the cloud: `Size()` of their `fs.FileInfo` is -1, and 0 only for an empty file. Leave such a file out of a total, or show its progress without one.
 - `cx.PickScreenColor` picks a color from anywhere on screen.
 
-Tests answer pickers in place of the system UI, through `app.PickImages`, `app.PickMedia`, `app.PickFiles` and the like.
+Tests answer pickers in place of the system UI, through `app.PickImages`, `app.PickMedia`, `app.PickFiles` and the like, and `app.SetPickError` makes the file, media, folder and save pickers fail.
 
 ### Saving photos
 
