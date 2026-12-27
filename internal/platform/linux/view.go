@@ -393,8 +393,8 @@ func (w *window) titleBarArea() driver.Edges {
 	if !w.captionButtons() {
 		return driver.Edges{Top: w.chrome.height}
 	}
-	left, right := caption.Insets(w.caption.controls, w.captionPlacement())
-	return driver.Edges{Top: caption.Height(w.chrome.height), Left: left, Right: right}
+	g := w.captionLayout(func(p driver.Points) driver.Points { return p }, w.captionPlacement())
+	return driver.Edges{Top: caption.Height(w.chrome.height), Left: g.LeftInset(), Right: g.RightInset()}
 }
 
 // shortcutOf returns e's shortcut, its role's when it has none.

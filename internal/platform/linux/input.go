@@ -1068,7 +1068,7 @@ func keyPressedCallback(controller uintptr, keyval, keycode, state uint32, data 
 	}
 	if keyval < gdkShiftL || keyval > gdkHyperR {
 		// A shortcut keeps the modality; AltGr is Level 3, no Alt.
-		if !modifiers(state).HoldsShortcut(false) {
+		if w.engine != nil && !modifiers(state).HoldsShortcut(false) {
 			w.engine.InputModality(driver.ModalityKeyboard)
 		}
 		w.blinkCaret(w.focus)
@@ -1081,6 +1081,11 @@ func keyPressedCallback(controller uintptr, keyval, keycode, state uint32, data 
 			w.chrome.altAlone = false
 			return 1
 		}
+	}
+	if !composing && w.fullScreenKey(keyval, state, repeat) {
+		w.chrome.altAlone = false
+		w.keyMatcher.Reset()
+		return 1
 	}
 	if w.inputMenuKey(keyval, state) {
 		return 1
@@ -1096,12 +1101,6 @@ func keyPressedCallback(controller uintptr, keyval, keycode, state uint32, data 
 		return 1
 	}
 	if w.menuBarKey(keyval, state, true, repeat) {
-		return 1
-	}
-	if keyval == gdkF11 && state&(gdkControl|gdkAlt|gdkShift|gdkSuper|gdkMeta) == 0 && w.ownWindow() {
-		if !repeat {
-			w.toggleFullScreen()
-		}
 		return 1
 	}
 	if (keyval == gdkTab || keyval == gdkISOLeftTab) && state&(gdkControl|gdkAlt|gdkSuper|gdkMeta) == 0 && w.focusedWeb() == nil && w.tab(state&gdkShift != 0 || keyval == gdkISOLeftTab) {
@@ -1148,6 +1147,20 @@ func keyPressedCallback(controller uintptr, keyval, keycode, state uint32, data 
 		}
 	}
 	return 0
+}
+
+// fullScreenKey toggles full screen on F11 alone, the window's own shortcut before the app's views and keymap, in a window of the app's own that can go full screen now (canGoFullScreen), reporting whether it took the key; an auto-repeat is taken without toggling again. Elsewhere F11 goes on to the app, and so it does when one of the app's menu items has F11 as its shortcut: one with OnSelect, which replaces the full screen role's action, or one for another command (menuShortcut).
+func (w *window) fullScreenKey(keyval, state uint32, repeat bool) bool {
+	if keyval != gdkF11 || state&(gdkControl|gdkAlt|gdkShift|gdkSuper|gdkMeta) != 0 || !w.canGoFullScreen() {
+		return false
+	}
+	if ref, _, ok := w.lookupMenuShortcut("f11"); ok && (ref.id != 0 || ref.role != driver.MenuToggleFullScreen) {
+		return false
+	}
+	if !repeat {
+		w.toggleFullScreen()
+	}
+	return true
 }
 
 // holdEscape records Escape as held where a native menu or the pointer's lock takes its press, so its repeats do not go back once that is gone.
@@ -2296,6 +2309,9 @@ func (w *window) menuChosenFor(ref menuRef, owner *window) bool {
 	case driver.MenuZoom:
 		w.toggleMaximize()
 	case driver.MenuToggleFullScreen:
+		if !w.canGoFullScreen() {
+			return false
+		}
 		w.toggleFullScreen()
 	case driver.MenuUndo, driver.MenuRedo, driver.MenuCut, driver.MenuCopy, driver.MenuPaste, driver.MenuPasteAndMatchStyle, driver.MenuDelete, driver.MenuSelectAll:
 		// Nothing took the edit; the item still takes its key, as it does with an editor.
