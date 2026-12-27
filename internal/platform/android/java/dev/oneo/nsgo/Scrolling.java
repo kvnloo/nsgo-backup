@@ -327,6 +327,9 @@ final class Scrolling {
          */
         void scrollByPoints(float dx, float dy);
 
+        /** Tracks deferred scrollBy commands waiting on layout so layout clamping is not double-subtracted. */
+        default void deferScrollBy(int delta) {}
+
         float offsetX();
 
         float offsetY();
@@ -417,6 +420,7 @@ final class Scrolling {
         private int carry;
         private int resizeTarget, resizeCommands, resizeStartPos;
         private boolean resizeGrowing, resizeTrackDelta;
+        private int pendingScrollBy, layoutClamp;
         // The pull to refresh, in pixels, and its spinner.
         private float pull, pullTarget;
         /** The finger's place from which it pulls: where the content came to its top. */
@@ -590,6 +594,15 @@ final class Scrolling {
             }
         }
 
+        void deferScrollBy(int delta) {
+            pendingScrollBy = Math.max(0, pendingScrollBy + delta);
+            if (pendingScrollBy == 0) layoutClamp = 0;
+        }
+
+        void recordLayoutClamp(int delta) {
+            if (delta < 0 && pendingScrollBy > 0) layoutClamp += delta;
+        }
+
         void scrollTo(float x, float y, boolean animated) {
             stop();
             int target = Math.max(0, Math.round((horizontal ? x : y) * density + lead()));
@@ -603,6 +616,9 @@ final class Scrolling {
                 resizeTrackDelta = false;
                 move(end);
                 return;
+            }
+            if (!animated && target > end && pendingScrollBy > 0) {
+                layoutClamp = end - target;
             }
             host.scrollApplied(1);
             target = Math.min(target, end);
@@ -674,6 +690,12 @@ final class Scrolling {
         /** ItemScrollBy: a motion in flight carries the shift along; a drag goes on from where it is. */
         void scrollBy(float dx, float dy) {
             int d = Math.round((horizontal ? dx : dy) * density);
+            int absorbed = 0;
+            if (d < 0 && layoutClamp < 0) {
+                absorbed = Math.max(d, layoutClamp);
+                d -= absorbed;
+                layoutClamp -= absorbed;
+            }
             if (resizeCommands != 0) {
                 resizeTarget = Math.max(0, resizeTarget + d);
                 resizeCommands++;
@@ -694,7 +716,10 @@ final class Scrolling {
                 return;
             }
             host.scrollApplied(1);
-            if (d == 0) return;
+            if (d == 0) {
+                if (absorbed != 0) host.scrolled(offsetX(), offsetY(), 1);
+                return;
+            }
             if (motion != null) carry += d;
             move(pos() + d);
         }
@@ -713,6 +738,7 @@ final class Scrolling {
 
         /** Stops a glide or an eased move, which ends its momentum. */
         void stop() {
+            layoutClamp = 0;
             if (resizeCommands != 0) {
                 finishResize();
                 // A tap can cancel the command without moving the view again.
@@ -1251,8 +1277,20 @@ final class Scrolling {
         }
 
         @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int before = getScrollY();
+            super.onLayout(changed, l, t, r, b);
+            d.recordLayoutClamp(getScrollY() - before);
+        }
+
+        @Override
         public void scrollByPoints(float dx, float dy) {
             d.scrollBy(dx, dy);
+        }
+
+        @Override
+        public void deferScrollBy(int delta) {
+            d.deferScrollBy(delta);
         }
 
         @Override
@@ -1413,8 +1451,20 @@ final class Scrolling {
         }
 
         @Override
+        protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int before = getScrollX();
+            super.onLayout(changed, l, t, r, b);
+            d.recordLayoutClamp(getScrollX() - before);
+        }
+
+        @Override
         public void scrollByPoints(float dx, float dy) {
             d.scrollBy(dx, dy);
+        }
+
+        @Override
+        public void deferScrollBy(int delta) {
+            d.deferScrollBy(delta);
         }
 
         @Override
