@@ -2427,8 +2427,9 @@ func (l *Layout) drawGlyphs(ctx uintptr, viewHeight float64, box CGRect) {
 		return
 	}
 	if frame := l.laid(); frame != 0 {
-		if !l.strutted {
-			cgContextTranslateCTM(ctx, box.Origin.X-l.slackShift, viewHeight-box.Origin.Y-l.height-1)
+		// A frame whose lines are shifted draws them one by one too, as the single line of a layout without a frame: under a context moved by part of a point, CoreText on macOS 26 rounds a color glyph to another pixel.
+		if !l.strutted && l.slackShift == 0 {
+			cgContextTranslateCTM(ctx, box.Origin.X, viewHeight-box.Origin.Y-l.height-1)
 			ctFrameDraw(frame, ctx)
 			return
 		}
