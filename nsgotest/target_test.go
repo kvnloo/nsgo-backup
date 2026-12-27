@@ -2207,3 +2207,109 @@ func TestTargetLongPressHoldsOnce(t *testing.T) {
 		t.Errorf("the app's clock moved %v over the press, want its whole hold", moved)
 	}
 }
+
+// refusedTB keeps apart what a host's refusal reports, which leaves the test running, and what ends it.
+type refusedTB struct {
+	testing.TB
+	reported, ended string
+}
+
+func (r *refusedTB) Helper() {}
+func (r *refusedTB) Errorf(format string, args ...any) {
+	r.reported = fmt.Sprintf(format, args...)
+}
+func (r *refusedTB) Fatalf(format string, args ...any) {
+	r.ended = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// capturingSurface counts the captures and presses the platform was asked for.
+type capturingSurface struct {
+	noSurface
+	asked atomic.Int64
+}
+
+func (*capturingSurface) Sync() {}
+func (s *capturingSurface) Screenshot() ([]byte, error) {
+	s.asked.Add(1)
+	return []byte("blank"), nil
+}
+func (s *capturingSurface) Press(driver.Point, time.Duration, driver.Modifiers) error {
+	s.asked.Add(1)
+	return nil
+}
+
+// TestTargetRefusalEndsTheNextStep has the host refuse an operation on its own thread: the test fails there, and ends where its goroutine next asks for something, with the first operation refused (#6767).
+func TestTargetRefusalEndsTheNextStep(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	for _, c := range []struct {
+		name string
+		next func(*App)
+	}{
+		{"screenshot", func(a *App) { a.Screenshot("input") }},
+		{"capture", func(a *App) { a.CapturePNG() }},
+		{"press", func(a *App) { a.Press("id:button") }},
+		{"find", func(a *App) { a.Find("id:button") }},
+		{"exists", func(a *App) { a.Exists("id:button") }},
+		{"find mounted", func(a *App) { a.FindMounted("id:button") }},
+		{"advance", func(a *App) { a.Advance(time.Millisecond) }},
+		{"fast forward", func(a *App) { a.FastForward(time.Millisecond) }},
+		{"wait", func(a *App) { a.WaitUntil(time.Minute, func() bool { return false }) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := Start(t, func(*core.Scope) core.Node {
+				return core.View{TestID: "button", OnPress: func(core.PressEvent) {},
+					Style: core.Style{Width: core.Pt(100), Height: core.Pt(40)}}
+			}, Size(240, 200))
+			surf := &capturingSurface{}
+			tg := &target{a: a, surface: surf, source: surf}
+			tb := &refusedTB{TB: t}
+			a.t, a.target = tb, tg
+			defer func() { a.t, a.target = t, nil }()
+
+			run := func(fn func()) {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					fn()
+				}()
+				<-done
+			}
+			run(func() {
+				tg.refuse("nsgotest: %s is unavailable with -offscreen", "ItemCreate input")
+				tg.refuse("nsgotest: %s is unavailable with -offscreen", "ItemMenu")
+			})
+			if tb.reported == "" || tb.ended != "" {
+				t.Fatalf("the refusal reported %q and ended the test with %q, want only a report", tb.reported, tb.ended)
+			}
+			run(func() { c.next(a) })
+			if !strings.Contains(tb.ended, "ItemCreate input is unavailable with -offscreen") {
+				t.Errorf("the next step ended the test with %q, want the first operation refused", tb.ended)
+			}
+			if n := surf.asked.Load(); n != 0 {
+				t.Errorf("the platform was asked for %d captures or presses after the refusal, want none", n)
+			}
+		})
+	}
+}
+
+// TestTargetRefusalReachesEverySurface has a step on a second window's model end the test for what the host refused, as the root target keeps it.
+func TestTargetRefusalReachesEverySurface(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	root := &target{}
+	tb := &refusedTB{TB: t}
+	second := &App{t: tb}
+	second.target = &target{a: second, owner: root, surfaceID: 7, surface: noSurface{}}
+	if err := second.target.refusal(); err != nil {
+		t.Fatalf("refusal before any = %v", err)
+	}
+	root.a = &App{t: tb}
+	root.refuse("nsgotest: %s is unavailable with -offscreen", "ItemCreate input")
+	if err := second.target.refusal(); err == nil || !strings.Contains(err.Error(), "ItemCreate input") {
+		t.Errorf("refusal on the second surface = %v, want the operation", err)
+	}
+}

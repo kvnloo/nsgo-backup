@@ -3,7 +3,11 @@
 package offscreen_test
 
 import (
+	"fmt"
+	"runtime"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -192,4 +196,73 @@ func windowFrame() (frame apple.CGRect) {
 		}
 	})
 	return frame
+}
+
+// expectedFailure stands in for a test that must fail: Errorf, which the host calls on the main thread, only records, and Fatalf ends the goroutine that runs the test.
+type expectedFailure struct {
+	testing.TB
+	mu              sync.Mutex
+	reported, ended string
+}
+
+func (e *expectedFailure) Helper() {}
+func (e *expectedFailure) Errorf(format string, args ...any) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.reported = fmt.Sprintf(format, args...)
+}
+func (e *expectedFailure) Fatalf(format string, args ...any) {
+	e.mu.Lock()
+	e.ended = fmt.Sprintf(format, args...)
+	e.mu.Unlock()
+	runtime.Goexit()
+}
+
+// The host draws nothing after it refuses a text field or an anchored overlay, so the next step must end the test and name it, not capture a blank window or press a view that is not there (#6767).
+func TestOffscreenRefusalEndsTheNextStep(t *testing.T) {
+	button := core.View{TestID: "button", OnPress: func(core.PressEvent) {},
+		Style: core.Style{Width: core.Pt(100), Height: core.Pt(40)}}
+	input := func(*core.Scope) core.Node { return core.Input{Placeholder: "field"} }
+	overlay := func(*core.Scope) core.Node {
+		anchor := &core.Ref{}
+		return core.View{Ref: anchor, Style: core.Style{Width: core.Pt(100), Height: core.Pt(20)}, Children: []core.Node{
+			core.Overlay{Anchor: anchor, Placement: core.PlaceBottom, Children: []core.Node{core.Text{Content: "menu"}}},
+		}}
+	}
+	for _, c := range []struct {
+		name, op string
+		refused  func(*core.Scope) core.Node
+		next     func(*nsgotest.App)
+	}{
+		{"input then capture", "ItemCreate input", input, func(app *nsgotest.App) { app.Capture() }},
+		{"input then press", "ItemCreate input", input, func(app *nsgotest.App) { app.Press("id:button") }},
+		{"anchored overlay then capture", "ItemViewProps BeyondWindow", overlay, func(app *nsgotest.App) { app.Capture() }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			tb := &expectedFailure{TB: t}
+			started, passed := false, false
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				app := nsgotest.Start(tb, func(cx *core.Scope) core.Node {
+					return core.View{Children: []core.Node{core.Text{Content: "text"}, c.refused(cx), button}}
+				}, nsgotest.Size(200, 160))
+				started = true
+				c.next(app)
+				passed = true
+			}()
+			<-done
+			tb.mu.Lock()
+			defer tb.mu.Unlock()
+			if !started || passed {
+				t.Errorf("started %v, step passed %v, want the step after Start to end the test", started, passed)
+			}
+			if !strings.Contains(tb.reported, c.op) {
+				t.Errorf("the host reported %q, want %s", tb.reported, c.op)
+			}
+			if !strings.Contains(tb.ended, c.op) || !strings.Contains(tb.ended, "-offscreen") {
+				t.Errorf("the step ended the test with %q, want %s and -offscreen", tb.ended, c.op)
+			}
+		})
+	}
 }

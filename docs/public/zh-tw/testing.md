@@ -113,7 +113,7 @@ nsgo test -target macos
 
 macOS 預設會顯示測試視窗。使用 `nsgo test -target macos -offscreen` 可以隱藏單一原生視窗，測試滑鼠主鍵點按、拖曳、捲動與檢視畫面擷取。擷取時由 AppKit 重新繪製檢視畫面。若要檢查視窗焦點或桌面上的最終合成效果，請顯示測試視窗。
 
-`-offscreen` 要求測試透過 `nsgotest.Main` 或 `nsgotest.MainFunc` 啟動，不能與 `-activate` 或 `-fps` 一起使用。遇到文字輸入欄位、鍵盤操作、面板或系統對話框時，測試會失敗。此選項只控制 NSGo 的測試主機。測試程式碼直接呼叫系統 API 仍可能影響桌面。
+`-offscreen` 要求測試透過 `nsgotest.Main` 或 `nsgotest.MainFunc` 啟動，不能與 `-activate` 或 `-fps` 一起使用。遇到文字輸入欄位、錨定浮層（設定了 `Anchor` 的 `core.Overlay`）、鍵盤操作、面板或系統對話框時，測試會失敗。此後視窗不再繪製，所以下一個步驟、查詢或截圖會結束測試，並指出是哪個操作。此選項只控制 NSGo 的測試主機。測試程式碼直接呼叫系統 API 仍可能影響桌面。
 
 目標：`macos`、`windows`、`linux`、`tui`、`web`、`ios`、`ios_simulator`、`tvos_simulator`、`watchos_simulator`、`android` 或 `harmonyos`。
 

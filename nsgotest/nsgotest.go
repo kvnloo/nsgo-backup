@@ -1425,6 +1425,7 @@ func (a *App) step(format string, args ...any) {
 		a.owner.step(format, args...)
 		return
 	}
+	a.checkRefused(a.stepName)
 	if a.target != nil {
 		a.target.syncAnswers()
 	}
@@ -1615,6 +1616,7 @@ func (a *App) PreferredFrameRate() core.FrameRateRange {
 func (a *App) Advance(d time.Duration) {
 	a.t.Helper()
 	if a.target != nil {
+		a.checkRefused(fmt.Sprintf("advance(%v)", d))
 		a.target.advance(d, true)
 		return
 	}
@@ -1828,6 +1830,7 @@ func (a *App) syncAllAnim() {
 func (a *App) FastForward(d time.Duration) {
 	a.t.Helper()
 	if a.target != nil {
+		a.checkRefused(fmt.Sprintf("fastForward(%v)", d))
 		a.target.advance(d, false)
 		return
 	}
@@ -1908,6 +1911,7 @@ func (a *App) waitUntil(timeout time.Duration, cond func() bool) bool {
 	if a.target != nil || clockApp.manualFrames {
 		deadline := time.Now().Add(timeout)
 		for !cond() {
+			a.checkRefused("wait")
 			if time.Now().After(deadline) {
 				return false
 			}
@@ -2307,6 +2311,7 @@ func (a *App) FindMounted(selector string) *View {
 // mounted, shown or not, in tree order.
 func (a *App) QueryMounted(selector string) []*View {
 	a.t.Helper()
+	a.checkRefused(fmt.Sprintf("query %q", selector))
 	sel, err := parseSelector(selector)
 	if err != nil {
 		a.t.Fatalf("nsgotest: %v", err)
@@ -2346,6 +2351,7 @@ func (a *App) Enabled(selector string) bool {
 // first, then the rest in tree order.
 func (a *App) Query(selector string) []*View {
 	a.t.Helper()
+	a.checkRefused(fmt.Sprintf("query %q", selector))
 	sel, err := parseSelector(selector)
 	if err != nil {
 		a.t.Fatalf("nsgotest: %v", err)

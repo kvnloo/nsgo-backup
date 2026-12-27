@@ -125,6 +125,8 @@ type target struct {
 	// diagnosticReported records that a failure message already included the
 	// platform session diagnostic line so test cleanup does not log a duplicate.
 	diagnosticReported atomic.Bool
+	// refused is the first operation the host said it cannot perform, nil for none. The root target keeps it for every surface.
+	refused atomic.Pointer[string]
 }
 
 // takenRequest names a request a surface's batch carries: its surface's number and the request's.
@@ -136,6 +138,33 @@ func (t *target) root() *target {
 		return t.owner
 	}
 	return t
+}
+
+// refuse fails the test for an operation the host cannot perform, and keeps the first for refusal. The host calls it on the platform's main thread, which cannot end the test.
+func (t *target) refuse(format string, args ...any) {
+	t.a.t.Helper()
+	op := strings.TrimPrefix(fmt.Sprintf(format, args...), "nsgotest: ")
+	t.root().refused.CompareAndSwap(nil, &op)
+	t.a.t.Errorf(format, args...)
+}
+
+// refusal returns the operation the host refused as an error, or nil. The host has applied no update since, so the window no longer shows what the model holds.
+func (t *target) refusal() error {
+	if op := t.root().refused.Load(); op != nil {
+		return fmt.Errorf("the window has not been drawn since the host refused an operation: %s", *op)
+	}
+	return nil
+}
+
+// checkRefused ends the test once the host has refused an operation. It runs on the test's goroutine, where a step or a query starts; what names it.
+func (a *App) checkRefused(what string) {
+	a.t.Helper()
+	if a.target == nil {
+		return
+	}
+	if err := a.target.refusal(); err != nil {
+		a.failf("nsgotest: %s: %v", what, err)
+	}
 }
 
 // traySurface returns the native surface that drives tray clicks for this app,
@@ -377,7 +406,7 @@ func (a *App) startTarget(view func(cx *core.Scope) core.Node, fn func(app *core
 	t.syncAnswers()
 	opts := a.targetOptions(t)
 	opts.Cleanup = a.t.Cleanup
-	opts.Errorf = a.t.Errorf
+	opts.Errorf = t.refuse
 	s, err := h.Open(func(cx *core.Scope) core.Node {
 		t.mu.Lock()
 		t.appScope = cx
@@ -1901,6 +1930,9 @@ func screenshotFileRootFor(goos string, getenv func(string) string, userHomeDir 
 // screenshotPNG settles and captures the app as the platform shows it.
 func (t *target) screenshotPNG() ([]byte, bool, error) {
 	t.settle()
+	if err := t.refusal(); err != nil {
+		return nil, false, err
+	}
 	if detailed, ok := t.surface.(testhost.DetailedScreenshotSurface); ok {
 		res, err := detailed.ScreenshotDetailed()
 		return res.PNG, res.Fallback, err
