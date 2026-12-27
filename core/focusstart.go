@@ -54,7 +54,7 @@ func placeOf(n *node) focusStart {
 		s.parent, s.hosted = h.host, true
 		kids = h.host.hosted
 	} else if n.parent != nil {
-		kids = n.parent.children
+		kids = n.parent.childrenInTree()
 	}
 	if s.parent == nil || s.parent.deleted {
 		return focusStart{}
@@ -109,14 +109,15 @@ func (s *focusStart) before() (last, in *node) {
 				return last, in
 			}
 		}
-		if n := len(p.children); n > 0 {
-			after = p.children[n-1]
+		if kids := p.childrenInTree(); len(kids) > 0 {
+			after = kids[len(kids)-1]
 		}
 	}
 	for {
-		for i := slices.Index(p.children, after); i >= 0; i-- {
-			if c := p.children[i]; c.hoist == nil {
-				if last = lastShown(c); last != nil {
+		kids := p.childrenInTree()
+		for i := slices.Index(kids, after); i >= 0; i-- {
+			if c := kids[i]; c.hoist == nil {
+				if last = p.lastShownIn(c); last != nil {
 					return last, in
 				}
 			}
@@ -132,8 +133,9 @@ func (s *focusStart) before() (last, in *node) {
 			return nil, nil
 		}
 		after = nil
-		if i := slices.Index(p.children, n); i > 0 {
-			after = p.children[i-1]
+		kids = p.childrenInTree()
+		if i := slices.Index(kids, n); i > 0 {
+			after = kids[i-1]
 		}
 	}
 }
@@ -143,14 +145,9 @@ func lastShown(n *node) *node {
 	if nodeHiddenForFocus(n) || n.kind == driver.KindModal {
 		return nil
 	}
-	if n.list != nil {
-		if last := n.list.lastShownBefore(math.MaxInt); last != nil {
-			return last
-		}
-	}
-	for _, c := range slices.Backward(n.children) {
-		if c.hoist == nil && (n.list == nil || c != n.list.cells && c != n.list.stuck) {
-			if last := lastShown(c); last != nil {
+	for _, c := range slices.Backward(n.childrenInTree()) {
+		if c.hoist == nil {
+			if last := n.lastShownIn(c); last != nil {
 				return last
 			}
 		}
@@ -159,6 +156,37 @@ func lastShown(n *node) *node {
 		return nil
 	}
 	return n
+}
+
+// childrenInTree returns n's children in the order they read in: a list's empty view and footer come after its rows, though their nodes are made before them.
+func (n *node) childrenInTree() []*node {
+	ln := n.list
+	if ln == nil || ln.extras[extraEmpty] == nil && ln.extras[extraFooter] == nil {
+		return n.children
+	}
+	late := func(c *node) bool { return c == ln.extras[extraEmpty] || c == ln.extras[extraFooter] }
+	kids := slices.DeleteFunc(slices.Clone(n.children), late)
+	at := slices.Index(kids, ln.stuck) + 1
+	for _, x := range []*node{ln.extras[extraEmpty], ln.extras[extraFooter]} {
+		if x != nil {
+			kids = slices.Insert(kids, at, x)
+			at++
+		}
+	}
+	return kids
+}
+
+// lastShownIn returns the last view in n's child c, whose rows come in their order when c holds a list's.
+func (n *node) lastShownIn(c *node) *node {
+	if ln := n.list; ln != nil {
+		switch c {
+		case ln.cells:
+			return ln.lastShownBefore(math.MaxInt)
+		case ln.stuck: // its rows are among those of cells
+			return nil
+		}
+	}
+	return lastShown(c)
 }
 
 // lastShownBefore returns the last view in the rows of ln before row, in their order whichever cells show them, nil when those show none.

@@ -5270,11 +5270,11 @@ func (n *node) nativeChildren() []*node {
 	return n.nativeChildrenWith(true)
 }
 
-// treeChildren returns n's native children in the tree's order, which Tab and screen readers follow: not the order a ZIndex stacks them in, and a list's cells in the order of their rows, whichever order they were made in.
+// treeChildren returns n's native children in the tree's order, which Tab and screen readers follow: not the order a ZIndex stacks them in, and a list's in the order they read in (inTreeOrder), whichever order they were made in.
 func (n *node) treeChildren() []*node {
 	kids := n.nativeChildrenWith(false)
 	if n.list != nil {
-		return n.list.inRowOrder(kids)
+		return n.list.inTreeOrder(kids)
 	}
 	return kids
 }

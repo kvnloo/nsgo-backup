@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"unicode/utf16"
 
@@ -447,6 +448,9 @@ func buildTestTTC(faces ...[]byte) []byte {
 	return out
 }
 
+// signalFallback is what TestWindowlessRegisterFontWOFF2 draws before its first run in this process registers the font. A font stays registered for the process, and on Linux it then stands in for the glyphs any other family lacks, so a later run (-count) cannot draw the fallback again.
+var signalFallback []byte
+
 func TestWindowlessRegisterFontWOFF2(t *testing.T) {
 	requireWindowlessHost(t)
 	woff, err := os.ReadFile("../internal/platform/web/testdata/a17.woff2")
@@ -493,9 +497,12 @@ func TestWindowlessRegisterFontWOFF2(t *testing.T) {
 		return img.Pix, d.TextMetrics(glyphs, f)
 	}
 	before, _ := render(family)
+	if signalFallback == nil {
+		signalFallback = before
+	}
 	register(woff, family)
 	got, metrics := render(family)
-	if bytes.Equal(before, got) {
+	if bytes.Equal(signalFallback, got) {
 		t.Fatal("WOFF2 did not replace the fallback glyphs")
 	}
 	register(ttf, reference)
@@ -514,6 +521,9 @@ func TestWindowlessRegisterFontWOFF2(t *testing.T) {
 		t.Fatal("invalid WOFF2 replaced the working face")
 	}
 }
+
+// parityRuns counts the runs of TestWindowlessRegisterFontWOFFAndFamilyParity in this process.
+var parityRuns atomic.Int32
 
 func TestWindowlessRegisterFontWOFFAndFamilyParity(t *testing.T) {
 	requireWindowlessHost(t)
@@ -537,11 +547,11 @@ func TestWindowlessRegisterFontWOFFAndFamilyParity(t *testing.T) {
 		t.Fatal("fixture has no PUA glyph")
 	}
 
-	const (
-		ttfFamily       = "NSGo Parity TTF"
-		woffFamily      = "NSGo Parity WOFF"
-		unrelatedFamily = "NSGo Parity Unrelated"
-	)
+	// Families of this run's own: a font stays registered for the process, and another run (-count) must start from the fallback too.
+	run := parityRuns.Add(1)
+	ttfFamily := fmt.Sprintf("NSGo Parity TTF %d", run)
+	woffFamily := fmt.Sprintf("NSGo Parity WOFF %d", run)
+	const unrelatedFamily = "NSGo Parity Unrelated"
 	ttfBytes := cloneTestTTFWithFamily(t, baseTTF, ttfFamily)
 	woffBytes := wrapTestWOFF1(t, cloneTestTTFWithFamily(t, baseTTF, woffFamily))
 

@@ -42,12 +42,18 @@ func buildAll(ctx context.Context, p *project) error {
 	if err := p.checkSteamTargets(buildTargets); err != nil {
 		return err
 	}
+	if len(p.buildSlices) > 0 && !p.buildEmbed {
+		return errors.New("-slices needs -embed")
+	}
 	if p.buildEmbed {
 		if p.androidChannel != "" {
 			return errors.New("-android-channel cannot be used with -embed")
 		}
 		if buildTargets, err = embedOnly(buildTargets); err != nil {
 			return err
+		}
+		if len(p.buildSlices) > 0 && !slices.Contains(buildTargets, "ios") && !slices.Contains(buildTargets, "tvos") {
+			return errors.New("-slices needs an ios or tvos target")
 		}
 	} else if p.channel() == channelStore {
 		buildTargets = universalStoreTargetsFor(buildTargets, p.androidChannel == "")

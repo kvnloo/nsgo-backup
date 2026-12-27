@@ -352,7 +352,11 @@ func TestMultilineInputStaysOnTextKit2(t *testing.T) {
 // TestInputKeepsItsBaselineOnFocus checks that a single-line input's text, placeholder and masked text stay on one baseline as the field takes the focus, is typed in and loses it, with and without a line height, for fonts with and without leading: a field editor that counts Hiragino Sans's leading, half its size, raises the line the field's cell draws without it. Boxes of both heights put the centered line between two pixels, one on a 1x display and one on a 2x one, where AppKit moves the editor of any field but the first the process edits, so another field is edited before each.
 func TestInputKeepsItsBaselineOnFocus(t *testing.T) {
 	for _, family := range []string{"", "Hiragino Sans", "PingFang SC"} {
-		for _, box := range []struct{ h, lineHeight driver.Points }{{40, 0}, {40, 28}, {39.5, 0}, {39.5, 28}} {
+		for _, box := range []struct {
+			name       string
+			less       float64 // device pixels the box is lower than 40 points
+			lineHeight driver.Points
+		}{{"40", 0, 0}, {"40", 0, 28}, {"40-1px", 1, 0}, {"40-1px", 1, 28}} {
 			for _, tc := range []struct {
 				name              string
 				text, placeholder string
@@ -362,17 +366,18 @@ func TestInputKeepsItsBaselineOnFocus(t *testing.T) {
 				{name: "placeholder", placeholder: "HHHH"},
 				{name: "masked", text: "HHHH", masked: true},
 			} {
-				t.Run(fmt.Sprintf("%s/%v/%v/%s", cmp.Or(family, "system"), box.h, box.lineHeight, tc.name), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s/%s/%v/%s", cmp.Or(family, "system"), box.name, box.lineHeight, tc.name), func(t *testing.T) {
 					onMain(func() {
 						loadAppKit()
-						_, before, done := baselineField(driver.TextStyle{Font: driver.Font{Family: "Hiragino Sans", Size: 14, Weight: 400}, Color: driver.RGB(0)}, float64(box.h), false, "HHHH", "")
+						window, before, done := baselineField(driver.TextStyle{Font: driver.Font{Family: "Hiragino Sans", Size: 14, Weight: 400}, Color: driver.RGB(0)}, 40, false, "HHHH", "")
 						before.input.focus()
+						pixel := 1 / objc.Send[float64](window, sel("backingScaleFactor"))
 						done()
 						const w = 300
-						h := float64(box.h)
+						// The core gives a view whole device pixels, so one pixel less puts the middle of the box between two at any scale.
+						h := 40 - box.less*pixel
 						window, v, done := baselineField(driver.TextStyle{Font: driver.Font{Family: family, Size: 14, Weight: 400}, LineHeight: box.lineHeight, Color: driver.RGB(0)}, h, tc.masked, tc.text, tc.placeholder)
 						defer done()
-						pixel := 1 / objc.Send[float64](window, sel("backingScaleFactor"))
 						baseline := func(when string) float64 {
 							t.Helper()
 							v.native.Send(sel("layoutSubtreeIfNeeded"))

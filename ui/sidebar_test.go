@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"testing"
@@ -411,6 +412,42 @@ func TestSidebarItemTextFuncUpdatesInPlace(t *testing.T) {
 	}
 	if labelAfter.ID != labelBefore.ID {
 		t.Fatalf("sidebar item text remounted: id=%v->%v", labelBefore.ID, labelAfter.ID)
+	}
+}
+
+// TestSidebarItemLabel has a screen reader read what the app says of a row in place of its text, on one line and on two, with fixed sections and with changing ones, and the text without it.
+func TestSidebarItemLabel(t *testing.T) {
+	for _, dynamic := range []bool{false, true} {
+		var unread *core.Signal[int]
+		app, _ := start(t, desktopEnv, func(cx *core.Scope) core.Node {
+			unread = core.NewSignal(cx, 3)
+			count := core.Text{ContentFunc: func() string { return strconv.Itoa(unread.Get()) }}
+			sections := []SidebarSection{{Items: []SidebarItem{
+				{ID: "inbox", TestID: "inbox", Text: "Inbox", Trailing: count, LabelFunc: func() string { return fmt.Sprintf("Inbox, %d unread", unread.Get()) }},
+				{ID: "dns", TestID: "dns", Text: "DNS", Label: "DNS, no permission"},
+				{ID: "logs", TestID: "logs", Text: "Logs", Subtitle: "today"},
+			}}}
+			side := Sidebar{Sections: sections}
+			if dynamic {
+				side = Sidebar{SectionsFunc: func() []SidebarSection { return sections }}
+			}
+			return core.View{Style: core.Style{Width: core.Pt(220), Height: core.Pt(400)}, Children: []core.Node{side}}
+		})
+		expect := func(id, want string) {
+			t.Helper()
+			if got := app.Find(id).Props.Label; got != want {
+				t.Errorf("dynamic %v: %s reads %q, want %q", dynamic, id, got, want)
+			}
+		}
+		expect("inbox", "Inbox, 3 unread")
+		expect("dns", "DNS, no permission")
+		expect("logs", "Logs")
+		if app.Find("text:DNS") == nil {
+			t.Error("the label took the text's place")
+		}
+		app.Post(func() { unread.Set(4) })
+		app.Settle()
+		expect("inbox", "Inbox, 4 unread")
 	}
 }
 
