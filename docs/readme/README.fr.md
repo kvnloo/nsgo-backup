@@ -1,9 +1,9 @@
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../../.github/banner/en-dark.webp">
     <img src="../../.github/banner/en-light.webp" alt="NSGo : une interface native sur chaque plateforme, écrite en Go" width="100%">
   </picture>
-</h1>
+</p>
 
 <p align="center">
   <a href="../../README.md">English</a> | <a href="README.zh-CN.md">简体中文</a> | <a href="README.zh-TW.md">繁體中文</a> | <a href="README.ja.md">日本語</a> | <a href="README.ko.md">한국어</a> | <a href="README.es.md">Español</a> | <strong>Français</strong> | <a href="README.de.md">Deutsch</a> | <a href="README.pt.md">Português</a> | <a href="README.ru.md">Русский</a> | <a href="README.it.md">Italiano</a> | <a href="README.vi.md">Tiếng Việt</a> | <a href="README.id.md">Bahasa Indonesia</a> | <a href="README.tr.md">Türkçe</a>
@@ -116,7 +116,7 @@ Lancez `go tool nsgo check` et `go tool nsgo test` sur le commit que vous pousse
 
 ## Communauté
 
-Questions, idées et ce que vous construisez avec NSGo sont les bienvenus dans le groupe Telegram [@nsgo_dev](https://t.me/nsgo_dev) ; signalez les bugs et proposez des changements dans les [issues](https://github.com/nsgo-dev/nsgo/issues). Suivez l’auteur sur [GitHub](https://github.com/oneo-me), le [blog](https://oneo.me) et [X](https://x.com/oneo666), ou soutenez-le sur [GitHub Sponsors](https://github.com/sponsors/oneo-me).
+Questions, idées et ce que vous construisez avec NSGo sont les bienvenus dans le groupe Telegram [@nsgo_dev](https://t.me/nsgo_dev) ; signalez les bugs et proposez des changements dans les [issues](https://github.com/nsgo-dev/nsgo/issues). Visitez [nsgo.dev](https://nsgo.dev) ou soutenez le développement sur [nsgo.dev/sponsors](https://nsgo.dev/sponsors/).
 
 ## Sponsors
 
