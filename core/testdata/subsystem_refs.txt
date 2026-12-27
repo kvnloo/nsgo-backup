@@ -573,9 +573,9 @@ eachRow.materializeRow Tree.discard
 eachRow.materializeRow Tree.newRegion
 eachRow.materializeRow node.deleted
 eachState node
-eachState.disablePlaceholders Tree
-eachState.disablePlaceholders node.children
-eachState.disablePlaceholders node.deleted
+eachState.buildPending Tree
+eachState.buildPending node.children
+eachState.buildPending node.deleted
 eachState.settlePlaceholders Tree
 eachState.settlePlaceholders node.deleted
 eachState.settlePlaceholders node.hasOutOfFlowRow
