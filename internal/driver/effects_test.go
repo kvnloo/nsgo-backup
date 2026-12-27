@@ -524,3 +524,138 @@ func TestKeyframeFillHoldsTheEnds(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyframePacerCadenceAndFiniteSettle(t *testing.T) {
+	steps := CustomKeyframes(
+		KeyframeStep{Offset: 0, Opacity: Alpha(1), TranslateX: 0},
+		KeyframeStep{Offset: 1, Opacity: Alpha(0.2), TranslateX: 1},
+	)
+
+	// Uncapped or invalid rates update every frame and settle once.
+	for _, bad := range []float64{0, -15, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		a := KeyframeAnimation{Keyframes: steps, Duration: 100 * time.Millisecond, Iterations: 1, FrameRate: bad}
+		if got := KeyframeRate(a); got != 0 {
+			t.Fatalf("KeyframeRate(%v) = %v, want 0", bad, got)
+		}
+		var p KeyframePacer
+		p.Reset()
+		if due, running := p.Step(a, 10*time.Millisecond); !due || !running {
+			t.Fatalf("uncapped (%v) at 10ms = (%v, %v), want (true, true)", bad, due, running)
+		}
+		if due, running := p.Step(a, 15*time.Millisecond); !due || !running {
+			t.Fatalf("uncapped (%v) at 15ms = (%v, %v), want (true, true)", bad, due, running)
+		}
+		if due, running := p.Step(a, 120*time.Millisecond); !due || running {
+			t.Fatalf("uncapped (%v) settle = (%v, %v), want (true, false)", bad, due, running)
+		}
+		if due, running := p.Step(a, 140*time.Millisecond); due || running {
+			t.Fatalf("uncapped (%v) post-settle = (%v, %v), want (false, false)", bad, due, running)
+		}
+	}
+
+	// 30 Hz and 45 Hz on a 60 Hz display keep their average update cadence.
+	for _, tc := range []struct {
+		rate     float64
+		lo, hi   int
+		timerHit bool
+	}{
+		{30, 29, 31, true},
+		{45, 44, 46, false},
+	} {
+		a := KeyframeAnimation{Keyframes: steps, Duration: 2 * time.Second, FrameRate: tc.rate}
+		var p KeyframePacer
+		p.Reset()
+		updates := 0
+		for f := range 60 {
+			at := time.Duration(math.Round(float64(f) * float64(time.Second) / 60))
+			due, running := p.Step(a, at)
+			if !running {
+				t.Fatalf("%g Hz stopped early at frame %d", tc.rate, f)
+			}
+			if due {
+				updates++
+			}
+		}
+		if updates < tc.lo || updates > tc.hi {
+			t.Errorf("%g Hz at 60 Hz updated %d times in 1s, want [%d, %d]", tc.rate, updates, tc.lo, tc.hi)
+		}
+		if tc.timerHit {
+			// Exact integer-truncated timer ticks (time.Second / 30 = 33,333,333 ns) must update every tick.
+			var tp KeyframePacer
+			tp.Reset()
+			pace := time.Duration(float64(time.Second) / tc.rate)
+			for i := range 30 {
+				if due, running := tp.Step(a, time.Duration(i)*pace); !due || !running {
+					t.Fatalf("paced timer tick %d (%v) skipped: due=%v running=%v", i, time.Duration(i)*pace, due, running)
+				}
+			}
+		}
+	}
+
+	// Initial, held intermediate, delayed start and final settled frames (FillNone and FillForwards).
+	for _, fill := range []KeyframeFill{FillNone, FillForwards} {
+		a := KeyframeAnimation{
+			Keyframes:  steps,
+			Delay:      50 * time.Millisecond,
+			Duration:   250 * time.Millisecond,
+			Iterations: 1,
+			FrameRate:  10, // 100 ms period
+			Fill:       fill,
+		}
+		var p KeyframePacer
+		p.Reset()
+		start := time.Now().Add(-75 * time.Millisecond)
+
+		// Before Step, Reset pins At to elapsed = 0 (initial frame).
+		if k, _ := p.At(a, start); k != (Keyframe{Opacity: 1, Scale: 1}) {
+			t.Fatalf("fill %d initial frame before Step = %+v, want rest", fill, k)
+		}
+		// Delay ticks skip redundant updates after the first delay tick, then update immediately when Delay ends.
+		if due, running := p.Step(a, 10*time.Millisecond); !due || !running {
+			t.Fatalf("fill %d first delay tick = (%v, %v)", fill, due, running)
+		}
+		if due, running := p.Step(a, 30*time.Millisecond); due || !running {
+			t.Fatalf("fill %d second delay tick = (%v, %v), want skipped", fill, due, running)
+		}
+		if due, running := p.Step(a, 50*time.Millisecond); !due || !running {
+			t.Fatalf("fill %d delay-end tick = (%v, %v), want immediate active start", fill, due, running)
+		}
+		if k, _ := p.At(a, start); k.TranslateX != 0 || k.Opacity != 1 {
+			t.Fatalf("fill %d at active start = %+v, want step 0", fill, k)
+		}
+		// Mid-period tick skips and holds the sampled step even if start is older.
+		if due, running := p.Step(a, 100*time.Millisecond); due || !running {
+			t.Fatalf("fill %d mid-period 100ms = (%v, %v), want skipped", fill, due, running)
+		}
+		if k, _ := p.At(a, start); k.TranslateX != 0 {
+			t.Fatalf("fill %d mid-period At leaked unpacedTranslateX = %v, want held 0", fill, k.TranslateX)
+		}
+		// Period 1 at 50ms + 100ms = 150ms (40% progress) updates, period 2 at 250ms (80% progress) updates.
+		if due, _ := p.Step(a, 150*time.Millisecond); !due {
+			t.Fatalf("fill %d 150ms period 1 did not update", fill)
+		}
+		if due, _ := p.Step(a, 250*time.Millisecond); !due {
+			t.Fatalf("fill %d 250ms period 2 did not update", fill)
+		}
+		if k, _ := p.At(a, start); math.Abs(float64(k.TranslateX-0.8)) > 1e-5 {
+			t.Fatalf("fill %d at 250ms TranslateX = %v, want 0.8", fill, k.TranslateX)
+		}
+		// Final frame at 300ms (within period 2!) MUST still report due = true and leave settled state, not 0.8.
+		if due, running := p.Step(a, 300*time.Millisecond); !due || running {
+			t.Fatalf("fill %d final tick at 300ms = (%v, %v), want (true, false)", fill, due, running)
+		}
+		k, running := p.At(a, start)
+		if running {
+			t.Fatalf("fill %d still running after settle", fill)
+		}
+		wantX := float32(0)
+		wantOp := float32(1)
+		if fill == FillForwards {
+			wantX = 1
+			wantOp = 0.2
+		}
+		if math.Abs(float64(k.TranslateX-wantX)) > 1e-5 || math.Abs(float64(k.Opacity-wantOp)) > 1e-5 {
+			t.Fatalf("fill %d settled keyframe = %+v, want TranslateX=%v Opacity=%v", fill, k, wantX, wantOp)
+		}
+	}
+}

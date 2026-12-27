@@ -598,8 +598,15 @@ func pushFilters(snap uintptr, filters []driver.Filter) int {
 // one runs.
 func (v *view) keyframe() (driver.Keyframe, bool) {
 	a := v.viewStyle().Animation
-	if !a.Active() || (v.win != nil && v.win.motionReduced()) {
+	w := v.win
+	if !a.Active() || (w != nil && w.motionReduced()) {
 		return driver.Keyframe{Opacity: 1, Scale: 1}, false
+	}
+	if w != nil {
+		if p := w.keyframePacers[v]; p != nil {
+			k, _ := p.At(a, v.keyframeStart)
+			return k, true
+		}
 	}
 	k, _ := a.At(time.Since(v.keyframeStart))
 	return k, true

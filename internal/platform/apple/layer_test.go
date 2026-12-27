@@ -741,6 +741,64 @@ func TestKeyframeFillSetsCoreAnimationFillMode(t *testing.T) {
 	}
 }
 
+func TestKeyframeFrameRateSetsCoreAnimationPreferredRange(t *testing.T) {
+	probe := objc.ID(Class("CAKeyframeAnimation")).Send(selAnimationWithPath, NSString("opacity"))
+	if !objc.Send[bool](probe, sel("respondsToSelector:"), selSetPreferredFrameRateRange) {
+		t.Skip("preferredFrameRateRange unavailable on this OS")
+	}
+	defaultRange := objc.Send[CAFrameRateRange](probe, sel("preferredFrameRateRange"))
+
+	layer := objc.ID(objc.GetClass("CALayer")).Send(selNew)
+	defer layer.Send(selRelease)
+	defer ForgetTransform(layer)
+	defer ForgetDecor(layer)
+	layer.Send(sel("setBounds:"), CGRect{Size: CGSize{Width: 40, Height: 40}})
+
+	check := func(what string, want CAFrameRateRange) {
+		t.Helper()
+		for _, key := range []string{"nsgo.kf.opacity", "nsgo.kf.transform"} {
+			anim := layer.Send(sel("animationForKey:"), NSString(key))
+			if anim == 0 {
+				t.Fatalf("%s: %s not attached", what, key)
+			}
+			if got := objc.Send[CAFrameRateRange](anim, sel("preferredFrameRateRange")); got != want {
+				t.Errorf("%s: %s preferredFrameRateRange = %+v, want %+v", what, key, got, want)
+			}
+		}
+	}
+
+	capped30 := driver.ViewStyle{
+		Opacity:   1,
+		Animation: driver.KeyframeAnimation{Keyframes: driver.KeyframesSpin, FrameRate: 30},
+	}
+	StyleLayer(layer, nil, &capped30, 0)
+	check("initial 30 Hz", CAFrameRateRange{Minimum: 30, Maximum: 30, Preferred: 30})
+
+	// Remaking keyframes after an opacity or bounds change keeps the frame-rate cap.
+	faded := capped30
+	faded.Opacity = 0.5
+	RestyleLayer(layer, &capped30, &faded, 0, 0)
+	check("remade after opacity change", CAFrameRateRange{Minimum: 30, Maximum: 30, Preferred: 30})
+	layer.Send(sel("setBounds:"), CGRect{Size: CGSize{Width: 80, Height: 80}})
+	LayoutDecor(layer)
+	check("remade after bounds change", CAFrameRateRange{Minimum: 30, Maximum: 30, Preferred: 30})
+
+	// Changing FrameRate restarts the animations with the new range; 0 and invalid rates restore default.
+	capped15 := faded
+	capped15.Animation.FrameRate = 15
+	RestyleLayer(layer, &faded, &capped15, 0, 0)
+	check("updated to 15 Hz", CAFrameRateRange{Minimum: 15, Maximum: 15, Preferred: 15})
+
+	prev := capped15
+	for _, uncappedRate := range []float64{0, -10, math.Inf(1)} {
+		next := prev
+		next.Animation.FrameRate = uncappedRate
+		RestyleLayer(layer, &prev, &next, 0, 0)
+		check("uncapped", defaultRange)
+		prev = next
+	}
+}
+
 func TestInsertSublayerOrdered(t *testing.T) {
 	newSub := func(z float64) objc.ID {
 		l := objc.ID(objc.GetClass("CALayer")).Send(selNew)

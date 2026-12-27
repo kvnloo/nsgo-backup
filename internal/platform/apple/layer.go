@@ -924,6 +924,15 @@ func SetAnimationFrameRate(anim objc.ID, rate int) {
 	anim.Send(selSetPreferredFrameRateRange, FrameRateRange(float32(rate)))
 }
 
+// SetAnimationFrameRateCap caps anim to rate Hz via preferredFrameRateRange when rate is positive and finite. Non-positive, infinite or NaN rates leave Core Animation's default range.
+func SetAnimationFrameRateCap(anim objc.ID, rate float64) {
+	hz := float32(rate)
+	if anim == 0 || !(hz > 0) || math.IsInf(float64(hz), 0) || !objc.Send[bool](anim, sel("respondsToSelector:"), selSetPreferredFrameRateRange) {
+		return
+	}
+	anim.Send(selSetPreferredFrameRateRange, CAFrameRateRange{Minimum: hz, Maximum: hz, Preferred: hz})
+}
+
 // LinkFrameTime returns when the frame of a display link (a CADisplayLink, or the one an NSView makes) will show, its targetTimestamp, on time.Now's base: a frame's time for engine.Engine.FrameAt, from within the link's callback.
 func LinkFrameTime(link objc.ID) time.Time {
 	target := time.Duration(msgSendFloat64(link, selTargetTimestamp) * float64(time.Second))

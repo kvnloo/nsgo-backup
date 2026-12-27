@@ -638,6 +638,7 @@ type window struct {
 	hotKeys          map[uint32]struct{} // the registered global shortcuts
 	animating        []*view
 	hiddenKeyframes  map[*view]bool
+	keyframePacers   map[*view]*driver.KeyframePacer
 	ticking          bool
 	animDeadlineOn   bool
 	animDeadlineAt   time.Duration
@@ -2755,6 +2756,8 @@ func (w *window) destroy(v *view) {
 	v.glass.release()
 	v.glass = nil
 	delete(w.damage.backdrops, v)
+	delete(w.hiddenKeyframes, v)
+	delete(w.keyframePacers, v)
 	v.gpuView = nil
 	if ch := canvases.Load(); ch != nil {
 		ch.releaseView(v)

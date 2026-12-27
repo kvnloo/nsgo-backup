@@ -56,10 +56,12 @@ The graph travels as `ItemAnimation`, after the batch's views. Each backend keep
 | macOS | AppKit's `CADisplayLink` (macOS 14), else a 60 Hz timer | The layer's properties, without implicit animation |
 | iOS | `CADisplayLink` at the screen's `maximumFramesPerSecond` | The layer's properties |
 | Web | `requestAnimationFrame` | Inline styles |
-| Windows | A goroutine that posts a tick on composition (`DwmFlush`), or on a timer while only capped runs need frames | The next paint |
+| Windows | A goroutine that posts a tick on composition (`DwmFlush`), or on a timer while only capped runs and keyframes need frames | The next paint |
 | Linux | The surface's `GdkFrameClock` (`gtk_widget_add_tick_callback`) | The next paint |
 | Android | `Choreographer` | A Java port of the animator on the UI thread |
 | watchOS | SwiftUI host frames | The next host update, including values applied after a commit |
+
+`KeyframeAnimation.FrameRate` caps how often a style's keyframes update their view. Apple sets it as the `preferredFrameRateRange` of the layer's `CAKeyframeAnimation`s (macOS 12, iOS and tvOS 15), a preference Core Animation drops while anything uncapped moves on screen beside it, Android paces its `ValueAnimator` as below, and Windows and Linux redraw the view only when `driver.KeyframePacer` says a new period began or the animation ended, so the first and the settled frame always show. While only capped keyframes and capped animated values run, Windows' frame clock is a timer at the fastest of their rates, cut short for the end of a finite one, and anything else brings `DwmFlush` back at once.
 
 Android reads the CSS animation steps and optional `KeyframeAnimation.FrameRate` (gated by `featKeyframeFrameRate`) from Go's `KeyframeAnimation.Cycle`, applies them with `Keyframes.java`, and paces `ValueAnimator` updates by double-precision periods of `AnimationUtils.currentAnimationTimeMillis()` (always painting the final frame at `fraction >= 1`). A JVM test checks the wire steps, rate pacing and sampled looks against Go. The fixture uses the Java animator's cubic solver for Android's interpolator.
 

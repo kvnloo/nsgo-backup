@@ -1143,6 +1143,7 @@ func (d *decor) addKeyframes(layer objc.ID, resumed bool) {
 		anim.Send(sel("setRepeatCount:"), repeat)
 		anim.Send(sel("setRemovedOnCompletion:"), a.Iterations > 0 && !a.Fill.Forwards())
 		anim.Send(sel("setFillMode:"), NSString(caFillMode(a.Fill)))
+		SetAnimationFrameRateCap(anim, a.FrameRate)
 		if a.Delay != 0 || resumed {
 			anim.Send(sel("setBeginTime:"), d.keyframedSince+a.Delay.Seconds())
 		}

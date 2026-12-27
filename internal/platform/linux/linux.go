@@ -359,6 +359,7 @@ type window struct {
 	keyLayoutGroup       int32
 	animating            []*view
 	hiddenKeyframes      map[*view]bool
+	keyframePacers       map[*view]*driver.KeyframePacer
 	ticking              bool
 	// tickID is the surface's tick callback, watchID the timer watching it
 	// while the clock runs, and deadlineID a one-shot timer for suppressed
@@ -2832,6 +2833,8 @@ func (w *window) delete(v *view) {
 	w.releaseBackdrop(v)
 	w.forgetDestination(v)
 	w.hovered.Forget(v.id)
+	delete(w.hiddenKeyframes, v)
+	delete(w.keyframePacers, v)
 	if w.cursorText == v {
 		w.cursorText = nil
 	}

@@ -345,10 +345,12 @@ func (w *window) setStyle(v *view, s *driver.ViewStyle) {
 	restart := false
 	if !s.Animation.Equal(v.viewStyle().Animation) || !styled {
 		v.keyframeStart, restart = time.Now(), true
+		w.resetKeyframePacer(v, s.Animation)
 	}
 	v.style, v.styled, v.transition = s, true, nil
 	if restart {
 		w.startKeyframes(v)
+		w.redrawView(v)
 	}
 	t := s.Transition
 	if !styled || t.Duration <= 0 || w.motionReduced() {
@@ -374,6 +376,7 @@ func (w *window) startKeyframes(v *view) {
 	switch {
 	case !a.Active() || w.motionReduced():
 		delete(w.hiddenKeyframes, v)
+		delete(w.keyframePacers, v)
 	case a.Iterations <= 0 && !w.viewVisible(v.id):
 		w.parkHiddenKeyframe(v)
 	default:
@@ -384,12 +387,53 @@ func (w *window) startKeyframes(v *view) {
 
 // reviseKeyframes stops or resumes the views' keyframes after reduced motion changed.
 func (w *window) reviseKeyframes() {
+	reduced := w.motionReduced()
 	for _, v := range w.views {
 		if v != nil && !v.deleted && v.viewStyle().Animation.Active() {
+			if !reduced {
+				w.wakeKeyframePacer(v)
+			}
 			w.startKeyframes(v)
 			w.redrawView(v)
 		}
 	}
+}
+
+func (w *window) keyframePacer(v *view) *driver.KeyframePacer {
+	if w.keyframePacers == nil {
+		w.keyframePacers = map[*view]*driver.KeyframePacer{}
+	}
+	p := w.keyframePacers[v]
+	if p == nil {
+		p = &driver.KeyframePacer{}
+		w.keyframePacers[v] = p
+	}
+	return p
+}
+
+func (w *window) resetKeyframePacer(v *view, a driver.KeyframeAnimation) {
+	if driver.KeyframeRate(a) > 0 {
+		w.keyframePacer(v).Reset()
+	} else {
+		delete(w.keyframePacers, v)
+	}
+}
+
+func (w *window) wakeKeyframePacer(v *view) {
+	if driver.KeyframeRate(v.viewStyle().Animation) > 0 {
+		w.keyframePacer(v).Wake(time.Since(v.keyframeStart))
+	} else {
+		delete(w.keyframePacers, v)
+	}
+}
+
+func (w *window) stepKeyframe(v *view, a driver.KeyframeAnimation, elapsed time.Duration) (due, running bool) {
+	if driver.KeyframeRate(a) > 0 {
+		return w.keyframePacer(v).Step(a, elapsed)
+	}
+	delete(w.keyframePacers, v)
+	_, running = a.At(elapsed)
+	return true, running
 }
 
 // scrollAnimated scrolls v to offset over a moment, or at once when the
@@ -408,11 +452,10 @@ func (w *window) scrollAnimated(v *view, offset driver.Point) {
 
 // animate ticks v's animations each frame until they end.
 func (w *window) animate(v *view) {
-	if slices.Contains(w.animating, v) {
-		return
+	if !slices.Contains(w.animating, v) {
+		w.animating = append(w.animating, v)
 	}
-	w.animating = append(w.animating, v)
-	w.startClock()
+	w.updateClock()
 }
 
 // onFrame calls fn once a frame, with the frame's time, until it reports
@@ -560,6 +603,7 @@ func (w *window) wakeHiddenKeyframes() {
 		}
 		if w.viewVisible(v.id) {
 			delete(w.hiddenKeyframes, v)
+			w.wakeKeyframePacer(v)
 			w.animate(v)
 		}
 	}
@@ -605,32 +649,85 @@ func (w *window) onAnimDeadline() {
 	w.updateClock()
 }
 
-// updateClock runs only capped animation values on a timer. Everything
+func (w *window) refreshRate() float64 {
+	for _, d := range w.env.Displays {
+		if d.ID == w.env.DisplayID && d.RefreshRate > 0 {
+			return d.RefreshRate
+		}
+	}
+	return 60.0
+}
+
+func (w *window) clockPace(now time.Time) time.Duration {
+	if len(w.frames) > 0 || w.panelMotion.Active() || w.hud != nil {
+		return frameDisplay
+	}
+	var (
+		rate        float64
+		hasCapped   bool
+		earliestEnd time.Duration
+		hasEnd      bool
+		reduced     = w.motionReduced()
+	)
+	noteEnd := func(rem time.Duration) {
+		rem = max(rem, time.Millisecond)
+		if !hasEnd || rem < earliestEnd {
+			earliestEnd, hasEnd = rem, true
+		}
+	}
+	for _, v := range w.animating {
+		if v == nil || (v.deleted && !v.retired) {
+			continue
+		}
+		if v.moving != nil || v.fading != nil || v.transition != nil || v.scrolling != nil || v.wheeling != nil || v.zooming != nil {
+			return frameDisplay
+		}
+		a := v.viewStyle().Animation
+		if !a.Active() || reduced {
+			return frameDisplay
+		}
+		kfRate := driver.KeyframeRate(a)
+		if kfRate == 0 {
+			return frameDisplay
+		}
+		hasCapped = true
+		rate = max(rate, kfRate)
+		if total := a.TotalDuration(); total > 0 {
+			noteEnd(total - now.Sub(v.keyframeStart))
+		}
+	}
+	if w.animator != nil && w.animatorWantsFrames() {
+		animRate := w.animator.FrameRate()
+		if !(animRate > 0) || math.IsInf(animRate, 0) {
+			return frameDisplay
+		}
+		hasCapped = true
+		rate = max(rate, animRate)
+		if at, ok := w.animator.Deadline(w.clockAt(now)); ok {
+			noteEnd(at - w.clockAt(now))
+		}
+	}
+	if !hasCapped {
+		return frameStopped
+	}
+	return cappedFramePace(rate, w.refreshRate(), earliestEnd, hasEnd)
+}
+
+// updateClock runs only capped animations and keyframes on a timer. Everything
 // else either starts the compositor clock or keeps it running.
 func (w *window) updateClock() {
-	if len(w.animating) > 0 || len(w.frames) > 0 || w.panelMotion.Active() || w.hud != nil {
-		w.stopAnimDeadline()
-		w.startClock()
-		return
-	}
-	if !w.animatorWantsFrames() {
+	pace := w.clockPace(time.Now())
+	if pace == frameStopped {
 		w.setClockPace(frameStopped)
 		w.syncAnimDeadline()
 		return
 	}
 	w.stopAnimDeadline()
-	if rate := w.animator.FrameRate(); rate > 0 {
-		refresh := 60.0
-		for _, d := range w.env.Displays {
-			if d.ID == w.env.DisplayID && d.RefreshRate > 0 {
-				refresh = d.RefreshRate
-				break
-			}
-		}
-		w.setClockPace(animationFramePace(rate, refresh))
+	if pace == frameDisplay {
+		w.startClock()
 		return
 	}
-	w.startClock()
+	w.setClockPace(pace)
 }
 
 // reportScroll reports a scroll view's offset. While the app waits for a
@@ -692,7 +789,22 @@ func (w *window) tick(now time.Time, frame frameTick) {
 		if v.deleted && !v.retired {
 			continue
 		}
-		w.redrawView(v)
+		hadOther := v.moving != nil || v.fading != nil || v.transition != nil ||
+			(v.scrolling != nil && !v.deleted) || (v.wheeling != nil && !v.deleted) || (v.zooming != nil && !v.deleted)
+		var keyframeDue, keyframed bool
+		if a := v.viewStyle().Animation; a.Active() && !w.motionReduced() {
+			if !hadOther && a.Iterations <= 0 && !w.viewVisible(v.id) {
+				w.parkHiddenKeyframe(v)
+				continue
+			}
+			keyframeDue, keyframed = w.stepKeyframe(v, a, now.Sub(v.keyframeStart))
+		} else if w.keyframePacers[v] != nil {
+			delete(w.keyframePacers, v)
+			keyframeDue = true
+		}
+		if hadOther || keyframeDue {
+			w.redrawView(v)
+		}
 		if mv := v.moving; mv != nil {
 			var done bool
 			if displayFrame {
@@ -778,10 +890,6 @@ func (w *window) tick(now time.Time, frame frameTick) {
 				w.restScroll(v)
 			}
 		}
-		_, keyframed := v.keyframe()
-		if keyframed {
-			_, keyframed = v.viewStyle().Animation.At(now.Sub(v.keyframeStart))
-		}
 		other := v.transition != nil || v.scrolling != nil || v.wheeling != nil || v.zooming != nil || v.moving != nil || v.fading != nil
 		if !other && keyframed && v.viewStyle().Animation.Iterations <= 0 && !w.viewVisible(v.id) {
 			w.parkHiddenKeyframe(v)
@@ -816,8 +924,15 @@ func (w *window) tick(now time.Time, frame frameTick) {
 // one runs.
 func (v *view) keyframe() (driver.Keyframe, bool) {
 	a := v.viewStyle().Animation
-	if !a.Active() || (v.window != nil && v.window.motionReduced()) {
+	w := v.window
+	if !a.Active() || (w != nil && w.motionReduced()) {
 		return driver.Keyframe{Opacity: 1, Scale: 1}, false
+	}
+	if w != nil {
+		if p := w.keyframePacers[v]; p != nil {
+			k, _ := p.At(a, v.keyframeStart)
+			return k, true
+		}
 	}
 	k, _ := a.At(time.Since(v.keyframeStart))
 	return k, true
