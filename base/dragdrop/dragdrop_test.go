@@ -351,3 +351,53 @@ func TestOnlyAHeldSourceAsksThePlatformToHold(t *testing.T) {
 		}
 	}
 }
+
+// A row dropped far down a list that scrolls: the drag rests at the lower edge, and the rows come to it.
+func TestDragHeldAtAnEdgeScrolls(t *testing.T) {
+	const rows = 20
+	var over []int
+	var dropped any
+	app := start(t, func(*core.Scope) core.Node {
+		list := make([]core.Node, rows)
+		for i := range list {
+			list[i] = dragdrop.Target{View: core.View{Style: core.Style{Height: core.Pt(40)}}, OnEnter: func(dragdrop.Event) { over = append(over, i) }, OnDrop: func(dragdrop.Event) { dropped = i }}
+		}
+		return dragdrop.Area{Children: []core.Node{
+			dragdrop.Source{View: core.View{TestID: "source", Style: core.Style{Height: core.Pt(40), Width: core.Pt(80)}}, Data: func() any { return "row" }},
+			core.Scroll{TestID: "list", Style: core.Style{Height: core.Pt(200)}, Children: list},
+		}}
+	})
+	offset := func() core.Points { return app.Find("list").Offset.Y }
+	finger := app.Touch("source", core.Point{X: 20, Y: 20})
+	finger.Move(core.Point{X: 20, Y: 140})
+	app.Advance(time.Second)
+	if offset() != 0 {
+		t.Fatalf("a drag in the middle scrolled by %v", offset())
+	}
+	finger.Move(core.Point{X: 20, Y: 238})
+	app.Advance(5 * time.Second)
+	if want := core.Points(rows*40 - 200); offset() != want {
+		t.Fatalf("held at the lower edge the list is at %v, want its end at %v", offset(), want)
+	}
+	if !slices.IsSorted(over) || over[len(over)-1] != rows-1 {
+		t.Fatalf("the rows that came under the pointer: %v", over)
+	}
+	finger.Lift()
+	if dropped != rows-1 {
+		t.Fatalf("dropped on %v, want the last row", dropped)
+	}
+	app.Advance(time.Second)
+	end := offset()
+	finger = app.Touch("source", core.Point{X: 20, Y: 20})
+	finger.Move(core.Point{X: 20, Y: 45})
+	app.Advance(100 * time.Millisecond)
+	if offset() >= end {
+		t.Fatal("held at the upper edge the list did not go back")
+	}
+	finger.Cancel()
+	stopped := offset()
+	app.Advance(time.Second)
+	if offset() != stopped {
+		t.Fatal("the list goes on after the drag")
+	}
+}

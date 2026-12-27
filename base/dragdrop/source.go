@@ -45,6 +45,7 @@ type source struct {
 	p           Source
 	cx          *core.Scope
 	area        *area
+	ref         *core.Ref
 	live, armed bool
 	blocked     *core.Memo[bool]
 }
@@ -135,7 +136,7 @@ func (p Source) Render(cx *core.Scope) core.Node {
 	if view.Ref == nil {
 		view.Ref = new(core.Ref)
 	}
-	sourceRef := view.Ref
+	s.ref = view.Ref
 	view.Responder = &core.Responder{Keep: true, Claims: []core.TouchClaim{{OnMove: true, Ask: func(e core.ResponderEvent) bool {
 		if s.disabled() || e.Gesture.Touches != 1 {
 			return false
@@ -146,7 +147,7 @@ func (p Source) Render(cx *core.Scope) core.Node {
 		delta := e.Gesture.Delta
 		return delta.X*delta.X+delta.Y*delta.Y >= threshold*threshold
 	}}}, OnGrant: func(e core.ResponderEvent) {
-		sourceRef.CancelPress()
+		s.ref.CancelPress()
 		a.begin(s, e.PagePosition)
 	}, OnMove: func(e core.ResponderEvent) {
 		if e.Gesture.Touches != 1 {
