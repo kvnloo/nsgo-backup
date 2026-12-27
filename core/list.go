@@ -299,6 +299,14 @@ type listNode struct {
 	prevKeys []any
 	keptIn   map[any]int
 	keptBuf  []int32
+	// Reusable scratch storage for indexedDiff / moveCells (> indexedFullLimit).
+	liveBuf     []liveKey
+	wantedBuf   map[any]struct{}
+	firstKeyBuf map[any]int
+	dupKeyBuf   map[any][]int
+	pairsBuf    []indexedPair
+	takenBuf    map[int]bool
+	diffBuf     indexedDiff
 	// byIndex holds the cells bound to rows; free the others, hidden.
 	byIndex     map[int]*listCell
 	nextByIndex map[int]*listCell
@@ -583,7 +591,7 @@ func (t *Tree) spliceList(ln *listNode, at, removed, inserted int, kept keptInde
 		}
 		ln.byIndex[to] = c
 		if ln.spec.Key != nil {
-			c.key, c.hasKey = Untracked(ln.owner, func() any { return ln.spec.Key(to) }), true
+			c.key, c.hasKey = ln.readKeyUntracked(ln.spec.Key, to), true
 		}
 	}
 	if s := &t.focusStart; s.list == ln && s.row > at {
@@ -1064,7 +1072,7 @@ func (t *Tree) updateList(v *node) bool {
 		c.index = i
 		ln.reordered = true
 		if ln.spec.Key != nil {
-			c.key, c.hasKey = Untracked(ln.owner, func() any { return ln.spec.Key(i) }), true
+			c.key, c.hasKey = ln.readKeyUntracked(ln.spec.Key, i), true
 		}
 		ln.byIndex[i] = c
 		t.work.ListBinds++
@@ -1132,7 +1140,9 @@ func (t *Tree) updateList(v *node) bool {
 	sticky := st.stickyEnabled()
 	var ranges []stickyRange
 	for i, c := range ln.byIndex {
-		c.pos.count.Set(count)
+		if c.pos.count.value != count {
+			c.pos.count.Set(count)
+		}
 		size := max(st.rowExtent(i), ln.main(c.node.frame.Size))
 		at := st.toContent(st.itemAt(i), size)
 		x, w := st.column(cross, st.columnOf(i))
@@ -1157,7 +1167,9 @@ func (t *Tree) updateList(v *node) bool {
 			changed = true
 		}
 	}
-	slices.SortFunc(ranges, func(a, b stickyRange) int { return int(a.Cell) - int(b.Cell) })
+	if len(ranges) > 1 {
+		slices.SortFunc(ranges, func(a, b stickyRange) int { return int(a.Cell) - int(b.Cell) })
+	}
 	ln.sticky = ranges
 
 	total := st.contentLen() - st.padStart - st.padEnd
@@ -1221,17 +1233,27 @@ func (t *Tree) heldRows(ln *listNode, count int) []int {
 			held = append(held, j)
 		}
 	}
-	hosts := append([]*node{t.view}, t.frames...)
-	for k := 0; k < len(hosts); k++ {
-		for _, o := range hosts[k].hosted {
+	var walkHosted func(host *node)
+	walkHosted = func(host *node) {
+		for _, o := range host.hosted {
 			if o.deleted || o.style.Display == DisplayNone {
 				// A hidden overlay, such as a closed tooltip kept for its description, holds no row.
 				continue
 			}
-			hosts = append(hosts, o)
 			if i, ok := cellOf(o.parent); ok {
 				held = append(held, i)
 			}
+			if len(o.hosted) > 0 {
+				walkHosted(o)
+			}
+		}
+	}
+	if t.view != nil && len(t.view.hosted) > 0 {
+		walkHosted(t.view)
+	}
+	for _, f := range t.frames {
+		if len(f.hosted) > 0 {
+			walkHosted(f)
 		}
 	}
 	return held
@@ -1652,6 +1674,25 @@ func (t *Tree) runListUpdate(l *node) bool {
 // sendSticky sends each scroll view's sticky cells when they changed:
 // its own list's and those of the lists in its viewport.
 func (t *Tree) sendSticky() {
+	if len(t.sticky) == 0 && len(t.stuckIn) == 0 {
+		anySticky := false
+		for _, l := range t.lists {
+			if l.deleted {
+				continue
+			}
+			if len(l.list.sticky) > 0 || (l.scroll != nil && len(l.scroll.sticky) > 0) {
+				anySticky = true
+				break
+			}
+			if o := l.list.outer; o != nil && o.scroll != nil && !o.deleted && len(o.scroll.sticky) > 0 {
+				anySticky = true
+				break
+			}
+		}
+		if !anySticky {
+			return
+		}
+	}
 	views := map[*node]bool{}
 	for _, l := range t.lists {
 		if l.deleted {

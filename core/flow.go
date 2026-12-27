@@ -515,113 +515,171 @@ func (e *each[T, K]) mount(t *Tree, region *node, owner *Scope) {
 	rows := map[K]*eachRow[T, K]{}
 	var extra []*eachRow[T, K] // rows of duplicate keys, built again each run
 	var order []*node
+	var prevKeys []K
+	var prevRows []*eachRow[T, K]
 	var gen uint64
 	owner.renderEffect(func() {
 		items := e.items()
-		owner.Untrack(func() {
-			gen++
-			var nextExtra []*eachRow[T, K]
-			if len(items) == 0 {
-				for _, r := range rows {
-					r.dispose(t)
-				}
-				if len(rows) > 64 {
-					rows = map[K]*eachRow[T, K]{}
-				} else {
-					clear(rows)
-				}
-				for _, r := range extra {
-					r.dispose(t)
-				}
-				extra = nil
-				if st != nil {
-					st.pending = 0
-				}
-				t.setChildren(region, nil)
-				if cap(order) > 64 {
-					order = nil
-				}
-				return
+		rt := owner.rt
+		prevObs := rt.observer
+		rt.observer = nil
+		gen++
+		var nextExtra []*eachRow[T, K]
+		if len(items) == 0 {
+			for _, r := range rows {
+				r.dispose(t)
 			}
-			if cap(order) < len(items) {
-				order = make([]*node, 0, len(items))
+			if len(rows) > 64 {
+				rows = map[K]*eachRow[T, K]{}
 			} else {
-				order = order[:0]
-			}
-			lazy := st != nil && !st.disabled && !t.views.off
-			if lazy && !region.verticalFlowParent() {
-				st.disabled = true
-				lazy = false
-			}
-			unique, pending := 0, 0
-			for i, it := range items {
-				k := e.key(it)
-				r, exists := rows[k]
-				if exists && r.gen != gen {
-					r.gen = gen
-					unique++
-					if r.scope != nil {
-						r.item.Set(it)
-						r.index.Set(i)
-						if lazy && r.node.rowOutOfFlow() {
-							st.disabled = true
-							lazy = false
-						}
-					} else {
-						r.pending, r.at = it, i
-					}
-				} else {
-					dup := exists // already claimed in this generation
-					r = &eachRow[T, K]{gen: gen}
-					if lazy && i >= eachEagerRows {
-						r.st, r.pending, r.at = st, it, i
-						r.node = t.newPlaceholderRow(region, owner, st.est, r)
-					} else {
-						r.scope = &Scope{}
-						owner.adopt(r.scope)
-						r.item = NewSignalFunc(r.scope, it, same)
-						r.index = NewSignal(r.scope, i)
-						r.node = t.newRegion(region, r.scope)
-						e.buildRow(t, r)
-						if lazy && r.node.rowOutOfFlow() {
-							st.disabled = true
-							lazy = false
-						}
-					}
-					if dup {
-						nextExtra = append(nextExtra, r)
-					} else {
-						rows[k] = r
-						unique++
-					}
-				}
-				if r.scope == nil {
-					pending++
-				}
-				order = append(order, r.node)
-			}
-			if len(rows) > unique {
-				for k, r := range rows {
-					if r.gen != gen {
-						delete(rows, k)
-						r.dispose(t)
-					}
-				}
+				clear(rows)
 			}
 			for _, r := range extra {
 				r.dispose(t)
 			}
-			extra = nextExtra
+			extra = nil
+			clear(prevKeys)
+			clear(prevRows)
+			if cap(prevKeys) > 64 {
+				prevKeys = nil
+				prevRows = nil
+			} else {
+				prevKeys = prevKeys[:0]
+				prevRows = prevRows[:0]
+			}
 			if st != nil {
-				st.pending = pending
+				st.pending = 0
 			}
-			t.setChildren(region, order)
-			clear(order)
+			t.setChildren(region, nil)
+			if cap(order) > 64 {
+				order = nil
+			}
+			rt.observer = prevObs
+			return
+		}
+		if cap(order) < len(items) {
+			order = make([]*node, 0, len(items))
+		} else {
 			order = order[:0]
-			if st != nil && st.disabled && st.pending > 0 {
-				st.disablePlaceholders(t)
+		}
+		lazy := st != nil && !st.disabled && !t.views.off
+		if lazy && !region.verticalFlowParent() {
+			st.disabled = true
+			lazy = false
+		}
+		unique, pending := 0, 0
+		prevLen := len(prevKeys)
+		sameKeys := prevLen > 0 && prevLen == len(items)
+		for i, it := range items {
+			k := e.key(it)
+			var r *eachRow[T, K]
+			var exists bool
+			if i < prevLen && prevKeys[i] == k {
+				r, exists = prevRows[i], true
+			} else {
+				sameKeys = false
+				r, exists = rows[k]
 			}
-		})
+			if exists && r.gen != gen {
+				r.gen = gen
+				unique++
+				if r.scope != nil {
+					if len(r.item.subs.list) == 0 && !driver.TraceCauses {
+						r.item.value = it
+					} else {
+						r.item.Set(it)
+					}
+					if r.index.value != i {
+						r.index.Set(i)
+					}
+					if lazy && r.node.rowOutOfFlow() {
+						st.disabled = true
+						lazy = false
+					}
+				} else {
+					r.pending, r.at = it, i
+				}
+			} else {
+				sameKeys = false
+				dup := exists // already claimed in this generation
+				r = &eachRow[T, K]{gen: gen}
+				if lazy && i >= eachEagerRows {
+					r.st, r.pending, r.at = st, it, i
+					r.node = t.newPlaceholderRow(region, owner, st.est, r)
+				} else {
+					r.scope = &Scope{}
+					owner.adopt(r.scope)
+					r.item = NewSignalFunc(r.scope, it, same)
+					r.index = NewSignal(r.scope, i)
+					r.node = t.newRegion(region, r.scope)
+					e.buildRow(t, r)
+					if lazy && r.node.rowOutOfFlow() {
+						st.disabled = true
+						lazy = false
+					}
+				}
+				if dup {
+					nextExtra = append(nextExtra, r)
+				} else {
+					rows[k] = r
+					unique++
+				}
+			}
+			if r.scope == nil {
+				pending++
+			}
+			order = append(order, r.node)
+		}
+		removedAny := false
+		if len(rows) > unique {
+			removedAny = true
+			for k, r := range rows {
+				if r.gen != gen {
+					delete(rows, k)
+					r.dispose(t)
+				}
+			}
+		}
+		hadExtra := len(extra) > 0
+		for _, r := range extra {
+			r.dispose(t)
+		}
+		extra = nextExtra
+		if len(nextExtra) > 0 {
+			clear(prevKeys)
+			clear(prevRows)
+			prevKeys = prevKeys[:0]
+			prevRows = prevRows[:0]
+		} else if !sameKeys {
+			if cap(prevKeys) < len(items) {
+				prevKeys = make([]K, len(items))
+				prevRows = make([]*eachRow[T, K], len(items))
+			} else {
+				if len(items) < len(prevKeys) {
+					clear(prevKeys[len(items):])
+					clear(prevRows[len(items):])
+				}
+				prevKeys = prevKeys[:len(items)]
+				prevRows = prevRows[:len(items)]
+			}
+			for i, it := range items {
+				k := e.key(it)
+				prevKeys[i] = k
+				prevRows[i] = rows[k]
+			}
+		}
+		if st != nil {
+			st.pending = pending
+		}
+		if !sameKeys || removedAny || hadExtra || len(nextExtra) > 0 {
+			t.setChildren(region, order)
+		}
+		clear(order)
+		order = order[:0]
+		if st != nil && st.disabled && st.pending > 0 {
+			st.disablePlaceholders(t)
+		}
+		rt.observer = prevObs
 	})
 }
 
