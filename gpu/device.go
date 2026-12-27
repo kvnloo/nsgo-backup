@@ -76,6 +76,8 @@ type Device struct {
 	ringBuffers      map[*RingBuffer]struct{}
 	opMu             sync.Mutex
 	pendingOps       []driver.GPUResourceOp
+	pendingOpBytes   int           // how many bytes of data pendingOps holds
+	uploads          []*FrameFence // frames flushUploads sent that may still be in flight, oldest first; guarded by fenceMu
 	readbacks        map[uint64]func(rgba []byte, err error)
 	textureSources   map[uint64]pendingTextureSource
 	lastPassTimings  []PassTiming
@@ -248,7 +250,7 @@ func (d *Device) invalidate(reason DeviceLostReason, msg string) {
 		return
 	}
 	d.opMu.Lock()
-	d.pendingOps = nil
+	d.takeOpsLocked()
 	d.lastPassTimings = nil
 	tqs := d.timestampQueries
 	d.timestampQueries = nil
@@ -696,7 +698,65 @@ func (d *Device) enqueueOp(op driver.GPUResourceOp) {
 	}
 	d.opMu.Lock()
 	d.pendingOps = append(d.pendingOps, op)
+	data := len(op.Data)
+	if op.Buffer != nil {
+		data += len(op.Buffer.Data)
+	}
+	d.pendingOpBytes += data
+	full := data > 0 && d.pendingOpBytes >= maxPendingOpBytes
 	d.opMu.Unlock()
+	if full {
+		d.flushUploads()
+	}
+}
+
+const (
+	// maxPendingOpBytes is how much data may wait for the next Submit. Without a limit a scene that uploads all its textures before its first frame holds each of them three times when that frame runs: here, in the backend's staging memory and on the GPU.
+	maxPendingOpBytes = 64 << 20
+	// maxUploadsInFlight is how many flushed uploads may be on their way to the GPU at once, so the backend's staging memory is bounded too.
+	maxUploadsInFlight = 2
+	// uploadWait is how long an upload may take before the next one stops waiting for it.
+	uploadWait = time.Second
+)
+
+// takeOpsLocked empties the queue of operations and returns them. The caller holds opMu.
+func (d *Device) takeOpsLocked() []driver.GPUResourceOp {
+	ops := d.pendingOps
+	d.pendingOps, d.pendingOpBytes = nil, 0
+	return ops
+}
+
+// flushUploads sends the queued operations ahead of the next Submit, which would run them before its passes in any case, and waits while maxUploadsInFlight earlier ones are still running. A suspended device keeps its queue.
+func (d *Device) flushUploads() {
+	if !d.alive() || d.suspended.Load() {
+		return
+	}
+	d.fenceMu.Lock()
+	var oldest *FrameFence
+	if len(d.uploads) >= maxUploadsInFlight {
+		oldest = d.uploads[0]
+		d.uploads = slices.Delete(d.uploads, 0, 1)
+	}
+	d.fenceMu.Unlock()
+	if oldest != nil {
+		oldest.WaitTimeout(uploadWait)
+	}
+	d.opMu.Lock()
+	ops := d.takeOpsLocked()
+	d.opMu.Unlock()
+	if len(ops) == 0 {
+		return
+	}
+	fence := newFrameFence(fenceIDGen.Add(1), d.frameIndex, -1)
+	d.registerFence(fence)
+	d.fenceMu.Lock()
+	d.uploads = append(d.uploads, fence)
+	d.fenceMu.Unlock()
+	d.dispatchFrame(driver.GPUFrame{
+		Generation: d.generation,
+		Ops:        ops,
+		OnComplete: func() { d.completeFence(fence.id) },
+	})
 }
 
 func (d *Device) hasPendingOps() bool {
@@ -718,8 +778,7 @@ func (d *Device) flushOpsOnly() {
 		d.opMu.Unlock()
 		return
 	}
-	ops := d.pendingOps
-	d.pendingOps = nil
+	ops := d.takeOpsLocked()
 	d.opMu.Unlock()
 	d.dispatchFrame(driver.GPUFrame{
 		Generation: d.generation,
@@ -1097,7 +1156,7 @@ func (d *Device) WaitIdle() {
 		return
 	}
 	d.fenceMu.Lock()
-	fences := slices.Clone(d.slotFences)
+	fences := append(slices.Clone(d.uploads), d.slotFences...)
 	d.fenceMu.Unlock()
 	for _, f := range fences {
 		if f != nil {
@@ -5578,8 +5637,7 @@ func (d *Device) Submit(cmds ...*CommandBuffer) {
 	d.flushRingBuffers(frameSlot)
 
 	d.opMu.Lock()
-	ops := d.pendingOps
-	d.pendingOps = nil
+	ops := d.takeOpsLocked()
 	d.opMu.Unlock()
 
 	frame := driver.GPUFrame{
