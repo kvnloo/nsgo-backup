@@ -6994,6 +6994,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private void setFrame(Node n, float[] f, LayoutTransition own) {
         float[] target = n.motion != null ? n.motion.target : n.frame;
         if (target != null && Arrays.equals(target, f)) return;
+        if ((own != null && own.curve != LayoutTransition.SPRING && own.duration <= 0)
+                || n.view.getVisibility() == View.GONE) {
+            n.motion = null;
+            moving.remove(n);
+            place(n, f);
+            return;
+        }
         LayoutTransition motion = own;
         long start = System.nanoTime();
         if (layoutUpdate != null && !created.contains(n.id)) {
@@ -9663,7 +9670,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         boolean gone = Protocol.flag(flags, 1);
         if (n.gone && !gone) batchShown.add(view);
         n.gone = gone;
-        view.setVisibility(gone ? GONE : VISIBLE);
+        int nextVis = gone ? GONE : VISIBLE;
+        view.setVisibility(nextVis);
+        if (nextVis == GONE) {
+            n.motion = null;
+            moving.remove(n);
+        }
         if (n.background == null) {
             n.background = new Box();
             view.setBackground(n.background);

@@ -506,7 +506,8 @@ type nodeExtra struct {
 	viewMenu, contextMenu *viewMenu
 	// cellRecycle counts how many times a core.List cell wrapper has been spared or recycled,
 	// so active-descendant references never linger onto a cell reused for another row.
-	cellRecycle uint64
+	cellRecycle     uint64
+	sentCellRecycle uint64
 	// bound are the animated values its gestures and scrolling set, as
 	// an element last bound them (rebind).
 	bound        *boundValues

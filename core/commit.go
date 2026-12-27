@@ -1732,10 +1732,17 @@ func scaleText(ts driver.TextStyle, scale float32) driver.TextStyle {
 	return ts
 }
 
+// snapLayoutTransition marks an ItemFrame on a recycled list cell so backends
+// snap it directly instead of animating from the previous row's frame under a
+// batch LayoutAnimation.Update.
+var snapLayoutTransition = driver.LayoutTransition{Curve: driver.LayoutLinear}
+
 // emit sends what changed of view n and the views inside it, visiting
 // only those marked, and reports whether n moved, resized or changed how
 // it shows, which its parent's overflow area follows.
-func (t *Tree) emit(n *node) bool {
+func (t *Tree) emit(n *node) bool { return t.emitNode(n, false) }
+
+func (t *Tree) emitNode(n *node, recycled bool) bool {
 	if end := n.owner.BeginWork(); end != nil {
 		defer end()
 	}
@@ -1745,6 +1752,12 @@ func (t *Tree) emit(n *node) bool {
 	}
 	n.dirty, n.dirtyKids = false, false
 	first := !n.created
+	if n.nodeExtra != &zeroExtra && n.cellRecycle != n.sentCellRecycle {
+		n.sentCellRecycle = n.cellRecycle
+		if !first {
+			recycled = true
+		}
+	}
 	moved := false
 	if n.childrenDirty && t.rt.confined {
 		if c := confines(n); c != n.confines {
@@ -1783,7 +1796,7 @@ func (t *Tree) emit(n *node) bool {
 		}
 		if c.dirty || c.dirtyKids || t.fullRound {
 			wasCreated := c.created
-			if t.emit(c) {
+			if t.emitNode(c, recycled) {
 				kidsMoved = true
 			}
 			if !wasCreated && c.created {
@@ -1829,6 +1842,9 @@ func (t *Tree) emit(n *node) bool {
 				it.Payload = f.moved
 			}
 			f.moved = nil
+		}
+		if recycled && it.Payload == nil && t.layoutAnim != nil && t.layoutAnim.Update != nil {
+			it.Payload = &snapLayoutTransition
 		}
 		t.items = append(t.items, it)
 		t.topBgDirty = true

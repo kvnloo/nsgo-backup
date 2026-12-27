@@ -133,7 +133,9 @@ func (w *window) framed(v *view, it *driver.MountItem, lb *layoutBatch) {
 	frame.Origin.Y += v.shift.Y
 	v.frame = frame
 	tr, start := it.Transition(), time.Now()
-	if lb != nil && lb.anim.Update != nil && !lb.created[v.id] {
+	if tr != nil && tr.Curve != driver.LayoutSpring && tr.Duration <= 0 {
+		tr = nil
+	} else if lb != nil && lb.anim.Update != nil && !lb.created[v.id] {
 		tr, start = lb.anim.Update, lb.at
 	}
 	if tr == nil || !animatesLayout(v) {
