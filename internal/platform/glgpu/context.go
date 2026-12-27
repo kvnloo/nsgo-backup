@@ -590,7 +590,7 @@ func glSupportsMSAA4x(gl glAPI) bool {
 // (glRowsDown), so a pass that brings 4x textures of the app's own attaches
 // colorRB beside them and the next pass finds every sample (#6723).
 type glSwapchainMSAA struct {
-	fbo         uint32
+	fbo         uint32 // 0 where OpenGL refused it at this size
 	colorRB     uint32
 	depthRB     uint32
 	width       int32
@@ -630,10 +630,11 @@ func (m *glSwapchainMSAA) ensure(c *glGPUContext, width, height int32, samples i
 	if colorFmt == driver.GPUFormatUndefined {
 		colorFmt = driver.GPUFormatRGBA8Unorm
 	}
-	if m.fbo != 0 && m.width == width && m.height == height && m.samples == samples && m.colorFormat == colorFmt && m.depthFormat == depthFmt {
+	if m.width == width && m.height == height && m.samples == samples && m.colorFormat == colorFmt && m.depthFormat == depthFmt {
 		return m.fbo
 	}
 	m.release(gl)
+	m.width, m.height, m.samples, m.colorFormat, m.depthFormat = width, height, samples, colorFmt, depthFmt
 	colorInternal, _, _, _, ok := glTextureFormatInfo(colorFmt)
 	if !ok {
 		return 0
@@ -681,11 +682,6 @@ func (m *glSwapchainMSAA) ensure(c *glGPUContext, width, height int32, samples i
 	m.fbo = fbo
 	m.colorRB = colorRB
 	m.depthRB = depthRB
-	m.width = width
-	m.height = height
-	m.samples = samples
-	m.colorFormat = colorFmt
-	m.depthFormat = depthFmt
 	return fbo
 }
 

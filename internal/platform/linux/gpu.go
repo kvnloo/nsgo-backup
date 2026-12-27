@@ -40,6 +40,7 @@ type glGPUView struct {
 	hdrTex            uint32
 	hdrW, hdrH        int
 	msaa              glgpu.SwapchainMSAA
+	single            bool // whether the device's surface has 1 sample a pixel, whatever cfg asks for
 	frames            []driver.GPUFrame
 }
 
@@ -1242,6 +1243,17 @@ func (w *window) initGPUContext(v *view, g *glGPUView, context uintptr) bool {
 	g.hasRendered = false
 	pw, ph := gpuPhysicalSize(v, g.area)
 	g.width, g.height = pw, ph
+	// Making the 4x framebuffer now tells the app how many samples it has before it makes a pipeline.
+	g.single = true
+	if g.cfg.SampleCount == 4 && feat.MSAA4x {
+		bound := uint32(api.GetIntegerv(glgpu.GLFramebufferBinding))
+		g.single = !g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, surfFmt, g.cfg.DepthFormat)
+		api.BindFramebuffer(glgpu.GLFramebuffer, bound)
+	}
+	samples := 4
+	if g.single {
+		samples = 1
+	}
 	w.gpuMu.Lock()
 	if w.gpuMaxTex == nil {
 		w.gpuMaxTex = map[driver.NodeID]uint32{}
@@ -1259,6 +1271,7 @@ func (w *window) initGPUContext(v *view, g *glGPUView, context uintptr) bool {
 				Height:            ph,
 				SurfaceFormat:     surfFmt,
 				SurfaceColorSpace: surfCS,
+				SurfaceSamples:    samples,
 				Limits:            lim,
 				Features:          feat,
 				Adapter:           glAdapterInfo(es),
@@ -1537,8 +1550,11 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 	if hdrFBO := g.ensureHDRTarget(pw, ph); hdrFBO != 0 {
 		singleFBO = hdrFBO
 	}
-	if g.cfg.SampleCount == 4 && g.ctx.Features().MSAA4x {
-		_ = g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, g.surfaceFormat, g.cfg.DepthFormat)
+	if g.cfg.SampleCount == 4 && !g.single {
+		had := g.msaa.FBO() != 0
+		if !g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, g.surfaceFormat, g.cfg.DepthFormat) && had {
+			w.dispatchGPUError(v.id, g.generation, driver.GPUErrorOutOfMemory, driver.GPUSamplesLost(pw, ph))
+		}
 	} else if g.msaa.FBO() != 0 {
 		g.msaa.Release(g.ctx.GL())
 	}

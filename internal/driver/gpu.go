@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -1702,6 +1703,11 @@ const (
 	GPUAPIWebGL2     = "webgl2"
 )
 
+// GPUSamplesLost is the message of the GPUErrorOutOfMemory a view of 4 samples reports as it loses them at a new size.
+func GPUSamplesLost(width, height int) string {
+	return fmt.Sprintf("the %dx%d swapchain could not have 4 samples a pixel; it has 1 until its size changes", width, height)
+}
+
 // GPUEvent is the payload carried in Event.Data for EventGPU.
 type GPUEvent struct {
 	Kind              GPUEventKind
@@ -1710,7 +1716,7 @@ type GPUEvent struct {
 	Height            int
 	SurfaceFormat     GPUTextureFormat
 	SurfaceColorSpace GPUColorSpace
-	// SurfaceSamples is how many samples a pixel of the surface has, for a ready event of a backend that finds out as it makes the surface; 0 means what GPUViewConfig.SampleCount asked for, where Features.MSAA4x holds.
+	// SurfaceSamples is how many samples a pixel of the surface has, for a ready event of a backend that finds out as it makes the surface; 0 means what GPUViewConfig.SampleCount asked for, where Features.MSAA4x holds. It stands until the next ready event: a surface refused 4 samples does not try again at another size, and one that loses them at a new size reports GPUSamplesLost and takes them back at the next it can.
 	SurfaceSamples int
 	FramesInFlight int
 	Limits         GPULimits

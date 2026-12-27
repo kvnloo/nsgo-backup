@@ -190,8 +190,10 @@ func (c *glGPUContext) DestroyAll() {
 func (m *glSwapchainMSAA) FBO() uint32    { return m.fbo }
 func (m *glSwapchainMSAA) Reset()         { m.reset() }
 func (m *glSwapchainMSAA) Release(gl API) { m.release(gl) }
-func (m *glSwapchainMSAA) Ensure(c *Context, width, height int32, samples int, colorFmt, depthFmt driver.GPUTextureFormat) uint32 {
-	return m.ensure(c, width, height, samples, colorFmt, depthFmt)
+
+// Ensure readies m at width × height and reports whether it has a framebuffer. Where OpenGL refuses it, it tries again only once an argument changes.
+func (m *glSwapchainMSAA) Ensure(c *Context, width, height int32, samples int, colorFmt, depthFmt driver.GPUTextureFormat) bool {
+	return m.ensure(c, width, height, samples, colorFmt, depthFmt) != 0
 }
 
 // ResolveTo resolves m into dstFBO again, as a host does whose framebuffer lost the last frame. Context.RanOutOfMemory says whether it could.

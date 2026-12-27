@@ -303,6 +303,10 @@ func (h *headlessGPU) start(cfg driver.GPUViewConfig, opts headlessOptions) erro
 	if err := h.makeSurface(cfg); err != nil {
 		return err
 	}
+	samples := 1
+	if h.msaa.FBO() != 0 {
+		samples = 4
+	}
 	h.ready = &driver.GPUEvent{
 		Kind:              driver.GPUEventDeviceReady,
 		Generation:        1,
@@ -310,6 +314,7 @@ func (h *headlessGPU) start(cfg driver.GPUViewConfig, opts headlessOptions) erro
 		Height:            int(h.height),
 		SurfaceFormat:     driver.GPUFormatRGBA8Unorm,
 		SurfaceColorSpace: driver.GPUColorSpaceSRGB,
+		SurfaceSamples:    samples,
 		Limits:            lim,
 		Features:          feat,
 		Adapter:           driver.GPUAdapterInfo{API: glAPIName(es), Vendor: goString(glGetString(gpuGLVendor)), Description: renderer},
@@ -378,7 +383,7 @@ func (h *headlessGPU) makeSurface(cfg driver.GPUViewConfig) error {
 		return fmt.Errorf("OpenGL could not make the %dx%d surface (framebuffer status %#x)", h.width, h.height, status)
 	}
 	if cfg.SampleCount == 4 && h.gl.Features().MSAA4x {
-		_ = h.msaa.Ensure(h.gl, h.width, h.height, 4, driver.GPUFormatRGBA8Unorm, depth)
+		h.msaa.Ensure(h.gl, h.width, h.height, 4, driver.GPUFormatRGBA8Unorm, depth)
 		gl.BindFramebuffer(glgpu.GLFramebuffer, h.fbo)
 	}
 	return outOfMemory()

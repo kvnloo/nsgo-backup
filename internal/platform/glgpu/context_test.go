@@ -2748,3 +2748,24 @@ func TestGLSwapchainMSAA4xPartialPassStillResolves(t *testing.T) {
 	}
 	checkSwapchainResolve(t, gl.blitRecords, fbo, defaultFBO, 32, 32)
 }
+
+// TestSwapchainMSAARefused checks that a framebuffer OpenGL refuses is not asked for again until the size changes, and that one it makes later draws (#6722).
+func TestSwapchainMSAARefused(t *testing.T) {
+	gl := newMockGL()
+	ctx := newGLGPUContext(gl, true, 1, driver.DefaultGPULimits(), driver.GPUFeatures{MSAA4x: true})
+	var msaa SwapchainMSAA
+	ensure := func(w, h int32) bool {
+		return msaa.Ensure(ctx, w, h, 4, driver.GPUFormatRGBA8Unorm, driver.GPUFormatDepth24Plus)
+	}
+	gl.fboStatus = 0x8CD6 // GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT
+	if ensure(16, 10) || msaa.FBO() != 0 {
+		t.Fatal("a refused framebuffer is ready")
+	}
+	gl.fboStatus = gpuGLFramebufferComplete
+	if ensure(16, 10) {
+		t.Error("the framebuffer was tried again at the size it was refused at")
+	}
+	if !ensure(20, 10) || msaa.FBO() == 0 {
+		t.Error("the framebuffer was not made at a new size")
+	}
+}

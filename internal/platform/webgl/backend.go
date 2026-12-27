@@ -189,7 +189,7 @@ type Backend struct {
 	surfaceBlitProg   js.Value
 	surfaceBlitVAO    js.Value
 	surfaceBlitFlip   js.Value // the location of u_flip
-	samples           int      // of the swapchain, 1 or 4
+	samples           int      // of the swapchain, 1 or 4: what the last ready event said
 	msaa              gl2MSAA  // while samples is 4
 
 	buffers      map[driver.GPUID]*gl2Buffer
@@ -214,14 +214,13 @@ type Options struct {
 	ResolveAssetURL func(path string) string
 }
 
-// ContextAttributes are the attributes a view configured with cfg asks getContext("webgl2") for.
+// ContextAttributes are the attributes a view configured with cfg asks getContext("webgl2") for. A view of 4 samples has them in gl2MSAA, and needs the canvas's depth buffer too where the browser refuses it those.
 func ContextAttributes(cfg driver.GPUViewConfig) map[string]any {
-	single := cfg.SampleCount <= 1 // else gl2MSAA holds the samples and the depth buffer
 	return map[string]any{
 		"alpha":                 true,
 		"premultipliedAlpha":    true,
-		"depth":                 single && cfg.DepthFormat.IsDepth(),
-		"stencil":               single && cfg.DepthFormat == driver.GPUFormatDepth24PlusStencil8,
+		"depth":                 cfg.DepthFormat.IsDepth(),
+		"stencil":               cfg.DepthFormat == driver.GPUFormatDepth24PlusStencil8,
 		"antialias":             false,
 		"preserveDrawingBuffer": true,
 	}
@@ -254,16 +253,27 @@ func New(gl js.Value, ctrl *Controller, emit func(*driver.GPUEvent), opts Option
 		resolveAsset: opts.ResolveAssetURL,
 		samples:      1,
 	}
-	if ctrl.Config.SampleCount == 4 && !opts.Shared {
-		b.samples = 4
-	}
 	b.probeExtensions()
 	return b
 }
 
 // MarkReady makes the view ready on the backend's context, returning the event that says so, nil once the view is destroyed.
 func (b *Backend) MarkReady() *driver.GPUEvent {
-	return b.ctrl.MarkReady(BackendWebGL2, driver.GPUFormatRGBA8Unorm, b.readLimits(), b.features(), b.readAdapterInfo())
+	ev := b.ctrl.MarkReady(BackendWebGL2, driver.GPUFormatRGBA8Unorm, b.readLimits(), b.features(), b.readAdapterInfo())
+	if ev == nil {
+		return nil
+	}
+	b.samples = 1
+	if b.ctrl.Config.SampleCount == 4 {
+		// Making the framebuffer now tells the app how many samples it has before it makes a pipeline.
+		b.samples = 4
+		if !b.makeMSAA() {
+			b.samples = 1
+		}
+		b.gl.Call("bindFramebuffer", int(glFramebuffer), b.target)
+	}
+	ev.SurfaceSamples = b.samples
+	return ev
 }
 
 // ContextLost forgets the objects of a lost context and returns the event that the view lost its device, nil when that was said already.
@@ -628,7 +638,7 @@ func (b *Backend) ensureSurfaceBlitProg() (js.Value, js.Value, bool) {
 	return prog, vao, true
 }
 
-// ensureMSAA readies the 4x framebuffer at the view's size and reports whether swapchain passes draw into it. Where the browser has no memory for it, it says so once and passes draw into the canvas until the size changes.
+// ensureMSAA readies the 4x framebuffer at the view's size and reports whether swapchain passes draw into it. Where the browser refuses it at a new size, it says so and passes draw into the target until the size changes, with the same pipelines, as WebGL holds none to its target's samples.
 func (b *Backend) ensureMSAA() bool {
 	if b.samples <= 1 {
 		return false
@@ -637,6 +647,19 @@ func (b *Backend) ensureMSAA() bool {
 	if m.width == b.width && m.height == b.height {
 		return m.fbo.Truthy()
 	}
+	had := m.fbo.Truthy()
+	if b.makeMSAA() {
+		return true
+	}
+	if had && !b.gl.Call("isContextLost").Bool() {
+		b.report(b.ctrl.MakeError(driver.GPUErrorOutOfMemory, driver.GPUSamplesLost(b.width, b.height)))
+	}
+	return false
+}
+
+// makeMSAA makes the 4x framebuffer at the view's size, reporting false where the browser refuses it.
+func (b *Backend) makeMSAA() bool {
+	m := &b.msaa
 	b.releaseMSAA()
 	m.width, m.height = b.width, b.height
 	gl := b.gl
@@ -667,9 +690,6 @@ func (b *Backend) ensureMSAA() bool {
 	}
 	b.releaseMSAA()
 	m.width, m.height = b.width, b.height
-	if !gl.Call("isContextLost").Bool() {
-		b.report(b.ctrl.MakeError(driver.GPUErrorOutOfMemory, fmt.Sprintf("WebGL 2 could not make the %dx%d swapchain of %d samples; it has 1 until its size changes", b.width, b.height, b.samples)))
-	}
 	return false
 }
 
