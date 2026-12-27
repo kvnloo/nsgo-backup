@@ -234,7 +234,6 @@ func allMatches(s *textview.Search) []any {
 	return out
 }
 
-// One search orders its views by the tree, wherever they register, and forgets those that go.
 func TestSearchPacedDocument(t *testing.T) {
 	var s *textview.Search
 	var doc *core.Signal[string]
@@ -270,6 +269,7 @@ func TestSearchPacedDocument(t *testing.T) {
 	}
 }
 
+// One search orders its views by the tree, wherever they register, and forgets those that go.
 func TestSearchAcrossViews(t *testing.T) {
 	var s *textview.Search
 	var middle, last *core.Signal[bool]

@@ -654,7 +654,7 @@ func (c *cullColumn) madeIn(kids []*node, ranges [][2]int) [2]int {
 	return made
 }
 
-// settlePlaceholders sizes the placeholders of every lazy Each from the rows built beside them, dropping those whose region left the tree. A sizer can build rows (eachState.disablePlaceholders), whose own lazy Each or Element placeholders add sizers while the loop runs, so it walks the slice by index to its current end and keeps those too.
+// settlePlaceholders sizes the placeholders of every lazy Each from the rows built beside them, dropping those whose region left the tree. A sizer can build rows (eachState.buildPending), whose own lazy Each or Element placeholders add sizers while the loop runs, so it walks the slice by index to its current end and keeps those too.
 func (t *Tree) settlePlaceholders() {
 	live := 0
 	for i := 0; i < len(t.placeholderSizers); i++ {

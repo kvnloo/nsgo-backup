@@ -220,12 +220,7 @@ type eachState[T any, K comparable] struct {
 	disabled bool
 }
 
-// disablePlaceholders stops creating lazy placeholders for this Each and materializes any placeholders already mounted.
-func (st *eachState[T, K]) disablePlaceholders(t *Tree) {
-	st.disabled = true
-	st.buildPending(t)
-}
-
+// buildPending replaces the placeholders of rows that are still waiting, preserving rows already built.
 func (st *eachState[T, K]) buildPending(t *Tree) {
 	if st.pending == 0 || st.region.deleted {
 		return
@@ -299,7 +294,8 @@ func (st *eachState[T, K]) settlePlaceholders(t *Tree) bool {
 		return true
 	}
 	if !st.region.verticalFlowParent() || st.region.hasOutOfFlowRow() {
-		st.disablePlaceholders(t)
+		st.disabled = true
+		st.buildPending(t)
 		return false
 	}
 	t.settleParentPlaceholders(st.region, &st.est)
