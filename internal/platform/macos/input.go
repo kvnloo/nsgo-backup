@@ -1677,7 +1677,7 @@ func (in *input) setSelection(r driver.TextRange) {
 	}
 }
 
-// revealCaret scrolls only the active end of a focused editor's selection,
+// revealCaret scrolls to the end (location + length) of a focused editor's selection,
 // leaving an unfocused field's viewport where the app or user put it.
 func (in *input) revealCaret() {
 	if !in.focused {

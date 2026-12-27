@@ -87,7 +87,7 @@ func TestInputCommandsRevealCaret(t *testing.T) {
 					t.Errorf("rejected InsertText scrolled to %v", got)
 				}
 				in.fs.Config.Readonly = false
-				// A range wider than the viewport reveals its clamped active end.
+				// A range wider than the viewport reveals its clamped range end.
 				in.setSelection(driver.TextRange{Start: 0, End: 10000})
 				checkScroll("SetSelection range")
 				// Selecting the beginning must reveal the caret in the other direction.
