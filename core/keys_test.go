@@ -1399,6 +1399,48 @@ func TestKeysDownFollowsTheKeysHeld(t *testing.T) {
 	}
 }
 
+// A modal-aware read reports nothing while a modal covers the scope's views, treating a key held when the modal opens as released, while the window-wide reads keep reporting it; keys pressed after the modal closes read normally (#5826).
+func TestKeysDownInRespectsModalCoverage(t *testing.T) {
+	var open *Signal[bool]
+	h := newHost(t, Size{Width: 200, Height: 100}, func(cx *Scope) Node {
+		open = NewSignal(cx, false)
+		return View{Children: []Node{
+			Text{TestID: "keys", ContentFunc: func() string {
+				return fmt.Sprintf("%v %v %v %v | %v %v", KeysDownIn(cx), KeyCodesDownIn(cx), KeyHeldIn(cx, "z"), KeyCodeHeldIn(cx, "KeyW"), KeysDown(cx), KeyCodesDown(cx))
+			}},
+			Show{When: open.Get, Then: func(*Scope) Node {
+				return Modal{Children: []Node{Text{Content: "dialog"}}}
+			}},
+		}}
+	})
+	shows := func(want string) {
+		t.Helper()
+		h.commit()
+		if s := h.find("keys").text.content; s != want {
+			t.Fatalf("shows %q, want %q", s, want)
+		}
+	}
+	down := func(key, code string) {
+		h.tree.Dispatch(driver.Event{Kind: driver.EventKeyDown, Text: key, KeyCode: code})
+	}
+	up := func(key, code string) {
+		h.tree.Dispatch(driver.Event{Kind: driver.EventKeyUp, Text: key, KeyCode: code})
+	}
+	shows("[] [] false false | [] []")
+	down("z", "KeyW")
+	shows("[z] [KeyW] true true | [z] [KeyW]")
+	open.Set(true)
+	shows("[] [] false false | [z] [KeyW]")
+	up("z", "KeyW")
+	shows("[] [] false false | [] []")
+	open.Set(false)
+	shows("[] [] false false | [] []")
+	down("a", "KeyA")
+	shows("[a] [KeyA] false false | [a] [KeyA]")
+	up("a", "KeyA")
+	shows("[] [] false false | [] []")
+}
+
 func TestKeyNamesAndPositionsChangeTogether(t *testing.T) {
 	var snapshots []string
 	h := newHost(t, Size{Width: 200, Height: 100}, func(cx *Scope) Node {

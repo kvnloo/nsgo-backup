@@ -192,8 +192,11 @@ type Tree struct {
 	// held counts the keys down on the surface by name, from EventKeyDown and EventKeyUp, so both Shifts read as one "shift" until both are up; heldRead is what KeysDown reads, made by the first read, which asks the platform for every key (heldKeys).
 	held, heldCodes    map[string]int
 	heldRead, codeRead *Signal[[]string]
-	keyCodeNames       *Signal[map[string]string]
-	heldKeys           bool
+	// keyPlacesRead changes as modal coverage or keymap visibility changes, so modal-aware key reads rerender; keyPlacesSig identifies the visible modal chain.
+	keyPlacesRead *Signal[uint64]
+	keyPlacesSig  uint64
+	keyCodeNames  *Signal[map[string]string]
+	heldKeys      bool
 	// passedKeys are the views around an input that heard a key it passed on go down, by the key's name, for its up (passKeyDown).
 	passedKeys map[string][]*node
 	// heldButtons is a bitmask of the mouse buttons down on the surface (1<<b), from EventMouseDown and EventMouseUp; heldMouseRead is what MouseButtonsDown reads, made by the first read, which asks the platform for every mouse button (heldMouse).

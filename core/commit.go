@@ -827,12 +827,14 @@ func (t *Tree) commitRound(last bool) {
 	if t.typingMoved() {
 		t.keysChanged = true
 	}
+	placesChanged := t.keysChanged
 	if t.keysChanged {
 		// What shows the keymap's owners shows the back handlers' too.
 		t.keysChanged, t.backPlaces = false, nil
 		t.items = append(t.items, driver.MountItem{Kind: driver.ItemKeymap, Payload: t.keymap(), HeldKeys: t.heldKeys, HeldMouseButtons: t.heldMouse, Field: t.typingField()})
 		t.followHome()
 	}
+	t.syncKeyPlacesRead(placesChanged)
 	t.emitStatusBar()
 	if t.topBgDirty || len(t.deleted) > 0 || t.remounting {
 		t.topBgDirty = false

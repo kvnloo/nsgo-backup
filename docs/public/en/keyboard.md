@@ -99,7 +99,7 @@ A focused text input passes Tab and Shift+Tab (single-line inputs only) and F1â€
 
 ## Keys and mouse buttons
 
-Games poll keys instead: `core.KeyHeld(cx, "left")` and `core.KeysDown(cx)` read what is held, in a frame loop:
+Games poll keys instead: `core.KeyHeld(cx, "left")` and `core.KeysDown(cx)` read what is held on the window, in a frame loop:
 
 ```go
 var loop func(time.Time)
@@ -116,6 +116,7 @@ cx.RequestAnimationFrame(loop)
 ```
 
 - `core.KeyCodeHeld(cx, "KeyW")` reads a physical position, whatever the layout; `core.KeyCodeLabel` gives its label on the user's keyboard.
+- `core.KeysDownIn(cx)`, `core.KeyHeldIn(cx, key)`, `core.KeyCodesDownIn(cx)` and `core.KeyCodeHeldIn(cx, code)` follow the scope's views as `OnKey` bindings do: while a modal covers them, such as a `base.Dialog` or `core.Modal` outside the scope, they report nothing. A key held when the modal opens reads as released, and keys pressed after it closes read normally. The window-wide forms keep reporting keys held under a modal.
 - `View.OnMouseDown` and `OnMouseUp` report every mouse button on desktops and the web; `core.MouseButtonHeld` polls them.
 - `View.OnAuxClick` hears a click of the right, middle, back, forward or another button, after `OnMouseUp`, unless a context menu takes it; call `AuxClickEvent.StopPropagation()` to keep enclosing listeners from hearing it.
 
