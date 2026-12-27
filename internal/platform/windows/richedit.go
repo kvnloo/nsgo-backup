@@ -961,12 +961,7 @@ func (h *richEditHost) localToScreen(pt *point) bool {
 	c := in.config.Content.Origin
 	lx := float64(pt.X)/s + float64(c.X)
 	ly := float64(pt.Y)/s + float64(c.Y) + float64(h.yOffset)
-	world := in.world
-	if !in.drawn {
-		b, _ := in.w.surfaceBounds(in.v)
-		world = translation(float64(b.Origin.X), float64(b.Origin.Y))
-	}
-	gx, gy := world.apply(lx, ly)
+	gx, gy := in.toSurface().apply(lx, ly)
 	pt.X = int32(math.Round(gx * s))
 	pt.Y = int32(math.Round(gy * s))
 	r, _, _ := clientToScreen.Call(in.w.hwnd, uintptr(unsafe.Pointer(pt)))

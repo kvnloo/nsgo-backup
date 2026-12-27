@@ -626,15 +626,7 @@ func (in *textInput) compositionBox() (topLeft, bottomRight point, ok bool) {
 	if !hasCompositionBox(b) || in.w == nil {
 		return point{}, point{}, false
 	}
-	world := in.world
-	if !in.drawn {
-		if in.v != nil {
-			v, _ := in.w.surfaceBounds(in.v)
-			world = translation(float64(v.Origin.X), float64(v.Origin.Y))
-		} else {
-			world = identity
-		}
-	}
+	world := in.toSurface()
 	scale := in.w.scale
 	if scale <= 0 {
 		scale = 1

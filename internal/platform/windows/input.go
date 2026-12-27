@@ -1066,15 +1066,22 @@ func (in *textInput) drawScrollBar(p *painter) {
 	}
 }
 
+// toSurface returns the transform from the view to the window the field was drawn with, or before its first paint the one of where it is laid out.
+func (in *textInput) toSurface() matrix {
+	if in.drawn {
+		return in.world
+	}
+	if in.v == nil {
+		return identity
+	}
+	b, _ := in.w.surfaceBounds(in.v)
+	return translation(float64(b.Origin.X), float64(b.Origin.Y))
+}
+
 // local returns client point at in the content box's points, through
 // the transform the view was drawn with.
 func (in *textInput) local(at driver.Point) (x, y float32) {
-	world := in.world
-	if !in.drawn {
-		b, _ := in.w.surfaceBounds(in.v)
-		world = translation(float64(b.Origin.X), float64(b.Origin.Y))
-	}
-	lx, ly := world.invert().apply(float64(at.X), float64(at.Y))
+	lx, ly := in.toSurface().invert().apply(float64(at.X), float64(at.Y))
 	c := in.config.Content.Origin
 	return float32(lx) - float32(c.X), float32(ly) - float32(c.Y)
 }
@@ -1532,11 +1539,7 @@ func (w *window) placeIME() {
 		if x, y, h, ok = in.caretRect(); !ok {
 			return
 		}
-		world := in.world
-		if !in.drawn {
-			b, _ := w.surfaceBounds(in.v)
-			world = translation(float64(b.Origin.X), float64(b.Origin.Y))
-		}
+		world := in.toSurface()
 		c := in.config.Content.Origin
 		px := func(lx, ly float32) point {
 			gx, gy := world.apply(float64(lx)+float64(c.X), float64(ly)+float64(c.Y))
@@ -2907,9 +2910,8 @@ func (w *window) fieldContextMenu(at *driver.Point) bool {
 		cx, cy, h, _ := in.caretRect()
 		// One scrolled out of view opens it at the field's edge.
 		cx, cy = min(max(cx, 0), in.width), min(max(cy, -h), in.height-h)
-		world := in.world
 		c := in.config.Content.Origin
-		gx, gy := world.apply(float64(cx)+float64(c.X), float64(cy+h)+float64(c.Y))
+		gx, gy := in.toSurface().apply(float64(cx)+float64(c.X), float64(cy+h)+float64(c.Y))
 		x, y = int32(math.Round(gx*w.scale)), int32(math.Round(gy*w.scale))
 		page = driver.Point{X: driver.Points(gx), Y: driver.Points(gy)}
 		w.pressOutside(x, y)
