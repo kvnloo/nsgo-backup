@@ -31,7 +31,7 @@ import {
   decorationThickness, underlineTopOffset, zigzagPoints, wavySegments, decorationDashes
 } from './SpanBackground';
 import {
-  CoalescingDispatcher, MeasureTextRequest, MeasureTextSize, clipPathCommands, measureTextJSON, POINTER_PEN, POINTER_TOUCH, setClipboardWith, textShear, touchDeviceJSON
+  CoalescingDispatcher, MeasureTextRequest, MeasureTextSize, clipPathCommands, fontFeatureOf, measureTextJSON, POINTER_PEN, POINTER_TOUCH, setClipboardWith, textShear, touchDeviceJSON
 } from './HostBridge';
 import { canInsertInput, clampInputText, decideInputPaste } from './InputLimits';
 import {
@@ -260,6 +260,8 @@ interface TextRun {
   w?: number;
   i?: boolean;
   f?: string;
+  // l draws the Han forms of the run's font, not the system locale's.
+  l?: boolean;
   d?: number;
   ds?: number;
   dc?: string;
@@ -447,6 +449,8 @@ class VNode {
   fw: number = 400;
   italic: boolean = false;
   family: string = '';
+  // ownForms draws the Han forms of the text's font, not the system locale's.
+  ownForms: boolean = false;
   color: string = '#000000';
   phColor: string = '';
   lh: number = 0;
@@ -919,6 +923,7 @@ class Tree {
             v.decStyle = o.length > 13 ? (o[13] as number) : 0;
             v.decColor = o.length > 14 ? (o[14] as string) : '';
             v.decThick = o.length > 15 ? (o[15] as number) : 0;
+            v.ownForms = o.length > 16 && o[16] as boolean;
           }
         } else if (code === 'e') {
           v.press = o[2] as boolean;
@@ -944,6 +949,7 @@ class Tree {
           const ml = o.length > 24 ? (o[24] as number) : 0;
           v.maxLength = ml > 0 ? ml : 0;
           v.pasteBehavior = o.length > 25 ? (o[25] as number) : 0;
+          v.ownForms = o.length > 26 && o[26] as boolean;
         } else if (code === 'iv') {
           v.value = o[2] as string;
           v.curSelStart = v.value.length;
@@ -4557,6 +4563,7 @@ struct SpanTextView {
               r.dt ?? 0, r.s ?? 16))
         }, (r: TextRun, i: number) => i + ':' + JSON.stringify(r))
       }
+      .fontFeature(fontFeatureOf(this.runs.some((r: TextRun) => r.l === true)))
       .textAlign(this.textAlignment === 1 ? TextAlign.Center :
         (this.textAlignment === 2 ? TextAlign.End : TextAlign.Start))
       .textIndent(this.indent)
@@ -5808,7 +5815,7 @@ class Renderer {
       t.initialize(v.text);
       this.shown.set(v.id, v.text);
     }
-    const font = v.fs + '|' + v.fw + '|' + v.color + '|' + v.align + '|' + v.maxLines + '|' + v.indent + '|' + v.family + '|' + v.italic + '|' + v.lh + '|' + v.dec + '|' + v.decStyle + '|' + v.decColor + '|' + v.decThick;
+    const font = v.fs + '|' + v.fw + '|' + v.color + '|' + v.align + '|' + v.maxLines + '|' + v.indent + '|' + v.family + '|' + v.italic + '|' + v.lh + '|' + v.dec + '|' + v.decStyle + '|' + v.decColor + '|' + v.decThick + '|' + v.ownForms;
     const st = this.styled.get(v.id);
     if (st !== undefined && st.node === node && st.font === font) {
       return;
@@ -5822,6 +5829,7 @@ class Renderer {
     }
     a.fontSize(v.fs).fontWeight(v.fw).fontColor(v.color)
       .fontFamily(v.family)
+      .fontFeature(fontFeatureOf(v.ownForms))
       .fontStyle(v.italic ? FontStyle.Italic : FontStyle.Normal)
       .decoration(textDecorationOf(v.dec, v.decStyle, v.decColor !== '' ? v.decColor : v.color, v.decThick, v.fs))
       .lineHeight(v.lh)
@@ -5867,6 +5875,7 @@ class Renderer {
     }
     a.fontSize(v.fs).fontWeight(v.fw).fontColor(v.color)
       .fontFamily(v.family)
+      .fontFeature(fontFeatureOf(v.ownForms))
       .fontStyle(v.italic ? FontStyle.Italic : FontStyle.Normal)
       .textAlign(v.align === 1 ? TextAlign.Center :
         (v.align === 2 ? TextAlign.End : TextAlign.Start))
@@ -5890,7 +5899,7 @@ class Renderer {
         }
       })
       .padding(pad)
-      .placeholderFont({ size: v.fs, weight: v.fw })
+      .placeholderFont({ size: v.fs, weight: v.fw, family: v.family, style: v.italic ? FontStyle.Italic : FontStyle.Normal })
       .onFocus(() => {
         const host = this.host;
         if (host !== undefined) {

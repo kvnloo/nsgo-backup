@@ -70,6 +70,11 @@ export function measureTextJSON(
   return '[' + pxToVp(w) + ',' + pxToVp(Number(sw.height)) + ']';
 }
 
+// fontFeatureOf turns off locl when a text's Han forms are its font's own: ArkUI shapes in the system's locale, whose forms a Noto CJK font would otherwise draw. ArkUI has it for a whole text, not a span.
+export function fontFeatureOf(ownForms: boolean): string {
+  return ownForms ? '"locl" 0' : '"locl" 1';
+}
+
 // clipPathCommands is the SVG path a PathShape clips a view to: the rounded
 // rectangle p holds in vp (x, y, width, height, then the top left, top
 // right, bottom right and bottom left corners), in px as PathShape takes

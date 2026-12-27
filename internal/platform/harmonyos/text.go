@@ -18,6 +18,8 @@ type textEngine struct {
 	// milliseconds, and a commit that lays out a list again measures the same
 	// rows without wiping the whole cache on overflow.
 	cache measureCache
+	// locale is the system's, which ArkUI shapes in (hostFamily).
+	locale string
 }
 
 // prepare shapes text once, as the engine asks; measuring is the host's.
@@ -51,6 +53,8 @@ func (l *layout) Release() {}
 // measure asks the host for the size of text in style, wrapped at maxWidth.
 func (e *textEngine) measure(text string, style driver.TextStyle, maxWidth driver.Points) driver.Size {
 	f := normalizeMeasureFont(style.Font)
+	// The key holds the families a language resolves to, so two languages share a measurement only where the host draws them alike.
+	f.Family, _ = hostFamily(f, e.locale)
 	w := measureWidthKey(maxWidth)
 	indent := max(style.Indent, 0)
 	key := measureKey{text: text, size: f.Size, weight: f.Weight, italic: f.Italic, family: f.Family, width: w, indent: indent}

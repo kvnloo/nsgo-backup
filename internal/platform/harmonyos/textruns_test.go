@@ -16,7 +16,7 @@ func TestTextRunsKeepBackgroundInsets(t *testing.T) {
 	data := textRunsJSON(&driver.TextContent{Text: txt, Style: style,
 		Spans: []driver.TextSpan{{Start: 7, End: 11, Style: style,
 			Background: driver.TextBackground{Color: driver.RGB(0xffcc00), Radius: 4,
-				Top: driver.Pct(62), Bottom: driver.Pt(2)}}}})
+				Top: driver.Pct(62), Bottom: driver.Pt(2)}}}}, "")
 	var runs []struct {
 		T string
 		B *struct {
@@ -44,7 +44,7 @@ func TestTextDrawsNoAttachmentRunes(t *testing.T) {
 		t.Errorf("drawn text %q, want the rune left out", got)
 	}
 	runs := textRunsJSON(&driver.TextContent{Text: text,
-		Spans: []driver.TextSpan{{Start: 0, End: 3}, {Start: 3, End: len(text), Style: driver.TextStyle{Color: 0xff0000ff}}}})
+		Spans: []driver.TextSpan{{Start: 0, End: 3}, {Start: 3, End: len(text), Style: driver.TextStyle{Color: 0xff0000ff}}}}, "")
 	if runs == "" || strings.ContainsRune(runs, driver.AttachmentRune) {
 		t.Errorf("runs %s, want them without the attachment rune", runs)
 	}
@@ -57,7 +57,7 @@ func TestTextRunsCarryDecorationStylesAndUpgradePlainZigzag(t *testing.T) {
 	plainWavy := base
 	plainWavy.Decoration = driver.TextDecorationUnderline
 	plainWavy.DecorationStyle = driver.DecorationWavy
-	if got := textRunsJSON(&driver.TextContent{Text: "hello", Style: plainWavy}); got != "" {
+	if got := textRunsJSON(&driver.TextContent{Text: "hello", Style: plainWavy}, ""); got != "" {
 		t.Fatalf("plain wavy textRunsJSON = %s, want empty so typeNode Text draws it natively", got)
 	}
 
@@ -68,7 +68,7 @@ func TestTextRunsCarryDecorationStylesAndUpgradePlainZigzag(t *testing.T) {
 	plainZig.DecorationColor = driver.RGB(0xe11d48)
 	plainZig.DecorationThickness = 0.75
 	plainZig.UnderlineOffset = driver.Pt(3)
-	zigJSON := textRunsJSON(&driver.TextContent{Text: "diag", Style: plainZig})
+	zigJSON := textRunsJSON(&driver.TextContent{Text: "diag", Style: plainZig}, "")
 	if zigJSON == "" {
 		t.Fatal("plain DecorationZigzag textRunsJSON returned empty, want SpanTextView run")
 	}
@@ -93,7 +93,7 @@ func TestTextRunsCarryDecorationStylesAndUpgradePlainZigzag(t *testing.T) {
 			{Start: 3, End: 5, Style: wavySpan},
 			{Start: 6, End: 8, Style: plainZig, Hidden: true},
 		},
-	})
+	}, "")
 	var richRuns []textRun
 	if err := json.Unmarshal([]byte(richJSON), &richRuns); err != nil {
 		t.Fatal(err)

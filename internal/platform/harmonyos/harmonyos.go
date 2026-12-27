@@ -128,6 +128,7 @@ func newSurface(opts Options) *surface {
 	s.m.frame = func() { s.frame(time.Time{}) }
 	s.m.clock = s.clock.Elapsed
 	s.env = s.environment()
+	s.setLocale(s.env.Locale)
 	s.size0 = s.size()
 	s.m.packedAtlas = s.device().CanvasAtlas
 	if opts.Perf {
@@ -321,6 +322,17 @@ func (s *surface) environment() driver.Environment {
 	return buildEnvironment(s.env, s.device())
 }
 
+// setLocale tells the text engine and the mounter the locale ArkUI shapes text in.
+func (s *surface) setLocale(locale string) {
+	if s.text != nil && s.text.locale != locale {
+		s.text.locale = locale
+		s.text.cache = measureCache{}
+	}
+	if s.m != nil {
+		s.m.setLocale(locale)
+	}
+}
+
 // changed reads the environment and the size again, and sends what differs:
 // the system bars or the keyboard moved, or the window resized.
 func (s *surface) changed() {
@@ -330,6 +342,7 @@ func (s *surface) changed() {
 			s.m.key(0, 2, 0, "")
 		}
 		s.env = env
+		s.setLocale(env.Locale)
 		s.engine.SetEnvironment(env)
 		if s.m != nil {
 			s.m.reportScreenInsets()

@@ -14,12 +14,14 @@ import (
 // textRun is one styled run of a text with spans, as the host draws a Span
 // for it.
 type textRun struct {
-	T  string          `json:"t"`
-	C  string          `json:"c,omitempty"`
-	S  float32         `json:"s,omitempty"`
-	W  int             `json:"w,omitempty"`
-	I  bool            `json:"i,omitempty"`
-	F  string          `json:"f,omitempty"`
+	T string  `json:"t"`
+	C string  `json:"c,omitempty"`
+	S float32 `json:"s,omitempty"`
+	W int     `json:"w,omitempty"`
+	I bool    `json:"i,omitempty"`
+	F string  `json:"f,omitempty"`
+	// L says the run's Han forms are its font's own (hostFamily).
+	L  bool            `json:"l,omitempty"`
 	D  int             `json:"d,omitempty"`
 	DS int             `json:"ds,omitempty"`
 	DC string          `json:"dc,omitempty"`
@@ -62,7 +64,7 @@ func needsCustomTextDecoration(st driver.TextStyle) bool {
 	return st.DecorationStyle == driver.DecorationZigzag || lines == 3
 }
 
-func makeTextRun(text string, st driver.TextStyle, fallbackColor driver.Color, base driver.Font, hidden bool, bg driver.TextBackground) textRun {
+func makeTextRun(text string, st driver.TextStyle, fallbackColor driver.Color, base driver.Font, hidden bool, bg driver.TextBackground, locale string) textRun {
 	f := st.Font
 	if f.Size == 0 {
 		f.Size = base.Size
@@ -73,6 +75,10 @@ func makeTextRun(text string, st driver.TextStyle, fallbackColor driver.Color, b
 	if f.Family == "" {
 		f.Family = base.Family
 	}
+	if f.Language == "" {
+		f.Language = base.Language
+	}
+	family, ownForms := hostFamily(f, locale)
 	c := st.Color
 	if hidden {
 		c = 0
@@ -85,7 +91,8 @@ func makeTextRun(text string, st driver.TextStyle, fallbackColor driver.Color, b
 		S: float32(f.Size),
 		W: int(f.Weight),
 		I: f.Italic,
-		F: f.Family,
+		F: family,
+		L: ownForms,
 	}
 	if !hidden && run.T != "" {
 		if lines := decorationLines(st.Decoration); lines != 0 {
@@ -126,13 +133,13 @@ func makeTextRun(text string, st driver.TextStyle, fallbackColor driver.Color, b
 // text has no spans and needs no Canvas decoration layer, which the host draws
 // as one Text; a single-run text using DecorationZigzag or combined underline
 // and line-through upgrades to SpanTextView.
-func textRunsJSON(t *driver.TextContent) string {
+func textRunsJSON(t *driver.TextContent, locale string) string {
 	if t == nil {
 		return ""
 	}
 	if len(t.Spans) == 0 {
 		if needsCustomTextDecoration(t.Style) && drawnText(t.Text) != "" {
-			return plainRunJSON(t)
+			return plainRunJSON(t, locale)
 		}
 		return ""
 	}
@@ -143,7 +150,7 @@ func textRunsJSON(t *driver.TextContent) string {
 	base := baseFont(t)
 	out := make([]textRun, 0, len(runs))
 	for _, r := range runs {
-		out = append(out, makeTextRun(r.Text, r.Style, t.Style.Color, base, r.Hidden, r.Background))
+		out = append(out, makeTextRun(r.Text, r.Style, t.Style.Color, base, r.Hidden, r.Background, locale))
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
@@ -168,8 +175,8 @@ func baseFont(t *driver.TextContent) driver.Font {
 }
 
 // plainRunJSON draws a text with no spans as one run.
-func plainRunJSON(t *driver.TextContent) string {
-	b, err := json.Marshal([]textRun{makeTextRun(t.Text, t.Style, t.Style.Color, baseFont(t), false, driver.TextBackground{})})
+func plainRunJSON(t *driver.TextContent, locale string) string {
+	b, err := json.Marshal([]textRun{makeTextRun(t.Text, t.Style, t.Style.Color, baseFont(t), false, driver.TextBackground{}, locale)})
 	if err != nil {
 		return ""
 	}

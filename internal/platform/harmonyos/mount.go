@@ -69,6 +69,8 @@ type mounter struct {
 	// language is the app's language from driver.ItemDirection, used for any
 	// fallback dismissal action if an empty AlertConfig bypasses core.ShowAlert.
 	language string
+	// locale is the system's, which ArkUI shapes text in (hostFamily).
+	locale string
 	// cookieFilters tracks the filter of each in-flight WebCookiesList request so the host's reply can be filtered and ordered in Go.
 	cookieFilters map[uint32]driver.WebCookieFilter
 }
@@ -96,6 +98,7 @@ type view struct {
 	trans     *driver.StyleTransition
 	drawn     *driver.ViewStyle
 	text      *driver.TextContent
+	input     *driver.InputConfig
 	value     string
 	selection driver.TextRange
 	selected  bool // a native selection callback has supplied selection
@@ -1193,6 +1196,7 @@ func (m *mounter) text(id driver.NodeID, t *driver.TextContent) {
 	case driver.TextAlignEnd:
 		align = 2
 	}
+	family, ownForms := hostFamily(f, m.locale)
 	decLines := decorationLines(st.Decoration)
 	decColor := ""
 	if decLines != 0 {
@@ -1203,16 +1207,16 @@ func (m *mounter) text(id driver.NodeID, t *driver.TextContent) {
 		decColor = webstyle.Color(dc)
 	}
 	m.o.op("t", id).str(drawnText(t.Text)).num(float64(f.Size)).num(float64(f.Weight)).
-		boolean(f.Italic).str(f.Family).str(webstyle.Color(st.Color)).
+		boolean(f.Italic).str(family).str(webstyle.Color(st.Color)).
 		num(float64(st.LineHeight)).num(float64(align)).num(float64(t.MaxLines)).
 		num(float64(max(st.Indent, 0))).
 		num(float64(decLines)).num(float64(st.DecorationStyle)).str(decColor).
-		num(float64(max(st.DecorationThickness, 0)))
-	runs := textRunsJSON(t)
+		num(float64(max(st.DecorationThickness, 0))).boolean(ownForms)
+	runs := textRunsJSON(t, m.locale)
 	v := m.views[id]
 	if runs == "" && v != nil && v.runs {
 		// The host keeps drawing the runs a text had, so one that lost its spans is a single run.
-		runs = plainRunJSON(t)
+		runs = plainRunJSON(t, m.locale)
 	}
 	if runs != "" {
 		m.o.op("tr", id).str(runs)
@@ -1228,6 +1232,7 @@ func (m *mounter) input(id driver.NodeID, c *driver.InputConfig) {
 		return
 	}
 	if v := m.views[id]; v != nil {
+		v.input = c
 		v.disabled = c.Disabled
 		v.multiline = c.Multiline
 		v.readonly = c.Readonly
@@ -1242,6 +1247,7 @@ func (m *mounter) input(id driver.NodeID, c *driver.InputConfig) {
 	if f.Weight == 0 {
 		f.Weight = 400
 	}
+	family, ownForms := hostFamily(f, m.locale)
 	m.o.op("in", id).str(c.Placeholder).num(float64(f.Size)).num(float64(f.Weight)).
 		str(webstyle.Color(c.Style.Color)).str(webstyle.Fill(c.PlaceholderColor)).
 		boolean(c.Masked).boolean(c.Multiline).
@@ -1251,9 +1257,29 @@ func (m *mounter) input(id driver.NodeID, c *driver.InputConfig) {
 		num(float64(c.Padding.Top)).num(float64(c.Padding.Right)).
 		num(float64(c.Padding.Bottom)).num(float64(c.Padding.Left)).
 		boolean(c.HideIndicator).
-		str(f.Family).boolean(f.Italic).num(float64(c.Style.LineHeight)).
+		str(family).boolean(f.Italic).num(float64(c.Style.LineHeight)).
 		num(float64(c.Style.Align)).
-		num(float64(c.MaxLength)).num(float64(c.PasteBehavior))
+		num(float64(c.MaxLength)).num(float64(c.PasteBehavior)).
+		boolean(ownForms)
+}
+
+// setLocale takes the system's locale, and writes the texts and inputs again when it draws other Han forms than the last: which languages name a font of their own changes with it.
+func (m *mounter) setLocale(locale string) {
+	was := m.locale
+	m.locale = locale
+	if hanForms(was) == hanForms(locale) || len(m.views) == 0 {
+		return
+	}
+	m.flush()
+	for id, v := range m.views {
+		if v.text != nil {
+			m.text(id, v.text)
+		}
+		if v.input != nil {
+			m.input(id, v.input)
+		}
+	}
+	m.flush()
 }
 
 // scrollTo scrolls a scroll view to offset, as the app asked.
