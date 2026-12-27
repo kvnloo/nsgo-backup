@@ -136,3 +136,26 @@ func TestListRowThatStaysKeepsTheFocus(t *testing.T) {
 		t.Fatalf("row 1 lost the focus, heard %q\n%s", f.log, f.app.Dump())
 	}
 }
+
+// A row revealed as it goes, as the keyboard's focus on it reveals it, leaves the list where it is: its cell is hidden or shows another row by the time the list would scroll to it.
+func TestListRowThatGoesIsNotRevealed(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		count int
+		keyed bool
+		row   int
+	}{{"keys", 100, true, 21}, {"keys of the live rows", 5000, true, 21}, {"no keys", 24, false, 23}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := startFocusList(t, c.count, c.keyed, false)
+			f.list.ScrollTo(core.Point{Y: 950}, false)
+			f.app.Settle()
+			before := f.app.Find("id:row-19").Bounds()
+			f.refs[c.row].Reveal(core.RevealOptions{Vertical: core.ScrollAlignNearest})
+			f.remove(c.row)
+			f.app.Settle()
+			if after := f.app.Find("id:row-19").Bounds(); after != before {
+				t.Fatalf("the list scrolled: row 19 went from %v to %v", before, after)
+			}
+		})
+	}
+}

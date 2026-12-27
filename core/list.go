@@ -574,7 +574,7 @@ func (t *Tree) spliceList(ln *listNode, at, removed, inserted int, kept keptInde
 			to, stays = kept.get(i)
 		}
 		if !stays {
-			ln.spare(c)
+			ln.drop(c)
 			continue
 		}
 		if to != i {
@@ -619,6 +619,17 @@ func (t *Tree) loadMore(ln *listNode, v *node) {
 		ln.loadAtStart = count
 		t.after(v, f)
 	}
+}
+
+// drop makes c, whose row went, a spare cell. A reveal of what the row showed goes with it, as with a removed view: by the layout it waits for, the cell is hidden or shows another row, and the list would scroll there.
+func (ln *listNode) drop(c *listCell) {
+	reveals := c.scope.tree().reveals
+	for i := range reveals {
+		if n := reveals[i].n; n != nil && c.node.holds(n) {
+			reveals[i].n = nil
+		}
+	}
+	ln.spare(c)
 }
 
 // spare makes c a spare cell: what runs in it waits until it shows a row again.
@@ -698,7 +709,7 @@ func (ln *listNode) freeFrom(count int) {
 	for i, c := range ln.byIndex {
 		if i >= count {
 			delete(ln.byIndex, i)
-			ln.spare(c)
+			ln.drop(c)
 		}
 	}
 	if s := &ln.owner.tree().focusStart; s.list == ln {

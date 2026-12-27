@@ -294,7 +294,7 @@ func (ln *listNode) moveCells(d *indexedDiff, newN int, key func(int) any) {
 			to, ok = i, true
 		}
 		if !ok || to < 0 || to >= newN {
-			ln.spare(c)
+			ln.drop(c)
 			continue
 		}
 		if to != i {
