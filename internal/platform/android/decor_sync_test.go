@@ -33,3 +33,18 @@ func TestNsgoViewReadsBackgroundClipTextFromFilterFlagsBit1(t *testing.T) {
 		t.Error("NsgoView.java should not clear clipText on non-TextNode views (must match native backends and hide box fill)")
 	}
 }
+
+// TestTextNodeSkipsClippedBackgroundLayerWhenDisabled verifies that TextNode
+// checks BackgroundClipText.hasClippedBackground() before allocating an
+// offscreen saveLayer and redrawing coverage glyphs on ordinary styled text.
+func TestTextNodeSkipsClippedBackgroundLayerWhenDisabled(t *testing.T) {
+	testhost.RequireSource(t)
+	src, err := os.ReadFile(filepath.Join("java", "dev", "oneo", "nsgo", "TextNode.java"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	java := string(src)
+	if !strings.Contains(java, "((BackgroundClipText) getBackground()).hasClippedBackground()") {
+		t.Error("TextNode.java must gate drawClippedBackground on hasClippedBackground() to avoid per-TextNode saveLayer allocations")
+	}
+}

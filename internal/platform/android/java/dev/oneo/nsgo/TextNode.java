@@ -384,7 +384,8 @@ class TextNode extends BoundedLayout {
                 canvas.save();
                 clipShown(canvas, shownHeight);
             }
-            if (getBackground() instanceof BackgroundClipText) {
+            if (getBackground() instanceof BackgroundClipText
+                    && ((BackgroundClipText) getBackground()).hasClippedBackground()) {
                 drawClippedBackground(canvas);
             }
             drawBackgrounds(canvas);
