@@ -722,11 +722,31 @@ func TestScrollEventProgrammaticFlag(t *testing.T) {
 
 	// 3. User drag interrupting an animated ScrollTo clears Programmatic immediately.
 	ref.ScrollTo(Point{Y: 100}, true)
+	if !ref.IsProgrammaticScrolling() {
+		t.Fatal("expected IsProgrammaticScrolling() true after animated ScrollTo")
+	}
 	h.commit()
+	if !ref.IsProgrammaticScrolling() {
+		t.Fatal("expected IsProgrammaticScrolling() true while animated ScrollTo is pending")
+	}
 	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: sc.id, Point: Point{Y: 400}, Count: sc.scroll.Issued()})
+	if !ref.IsProgrammaticScrolling() {
+		t.Fatal("expected IsProgrammaticScrolling() true while animated ScrollTo is easing")
+	}
 	h.tree.Dispatch(driver.Event{Kind: driver.EventScrollDragStart, ID: sc.id, Point: Point{Y: 400}, Count: sc.scroll.Issued()})
+	if ref.IsProgrammaticScrolling() {
+		t.Fatal("expected IsProgrammaticScrolling() false after drag interrupt")
+	}
 	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: sc.id, Point: Point{Y: 420}, Count: sc.scroll.Issued()})
 	if len(events) != 7 || !events[5].Programmatic || events[6].Programmatic {
 		t.Fatalf("after drag interrupt: events=%+v, want [true, false]", events[5:])
+	}
+
+	// 4. Non-animated ScrollBy does not report IsProgrammaticScrolling().
+	ref.ScrollBy(Point{Y: 10})
+	h.commit()
+	h.tree.Dispatch(driver.Event{Kind: driver.EventScroll, ID: sc.id, Point: Point{Y: 430}, Count: sc.scroll.Issued()})
+	if ref.IsProgrammaticScrolling() {
+		t.Fatal("expected IsProgrammaticScrolling() false for instant ScrollBy")
 	}
 }

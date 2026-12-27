@@ -1292,6 +1292,28 @@ func (r *Ref) RevealIndex(index int, animated bool) {
 	r.t.listCommand(r.n.list, listCommand{pin: &listPin{index: max(index, 0), nearest: true}, animated: animated})
 }
 
+// IsProgrammaticScrolling reports whether the element (a Scroll or List) has
+// an animated programmatic scroll queued or in flight (ScrollTo, ScrollToEnd,
+// ScrollToIndexAt, or RevealIndex with animated=true).
+func (r *Ref) IsProgrammaticScrolling() bool {
+	if !r.placed() {
+		return false
+	}
+	if sc := r.scroller(); sc != nil && sc.scroll != nil {
+		if sc.scroll.animating || (sc.scroll.to != nil && sc.scroll.to.Animated) || sc.scroll.HasAnimatedUpTo(sc.scroll.Issued()) {
+			return true
+		}
+	}
+	if ln := r.n.list; ln != nil {
+		for _, cmd := range ln.cmds {
+			if cmd.animated {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Blur takes keyboard focus away from the element.
 func (r *Ref) Blur() {
 	if r.placed() {
