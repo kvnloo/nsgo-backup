@@ -982,13 +982,21 @@ func (t *testSurface) scrollDevice(w objc.ID, at, delta driver.Point) error {
 			if !objc.Send[bool](n, selIsKindOf, scrollClass) || !objc.Send[bool](n, sel("isScrollEnabled")) {
 				continue
 			}
+			d := delta
+			if sv := scrollView(n); sv != nil {
+				var ok bool
+				d, ok = deviceScrollAxisDelta(delta, !sv.sc.config.Zooms(), sv.sc.config.Behavior.NoScroll, sv.sc.config.Horizontal)
+				if !ok {
+					continue
+				}
+			}
 			cur := objc.Send[apple.CGPoint](n, selContentOffset)
 			size := objc.Send[apple.CGSize](n, sel("contentSize"))
 			in := objc.Send[edgeInsets](n, sel("adjustedContentInset"))
 			seen := objc.Send[apple.CGRect](n, selBounds).Size
 			to, canMove := clampScrollOffset(
 				driver.Point{X: driver.Points(cur.X), Y: driver.Points(cur.Y)},
-				delta,
+				d,
 				driver.Size{Width: driver.Points(size.Width), Height: driver.Points(size.Height)},
 				driver.Size{Width: driver.Points(seen.Width), Height: driver.Points(seen.Height)},
 				driver.Points(in.Top), driver.Points(in.Left), driver.Points(in.Bottom), driver.Points(in.Right),

@@ -162,6 +162,27 @@ func clampScrollOffset(cur, delta driver.Point, contentSize, boundsSize driver.S
 	return to, canMove
 }
 
+// deviceScrollAxisDelta filters a synthetic physical-device scroll delta for a
+// scroll view: non-zooming NsgoScrollViews accept only drags predominantly
+// along their configured axis and project delta onto that axis so an
+// orthogonal inner scroll view never intercepts a vertical or slightly
+// diagonal ancestor scroll.
+func deviceScrollAxisDelta(delta driver.Point, singleAxis, noScroll, horizontalAxis bool) (driver.Point, bool) {
+	if noScroll || delta == (driver.Point{}) {
+		return driver.Point{}, false
+	}
+	if !singleAxis {
+		return delta, true
+	}
+	if (math.Abs(float64(delta.X)) > math.Abs(float64(delta.Y))) != horizontalAxis {
+		return driver.Point{}, false
+	}
+	if horizontalAxis {
+		return driver.Point{X: delta.X}, true
+	}
+	return driver.Point{Y: delta.Y}, true
+}
+
 // resolveAlertAction validates an alert answer index and returns the button's
 // label and the EventAlert Index that UIAlertController's handler dispatches.
 func resolveAlertAction(actions []driver.AlertAction, index int) (label string, dispatchIndex int, err error) {

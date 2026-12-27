@@ -224,6 +224,29 @@ func TestClampScrollOffset(t *testing.T) {
 	}
 }
 
+func TestDeviceScrollAxisDelta(t *testing.T) {
+	// Predominantly vertical diagonal drag skips a horizontal-only scroll view.
+	if d, ok := deviceScrollAxisDelta(driver.Point{X: -12, Y: 180}, true, false, true); ok || d != (driver.Point{}) {
+		t.Fatalf("vertical diagonal on horizontal scroll = %+v, %v; want zero, false", d, ok)
+	}
+	// Predominantly vertical diagonal drag projects onto Y for a vertical-only scroll view.
+	if d, ok := deviceScrollAxisDelta(driver.Point{X: -12, Y: 180}, true, false, false); !ok || d != (driver.Point{Y: 180}) {
+		t.Fatalf("vertical diagonal on vertical scroll = %+v, %v; want {0 180}, true", d, ok)
+	}
+	// Predominantly horizontal diagonal drag projects onto X for a horizontal-only scroll view.
+	if d, ok := deviceScrollAxisDelta(driver.Point{X: 120, Y: -8}, true, false, true); !ok || d != (driver.Point{X: 120}) {
+		t.Fatalf("horizontal diagonal on horizontal scroll = %+v, %v; want {120 0}, true", d, ok)
+	}
+	// Zoomable scroll view preserves 2D delta.
+	if d, ok := deviceScrollAxisDelta(driver.Point{X: -12, Y: 180}, false, false, false); !ok || d != (driver.Point{X: -12, Y: 180}) {
+		t.Fatalf("zoomable scroll = %+v, %v; want {-12 180}, true", d, ok)
+	}
+	// Disabled scroll view skips.
+	if d, ok := deviceScrollAxisDelta(driver.Point{Y: 120}, true, true, false); ok || d != (driver.Point{}) {
+		t.Fatalf("NoScroll = %+v, %v; want zero, false", d, ok)
+	}
+}
+
 func TestResolveAlertAction(t *testing.T) {
 	actions := []driver.AlertAction{
 		{Label: "Delete", Role: driver.AlertDestructive},
