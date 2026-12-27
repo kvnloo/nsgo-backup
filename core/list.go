@@ -1920,9 +1920,16 @@ func (t *Tree) cullMoved(n *node) {
 func (t *Tree) scrolled(n *node, ev driver.Event) {
 	sc := n.scroll
 	prev := sc.Offset
+	prevApplied := sc.Applied()
+	hasAnimated := ev.Count != prevApplied && sc.HasAnimatedUpTo(ev.Count)
 	if !sc.Report(ev.Point, ev.Count) {
 		return
 	}
+	acked := ev.Count != prevApplied
+	if acked && !sc.dragging {
+		sc.animating = hasAnimated
+	}
+	sc.programmatic = !sc.dragging && (acked || !sc.settled() || sc.animating)
 	step := Point{X: sc.Offset.X - prev.X, Y: sc.Offset.Y - prev.Y}
 	sc.lastStep = step
 	t.edgeReported(n, ev.Count, step)

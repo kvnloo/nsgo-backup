@@ -31,6 +31,10 @@ type ScrollEvent struct {
 	// the app asked for (Ref.ScrollTo, ScrollToEnd): the content is on
 	// its way elsewhere, and Offset is not where the user moved it.
 	Stale bool
+	// Programmatic reports whether this scroll event was caused by a
+	// programmatic scroll command (Ref.ScrollTo, ScrollToEnd, ScrollBy,
+	// ListAlignEnd follow, or measurement anchoring) rather than user input.
+	Programmatic bool
 }
 
 // ScrollRange maps a scroll view's scroll bar onto a larger logical content
@@ -342,7 +346,7 @@ func (t *Tree) flushPendingScrollForPhase(n *node, kind driver.EventKind) {
 // scrollEvent is where scroll view n is, with its offset at p.
 func (n *node) scrollEvent(p Point) ScrollEvent {
 	sc := n.scroll
-	return ScrollEvent{Offset: p, ZoomScale: sc.zoom, Size: n.frame.Size, Stale: !sc.settled(),
+	return ScrollEvent{Offset: p, ZoomScale: sc.zoom, Size: n.frame.Size, Stale: !sc.settled(), Programmatic: sc.programmatic,
 		ContentSize: Size{Width: sc.content.Width * Points(sc.zoom), Height: sc.content.Height * Points(sc.zoom)}}
 }
 
@@ -363,21 +367,32 @@ func (t *Tree) dispatchScroll(n *node, ev driver.Event) {
 	}
 	switch ev.Kind {
 	case driver.EventScrollDragStart:
+		sc.dragging = true
+		sc.animating = false
+		sc.programmatic = false
 		if ln := n.list; ln != nil && !ln.st.parent {
 			ln.st.cancelFollowAnim()
 		}
 		call(sc.on.onDragStart)
 	case driver.EventScrollDragEnd:
+		sc.dragging = false
 		call(sc.on.onDragEnd)
 	case driver.EventMomentumStart:
+		sc.animating = false
+		sc.programmatic = false
 		call(sc.on.onMomentum)
 	case driver.EventMomentumEnd:
+		sc.animating = false
+		sc.programmatic = false
 		call(sc.on.onMomentumEnd)
 	case driver.EventScrollEnd:
+		sc.dragging = false
 		if ln := n.list; ln != nil && !ln.st.parent && sc.settled() && ln.st.ownership != ownershipDragging {
 			ln.st.endFollowAnim()
 		}
 		call(sc.on.onScrollEnd)
+		sc.animating = false
+		sc.programmatic = false
 	case driver.EventVirtualScroll:
 		if fn := sc.on.onVirtualScroll; fn != nil {
 			t.within(n.owner, func() { fn(ev.VirtualOffset) })
