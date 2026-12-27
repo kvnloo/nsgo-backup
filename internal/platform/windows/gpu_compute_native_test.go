@@ -1372,3 +1372,57 @@ fn run(@builtin(global_invocation_id) id: vec3<u32>) {
 		}
 	})
 }
+
+// TestD3D11ComputePreciseMath executes a PreciseMath kernel on Direct3D 11 (hardware or WARP), which keeps NaN and infinity and rounds a*a before subtracting.
+func TestD3D11ComputePreciseMath(t *testing.T) {
+	const src = `
+@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+
+@compute @workgroup_size(1)
+fn main() {
+	let zero = data[0];
+	let nan = bitcast<f32>(0x7fc00000u + zero);
+	let inf = bitcast<f32>(0x7f800000u + zero);
+	let a = bitcast<f32>(0x3f800001u + zero);
+	let c = bitcast<f32>(0x3f800002u + zero);
+	let diff = inf - inf;
+	data[0] = select(0u, 1u, nan != nan);
+	data[1] = select(0u, 1u, diff != 0.0);
+	data[2] = bitcast<u32>(a * a - c);
+}
+`
+	prog, err := wgsl.CompilePipeline(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newD3DTestRunner(t, 4, 4)
+	buf, bgl, bg, pipe := r.id(), r.id(), r.id(), r.id()
+	r.submit(driver.GPUFrame{
+		Ops: []driver.GPUResourceOp{
+			{Kind: driver.GPUOpCreateBuffer, ID: buf, Buffer: &driver.GPUBufferDesc{Usage: driver.GPUBufferStorage | driver.GPUBufferCopySrc, Data: make([]byte, 12)}},
+			{Kind: driver.GPUOpCreateBindGroupLayout, ID: bgl, BindGroupLayout: &driver.GPUBindGroupLayoutDesc{
+				Entries: []driver.GPUBindGroupLayoutEntry{{Binding: 0, Visibility: driver.GPUStageCompute, Type: driver.GPUBindingStorage}},
+			}},
+			{Kind: driver.GPUOpCreateBindGroup, ID: bg, BindGroup: &driver.GPUBindGroupDesc{
+				Layout:  bgl,
+				Entries: []driver.GPUBindGroupEntry{{Binding: 0, Buffer: buf}},
+			}},
+			{Kind: driver.GPUOpCreateComputePipeline, ID: pipe, ComputePipeline: &driver.GPUComputePipelineDesc{
+				Compute:     driver.GPUShaderStage{IR: prog.IR, EntryPoint: "main"},
+				Layouts:     []driver.GPUID{bgl},
+				PreciseMath: true,
+			}},
+		},
+		Passes: []driver.GPUPass{{
+			IsCompute: true,
+			Commands: []driver.GPUCommand{
+				{Kind: driver.GPUCmdSetComputePipeline, ID: pipe},
+				{Kind: driver.GPUCmdSetBindGroup, Slot: 0, ID: bg},
+				{Kind: driver.GPUCmdDispatch, U0: 1, U1: 1, U2: 1},
+			},
+		}},
+	})
+	if got, want := r.readUint32s(buf, 3), []uint32{1, 1, 0}; !slices.Equal(got, want) {
+		t.Fatalf("data = %v, want %v", got, want)
+	}
+}

@@ -62,6 +62,7 @@ const (
 	vkStructPhysicalDeviceAccelPropertiesKHR       = 1000150014
 	vkStructAccelCreateInfoKHR                     = 1000150017
 	vkStructAccelBuildSizesInfoKHR                 = 1000150020
+	vkStructPhysicalDeviceFloatControlsProperties  = 1000197000
 	vkStructBufferDeviceAddressInfo                = 1000244001
 	vkStructPhysicalDeviceBufferDeviceAddressFeats = 1000257000
 	vkStructPhysicalDeviceRayQueryFeaturesKHR      = 1000348013
@@ -425,6 +426,21 @@ type vkPhysicalDeviceFeatures2 struct {
 	pNext    uintptr
 	features vkPhysicalDeviceFeatures
 	_        uint32
+}
+
+// vkPhysicalDeviceFloatControlsProps is VkPhysicalDeviceFloatControlsProperties, core in Vulkan 1.2 and VK_KHR_shader_float_controls' before.
+type vkPhysicalDeviceFloatControlsProps struct {
+	sType                      uint32
+	_                          uint32
+	pNext                      uintptr
+	denormBehaviorIndependence uint32
+	roundingModeIndependence   uint32
+	signedZeroInfNanPreserve   [3]uint32 // for 16, 32 and 64-bit floats, as are those below
+	denormPreserve             [3]uint32
+	denormFlushToZero          [3]uint32
+	roundingModeRTE            [3]uint32
+	roundingModeRTZ            [3]uint32
+	_                          uint32
 }
 
 type vkPhysicalDeviceAccelPropsKHR struct {

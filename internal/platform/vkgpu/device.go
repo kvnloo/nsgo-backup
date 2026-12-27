@@ -104,6 +104,8 @@ type Headless struct {
 	accelProps        vkPhysicalDeviceAccelPropsKHR
 	hasRayQuery       bool
 	accelFloat2Format bool
+	// preservesNaNInf is whether shaders may declare SignedZeroInfNanPreserve for 32-bit floats, as PreciseMath's do.
+	preservesNaNInf bool
 	// compression holds the TextureCompressionBC, ETC2 and ASTC flags and the compressed formats the device samples and copies (compressedFormatSupport).
 	compression driver.GPUFeatures
 
@@ -151,6 +153,11 @@ type cmdSlot struct {
 // discrete GPU with VK_KHR_ray_query + VK_KHR_acceleration_structure) and
 // skips CPU/software implementations such as lavapipe or SwiftShader.
 func NewHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent)) (*Headless, error) {
+	return newHeadless(cfg, width, height, emit, false)
+}
+
+// newHeadless is NewHeadless, which with allowSoftware also takes a software implementation, for tests to run on lavapipe.
+func newHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent), allowSoftware bool) (*Headless, error) {
 	if width <= 0 {
 		width = 1
 	}
@@ -270,7 +277,7 @@ func NewHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.
 		var props vkPhysicalDeviceProperties
 		vkCall(getProps, pd, uintptr(unsafe.Pointer(&props)))
 		devName := cstrToGo(props.deviceName[:])
-		if isSoftwareVulkanDevice(props.deviceType, devName) {
+		if !allowSoftware && isSoftwareVulkanDevice(props.deviceType, devName) {
 			continue
 		}
 		if props.apiVersion < vkAPI11 {
@@ -386,6 +393,15 @@ func NewHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.
 	var memProps vkPhysicalDeviceMemoryProps
 	vkCall(getMemProps, best.pd, uintptr(unsafe.Pointer(&memProps)))
 
+	// Every device chosen has these properties: from Vulkan 1.2, or from VK_KHR_shader_float_controls, which SPIR-V 1.4 needs before it.
+	floatControls := vkPhysicalDeviceFloatControlsProps{sType: vkStructPhysicalDeviceFloatControlsProperties}
+	if getProps2 != 0 {
+		p2 := vkPhysicalDeviceProperties2{sType: vkStructPhysicalDeviceProperties2, pNext: uintptr(unsafe.Pointer(&floatControls))}
+		vkCall(getProps2, best.pd, uintptr(unsafe.Pointer(&p2)))
+		runtime.KeepAlive(&p2)
+		runtime.KeepAlive(&floatControls)
+	}
+
 	accelFloat2 := false
 	if best.hasRayQuery && getFormatProps != 0 {
 		var fp vkFormatProperties
@@ -493,6 +509,7 @@ func NewHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.
 		accelProps:        best.accelProps,
 		hasRayQuery:       best.hasRayQuery,
 		accelFloat2Format: accelFloat2,
+		preservesNaNInf:   floatControls.signedZeroInfNanPreserve[1] != 0,
 		compression:       compression,
 		width:             width,
 		height:            height,

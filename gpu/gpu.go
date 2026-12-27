@@ -786,7 +786,12 @@ type PipelineDesc struct {
 	DepthStencil  *DepthStencilState
 	Targets       []ColorTargetState
 	SampleCount   int
-	// PreciseMath disables unsafe fast-math compiler optimizations (such as assuming no NaN/infinity and contracting a*b - c*d into FMA) where the backend supports it: Metal (MTLMathModeSafe / fastMathEnabled = NO) and Direct3D 11 (D3DCOMPILE_IEEE_STRICTNESS). The software renderer always follows IEEE-754 arithmetic.
+	// PreciseMath keeps float arithmetic as the shader writes it, where the backend can. It stops the compiler from contracting a*b - c*d into FMA, and from assuming that there are no NaNs or infinities:
+	//
+	//   - Metal, Direct3D 11 and the software renderer do both.
+	//   - Vulkan, which runs compute only, does both on a device that can preserve them (shaderSignedZeroInfNanPreserveFloat32); on others it only stops contraction, so inf - inf may be 0.
+	//   - OpenGL 4.3 and later only stops contraction, as GLSL does not require NaNs to be kept.
+	//   - Earlier OpenGL, OpenGL ES, WebGL 2 and WebGPU ignore it.
 	PreciseMath bool
 	Retained    bool // opt in to automatic recreation after device loss
 }
@@ -796,7 +801,12 @@ type ComputePipelineDesc struct {
 	Label   string
 	Compute ShaderStage
 	Layouts []*BindGroupLayout
-	// PreciseMath disables unsafe fast-math compiler optimizations (such as assuming no NaN/infinity and contracting a*b - c*d into FMA) where the backend supports it: Metal (MTLMathModeSafe / fastMathEnabled = NO). The software renderer always follows IEEE-754 arithmetic.
+	// PreciseMath keeps float arithmetic as the shader writes it, where the backend can. It stops the compiler from contracting a*b - c*d into FMA, and from assuming that there are no NaNs or infinities:
+	//
+	//   - Metal, Direct3D 11 and the software renderer do both.
+	//   - Vulkan, which runs compute only, does both on a device that can preserve them (shaderSignedZeroInfNanPreserveFloat32); on others it only stops contraction, so inf - inf may be 0.
+	//   - OpenGL 4.3 and later only stops contraction, as GLSL does not require NaNs to be kept.
+	//   - Earlier OpenGL, OpenGL ES, WebGL 2 and WebGPU ignore it.
 	PreciseMath bool
 	Retained    bool // opt in to automatic recreation after device loss
 }

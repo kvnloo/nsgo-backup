@@ -2,6 +2,7 @@ package spirv
 
 import (
 	"encoding/binary"
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/internal/shader/wgsl"
@@ -873,5 +874,53 @@ fn fma_check(@builtin(global_invocation_id) gid: vec3<u32>) {
 	}
 	if got := countNoContraction(preciseParsed); got < 2 {
 		t.Errorf("precise mode emitted %d NoContraction decorations, want >= 2 (FMul and FSub)", got)
+	}
+}
+
+func TestComputePreserveNaNInf(t *testing.T) {
+	const src = `
+@group(0) @binding(0) var<storage, read_write> buf: array<f32>;
+
+@compute @workgroup_size(1)
+fn main() {
+	buf[1] = buf[0] - buf[0];
+}
+`
+	prog, err := wgsl.CompilePipeline(src)
+	if err != nil {
+		t.Fatalf("wgsl.CompilePipeline: %v", err)
+	}
+	for _, opts := range []CompileOptions{
+		{},
+		{PreciseMath: true},
+		{PreciseMath: true, PreserveNaNInf: true},
+	} {
+		mod, err := CompileComputeWithOptions(prog.IR, opts)
+		if err != nil {
+			t.Fatalf("CompileComputeWithOptions(%+v): %v", opts, err)
+		}
+		p := validateSPIRV(t, mod.Words)
+		var entry uint32
+		var modes [][]uint32
+		for _, in := range p.insts {
+			switch {
+			case in.op == opEntryPoint:
+				entry = in.operands[1]
+			case in.op == opExecutionMode && in.operands[1] == execModeSignedZeroInfNanPreserve:
+				modes = append(modes, in.operands)
+			}
+		}
+		if got := p.caps[capSignedZeroInfNanPreserve]; got != opts.PreserveNaNInf {
+			t.Errorf("%+v: SignedZeroInfNanPreserve capability = %v", opts, got)
+		}
+		if !opts.PreserveNaNInf {
+			if len(modes) != 0 {
+				t.Errorf("%+v: SignedZeroInfNanPreserve modes = %v, want none", opts, modes)
+			}
+			continue
+		}
+		if len(modes) != 1 || !slices.Equal(modes[0], []uint32{entry, execModeSignedZeroInfNanPreserve, 32}) {
+			t.Errorf("%+v: SignedZeroInfNanPreserve modes = %v, want one of 32 bits on entry point %d", opts, modes, entry)
+		}
 	}
 }
