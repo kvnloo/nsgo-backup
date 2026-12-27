@@ -57,6 +57,7 @@ func (w *window) setFullScreen(on bool, displayID string) {
 	if displayID == "" {
 		if !c.fullScreen || pending != nil {
 			c.fullScreenRequest = &request
+			w.releaseHeldContentRequest()
 			gtkWindowFullscreen(w.win)
 		}
 		return
@@ -76,6 +77,7 @@ func (w *window) setFullScreen(on bool, displayID string) {
 		}
 	}
 	c.fullScreenRequest = &request
+	w.releaseHeldContentRequest()
 	gtkWindowFullscreenOnMonitor(w.win, monitor)
 }
 

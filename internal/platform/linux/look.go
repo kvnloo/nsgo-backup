@@ -89,7 +89,7 @@ func (w *window) applyLook(opts Options) {
 	// Keep the requested title bar style (TitleBarSystem included), and hide the bar before GTK first maps the window so the system's never shows; the environment the window first reports has the bar's height.
 	w.chrome.titleBar, w.chrome.height = opts.TitleBar, opts.TitleBarHeight
 	if opts.TitleBar == driver.TitleBarHidden {
-		w.applyDecorations()
+		w.keepContentSize(w.applyDecorations)
 	}
 }
 
@@ -106,14 +106,16 @@ func (w *window) setCSSClass(class string, on bool) {
 
 // setTransparent makes the window undecorated and clear wherever the app draws nothing, or gives it back its theme's background and its decorations (applyDecorations).
 func (w *window) setTransparent(on bool) {
-	if w.win == 0 {
+	if w.win == 0 || on == w.transparent {
 		return
 	}
-	w.transparent = on
-	w.setCSSClass("background", !on)
-	w.setCSSClass("nsgo-transparent", on)
-	w.applyDecorations()
-	w.showMenuBar()
+	w.keepContentSize(func() {
+		w.transparent = on
+		w.setCSSClass("background", !on)
+		w.setCSSClass("nsgo-transparent", on)
+		w.applyDecorations()
+		w.syncMenuBar()
+	})
 	w.applyTitleBarColor()
 	w.updateEnvironment()
 }

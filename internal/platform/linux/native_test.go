@@ -150,6 +150,7 @@ func openTestWindow(t testing.TB, app engine.App, opts Options) (*window, func()
 func (w *window) onLoop(t testing.TB, fn func()) {
 	t.Helper()
 	if !runOnThread(postLoopCall, 10*time.Second, "panic on the GTK thread", func() {
+		w.runTasks()
 		w.applyBatches()
 		fn()
 	}) {

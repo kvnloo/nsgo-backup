@@ -931,7 +931,10 @@ func (t *testSurface) Animating() bool {
 }
 
 func (t *testSurface) Resize(size driver.Size) error {
-	t.onLoop(func() { gtkWindowSetDefaultSize(t.w.win, int32(size.Width), int32(size.Height)) })
+	t.onLoop(func() {
+		t.w.runTasks()
+		t.w.setContentSize(size)
+	})
 	return nil
 }
 

@@ -924,7 +924,7 @@ func windowStateCallback(window, pspec, data uintptr) {
 	if fullScreen := gtkWindowIsFullscreen(w.win) != 0; fullScreen != w.chrome.fullScreen {
 		w.chrome.fullScreen = fullScreen
 		w.chrome.fullScreenRequest = nil
-		w.showMenuBar()
+		w.syncMenuBar()
 	}
 	if w.win != 0 && gtkWidgetGetVisible(w.win) == 0 {
 		if w.visible && w.parentVisible() {

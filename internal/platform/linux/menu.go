@@ -110,8 +110,22 @@ func (w *window) menuPopupKey(keyval, state uint32, pressed, repeat bool) bool {
 	return false
 }
 
-// showMenuBar shows the application menu as a GTK menu bar over the surface, unless the title bar is hidden, the window is full screen or transparent, or an auto-hiding bar is not revealed. A bar already shown is updated in place: its GMenu models and GSimpleActionGroup stay, and only the items that changed are replaced, so setting the menu again (such as checking an item) neither flashes the bar nor closes a menu the user has open.
+// showMenuBar shows the application menu as a GTK menu bar over the surface, unless the title bar is hidden, the window is full screen or transparent, or an auto-hiding bar is not revealed. Adding or removing the bar keeps the content's size.
 func (w *window) showMenuBar() {
+	if !w.ownWindow() || w.closing.Load() || (!w.started && !w.limits.holdContent && !w.fixedContent()) {
+		w.syncMenuBar()
+		return
+	}
+	hadBar := w.menuBar != 0
+	size := w.restoredContent()
+	w.syncMenuBar()
+	if (w.menuBar != 0) != hadBar && size.Width > 0 && size.Height > 0 {
+		w.setContentSize(size)
+	}
+}
+
+// syncMenuBar updates the GTK menu bar widget in place: its GMenu models and GSimpleActionGroup stay, and only the items that changed are replaced, so setting the menu again (such as checking an item) neither flashes the bar nor closes a menu the user has open.
+func (w *window) syncMenuBar() {
 	if w.popover != 0 && w.popoverID == 0 {
 		gtkPopoverPopdown(w.popover)
 	}

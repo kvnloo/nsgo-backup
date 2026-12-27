@@ -1179,6 +1179,8 @@ func (w *window) createWindow(opts Options) {
 	gtkWindowSetChild(w.win, w.box)
 	if opts.Constraints != (driver.WindowConstraints{}) {
 		w.setConstraints(opts.Constraints)
+	} else if w.ownWindow() {
+		w.setContentSize(driver.Size{Width: opts.Width, Height: opts.Height})
 	}
 	w.setupInputs()
 	gSignalConnect(w.win, "close-request", cbCloseRequest, w.handle)
@@ -2869,17 +2871,25 @@ func (w *window) windowCommand(c *driver.WindowCommand) {
 		activityCallback(0, 0, 0)
 		w.updateEnvironment()
 	case driver.WindowSetTitleBar:
-		w.chrome.titleBar = c.TitleBar
-		w.chrome.height = c.Height
-		w.caption.hover, w.caption.pressed = caption.None, caption.None
-		if w.captionButtons() {
-			w.snapCaptionFade(time.Now(), w.currentCaptionLook())
-		} else {
-			clear(w.caption.fades[:])
+		titleChanged := c.TitleBar != w.chrome.titleBar
+		update := func() {
+			w.chrome.titleBar = c.TitleBar
+			w.chrome.height = c.Height
+			w.caption.hover, w.caption.pressed = caption.None, caption.None
+			if w.captionButtons() {
+				w.snapCaptionFade(time.Now(), w.currentCaptionLook())
+			} else {
+				clear(w.caption.fades[:])
+			}
+			w.redrawCaption()
+			w.applyDecorations()
+			w.syncMenuBar()
 		}
-		w.redrawCaption()
-		w.applyDecorations()
-		w.showMenuBar()
+		if titleChanged {
+			w.keepContentSize(update)
+		} else {
+			update()
+		}
 		w.applyTitleBarColor()
 		w.updateEnvironment()
 		w.updatePointerCursor()
