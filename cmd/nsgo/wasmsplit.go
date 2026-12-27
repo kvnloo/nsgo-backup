@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"io/fs"
 	"os"
@@ -183,6 +184,54 @@ func webHasShippedWOFF(p *project) bool {
 		return nil
 	})
 	return found
+}
+
+// webNeedsNoWOFF reports whether a release of p for the web can leave the WOFF and WOFF2 decoder out: its resources hold no WOFF font, and none of the packages it links names RegisterFont, the one way to load another at run time. What the scan cannot see keeps the decoder: an app with plugins, whose files are not all in the packages go list gives, and a list or a file that cannot be read. A WOFF font that reaches a build without the decoder anyway fails with an error that says so (internal/driver/woff_off.go).
+func (p *project) webNeedsNoWOFF(ctx context.Context, env []string) bool {
+	if !p.Release || p.devClient || p.testBinary || len(p.Plugins) > 0 || webHasShippedWOFF(p) {
+		return false
+	}
+	tags, err := goTags(ctx, p, env, "nsgo_release")
+	if err != nil {
+		return false
+	}
+	// A failure here is go build's to report.
+	pkgs, err := listLicensePackages(ctx, "go", p.Dir, append(os.Environ(), env...), tags, nil, "", []string{"."})
+	return err == nil && len(pkgs) > 0 && !listedPackagesRegisterFonts(pkgs)
+}
+
+// listedPackagesRegisterFonts reports whether a package in pkgs may register a font at run time: whether a Go file outside the standard library and NSGo's own implementation of core.Scope.RegisterFont names RegisterFont outside its comments, in any way, even in a package that does not import NSGo and calls it through an interface. A file that cannot be read counts.
+func listedPackagesRegisterFonts(pkgs []licensePackage) bool {
+	for _, pkg := range pkgs {
+		if pkg.Standard || pkg.DepOnly && (pkg.ImportPath == corePath || pkg.ImportPath == nsgoModule || strings.HasPrefix(pkg.ImportPath, nsgoModule+"/internal/")) {
+			continue
+		}
+		for _, name := range slices.Concat(pkg.GoFiles, pkg.CgoFiles) {
+			data, err := os.ReadFile(filepath.Join(pkg.Dir, name))
+			if err != nil || codeNames(data, "RegisterFont") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// codeNames reports whether the Go source src has name in an identifier or a literal. A comment does not count: a package may document an API it does not use.
+func codeNames(src []byte, name string) bool {
+	if !bytes.Contains(src, []byte(name)) {
+		return false
+	}
+	var s scanner.Scanner
+	s.Init(token.NewFileSet().AddFile("", -1, len(src)), src, nil, 0)
+	for {
+		_, tok, lit := s.Scan()
+		if tok == token.EOF {
+			return false
+		}
+		if strings.Contains(lit, name) {
+			return true
+		}
+	}
 }
 
 type webDataChunkFile struct {

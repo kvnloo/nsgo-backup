@@ -1344,6 +1344,7 @@ func TestMiniProgramBuildTagUnsupportedChecks(t *testing.T) {
 	}{
 		{"shaders_nsgo_noshader", []string{"test", "-tags=nsgo_noshader", "-run", "^TestShadersReportErrUnsupported$", "./core"}},
 		{"chat_effort_nsgo_noshader", []string{"test", "-tags=nsgo_noshader", "-run", "^TestEffort", "./ui/chat"}},
+		{"woff_nsgo_nowoff", []string{"test", "-tags=nsgo_nowoff", "-run", "^TestWOFFIsRefusedWithoutItsDecoder$", "./internal/driver"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

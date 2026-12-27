@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,8 +13,10 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/cmd/nsgo/internal/wasmsplit"
+	"github.com/nsgo-dev/nsgo/internal/brotli"
 	"github.com/nsgo-dev/nsgo/internal/fullmatrix"
 	projectcfg "github.com/nsgo-dev/nsgo/project"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestDiscoverDeferredChunks(t *testing.T) {
@@ -350,6 +354,108 @@ func TestWebLazyWOFFLoaderAndSplit(t *testing.T) {
 	}
 	if len(res.Primary) >= len(rawNormal) {
 		t.Errorf("split primary (%d B) did not shrink below unsplit normal (%d B)", len(res.Primary), len(rawNormal))
+	}
+}
+
+// The scan for run-time fonts keeps the decoder whenever a package could register one, however it is written, and whenever it cannot tell.
+func TestListedPackagesRegisterFonts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pkg  licensePackage
+		src  string
+		want bool
+	}{
+		{"no font", licensePackage{ImportPath: "example.com/app"}, "package main\n", false},
+		{"a call", licensePackage{ImportPath: "example.com/app"}, "package main\nfunc f(cx *core.Scope) { cx.RegisterFont(nil) }\n", true},
+		{"a comment", licensePackage{ImportPath: "example.com/app"}, "package main\n// Register the font with Scope.RegisterFont.\n/* RegisterFont */\n", false},
+		{"a name for reflection", licensePackage{ImportPath: "example.com/app"}, "package main\nconst method = \"RegisterFont\"\n", true},
+		{"an interface in a package that does not import NSGo", licensePackage{ImportPath: "example.com/fonts", DepOnly: true}, "package fonts\ntype R interface{ RegisterFont([]byte) ([]string, error) }\n", true},
+		{"an NSGo component package", licensePackage{ImportPath: nsgoModule + "/ui", DepOnly: true}, "package ui\nfunc f(cx *core.Scope) { cx.RegisterFont(nil) }\n", true},
+		{"core's own method", licensePackage{ImportPath: corePath, DepOnly: true}, "package core\nfunc (cx *Scope) RegisterFont() {}\n", false},
+		{"a backend's own method", licensePackage{ImportPath: nsgoModule + "/internal/platform/web", DepOnly: true}, "package web\nfunc (s *surface) RegisterFont() {}\n", false},
+		{"an app under NSGo's internal", licensePackage{ImportPath: nsgoModule + "/internal/testhost/testdata/fonts"}, "package main\nfunc f(cx *core.Scope) { cx.RegisterFont(nil) }\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.pkg.Dir, tc.pkg.GoFiles = t.TempDir(), []string{"a.go"}
+			writeFiles(t, tc.pkg.Dir, map[string]string{"a.go": tc.src})
+			if got := listedPackagesRegisterFonts([]licensePackage{tc.pkg}); got != tc.want {
+				t.Errorf("listedPackagesRegisterFonts = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if !listedPackagesRegisterFonts([]licensePackage{{ImportPath: "example.com/app", Dir: t.TempDir(), GoFiles: []string{"missing.go"}}}) {
+		t.Error("a file that cannot be read does not keep the decoder")
+	}
+}
+
+// A web release leaves the WOFF decoder out only of an app that has no use for it, and keeps it for everything the build cannot tell.
+func TestWebNeedsNoWOFF(t *testing.T) {
+	env := []string{"GOOS=js", "GOARCH=wasm"}
+	plain := func() *project {
+		p, err := load("testdata/web-batches")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.Release = true
+		return p
+	}
+	if !plain().webNeedsNoWOFF(t.Context(), env) {
+		t.Error("an app without WOFF fonts or RegisterFont keeps the decoder")
+	}
+	for name, change := range map[string]func(*project){
+		"a development build": func(p *project) { p.Release = false },
+		"a test binary":       func(p *project) { p.testBinary = true },
+		"plugins":             func(p *project) { p.Plugins = map[string]yaml.Node{"example.com/plugin": {}} },
+		"a WOFF resource": func(p *project) {
+			p.resourceDir = t.TempDir()
+			writeFiles(t, p.resourceDir, map[string]string{"fonts/Brand.woff2": "wOF2"})
+		},
+		"packages that cannot be listed": func(p *project) { p.Dir = t.TempDir() },
+	} {
+		p := plain()
+		change(p)
+		if p.webNeedsNoWOFF(t.Context(), env) {
+			t.Errorf("%s: the build leaves the decoder out", name)
+		}
+	}
+}
+
+// A release site of an app without WOFF fonts carries no decoder, neither in its module nor in a chunk, with wasm.split off as well.
+func TestWebReleaseLeavesOutWOFF(t *testing.T) {
+	fullmatrix.Needs(t, "js/wasm")
+	if testing.Short() {
+		t.Skip("builds an app for the web")
+	}
+	// The dictionary the decoder embeds, which no stripping hides.
+	dictionary := brotli.DictionaryBytes()[:256]
+	for _, split := range []string{"", "off"} {
+		t.Run("split "+cmp.Or(split, "auto"), func(t *testing.T) {
+			p, err := load("testdata/web-batches")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.Release, p.Wasm.Split = true, split
+			dir := t.TempDir()
+			if err := buildWeb(t.Context(), p, dir, false); err != nil {
+				t.Fatal(err)
+			}
+			err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return err
+				}
+				if strings.Contains(d.Name(), woffChunkName) {
+					t.Errorf("the site has %s", d.Name())
+				}
+				data, err := os.ReadFile(path)
+				if bytes.Contains(data, dictionary) {
+					t.Errorf("%s holds the Brotli dictionary", d.Name())
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }
 

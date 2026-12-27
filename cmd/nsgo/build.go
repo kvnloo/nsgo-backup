@@ -2071,21 +2071,24 @@ func buildWeb(ctx context.Context, p *project, dir string, dev bool) error {
 		defer func() { p.site, p.pluginWeb = false, nil }()
 	}
 	lazySpecs, _ := wasmLazySpecs(ctx, p, env, nil)
-	lazyWOFF := !dev && p.Wasm.Split != "off" && !webHasShippedWOFF(p) && !hasLazyChunkSpec(lazySpecs, woffChunkName)
+	noWOFF := !dev && p.webNeedsNoWOFF(ctx, env)
+	lazyWOFF := !dev && !noWOFF && p.Wasm.Split != "off" && !webHasShippedWOFF(p) && !hasLazyChunkSpec(lazySpecs, woffChunkName)
 	if lazyWOFF {
 		lazySpecs = append(lazySpecs, woffLazyChunkSpec())
 	}
 	wantSplit := shouldSplitWeb(p, lazySpecs)
+	var extra buildExtra
+	if noWOFF {
+		extra.tags = []string{"nsgo_nowoff"}
+	} else if lazyWOFF {
+		extra.tags = []string{"nsgo_lazy_woff"}
+	}
 	if wantSplit {
-		var extra buildExtra
-		if lazyWOFF {
-			extra.tags = []string{"nsgo_lazy_woff"}
-		}
 		if err := goBuildWith(ctx, p, wasm, env, extra, "-s=false"); err != nil {
 			return err
 		}
 	} else {
-		if err := goBuild(ctx, p, wasm, env); err != nil {
+		if err := goBuildWith(ctx, p, wasm, env, extra); err != nil {
 			return err
 		}
 	}
