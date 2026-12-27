@@ -13,6 +13,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 	"github.com/nsgo-dev/nsgo/nsgotest"
+	"github.com/nsgo-dev/nsgo/ui"
 )
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
@@ -137,4 +138,58 @@ func TestOffscreenOverflowMove(t *testing.T) {
 	if !slices.Equal(moves, []string{"child", "parent"}) {
 		t.Fatalf("overflow moves = %v, want [child parent]", moves)
 	}
+}
+
+// The shell hides the title bar, and its headers are window drag areas. They mount and take presses, but move, zoom or minimize nothing.
+func TestOffscreenSidebarShell(t *testing.T) {
+	t.Run("plain", func(t *testing.T) { testSidebarShell(t, ui.SidebarShellPlain) })
+	t.Run("inset", func(t *testing.T) { testSidebarShell(t, ui.SidebarShellInset) }) // moves the window controls too
+}
+
+func testSidebarShell(t *testing.T, variant ui.SidebarShellVariant) {
+	var pressed atomic.Int32
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return ui.SidebarShell{
+			Variant: variant,
+			Sidebar: []core.Node{core.View{TestID: "red", Style: core.Style{Height: core.Pt(120), Background: core.RGB(0xff0000)}}},
+			Header: []core.Node{core.View{TestID: "handle", Style: core.Style{Width: core.Pt(80), Height: core.Pt(20)},
+				// The step presses only views that listen, and this one leaves the press to the drag area.
+				OnTouch: func(core.TouchEvent) {}}},
+			Content: []core.Node{core.View{TestID: "blue", Style: core.Style{Height: core.Pt(120), Background: core.RGB(0x0000ff)},
+				OnPress: func(core.PressEvent) { pressed.Add(1) }}},
+		}
+	}, nsgotest.Size(700, 400))
+	before := windowFrame()
+	app.DoublePress("id:handle") // zooms or minimizes a window on screen
+	if after := windowFrame(); after != before {
+		t.Errorf("the window went from %v to %v", before, after)
+	}
+	app.Press("id:blue")
+	if n := pressed.Load(); n != 1 {
+		t.Errorf("the content took %d presses, want 1", n)
+	}
+	img := app.Capture()
+	scale := float64(img.Bounds().Dx()) / 700
+	for id, blue := range map[string]bool{"id:red": false, "id:blue": true} {
+		f := app.Find(id).WindowFrame()
+		x := int(float64(f.Origin.X+f.Size.Width/2) * scale)
+		y := int(float64(f.Origin.Y+f.Size.Height/2) * scale)
+		if r, _, b, _ := img.At(x, y).RGBA(); (b > r) != blue || max(r, b) < 0xc000 || min(r, b) > 0x4000 {
+			t.Errorf("%s at (%d, %d) is red %#x, blue %#x", id, x, y, r, b)
+		}
+	}
+	checkHidden(t)
+}
+
+func windowFrame() (frame apple.CGRect) {
+	apple.OnMainSync(func() {
+		app := objc.ID(apple.Class("NSApplication")).Send(apple.Sel("sharedApplication"))
+		windows := app.Send(apple.Sel("windows"))
+		for i := range objc.Send[uint](windows, apple.Sel("count")) {
+			if w := windows.Send(apple.Sel("objectAtIndex:"), i); objc.Send[bool](w, apple.Sel("isKindOfClass:"), apple.Class("NsgoWindow")) {
+				frame = objc.Send[apple.CGRect](w, apple.Sel("frame"))
+			}
+		}
+	})
+	return frame
 }

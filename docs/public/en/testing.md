@@ -148,7 +148,7 @@ The same tests run in a real window, with the platform's own input:
 nsgo test -target macos
 ```
 
-On macOS, the window appears on screen by default. Use `nsgo test -target macos -offscreen` to exercise a single hidden native window while working in another app. Primary clicks, drags, scrolling and view captures work offscreen. AppKit redraws the view for captures, so use a visible run to check the desktop composite or window focus.
+On macOS, the window appears on screen by default. Use `nsgo test -target macos -offscreen` to exercise a single hidden native window while working in another app. Primary clicks, drags, scrolling and view captures work offscreen; a press on a `WindowDrag` area, such as `ui.SidebarShell`'s header, leaves the window where it is. AppKit redraws the view for captures, so use a visible run to check the desktop composite or window focus.
 
 `-offscreen` requires `nsgotest.Main` or `nsgotest.MainFunc` and cannot be combined with `-activate` or `-fps`. Unsupported operations, including text fields, key steps, panels and system dialogs, fail the test. The flag controls NSGo's test host only. Code that calls system APIs directly can still affect the desktop.
 

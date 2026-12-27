@@ -567,6 +567,10 @@ func (s *surface) dragWindow(event objc.ID) bool {
 	if !dragsWindow(hit, up) {
 		return false
 	}
+	if s.test != nil && s.test.offscreen != nil {
+		// A window never on screen has nowhere to go, and a double click could still minimize it into the Dock.
+		return true
+	}
 	// A transparent window or a panel has no title bar whose double-click zooms or minimizes it, as a desktop pet's must not: it drags as for one click.
 	if objc.Send[int](event, sel("clickCount")) == 2 && s.kind == driver.SurfaceWindow && !s.transparent {
 		defaults := objc.ID(apple.Class("NSUserDefaults")).Send(sel("standardUserDefaults"))

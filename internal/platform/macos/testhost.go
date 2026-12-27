@@ -105,9 +105,12 @@ func offscreenRefusal(it *driver.MountItem) string {
 			return ""
 		}
 	case driver.ItemWindow:
-		// The engine matches the title bar to the top of the content.
-		if it.Window() != nil && it.Window().Action == driver.WindowSetBackground {
-			return ""
+		// These only lay out and color the window's own title bar. The engine sends the background to match the bar to the top of the content.
+		if c := it.Window(); c != nil {
+			switch c.Action {
+			case driver.WindowSetBackground, driver.WindowSetTitleBar, driver.WindowSetControls:
+				return ""
+			}
 		}
 	case driver.ItemCreate:
 		switch it.View {
@@ -124,8 +127,6 @@ func offscreenRefusal(it *driver.MountItem) string {
 			return it.Kind.String() + " BeyondWindow"
 		case p.SelectionArea:
 			return it.Kind.String() + " SelectionArea"
-		case p.WindowDrag == driver.WindowDragOn:
-			return it.Kind.String() + " WindowDragOn"
 		case p.DragFiles != nil:
 			return it.Kind.String() + " DragFiles"
 		case p.AcceptsValueDrop:
