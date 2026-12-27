@@ -909,6 +909,8 @@ func waitForPixel(t *testing.T, hwnd uintptr, x, y int32, want uint32, timeout t
 	t.Helper()
 	var got uint32
 	deadline := time.Now().Add(timeout)
+	// Windows refuses the foreground to a process that lacks it, which leaves the console the tests run in over the window.
+	setWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 	for {
 		setForegroundWindow.Call(hwnd)
 		if pix, w, h, ok := screenPixels(hwnd); ok && x < w && y < h {
