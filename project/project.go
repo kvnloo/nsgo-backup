@@ -621,7 +621,12 @@ type Command struct {
 	Name    string   `yaml:"name"`
 	Package string   `yaml:"package"`
 	LDFlags []string `yaml:"ldflags"`
+	// Link has the Linux packages and the Homebrew cask put the command on the user's PATH; nil does.
+	Link *bool `yaml:"link"`
 }
+
+// Linked reports whether packages put the command on the user's PATH, rather than only beside the app that starts it.
+func (c Command) Linked() bool { return c.Link == nil || *c.Link }
 
 // WidgetKind is a kind of the app's widgets in nsgo.yaml.
 type WidgetKind struct {

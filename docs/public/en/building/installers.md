@@ -63,6 +63,7 @@ commands:
   - name: hello-cli             # the file's name, hello-cli.exe on Windows
     package: ./cmd/hello-cli    # a main package, built for each desktop target with CGO_ENABLED=0 and build.tags
     ldflags: [-X main.channel=beta]  # its own linker flags, after build.ldflags
+    # link: false               # for a command only the app starts: no link on PATH from the Linux packages and the Homebrew cask, so another app can ship the same one
 windows:
   path: true                    # the installer puts the app's folder on the user's Path
 ```

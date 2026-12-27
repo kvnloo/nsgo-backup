@@ -206,6 +206,9 @@ func linuxPackageFiles(p *project, dir string) ([]linuxPackageEntry, error) {
 	// The packages own the links, so removing them removes the links too.
 	for _, path := range p.commandFiles(dir, "linux") {
 		name := filepath.Base(path)
+		if !p.commandLinked(name) {
+			continue
+		}
 		files = append(files, linuxPackageEntry{name: "usr/bin/" + name, link: "/" + opt + "/" + name, mode: 0o777})
 	}
 	if p.Keyboard != nil && p.Keyboard.Main != "." {
