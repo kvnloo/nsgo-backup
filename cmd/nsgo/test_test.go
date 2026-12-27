@@ -823,8 +823,8 @@ func TestExamplePanicKeepsItsReason(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(string(data), `<failure message="panic: the reason [recovered, repanicked]">`) {
-				t.Errorf("the JUnit report does not say the panic:\n%s", data)
+			if !strings.Contains(string(data), `<failure message="panic: the reason [recovered, repanicked]">`) || strings.Count(string(data), "goroutine 1 [running]:") != 1 {
+				t.Errorf("the JUnit report does not say the panic once:\n%s", data)
 			}
 		})
 	}
@@ -849,7 +849,61 @@ func TestExamplePanicKeepsItsReason(t *testing.T) {
 	}
 }
 
-// Exercise the real go test event stream, including a panic on another goroutine during a subtest, one in an Example and a test the timeout ends, and the JUnit artifact CI consumers read.
+// A panic in TestMain after a failed test shows once, in the console and the JUnit report, also when -failfast waits for the end of a failed Example's process. What TestMain only prints stays out.
+func TestPanicAfterFailedTestKeepsItsReason(t *testing.T) {
+	stream := func(test, after string) string {
+		return `{"Action":"run","Package":"p","Test":"` + test + `"}
+{"Action":"output","Package":"p","Test":"` + test + `","Output":"an ordinary failure\n"}
+{"Action":"fail","Package":"p","Test":"` + test + `","Elapsed":0}
+{"Action":"output","Package":"p","Output":"FAIL\n"}
+{"Action":"output","Package":"p","Output":"said by TestMain\n"}
+` + after + `{"Action":"output","Package":"p","Output":"FAIL\tp\t0.1s\n"}
+{"Action":"fail","Package":"p","Elapsed":0.1}
+`
+	}
+	const crash = `{"Action":"output","Package":"p","Output":"panic: the reason, in TestMain\n"}
+{"Action":"output","Package":"p","Output":"\n"}
+{"Action":"output","Package":"p","Output":"goroutine 1 [running]:\n"}
+`
+	for _, test := range []struct {
+		name, stream string
+		failfast     bool
+		panics       int
+	}{
+		{"test", stream("TestFails", crash), false, 1},
+		{"example with -failfast", stream("Example_fails", crash), true, 1},
+		{"no panic", stream("TestFails", ""), false, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var out bytes.Buffer
+			r := &testRun{running: map[string]*testResult{}, packages: map[string]*testResult{}, out: &out}
+			if test.failfast {
+				r.stop = func() {}
+			}
+			if err := r.read(strings.NewReader(test.stream)); err != nil {
+				t.Fatal(err)
+			}
+			report := filepath.Join(t.TempDir(), "report.xml")
+			if err := r.finish(testOptions{junit: report}, nil); err == nil || err.Error() != "1 test failed" {
+				t.Errorf("finish = %v, want the failed test", err)
+			}
+			data, err := os.ReadFile(report)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, got := range map[string]string{"console": out.String(), "JUnit report": string(data)} {
+				if strings.Count(got, "goroutine 1 [running]:") != test.panics || strings.Contains(got, "said by TestMain") || !strings.Contains(got, "an ordinary failure") {
+					t.Errorf("the %s does not show the panic %d times:\n%s", name, test.panics, got)
+				}
+			}
+			if got := strings.Count(string(data), `<failure message="panic: the reason, in TestMain">`); got != test.panics {
+				t.Errorf("the JUnit report has %d failures for the panic, want %d:\n%s", got, test.panics, data)
+			}
+		})
+	}
+}
+
+// Exercise the real go test event stream, including a panic on another goroutine during a subtest, one in an Example, one in TestMain after a failed test and a test the timeout ends, and the JUnit artifact CI consumers read.
 func TestRunTestsReportsProcessPanic(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs a test process that panics")
@@ -873,6 +927,14 @@ func Example_boom() {
     // Output:
 }
 `,
+		"main/main_test.go": `package main
+import "testing"
+func TestMain(m *testing.M) {
+    m.Run()
+    panic("nsgo TestMain panic fixture")
+}
+func TestFails(t *testing.T) { t.Error("an ordinary failure") }
+`,
 		"slow/slow_test.go": `package slow
 import "testing"
 func TestSlow(t *testing.T) { <-make(chan struct{}) }
@@ -883,7 +945,7 @@ func TestSlow(t *testing.T) { <-make(chan struct{}) }
 		t.Fatal(err)
 	}
 	report := filepath.Join(dir, "report.xml")
-	if err := runTests(t.Context(), p, testOptions{junit: report, args: []string{"-count=1", "-timeout=3s"}}); err == nil || err.Error() != "3 tests failed" {
+	if err := runTests(t.Context(), p, testOptions{junit: report, args: []string{"-count=1", "-timeout=3s"}}); err == nil || err.Error() != "4 tests failed" {
 		t.Fatalf("runTests = %v, want failed tests rather than a build failure", err)
 	}
 	data, err := os.ReadFile(report)
@@ -894,7 +956,7 @@ func TestSlow(t *testing.T) { <-make(chan struct{}) }
 	if err := xml.Unmarshal(data, &suites); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"TestCrash/worker": "panic: nsgo process panic fixture", "TestSlow": "panic: test timed out after 3s", "Example_boom": "panic: nsgo example panic fixture"}
+	want := map[string]string{"TestCrash/worker": "panic: nsgo process panic fixture", "TestSlow": "panic: test timed out after 3s", "Example_boom": "panic: nsgo example panic fixture", "build": "panic: nsgo TestMain panic fixture"}
 	for _, s := range suites.Suites {
 		for _, c := range s.Cases {
 			if w, ok := want[c.Name]; ok && c.Failure != nil && strings.Contains(c.Failure.Body, w) {

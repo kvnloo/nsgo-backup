@@ -1133,10 +1133,14 @@ func (r *testRun) interrupted(pkg string) {
 		r.print(t)
 	}
 	// finish skips package output when a failed test already explains the failure.
-	// An interrupted test can leave diagnostic lines attached to the package.
-	if len(keys) > 0 && r.anyFailed(pkg) {
+	// An interrupted test can leave diagnostic lines attached to the package, and a panic outside the tests, as in TestMain after them, is a failure of its own.
+	if r.anyFailed(pkg) {
+		output := r.packages[pkg].Output
+		if len(keys) == 0 {
+			output = panicOutput(output)
+		}
 		var diagnostics strings.Builder
-		for line := range strings.SplitSeq(r.packages[pkg].Output, "\n") {
+		for line := range strings.SplitSeq(output, "\n") {
 			if line == "" || goTestLine(line) || strings.HasPrefix(line, "FAIL\t") {
 				continue
 			}
@@ -1147,6 +1151,14 @@ func (r *testRun) interrupted(pkg string) {
 			fmt.Fprintf(r.out, "%s  %s\n%s", margin, pkg, indent(diagnostics.String()))
 		}
 	}
+}
+
+// panicOutput is output from the line on where a Go process says it panicked or hit a fatal error, "" when it did neither.
+func panicOutput(output string) string {
+	for output != "" && !strings.HasPrefix(output, "panic: ") && !strings.HasPrefix(output, "fatal error: ") {
+		_, output, _ = strings.Cut(output, "\n")
+	}
+	return output
 }
 
 // stripJSONFlag removes the -json flag nsgo test takes for itself, so the rest of the flags go to go test. One after -args or -- is the test binary's.
@@ -1421,7 +1433,7 @@ type junitFailure struct {
 }
 
 // writeJUnit writes results as a JUnit XML report at path, a suite per
-// package; a package that did not build is a failed case of its own.
+// package; a package that did not build, or panicked outside its tests, is a failed case of its own.
 func writeJUnit(path string, results []*testResult, packages map[string]*testResult) error {
 	bySuite := map[string]*junitSuite{}
 	var order []string
@@ -1466,8 +1478,12 @@ func writeJUnit(path string, results []*testResult, packages map[string]*testRes
 		for _, t := range results {
 			failed = failed || t.Package == name && t.Status == "fail"
 		}
-		if pkg.Status == "fail" && !failed {
-			add(&testResult{Package: name, Name: "build", Status: "fail", Output: pkg.Output})
+		output := pkg.Output
+		if failed {
+			output = panicOutput(output)
+		}
+		if pkg.Status == "fail" && (!failed || output != "") {
+			add(&testResult{Package: name, Name: "build", Status: "fail", Output: output})
 		}
 	}
 	slices.Sort(order)
