@@ -151,6 +151,18 @@ func computeFlexboxLayout(n Node, in layoutInput) layoutOutput {
 	// The size of the container is floored by its padding and border.
 	styledKnown := optsOr(known, optsMaxF(optsOr(minMaxDefinite, clampedStyleSize), paddingBorderSum))
 
+	// Definiteness only applies to dimensions the parent passed in as known:
+	// dimensions resolved from the node's own style are always definite.
+	definite := Size[bool]{
+		Width:  in.knownDimensionsAreDefinite.Width || !known.Width.Valid,
+		Height: in.knownDimensionsAreDefinite.Height || !known.Height.Valid,
+	}
+
+	// css-sizing-4: a definite size on one axis transfers through the aspect
+	// ratio to make the other definite, clamped by the transferred min and
+	// max.
+	styledKnown = transferAspectRatio(styledKnown, definite, aspectRatio, minSize, maxSize)
+
 	// Short-circuit layout if the container's size is fully determined and
 	// only its size is asked for.
 	if in.runMode == computeSize {
@@ -161,13 +173,6 @@ func computeFlexboxLayout(n Node, in layoutInput) layoutOutput {
 		if in.axis == requestHorizontal && styledKnown.Width.Valid {
 			return outputFromOuterSize(Size[float32]{Width: styledKnown.Width.Value})
 		}
-	}
-
-	// Definiteness only applies to dimensions the parent passed in as known:
-	// dimensions resolved from the node's own style are always definite.
-	definite := Size[bool]{
-		Width:  in.knownDimensionsAreDefinite.Width || !known.Width.Valid,
-		Height: in.knownDimensionsAreDefinite.Height || !known.Height.Valid,
 	}
 
 	inner := in

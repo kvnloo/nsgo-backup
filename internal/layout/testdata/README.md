@@ -14,4 +14,5 @@ cd tests && COPYFILE_DISABLE=1 tar --no-mac-metadata --exclude 'xml/float' --exc
 `chrome/` holds NSGo's own cases in the same format, several to a file. Each page there lays its cases out and prints them as XML, their expectations being Chrome's `getBoundingClientRect`. After changing a page, open it in Chrome and save its text beside it under the same name:
 
 - `aspect-ratio.html` (Chrome 159): the size an aspect ratio gives an axis from one its min or max clamps, in a container sized by its content.
+- `flexed-aspect-ratio.html` (Chrome 159): the cross size an aspect ratio gives an item whose main size comes from flexing, in every layout mode.
 - `flex-intrinsic-minimum.html` (Chrome 159): flex items whose minimum width or height is a sizing keyword.
