@@ -22,6 +22,7 @@ type pasting struct {
 	clip    uintptr
 	ev      *driver.PasteEvent
 	hasHTML bool
+	noText  bool
 	html    []byte
 }
 
@@ -103,19 +104,33 @@ func (w *window) caretMoved(v *view) {
 	w.engine.Dispatch(ev)
 }
 
+// lacksText reports whether formats, a clipboard's, name what it has and no text among it. GTK and gdk_clipboard_read_text_async ask an X11 clipboard for text without looking, and some owners, such as xclip, answer every request with the one thing they have, as a picture's bytes. An owner that names nothing is asked.
+func lacksText(formats uintptr) bool {
+	if formats == 0 || gdkContentFormatsContainGtype(formats, gTypeString) {
+		return false
+	}
+	var n uintptr
+	gdkContentFormatsGetMimeTypes(formats, &n)
+	return n > 0
+}
+
 // pasteClipboardCallback hears the user paste into an editor: it keeps
 // the text out when the input only reports pastes, and reads the
 // clipboard to report it.
 func pasteClipboardCallback(widget uintptr, data uintptr) {
 	w, v := editorOf(widget, data)
+	clip := gtkWidgetGetClipboard(widget)
+	noText := clip != 0 && lacksText(gdkClipboardGetFormats(clip))
+	if noText {
+		gSignalStopEmissionByName(widget, cstr("paste-clipboard"))
+	}
 	// A field that takes no text takes no paste either.
 	if v == nil || !v.events.Has(driver.EventPaste) || v.inputConfig().Readonly || v.inputConfig().Disabled {
 		return
 	}
-	if v.fs.Config.PasteBehavior == driver.PasteReport {
+	if !noText && v.fs.Config.PasteBehavior == driver.PasteReport {
 		gSignalStopEmissionByName(widget, cstr("paste-clipboard"))
 	}
-	clip := gtkWidgetGetClipboard(widget)
 	if clip == 0 {
 		return
 	}
@@ -123,7 +138,7 @@ func pasteClipboardCallback(widget uintptr, data uintptr) {
 	hasHTML := formats != 0 && hasPasteHTMLFormat(func(mime string) bool {
 		return gdkContentFormatsContainMimeType(formats, cstr(mime)) != 0
 	})
-	p := &pasting{v: v, clip: clip, ev: &driver.PasteEvent{}, hasHTML: hasHTML}
+	p := &pasting{v: v, clip: clip, ev: &driver.PasteEvent{}, hasHTML: hasHTML, noText: noText}
 	w.pastes = append(w.pastes, p)
 	switch {
 	case formats != 0 && gdkContentFormatsContainGtype(formats, gdkFileListGetType()):
@@ -229,6 +244,10 @@ func (w *window) readPasteText(p *pasting) {
 	if w.closing.Load() {
 		return
 	}
+	if p.noText {
+		w.pasteRead(p)
+		return
+	}
 	gdkClipboardReadTextAsync(p.clip, 0, cbAsync, async(func(source, result uintptr) {
 		s := gdkClipboardReadTextFinish(source, result, 0)
 		if s != 0 {
@@ -240,13 +259,18 @@ func (w *window) readPasteText(p *pasting) {
 		if s != 0 {
 			p.ev.Text = goString(s)
 		}
-		p.done = true
-		for len(w.pastes) > 0 && w.pastes[0].done {
-			first := w.pastes[0]
-			w.pastes = w.pastes[1:]
-			if !first.v.deleted {
-				w.engine.Dispatch(driver.Event{Kind: driver.EventPaste, ID: first.v.id, Data: first.ev})
-			}
-		}
+		w.pasteRead(p)
 	}))
+}
+
+// pasteRead reports p, whose clipboard is read, once those before it are.
+func (w *window) pasteRead(p *pasting) {
+	p.done = true
+	for len(w.pastes) > 0 && w.pastes[0].done {
+		first := w.pastes[0]
+		w.pastes = w.pastes[1:]
+		if !first.v.deleted {
+			w.engine.Dispatch(driver.Event{Kind: driver.EventPaste, ID: first.v.id, Data: first.ev})
+		}
+	}
 }
