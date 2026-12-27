@@ -69,6 +69,17 @@ func inputTintColor(c driver.InputConfig) driver.Color {
 	return col.SelectionHandle()
 }
 
+// uiKeyboardAppearance returns the UIKeyboardAppearance of a, whose dark comes before its light.
+func uiKeyboardAppearance(a driver.KeyboardAppearance) int {
+	switch a {
+	case driver.KeyboardAppearanceDark:
+		return 1
+	case driver.KeyboardAppearanceLight:
+		return 2
+	}
+	return 0
+}
+
 // inputSpellCheckingType returns UITextSpellCheckingTypeNo (1) for inputs with
 // autocorrect off or an invisible HideCaret sink, else UITextSpellCheckingTypeDefault (0).
 func inputSpellCheckingType(c driver.InputConfig) int {

@@ -1137,7 +1137,7 @@ func (v *view) configure(c *driver.InputConfig) {
 	f.Send(sel("setSmartDashesType:"), correction)
 	f.Send(sel("setSmartInsertDeleteType:"), correction)
 	f.Send(sel("setSpellCheckingType:"), inputSpellCheckingType(*c))
-	f.Send(sel("setKeyboardAppearance:"), int(c.KeyboardAppearance))
+	f.Send(sel("setKeyboardAppearance:"), uiKeyboardAppearance(c.KeyboardAppearance))
 	var contentType objc.ID
 	if name := contentTypes[c.AutoComplete]; name != "" {
 		contentType = apple.Global(uikitPath, name)

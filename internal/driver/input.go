@@ -215,6 +215,12 @@ const (
 // the app's appearance.
 type KeyboardAppearance uint8
 
+const (
+	KeyboardAppearanceDefault KeyboardAppearance = iota
+	KeyboardAppearanceLight
+	KeyboardAppearanceDark
+)
+
 // AutoComplete says what a field holds, for the system's autofill and
 // suggestions: React Native's autoComplete, which iOS maps to its
 // textContentType.

@@ -196,3 +196,17 @@ func TestInputSpellCheckingType(t *testing.T) {
 		})
 	}
 }
+
+func TestUIKeyboardAppearance(t *testing.T) {
+	// UIKeyboardAppearance's values in UITextInputTraits.h.
+	const uiDefault, uiDark, uiLight = 0, 1, 2
+	for a, want := range map[driver.KeyboardAppearance]int{
+		driver.KeyboardAppearanceDefault: uiDefault,
+		driver.KeyboardAppearanceLight:   uiLight,
+		driver.KeyboardAppearanceDark:    uiDark,
+	} {
+		if got := uiKeyboardAppearance(a); got != want {
+			t.Errorf("uiKeyboardAppearance(%d) = %d, want %d", a, got, want)
+		}
+	}
+}

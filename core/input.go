@@ -85,9 +85,9 @@ type Composition struct {
 }
 
 const (
-	KeyboardAppearanceDefault KeyboardAppearance = iota
-	KeyboardAppearanceLight
-	KeyboardAppearanceDark
+	KeyboardAppearanceDefault = driver.KeyboardAppearanceDefault
+	KeyboardAppearanceLight   = driver.KeyboardAppearanceLight
+	KeyboardAppearanceDark    = driver.KeyboardAppearanceDark
 )
 
 // SetSelection selects start to end, in UTF-16 units, in the element, a
