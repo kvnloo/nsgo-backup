@@ -66,9 +66,17 @@ var (
 
 // checkboxFace is the unchecked box, its text color the mark's.
 func checkboxFace(cx *core.Scope) core.Style {
+	return checkboxFaceFor(cx.Dark())
+}
+
+func checkboxFaceFor(dark bool) core.Style {
+	fin := &lightFinishes
+	if dark {
+		fin = &darkFinishes
+	}
 	return core.Style{Width: core.Pt(iconSize), Height: core.Pt(iconSize), CornerRadius: RadiusSmall, BorderWidth: 1,
 		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Transition: quick,
-		BorderColor: ColorFieldBorder, Background: ColorField, Color: core.ColorAccentText, Shadows: FinOf(cx).Raised().Shadows}
+		BorderColor: ColorFieldBorder, Background: ColorField, Color: core.ColorAccentText, Shadows: fin.raised.Shadows}
 }
 
 // CheckboxBox is the look of Checkbox's box where cx is, for a pressable box
