@@ -23,11 +23,17 @@ func computeLeafLayout(in layoutInput, style *Style, n Node) layoutOutput {
 	var nodeSize, nodeMinSize, nodeMaxSize Size[Opt]
 	var aspectRatio Opt
 	if in.sizingMode == contentSize {
-		nodeSize = known
+		ratio := style.AspectRatio
+		transferredMin, transferredMax := noneSize, noneSize
 		if !in.ignoreSizeConstraints {
-			nodeMinSize = optsAddF(sizeMaybeResolve(style.MinSize, parentSize), boxSizingAdjustment)
-			nodeMaxSize = optsAddF(sizeMaybeResolve(style.MaxSize, parentSize), boxSizingAdjustment)
+			minStyle := sizeMaybeResolve(style.MinSize, parentSize)
+			maxStyle := sizeMaybeResolve(style.MaxSize, parentSize)
+			nodeMinSize = optsAddF(minStyle, boxSizingAdjustment)
+			nodeMaxSize = optsAddF(maxStyle, boxSizingAdjustment)
+			transferredMin = optsAddF(optsAspectRatio(minStyle, ratio), boxSizingAdjustment)
+			transferredMax = optsAddF(optsAspectRatio(maxStyle, ratio), boxSizingAdjustment)
 		}
+		nodeSize = transferAspectRatio(known, in.knownDimensionsAreDefinite, ratio, transferredMin, transferredMax)
 	} else {
 		aspectRatio = style.AspectRatio
 		styleSize := optsAddF(resolveSize(style.Size, style.MinSize, style.MaxSize, parentSize, aspectRatio), boxSizingAdjustment)

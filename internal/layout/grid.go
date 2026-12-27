@@ -43,8 +43,12 @@ func computeGridLayout(n Node, in layoutInput) layoutOutput {
 		boxSizingAdjustment = paddingBorderSize
 	}
 
-	minSize := optsAddF(optsAspectRatio(sizeMaybeResolve(style.MinSize, parentSize), aspectRatio), boxSizingAdjustment)
-	maxSize := optsAddF(optsAspectRatio(sizeMaybeResolve(style.MaxSize, parentSize), aspectRatio), boxSizingAdjustment)
+	minStyle := sizeMaybeResolve(style.MinSize, parentSize)
+	maxStyle := sizeMaybeResolve(style.MaxSize, parentSize)
+	minSize := optsAddF(minStyle, boxSizingAdjustment)
+	maxSize := optsAddF(maxStyle, boxSizingAdjustment)
+	transferredMin := optsAddF(optsAspectRatio(minStyle, aspectRatio), boxSizingAdjustment)
+	transferredMax := optsAddF(optsAspectRatio(maxStyle, aspectRatio), boxSizingAdjustment)
 	var preferredSize Size[Opt]
 	if in.sizingMode == inherentSize {
 		preferredSize = optsAddF(resolveSize(style.Size, style.MinSize, style.MaxSize, parentSize, aspectRatio),
@@ -70,6 +74,14 @@ func computeGridLayout(n Node, in layoutInput) layoutOutput {
 	justifyItems := style.justifyItems()
 
 	resolvedStyleSize := optsOr(known, preferredSize)
+	// css-sizing-4: a definite size on one axis transfers through the aspect
+	// ratio to make the other definite, clamped by the transferred min and
+	// max.
+	definite := Size[bool]{
+		Width:  in.knownDimensionsAreDefinite.Width || !known.Width.Valid,
+		Height: in.knownDimensionsAreDefinite.Height || !known.Height.Valid,
+	}
+	resolvedStyleSize = transferAspectRatio(resolvedStyleSize, definite, aspectRatio, transferredMin, transferredMax)
 	constrained := spacesMaxF(spacesClampOpt(spacesMaybeSet(in.availableSpace, resolvedStyleSize), minSize, maxSize),
 		paddingBorderSize)
 	availableGridSpace := Size[AvailableSpace]{constrained.Width.subF(insetSum.Width), constrained.Height.subF(insetSum.Height)}
