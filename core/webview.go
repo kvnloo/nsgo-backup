@@ -163,6 +163,8 @@ type WebError struct {
 	Code   int
 	// Err is the underlying error when one applies, such as ErrWebProcessGone when the renderer process ended, ErrWebEngineMissing when the system has none, errors.ErrUnsupported on targets without a web view host, or ErrWebDataStoreUnsupported / ErrWebRestrictionUnsupported when a requested boundary is unavailable.
 	Err error
+	// Certificate is the server's certificate, in DER form, when the page failed to load because the platform does not trust it, as with a self-signed one on macOS, iOS, Linux and Windows. Show the user its fingerprint, and hand it to Ref.TrustCertificate to load the page all the same. It is empty for other failures and on other platforms.
+	Certificate []byte
 }
 
 func (e *WebError) Error() string { return e.Message }
@@ -486,7 +488,7 @@ func (t *Tree) dispatchWeb(n *node, ev driver.Event) {
 				errVal = ErrWebDataStoreUnsupported
 			}
 			t.within(n.owner, func() {
-				wn.loadError(&WebError{URL: nav.URL, Message: ev.Text, Domain: failure.Domain, Code: failure.Code, Err: errVal})
+				wn.loadError(&WebError{URL: nav.URL, Message: ev.Text, Domain: failure.Domain, Code: failure.Code, Err: errVal, Certificate: failure.Certificate})
 			})
 		}
 	case driver.EventDownload:
@@ -607,6 +609,18 @@ func (r *Ref) Load(src WebSource) {
 	}
 	r.t.commands = append(r.t.commands, driver.MountItem{Kind: driver.ItemWebCommand, ID: r.n.id,
 		WebCommand: driver.WebLoad, Payload: &src})
+	r.t.changed = true
+}
+
+// TrustCertificate has the web view accept certificate, the DER form WebError.Certificate has, from host, a host name or an IP address without a port, although the platform does not trust it. Any other certificate of that host, and that certificate from another host, stay refused. It loads nothing itself: call Reload or Load next. Nothing is kept on disk: the view accepts the certificate until it unmounts, and on Linux every view with the same DataStore does until the app quits. Platforms that leave WebError.Certificate empty ignore it.
+//
+// Accepting a certificate the platform refuses gives up what protects the page from a server in between, so ask the user first, naming the host and the certificate's fingerprint.
+func (r *Ref) TrustCertificate(host string, certificate []byte) {
+	if r.n == nil || r.n.deleted || r.n.web == nil || host == "" || len(certificate) == 0 {
+		return
+	}
+	r.t.commands = append(r.t.commands, driver.MountItem{Kind: driver.ItemWebCommand, ID: r.n.id, WebCommand: driver.WebTrustCertificate,
+		Payload: &driver.WebTrust{Host: driver.WebTrustHost(host), Certificate: slices.Clone(certificate)}})
 	r.t.changed = true
 }
 

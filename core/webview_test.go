@@ -332,6 +332,35 @@ func TestWebErrorCarriesFailure(t *testing.T) {
 	}
 }
 
+func TestTrustCertificateSendsWhatTheErrorCarried(t *testing.T) {
+	var ref Ref
+	var got *WebError
+	h := newHost(t, Size{Width: 100, Height: 100}, func(*Scope) Node {
+		return WebView{Ref: &ref, OnError: func(err error) { got = err.(*WebError) }, TestID: "web"}
+	})
+	h.commit()
+	h.tree.Dispatch(driver.Event{Kind: driver.EventError, ID: h.find("web").id, Text: "not trusted",
+		Data: &driver.WebFailure{Certificate: []byte{1, 2}}})
+	if got == nil || !slices.Equal(got.Certificate, []byte{1, 2}) {
+		t.Fatalf("error %#v, want the refused certificate", got)
+	}
+	ref.TrustCertificate("", got.Certificate)
+	ref.TrustCertificate("localhost", nil)
+	if b := h.commit(); len(b.Items) != 0 {
+		t.Fatalf("trusting nothing sent %v", b.Items)
+	}
+	ref.TrustCertificate("[FE80::1]", got.Certificate)
+	b := h.commit()
+	if len(b.Items) != 1 || b.Items[0].WebCommand != driver.WebTrustCertificate {
+		t.Fatalf("sent %v, want one certificate to trust", b.Items)
+	}
+	var trusted driver.WebTrusted
+	trusted.Add(*b.Items[0].Payload.(*driver.WebTrust))
+	if !trusted.Accepts("fe80::1", []byte{1, 2}) || trusted.Accepts("fe80::1", []byte{1, 3}) || trusted.Accepts("fe80::2", []byte{1, 2}) || trusted.Accepts("fe80::2", nil) {
+		t.Fatalf("%v accepts more or less than the certificate of its host", trusted)
+	}
+}
+
 func TestSendInputUsesEnvironmentCapability(t *testing.T) {
 	var ref Ref
 	h := newHost(t, Size{Width: 100, Height: 100}, func(*Scope) Node {

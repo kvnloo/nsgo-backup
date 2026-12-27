@@ -50,6 +50,7 @@ package windows
 import (
 	"cmp"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"maps"
 	"math"
@@ -102,8 +103,11 @@ type webView struct {
 	config, applied        driver.WebConfig
 	configured, hasApplied bool
 	commands               []webCommand // waiting for the controller
-	userAgent              string       // WebView2's own
-	schemeServing          bool
+	// trusted are the certificates the app accepted, and refused the one WebView2 refused last.
+	trusted       driver.WebTrusted
+	refused       driver.WebTrust
+	userAgent     string // WebView2's own
+	schemeServing bool
 	// fullScreen is whether an element of the page is in full screen, and tookFullScreen whether that put the window there too.
 	fullScreen, tookFullScreen bool
 
@@ -167,6 +171,14 @@ var webDownloadSerial atomic.Uint64
 
 // COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED, Chromium's net::ERR_ABORTED: how WebView2 ends a navigation that was stopped, replaced or turned into a download.
 const webErrorConnectionAborted = 9
+
+// The COREWEBVIEW2_WEB_ERROR_STATUS values about the server's certificate.
+const (
+	webErrorCertificateName    = 1
+	webErrorCertificateExpired = 2
+	webErrorCertificateRevoked = 4
+	webErrorCertificateInvalid = 5
+)
 
 // webAbortWait is how long an aborted navigation's failure waits for the download or navigation that would explain it; WebView2 raises those within milliseconds.
 const webAbortWait = 500 * time.Millisecond
@@ -693,6 +705,7 @@ func (wv *webView) listen() {
 		}
 		wv.navigated(nav, driver.EventLoadStart, driver.EventNavigationStateChange)
 	}))
+	wv.listenCertificates(web)
 	web.subscribe(webAddNavigationCompleted, newHandler(&iidNavigationCompleted, func(_ uintptr, args unsafe.Pointer) {
 		if wv.closed || wv.terminated || wv.web != web {
 			return
@@ -737,7 +750,7 @@ func (wv *webView) listen() {
 			nav := wv.navigation(false)
 			nav.URL = cmp.Or(wv.starting, nav.URL)
 			e := driver.Event{Kind: driver.EventError, Text: why,
-				Data: &driver.WebFailure{Domain: "COREWEBVIEW2_WEB_ERROR_STATUS", Code: int(status)}, Navigation: &nav}
+				Data: &driver.WebFailure{Domain: "COREWEBVIEW2_WEB_ERROR_STATUS", Code: int(status), Certificate: wv.refusedCertificate(status, nav.URL)}, Navigation: &nav}
 			if status != webErrorConnectionAborted {
 				wv.report(e)
 				return
@@ -1068,6 +1081,56 @@ func (wv *webView) navigated(nav driver.WebNavigation, kinds ...driver.EventKind
 		n := nav
 		wv.report(driver.Event{Kind: k, Navigation: &n})
 	}
+}
+
+// listenCertificates keeps the server certificate WebView2 refuses, for the failure that follows, and lets the ones the app accepted pass. Runtimes without ICoreWebView2_14 refuse every such certificate.
+func (wv *webView) listenCertificates(web *comObject) {
+	web14 := web.query(&iidWeb14)
+	if web14 == nil {
+		return
+	}
+	defer web14.release()
+	web14.subscribe(web14AddServerCertificateErrorDetected, newHandler(&iidServerCertificateErrorDetected, func(_ uintptr, args unsafe.Pointer) {
+		if wv.closed || wv.web != web {
+			return
+		}
+		a := (*comObject)(args)
+		var certificate *comObject
+		if failed(a.call(certificateArgsGetCertificate, uintptr(unsafe.Pointer(&certificate)))) || certificate == nil {
+			return
+		}
+		block, _ := pem.Decode([]byte(certificate.getString(certificateToPEM)))
+		certificate.release()
+		if block == nil {
+			return
+		}
+		host := webURLHost(a.getString(certificateArgsGetRequestURI))
+		if wv.trusted.Accepts(host, block.Bytes) {
+			a.call(certificateArgsPutAction, certificateActionAlwaysAllow)
+			return
+		}
+		wv.refused = driver.WebTrust{Host: host, Certificate: block.Bytes}
+	}))
+}
+
+// refusedCertificate returns the certificate behind a navigation to page that ended with status, nil when that is not about the server's certificate.
+func (wv *webView) refusedCertificate(status int32, page string) []byte {
+	switch status {
+	case webErrorCertificateName, webErrorCertificateExpired, webErrorCertificateRevoked, webErrorCertificateInvalid:
+		if wv.refused.Host == webURLHost(page) {
+			return wv.refused.Certificate
+		}
+	}
+	return nil
+}
+
+// webURLHost returns the host of raw as driver.WebTrustHost writes it.
+func webURLHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return driver.WebTrustHost(u.Hostname())
 }
 
 // webError is what a failed navigation's COREWEBVIEW2_WEB_ERROR_STATUS
@@ -1594,6 +1657,12 @@ func (wv *webView) command(c driver.WebCommand, value string, data any) {
 	if wv.failed || wv.closed {
 		if req, ok := data.(*webSnapshotRequest); ok && c == driver.WebSnapshotPage {
 			wv.answer(driver.CaptureResult(req.count, nil, errors.New("windows: the web view has no page")))
+		}
+		return
+	}
+	if c == driver.WebTrustCertificate {
+		if trust, ok := data.(*driver.WebTrust); ok && trust != nil {
+			wv.trusted.Add(*trust)
 		}
 		return
 	}

@@ -316,12 +316,14 @@ const (
 	WebLoad
 	WebSnapshot
 	WebDecideDownload
+	WebTrustCertificate
 )
 
 // WebCommand records what the app asked a web view to do. Value is a
 // message or script. WebLoad's Data is a *core.WebSource, WebSendInput's
-// a *core.WebInput, WebSnapshot's a *core.WebSnapshot and
-// WebDecideDownload's a *driver.WebDownloadDecision.
+// a *core.WebInput, WebSnapshot's a *core.WebSnapshot,
+// WebDecideDownload's a *driver.WebDownloadDecision and
+// WebTrustCertificate's a *driver.WebTrust.
 type WebCommand struct {
 	Command WebCommandKind
 	Value   string
@@ -339,6 +341,7 @@ var webCommandKinds = map[driver.WebCommand]WebCommandKind{
 	driver.WebLoad:             WebLoad,
 	driver.WebSnapshotPage:     WebSnapshot,
 	driver.WebDecideDownload:   WebDecideDownload,
+	driver.WebTrustCertificate: WebTrustCertificate,
 }
 
 type simWebDownload struct {

@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -281,7 +282,35 @@ type WebFailure struct {
 	Domain string
 	Code   int
 	Err    error
+	// Certificate is the DER form of the server certificate the platform refused, empty for other failures and where the platform does not give it.
+	Certificate []byte
 }
+
+// WebTrust is the Payload of ItemWebCommand(WebTrustCertificate): the certificate, in DER form, the web view accepts from Host.
+type WebTrust struct {
+	// Host is a host name or an IP address as WebTrustHost writes it.
+	Host        string
+	Certificate []byte
+}
+
+// WebTrusted is the certificate a web view accepts from each host.
+type WebTrusted map[string][]byte
+
+// Add accepts t's certificate from its host, in place of the one accepted before.
+func (w *WebTrusted) Add(t WebTrust) {
+	if *w == nil {
+		*w = WebTrusted{}
+	}
+	(*w)[t.Host] = t.Certificate
+}
+
+// Accepts reports whether certificate is the one accepted from host.
+func (w WebTrusted) Accepts(host string, certificate []byte) bool {
+	return len(certificate) > 0 && bytes.Equal(w[WebTrustHost(host)], certificate)
+}
+
+// WebTrustHost writes host in lower case and an IPv6 address without its brackets.
+func WebTrustHost(host string) string { return strings.ToLower(strings.Trim(host, "[]")) }
 
 // WebConfig is everything a web view loads and allows (ItemWeb).
 // Platforms load the source again when it or the scripts change.
@@ -814,6 +843,8 @@ const (
 	WebSnapshotPage
 	// WebDecideDownload answers an EventWebDownloadStart request with Data, a *WebDownloadDecision, naming the destination file path or "" to cancel before writing the body.
 	WebDecideDownload
+	// WebTrustCertificate accepts the server certificate that Data, a *WebTrust, names. It loads nothing.
+	WebTrustCertificate
 )
 
 // WebSnapshot is what a WebSnapshot command renders: the page's whole document when FullPage is set, else its viewport, either at the surface's pixel scale.
