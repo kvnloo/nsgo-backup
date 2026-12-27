@@ -157,7 +157,7 @@ Publish each Linux `.AppImage` with its `.AppImage.zsync` sidecar. Embedded upda
 
 Published standalone web apps use `updater.Check` to compare their current descriptor with `nsgo.json` and confirm a reload. Mini programs use the host update manager and apply only ready updates; custom check handlers must accept `core.UpdateCheck.Restart` without a version label. Embedded hosts manage reloads themselves. See [Updates](https://nsgo.dev/docs/building/publishing.md#updates).
 
-For a desktop helper, sign its own manifest and ID with `nsgo sign updates -o helper.yaml -app dev.example.helper -version 1.2.0 linux_x64:binary=helper`. Use `updater/component` to verify and stage the exact release in a private directory. The app owns activation and rollback.
+For a desktop helper, sign its own manifest and ID with `nsgo sign updates -o helper.yaml -app dev.example.helper -version 1.2.0 linux_x64:binary=helper`. Use `updater/component` to verify and stage the exact release in a private directory. The app owns activation and rollback. `component.App` gets the newest signed installer of another app from its feed, which `cx.OpenFile` then opens.
 
 ## Store listings
 
