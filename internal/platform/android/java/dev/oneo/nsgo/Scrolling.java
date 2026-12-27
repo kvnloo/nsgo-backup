@@ -426,7 +426,7 @@ final class Scrolling {
         private boolean momentum;
         // What ItemScrollBy moved the motion running by, in pixels.
         private int carry;
-        private int resizeTarget, resizeCommands, resizeStartPos, resizeStartHeight;
+        private int resizeTarget, resizeCommands, resizeStartPos;
         private boolean resizeGrowing, resizeTrackDelta;
         // The pull to refresh, in pixels, and its spinner.
         private float pull, pullTarget;
@@ -647,20 +647,20 @@ final class Scrolling {
                     target = Math.min(resizeTarget, end);
                     finished = true;
                 } else {
-                    int shrunk = Math.max(0, resizeStartHeight - view.getHeight());
-                    int step = Math.min(resizeTarget, resizeStartPos + shrunk);
+                    int remaining = view.getHeight() - host.scrollTargetHeight();
+                    int step = Math.max(resizeStartPos, resizeTarget - remaining);
                     target = Math.min(step, end);
-                    finished = resizeStartPos + shrunk >= resizeTarget && target == resizeTarget;
+                    finished = false;
                 }
             } else {
                 if (!growing()) {
                     target = Math.min(resizeTarget, end);
                     finished = true;
                 } else {
-                    int grown = Math.max(0, view.getHeight() - resizeStartHeight);
-                    int step = Math.max(resizeTarget, resizeStartPos - grown);
+                    int remaining = host.scrollTargetHeight() - view.getHeight();
+                    int step = Math.min(resizeStartPos, resizeTarget + remaining);
                     target = Math.min(step, end);
-                    finished = resizeStartPos - grown <= resizeTarget && target == resizeTarget;
+                    finished = false;
                 }
             }
             if (finished) finishResize();
@@ -690,7 +690,6 @@ final class Scrolling {
                 resizeCommands++;
                 if (resizeTrackDelta && ((!resizeGrowing && growing()) || (resizeGrowing && shrinking()))) {
                     resizeStartPos = pos();
-                    resizeStartHeight = view.getHeight();
                     resizeGrowing = growing();
                 }
                 followResize();
@@ -698,7 +697,6 @@ final class Scrolling {
             }
             if (motion == null && ((d > 0 && shrinking()) || (d < 0 && growing()))) {
                 resizeStartPos = pos();
-                resizeStartHeight = view.getHeight();
                 resizeTarget = Math.max(0, resizeStartPos + d);
                 resizeGrowing = d < 0;
                 resizeTrackDelta = true;
