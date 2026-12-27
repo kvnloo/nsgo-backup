@@ -679,6 +679,28 @@ func (r FilesRequest) MIMETypes() (types []string, any bool) {
 	return types, len(types) == 0
 }
 
+// MIMETypesWithExtensions returns r's types as MIMETypes does, each followed by the extensions it stands for, with their dots, for a platform whose own table names files' types: Android calls a .csv text/comma-separated-values, and other versions of it other names. A family has none, as every type in it matches.
+func (r FilesRequest) MIMETypesWithExtensions() (types []string, any bool) {
+	for _, t := range r.Types {
+		named, any := FilesRequest{Types: []string{t}}.MIMETypes()
+		if any {
+			return nil, true
+		}
+		types = append(types, named...)
+		if strings.HasPrefix(t, ".") {
+			types = append(types, strings.ToLower(t))
+			continue
+		}
+		if strings.HasSuffix(t, "/*") {
+			continue
+		}
+		for _, ext := range mimeinfo.Extensions(t) {
+			types = append(types, "."+ext)
+		}
+	}
+	return types, len(types) == 0
+}
+
 // Extensions returns r's types as extensions without dots, for dialogs
 // that filter only by them: a media type becomes the extensions of its
 // files, and any reports that one has none, so the dialog must offer

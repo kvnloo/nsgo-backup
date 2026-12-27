@@ -523,11 +523,12 @@ final class Services {
     }
 
     /**
-     * Starts the documents UI for the files of the media types given, or
-     * any file for none; it needs no permission. It reports false when no
-     * activity can pick.
+     * Starts the documents UI for the files of the media types given, each
+     * followed by its extensions (FileTypes), or any file for none; it needs
+     * no permission. It reports false when no activity can pick.
      */
-    static boolean startFiles(Activity activity, int limit, String[] types) {
+    static boolean startFiles(Activity activity, int limit, String[] offered) {
+        String[] types = FileTypes.resolve(offered, android.webkit.MimeTypeMap.getSingleton()::getMimeTypeFromExtension);
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(types.length == 1 ? types[0] : "*/*");

@@ -3242,8 +3242,8 @@ func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollT
 			w.float(r.Quality)
 			w.flags(r.Format == driver.PickCurrent)
 		case driver.ItemPickFiles:
-			// The limit and the media types offered, none for every file.
-			types, _ := it.Files().MIMETypes()
+			// The limit and the media types offered, each followed by its extensions, which FileTypes.java looks up in the device's own table; none for every file.
+			types, _ := it.Files().MIMETypesWithExtensions()
 			w.u32(it.Count)
 			w.u32(uint32(it.Files().Limit))
 			w.u32(uint32(len(types)))
@@ -3252,7 +3252,7 @@ func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollT
 			}
 		case driver.ItemPickMedia:
 			f := it.Media().FilesRequest()
-			types, _ := f.MIMETypes()
+			types, _ := f.MIMETypesWithExtensions()
 			w.u32(it.Count)
 			w.u32(uint32(f.Limit))
 			w.u32(uint32(len(types)))
