@@ -244,17 +244,47 @@ type lineNamePair struct {
 	name string
 }
 
-func newNamedLineResolver(style *Style, columnAutoRepetitions, rowAutoRepetitions uint16) *namedLineResolver {
-	r := &namedLineResolver{
-		rowLines:    namedLinesMap{},
-		columnLines: namedLinesMap{},
-		areas:       gridAreasMap{},
+func styleHasNamedLinesOrAreas(style *Style) bool {
+	if len(style.GridTemplateAreas.Areas) > 0 {
+		return true
+	}
+	for _, set := range style.GridTemplateColumnNames {
+		if len(set) > 0 {
+			return true
+		}
+	}
+	for _, set := range style.GridTemplateRowNames {
+		if len(set) > 0 {
+			return true
+		}
+	}
+	for _, c := range style.GridTemplateColumns {
+		if c.Repeat != nil && len(c.Repeat.LineNames) > 0 {
+			return true
+		}
+	}
+	for _, c := range style.GridTemplateRows {
+		if c.Repeat != nil && len(c.Repeat.LineNames) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func newNamedLineResolver(style *Style, columnAutoRepetitions, rowAutoRepetitions uint16) namedLineResolver {
+	r := namedLineResolver{
 		// The size of the area template may be larger than the extents of
 		// the named areas due to unnamed (.) cells, so it is taken from the
 		// style rather than derived from the areas themselves.
 		areaColumnCount: style.GridTemplateAreas.Columns,
 		areaRowCount:    style.GridTemplateAreas.Rows,
 	}
+	if !styleHasNamedLinesOrAreas(style) {
+		return r
+	}
+	r.rowLines = namedLinesMap{}
+	r.columnLines = namedLinesMap{}
+	r.areas = gridAreasMap{}
 	for _, area := range style.GridTemplateAreas.Areas {
 		r.areas[area.Name] = &areaLines{
 			rowStart:    uint32(area.RowStart),
@@ -270,11 +300,13 @@ func newNamedLineResolver(style *Style, columnAutoRepetitions, rowAutoRepetition
 		r.rowLines, &r.rowLineNamePairs)
 
 	// Sort and dedup the lines of each name.
-	for _, m := range []namedLinesMap{r.columnLines, r.rowLines} {
-		for name, lines := range m {
-			slices.Sort(lines)
-			m[name] = slices.Compact(lines)
-		}
+	for name, lines := range r.columnLines {
+		slices.Sort(lines)
+		r.columnLines[name] = slices.Compact(lines)
+	}
+	for name, lines := range r.rowLines {
+		slices.Sort(lines)
+		r.rowLines[name] = slices.Compact(lines)
 	}
 	return r
 }
@@ -379,6 +411,9 @@ func (r *namedLineResolver) resolveColumnNames(line Line[GridPlacement]) Line[nn
 }
 
 func (r *namedLineResolver) resolveLineNames(line Line[GridPlacement], axis gridAreaAxis) Line[nnPlacement] {
+	if line.Start.Name == "" && line.End.Name == "" {
+		return Line[nnPlacement]{unnamedPlacement(line.Start), unnamedPlacement(line.End)}
+	}
 	ax := namedLineResolverAxis{lines: r.rowLines, areas: r.areas, axis: axis, explicitTrackCount: r.explicitRowCount}
 	if axis == areaColumn {
 		ax.lines, ax.explicitTrackCount = r.columnLines, r.explicitColumnCount

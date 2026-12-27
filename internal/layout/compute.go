@@ -272,12 +272,14 @@ func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput 
 	if stats != nil {
 		stats.Lookups++
 	}
-	out, ok := st.cache.get(&in)
+	cacheMode := cacheModeOf(&in)
+	key := newCacheKey(&in)
+	out, ok := st.cache.getKey(in.runMode, cacheMode, key)
 	if !ok {
 		if stats != nil {
 			stats.Computed++
 		}
-		out = computeUncachedLayout(n, st, style, childCount, in, bctx)
+		out = computeUncachedLayout(n, st, style, childCount, in, bctx, cacheMode, key)
 		if in.runMode == performLayout {
 			st.performed = passes.Load()
 		}
@@ -289,7 +291,8 @@ func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput 
 }
 
 // computeUncachedLayout is computeNodeLayout on a cache miss.
-func computeUncachedLayout(n Node, st *State, style *Style, childCount int, in layoutInput, bctx *blockContext) layoutOutput {
+func computeUncachedLayout(n Node, st *State, style *Style, childCount int, in layoutInput, bctx *blockContext,
+	cacheMode uint8, key cacheKey) layoutOutput {
 	if style == nil {
 		style = n.Style()
 	}
@@ -325,7 +328,7 @@ func computeUncachedLayout(n Node, st *State, style *Style, childCount int, in l
 	ignoresParentHeight := !style.Size.Height.usesPercentage() &&
 		!style.MinSize.Height.usesPercentage() &&
 		!style.MaxSize.Height.usesPercentage()
-	st.cache.store(&in, &out, ignoresParentHeight)
+	st.cache.storeKey(in.runMode, cacheMode, key, &out, ignoresParentHeight)
 	return out
 }
 
@@ -454,8 +457,8 @@ func roundLayout(n Node, cumulativeX, cumulativeY float32, parentPX, parentPY, r
 			defer end()
 		}
 	}
-	u := st.Unrounded
-	l := u
+	u := &st.Unrounded
+	l := *u
 
 	cumulativeX += u.Location.X
 	cumulativeY += u.Location.Y
@@ -535,7 +538,7 @@ func roundLayout(n Node, cumulativeX, cumulativeY float32, parentPX, parentPY, r
 	origin := Point[float32]{cumulativeX, cumulativeY}
 	ratio32 := float32(ratio)
 	if st.kidsRounded && st.kidsPerformed == st.performed && st.kidsRatio == ratio32 &&
-		sameSnap(st.kidsOrigin, origin, ratio) && exactSums(x, y, &u, ratio) {
+		sameSnap(st.kidsOrigin, origin, ratio) && exactSums(x, y, u, ratio) {
 		return
 	}
 	st.kidsRounded, st.kidsPerformed, st.kidsOrigin, st.kidsRatio = true, st.performed, origin, ratio32

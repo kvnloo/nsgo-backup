@@ -47,9 +47,11 @@ type stateExtra struct {
 	grid *gridInfo
 	// asked are a leaf's answers to the inputs layout asked it since its
 	// cache was last cleared, each once: what every layout above it was
-	// computed from (MeasuresAsBefore).
+	// computed from (MeasuresAsBefore). Four inline slots cover the common
+	// flex/grid measure passes (min-content, max-content, cross, final)
+	// without spilling to a separate slice allocation.
 	asked    []answer
-	askedBuf [2]answer
+	askedBuf [4]answer
 }
 
 // State is what layout keeps for a node: its results, its cache and the
@@ -175,6 +177,10 @@ func (s *State) ask(in *layoutInput, out *layoutOutput) {
 	}
 	if ex.asked == nil {
 		ex.asked = ex.askedBuf[:0]
+	} else if len(ex.asked) == cap(ex.asked) {
+		grown := make([]answer, len(ex.asked), maxAsked)
+		copy(grown, ex.asked)
+		ex.asked = grown
 	}
 	ex.asked = append(ex.asked, answer{
 		in: *in,
