@@ -212,6 +212,10 @@ func (w *window) readClipboard(it *driver.MountItem) {
 		ev.Finished = !files && gdkContentFormatsContainGtype(formats, gdkTextureGetType())
 		answer()
 	case driver.ClipboardReadText:
+		if lacksText(formats) {
+			answer()
+			return
+		}
 		gdkClipboardReadTextAsync(clip, 0, cbAsync, async(func(source, result uintptr) {
 			if p := gdkClipboardReadTextFinish(source, result, 0); p != 0 {
 				ev.Text = goString(p)
