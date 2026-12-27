@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/mobile"
 )
 
 // TestFocusedViewReceivesKeyDownBeforeTheKeymap holds Key to give the focused view's OnKeyDown each key first, with its modifiers, a modifier alone included: a key it consumes reaches neither a binding nor the view's own Return, and one it leaves goes on to them (#287).
@@ -2014,6 +2015,33 @@ func TestMouseButtonsDownHearsButtonsWithoutViewHandlers(t *testing.T) {
 	app.MouseUp("id:bg", core.MouseButtonMiddle)
 	if held != "[] false" {
 		t.Fatalf("held=%q with middle up", held)
+	}
+}
+
+func TestHapticsRecordPlaybackInOrder(t *testing.T) {
+	if Target() != "" {
+		t.Skip("uses a synthetic OS")
+	}
+	for _, tc := range []struct {
+		os   core.OS
+		want []core.Haptic
+	}{
+		{core.OSIOS, []core.Haptic{core.HapticLight, core.HapticSuccess, core.HapticLight}},
+		{core.OSAndroid, []core.Haptic{core.HapticLight, core.HapticSuccess, core.HapticLight}},
+		{core.OSMacOS, nil},
+	} {
+		app := Start(t, func(cx *core.Scope) core.Node {
+			return core.View{Children: []core.Node{
+				core.Text{TestID: "light", Content: "Light", OnPress: func(core.PressEvent) { mobile.PlayHaptic(cx, mobile.HapticLight) }},
+				core.Text{TestID: "done", Content: "Done", OnPress: func(core.PressEvent) { mobile.PlayHaptic(cx, mobile.HapticSuccess) }},
+			}}
+		}, Environment(core.Environment{OS: tc.os}))
+		app.Press("id:light")
+		app.Press("id:done")
+		app.Press("id:light")
+		if !slices.Equal(app.Haptics, tc.want) {
+			t.Errorf("haptics on %v = %v, want %v", tc.os, app.Haptics, tc.want)
+		}
 	}
 }
 

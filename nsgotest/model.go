@@ -1266,6 +1266,8 @@ func (a *App) apply(b *driver.MountBatch) {
 		case driver.ItemSystemGestures:
 			a.SystemGestures = *it.SystemGestures()
 			a.SystemGestures.AndroidRects = slices.Clone(it.SystemGestures().AndroidRects)
+		case driver.ItemHaptic:
+			a.Haptics = append(a.Haptics, core.Haptic(it.Count))
 		case driver.ItemHapticPattern:
 			var pattern core.HapticPattern
 			if it.HapticPattern() != nil {

@@ -551,7 +551,7 @@ A playing `Video` keeps the display on only on iOS, where `AVPlayer`'s `prevents
 
 `mobile.PlayHapticPattern` sends a sequence of relative events to the platform while the surface is in the foreground and `Env.CanPlayHapticPattern` is true. Core Haptics takes their intensity, sharpness and duration. The Android and web backends turn the sequence into intervals and take the strongest intensity during overlaps. Android supplies amplitudes to `VibrationEffect` where its vibrator supports them and uses on/off timings elsewhere. Android browsers with `navigator.vibrate` take the on/off timings.
 
-The Android runtime and embedding manifest declare `VIBRATE`, a normal permission. An empty pattern cancels playback, and a new one replaces it. The core sends a cancellation when the surface moves to the background or loses support. Native backends stop their own pattern on backgrounding, and the page also stops it when hidden. Each backend keeps the current pattern's owner so closing a surface whose playback was replaced leaves the replacement playing. `nsgotest.App.HapticPatterns` records requests and cancellations.
+The Android runtime and embedding manifest declare `VIBRATE`, a normal permission. An empty pattern cancels playback, and a new one replaces it. The core sends a cancellation when the surface moves to the background or loses support. Native backends stop their own pattern on backgrounding, and the page also stops it when hidden. Each backend keeps the current pattern's owner so closing a surface whose playback was replaced leaves the replacement playing. `nsgotest.App.Haptics` records the haptics `mobile.PlayHaptic` sent, and `HapticPatterns` pattern requests and cancellations.
 
 ## The app's lifecycle
 
