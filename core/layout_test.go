@@ -1129,3 +1129,77 @@ func TestIntrinsicMinimumSizesOnFlexItems(t *testing.T) {
 		}
 	})
 }
+
+// TestContentIsMeasuredAtTheWidthItsLimitsGive is #6752: a box sized by its content between a min and a max took its height from text wrapped in the space around it, not in the width the box ends up with.
+func TestContentIsMeasuredAtTheWidthItsLimitsGive(t *testing.T) {
+	const lineHeight = 18
+	text := strings.Repeat("字", 150)
+	limits := map[string]struct {
+		style Style
+		width Points
+	}{
+		"max":         {Style{MaxWidth: Pt(320)}, 320},
+		"max percent": {Style{MaxWidth: Pct(80)}, 320},
+		"min":         {Style{MinWidth: Pt(500)}, 500},
+		"min percent": {Style{MinWidth: Pct(125)}, 500},
+	}
+	insets := map[string]struct {
+		style Style
+		inset Points
+	}{
+		"bare":    {Style{}, 0},
+		"padding": {Style{Padding: All(12)}, 12},
+		"border":  {Style{BorderWidth: 12}, 12},
+	}
+	places := map[string]func(box Style, content Node) Node{
+		"overlay": func(box Style, content Node) Node {
+			return Overlay{TestID: "box", Style: box, Children: []Node{content}}
+		},
+		"absolute": func(box Style, content Node) Node {
+			box.Position = Absolute
+			return View{TestID: "box", Style: box, Children: []Node{content}}
+		},
+		"flex item": func(box Style, content Node) Node {
+			box.AlignSelf, box.FlexShrink = AlignStart, NoShrink
+			return View{TestID: "box", Style: box, Children: []Node{content}}
+		},
+		"grid item": func(box Style, content Node) Node {
+			return View{Style: Style{Display: DisplayGrid, JustifyItems: AlignStart}, Children: []Node{
+				View{TestID: "box", Style: box, Children: []Node{content}}}}
+		},
+	}
+	for place, build := range places {
+		for limit, l := range limits {
+			if place == "grid item" && limit == "min" {
+				continue // Its track takes the minimum, so its percentages and space are not the surface's.
+			}
+			for side, in := range insets {
+				t.Run(place+"/"+limit+"/"+side, func(t *testing.T) {
+					h := newHost(t, Size{Width: 400, Height: 800}, func(*Scope) Node {
+						return build(l.style.Merge(in.style), View{TestID: "card", Children: []Node{
+							Text{TestID: "text", Content: text, Style: Style{LineHeight: lineHeight}}}})
+					})
+					h.commit()
+					width := l.width - 2*in.inset
+					wrapped := h.find("text").text.size(width)
+					height := wrapped.Height
+					if height < 2*lineHeight {
+						t.Fatalf("the text takes %v at %v, want it to wrap", height, width)
+					}
+					if l.style.MinWidth.IsAuto() {
+						width = ceil(wrapped.Width, 1) // The box hugs the widest line.
+					}
+					if got, want := h.find("text").frame.Size, (Size{Width: width, Height: height}); got != want {
+						t.Errorf("text = %v, want %v", got, want)
+					}
+					if got, want := h.find("card").frame.Size, (Size{Width: width, Height: height}); got != want {
+						t.Errorf("card = %v, want %v", got, want)
+					}
+					if got, want := h.find("box").frame.Size, (Size{Width: width + 2*in.inset, Height: height + 2*in.inset}); got != want {
+						t.Errorf("box = %v, want %v", got, want)
+					}
+				})
+			}
+		}
+	}
+}

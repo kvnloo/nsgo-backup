@@ -15,3 +15,4 @@ cd tests && COPYFILE_DISABLE=1 tar --no-mac-metadata --exclude 'xml/float' --exc
 
 - `aspect-ratio.html` (Chrome 159): the size an aspect ratio gives an axis from one its min or max clamps, in a container sized by its content.
 - `flex-intrinsic-minimum.html` (Chrome 159): flex items whose minimum width or height is a sizing keyword.
+- `min-max-content-box.html` (Chrome 159): containers sized by their content between a min and a max, with and without padding and borders.

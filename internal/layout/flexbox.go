@@ -596,8 +596,15 @@ func flexGenerateItems(n Node, c *flexConstants, items []flexItem) ([]flexItem, 
 //
 // The container's margins have already been subtracted from the outer
 // available space by its parent.
+//
+// A container measured in more space than its min and max sizes let it take, such as a root or an item of a grid's track, offers its items only what it can be: its used size, less its padding and border.
 func flexDetermineAvailableSpace(known Size[Opt], outer Size[AvailableSpace], c *flexConstants) Size[AvailableSpace] {
 	// Min, max and preferred size styles are already applied to known.
+	outer = spacesClampOpt(outer, c.minSize, c.maxSize)
+	if cross := outer.cross(c.dir); cross.isMaxContent() {
+		// Only the cross axis: under a max-content constraint the main size is the items' unwrapped, clamped once summed.
+		outer = outer.withCross(c.dir, cross.maybeSet(c.maxSize.cross(c.dir)))
+	}
 	var s Size[AvailableSpace]
 	if known.Width.Valid {
 		s.Width = Definite(fmax(known.Width.Value-rectHSum(c.contentBoxInset), 0))
@@ -976,8 +983,10 @@ func flexCollectLines(c *flexConstants, available Size[AvailableSpace], items []
 		return append(buf, flexLine{items: items})
 	}
 
+	// Items wrap in the content box, so the (border box) min and max sizes are converted to content box sizes for them.
+	mainContentBoxInset := rectMainSum(c.contentBoxInset, c.dir)
 	var mainAvailable AvailableSpace
-	switch maxMain := c.maxSize.main(c.dir); {
+	switch maxMain := c.maxSize.main(c.dir).subF(mainContentBoxInset).maxF(0); {
 	case maxMain.Valid:
 		avail := available.main(c.dir).intoOption().Or(maxMain.Value)
 		// If the container's main size is not definite then it is at most
@@ -986,7 +995,7 @@ func flexCollectLines(c *flexConstants, available Size[AvailableSpace], items []
 		if !c.hasDefiniteMainSize {
 			avail = fmin(avail, maxMain.Value)
 		}
-		mainAvailable = Definite(fmaxOpt(avail, c.minSize.main(c.dir)))
+		mainAvailable = Definite(fmaxOpt(avail, c.minSize.main(c.dir).subF(mainContentBoxInset)))
 	case !c.dir.isRow() && !c.hasDefiniteMainSize && available.main(c.dir).isDefinite():
 		// A column container's automatic main size is content-based, so
 		// definite available space from an ancestor does not constrain where
@@ -1108,7 +1117,7 @@ func flexDetermineContainerMainSize(available Size[AvailableSpace], lines []flex
 		case av.isDefinite():
 			size := flexLongestLine(c, lines) + mainContentBoxInset
 			if len(lines) > 1 {
-				outerMain = fmax(size, av.Value)
+				outerMain = fmax(size, av.Value+mainContentBoxInset)
 			} else {
 				outerMain = size
 			}
