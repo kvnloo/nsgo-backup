@@ -1225,11 +1225,8 @@ func flexIntrinsicMainSize(available Size[AvailableSpace], lines []flexLine, c *
 		}
 	}
 
-	// Under a max-content constraint the items are measured on one unwrapped
-	// line, even when flexCollectLines wrapped them against the container's
-	// max main size for layout. The container's min and max sizes clamp the
-	// result afterwards.
-	if available.main(dir).isMaxContent() {
+	// Under a max-content constraint a row's items are measured on one unwrapped line, even when flexCollectLines wrapped them against the container's max main size for layout. The container's min and max sizes clamp the result afterwards. A column's automatic height comes from its lines as they wrapped, so it takes the longest below.
+	if c.isRow && available.main(dir).isMaxContent() {
 		var sum float32
 		count := 0
 		for li := range lines {
