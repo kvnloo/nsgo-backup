@@ -2101,6 +2101,8 @@ func (c *glGPUContext) ensureFBO(fbo *uint32) uint32 {
 
 func (c *glGPUContext) attachTextureToFBO(target, attachment uint32, t *glGPUTexture, mipLevel, arrayLayer uint32) {
 	if t.isRB {
+		// Detach first: NVIDIA's driver calls the framebuffer incomplete when a renderbuffer replaces a texture's level above 0.
+		c.gl.FramebufferTexture2D(target, attachment, gpuGLTexture2D, 0, 0)
 		c.gl.FramebufferRenderbuffer(target, attachment, gpuGLRenderbuffer, t.glID)
 		return
 	}

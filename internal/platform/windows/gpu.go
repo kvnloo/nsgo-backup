@@ -328,7 +328,9 @@ func (t *d3d11TextureHandle) Release() {
 }
 
 func (t *d3d11TextureHandle) rtvFor(d3d *comObject, desc driver.GPUTextureDesc, mip, layer uint32) *comObject {
-	if mip == 0 && layer == 0 && t.rtv != nil {
+	// A volume's own view spans every slice, which a clear would reach.
+	volume := desc.Dimension == driver.GPUDim3D
+	if mip == 0 && layer == 0 && t.rtv != nil && !volume {
 		return t.rtv
 	}
 	key := uint64(mip)<<32 | uint64(layer)
@@ -345,6 +347,9 @@ func (t *d3d11TextureHandle) rtvFor(d3d *comObject, desc driver.GPUTextureDesc, 
 		layers = 6
 	}
 	rd := d3dRTVDescriptorForSlice(rtvFmt, samples, layers, mip, layer)
+	if volume {
+		rd = d3d11RTVDesc{format: rtvFmt, viewDimension: d3d11RTVDimTexture3D, u0: mip, u1: layer, u2: 1}
+	}
 	var r *comObject
 	if failed(d3d.call(d3dCreateRenderTargetView, t.tex.ptr(), uintptr(unsafe.Pointer(&rd)), uintptr(unsafe.Pointer(&r)))) {
 		return nil

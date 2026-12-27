@@ -829,6 +829,7 @@ const (
 
 // ColorAttachment configures a color target of a RenderPass.
 // Texture == nil targets the view's current swapchain drawable.
+// MipLevel and ArrayLayer pick what of Texture the pass draws to: one level of one layer, cube face or Dim3D depth slice. ResolveTarget receives the resolve in level 0 of its first layer.
 type ColorAttachment struct {
 	Texture       *Texture
 	ResolveTarget *Texture

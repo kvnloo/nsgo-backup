@@ -19,6 +19,15 @@ func TestHeadlessGLKeepsTheTopRowFirst(t *testing.T) {
 	}
 }
 
+// TestHeadlessGLDrawsToOneLevelAndLayer holds OpenGL and OpenGL ES to the software device in passes that draw to, resolve into or depth test with textures of several levels, layers and slices (#5323).
+func TestHeadlessGLDrawsToOneLevelAndLayer(t *testing.T) {
+	for name, forceES := range map[string]bool{"opengl": false, "opengles": true} {
+		t.Run(name, func(t *testing.T) {
+			gputest.CheckAttachments(t, newTestGLRenderer(t, gputest.Width, gputest.Height, forceES))
+		})
+	}
+}
+
 // TestEGLLibrariesLoad holds the checks that keep libepoxy from aborting the process on a host with libepoxy but no libEGL, or no library for the API a headless context would use (#3659).
 func TestEGLLibrariesLoad(t *testing.T) {
 	for _, tc := range []struct {

@@ -19,8 +19,43 @@ type webgpuBuffer struct {
 
 type webgpuTexture struct {
 	gpuTex  js.Value
-	gpuView js.Value
+	gpuView js.Value // every level and layer, as shaders sample them
 	desc    driver.GPUTextureDesc
+
+	attachments map[webgpuSubresource]js.Value // attachmentView's
+}
+
+// webgpuSubresource names one mip level of one array layer or cube face.
+type webgpuSubresource struct{ mip, layer uint32 }
+
+// attachmentView returns the view of one level and layer, all a pass may draw to, resolve into or depth test with, made once for the texture's life. A volume's view holds every slice of its level, of which the attachment's depthSlice picks one.
+func (t *webgpuTexture) attachmentView(mip, layer uint32) js.Value {
+	if t.desc.Dimension == driver.GPUDim3D {
+		layer = 0
+	}
+	key := webgpuSubresource{mip, layer}
+	if v, ok := t.attachments[key]; ok {
+		return v
+	}
+	v := t.gpuView
+	if key != (webgpuSubresource{}) || t.desc.MipLevels > 1 || t.desc.Dimension != driver.GPUDim2D {
+		dimension := "2d"
+		if t.desc.Dimension == driver.GPUDim3D {
+			dimension = "3d"
+		}
+		v = t.gpuTex.Call("createView", map[string]any{
+			"dimension":       dimension,
+			"baseMipLevel":    int(mip),
+			"mipLevelCount":   1,
+			"baseArrayLayer":  int(layer),
+			"arrayLayerCount": 1,
+		})
+	}
+	if t.attachments == nil {
+		t.attachments = map[webgpuSubresource]js.Value{}
+	}
+	t.attachments[key] = v
+	return v
 }
 
 type webgpuSampler struct {
@@ -1336,6 +1371,7 @@ func (b *webgpuBackend) execPass(enc js.Value, pass driver.GPUPass, swapTex *js.
 	colorAtts := make([]any, 0, len(pass.ColorAttachments))
 	for _, ca := range pass.ColorAttachments {
 		var view, resolveView js.Value
+		volume := false
 		if ca.Texture == 0 {
 			if !swapTex.Truthy() {
 				*swapTex = b.ctx.Call("getCurrentTexture")
@@ -1349,24 +1385,15 @@ func (b *webgpuBackend) execPass(enc js.Value, pass driver.GPUPass, swapTex *js.
 				view = swapView
 			}
 		} else if tex, ok := b.textures[ca.Texture]; ok {
-			if ca.MipLevel == 0 && ca.ArrayLayer == 0 && tex.desc.Dimension == driver.GPUDim2D {
-				view = tex.gpuView
-			} else {
-				view = tex.gpuTex.Call("createView", map[string]any{
-					"dimension":       "2d",
-					"baseMipLevel":    int(ca.MipLevel),
-					"mipLevelCount":   1,
-					"baseArrayLayer":  int(ca.ArrayLayer),
-					"arrayLayerCount": 1,
-				})
-			}
+			view = tex.attachmentView(ca.MipLevel, ca.ArrayLayer)
+			volume = tex.desc.Dimension == driver.GPUDim3D
 		}
 		if !view.Truthy() {
 			continue
 		}
 		if ca.ResolveTarget != 0 {
 			if rt, ok := b.textures[ca.ResolveTarget]; ok {
-				resolveView = rt.gpuView
+				resolveView = rt.attachmentView(0, 0)
 			}
 		}
 		r, g, bl, a := ca.ClearColor.Components()
@@ -1375,6 +1402,9 @@ func (b *webgpuBackend) execPass(enc js.Value, pass driver.GPUPass, swapTex *js.
 			"loadOp":     webgpuLoadOp(ca.LoadOp),
 			"storeOp":    webgpuStoreOp(ca.StoreOp),
 			"clearValue": map[string]any{"r": r, "g": g, "b": bl, "a": a},
+		}
+		if volume {
+			att["depthSlice"] = int(ca.ArrayLayer)
 		}
 		if resolveView.Truthy() {
 			att["resolveTarget"] = resolveView
@@ -1398,7 +1428,7 @@ func (b *webgpuBackend) execPass(enc js.Value, pass driver.GPUPass, swapTex *js.
 			dView = b.depthView
 			dFmt = b.depthFormat
 		} else if tex, ok := b.textures[ds.Texture]; ok {
-			dView = tex.gpuView
+			dView = tex.attachmentView(0, 0)
 			dFmt = tex.desc.Format
 		}
 		if dView.Truthy() {

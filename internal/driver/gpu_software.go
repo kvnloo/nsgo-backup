@@ -1502,8 +1502,12 @@ func (d *GPUSoftwareDevice) execPass(pass GPUPass) error {
 		if !ok {
 			return fmt.Errorf("gpu: render pass color attachment %d not found", ca.Texture)
 		}
-		tex := base.level(ca.ArrayLayer, ca.MipLevel)
-		if tex == nil {
+		layer, slice := ca.ArrayLayer, uint32(0)
+		if base.desc.Dimension == GPUDim3D {
+			layer, slice = 0, ca.ArrayLayer
+		}
+		tex := base.level(layer, ca.MipLevel)
+		if tex == nil || slice >= max(tex.desc.Depth, 1) {
 			return fmt.Errorf("gpu: render pass color attachment %d has no layer %d mip %d", ca.Texture, ca.ArrayLayer, ca.MipLevel)
 		}
 		if tex.color == nil {
@@ -1523,8 +1527,13 @@ func (d *GPUSoftwareDevice) execPass(pass GPUPass) error {
 			}
 			resolveTex = rt
 		}
+		color := tex.color
+		if base.desc.Dimension == GPUDim3D {
+			n := len(color) / int(tex.desc.Depth)
+			color = color[int(slice)*n:][:n]
+		}
 		ct := softColorTarget{
-			color:      tex.color,
+			color:      color,
 			format:     tex.desc.Format,
 			samples:    max(tex.samples, 1),
 			width:      int(tex.desc.Width),
