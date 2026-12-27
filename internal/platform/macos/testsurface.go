@@ -720,7 +720,7 @@ func (t *testSurface) Scroll(at driver.Point, delta driver.Point) error {
 	const pixel, scrollPhase, phaseBegan, phaseChanged, phaseEnded = 0, 99, 1, 2, 4
 	// A trackpad's deltas are continuous, in points.
 	const continuous = 88
-	n := int(max(abs(delta.X), abs(delta.Y))/20) + 1
+	steps := scrollWheelSteps(delta)
 	// The gesture finds its view with AppKit's geometry, as the window's monitor has it do. A trackpad scrolls under the pointer, so the hover pick after the scroll is made there too.
 	onMainSync(func() {
 		if t.s.testPointer != nil {
@@ -749,8 +749,8 @@ func (t *testSurface) Scroll(at driver.Point, delta driver.Point) error {
 		time.Sleep(16 * time.Millisecond)
 	}
 	send(phaseBegan, 0, 0)
-	for range n {
-		send(phaseChanged, delta.X/driver.Points(n), delta.Y/driver.Points(n))
+	for _, step := range steps {
+		send(phaseChanged, step.X, step.Y)
 	}
 	send(phaseEnded, 0, 0)
 	return nil
