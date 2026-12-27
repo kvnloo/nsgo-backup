@@ -855,6 +855,10 @@ func loadAppKit() {
 	})
 	classInput = register("NsgoInput", nsView, nil, append(common,
 		objc.MethodDef{Cmd: sel("layout"), Fn: inputLayout},
+		objc.MethodDef{Cmd: sel("viewDidChangeBackingProperties"), Fn: func(self objc.ID, cmd objc.SEL) {
+			apple.Super(self, cmd)
+			self.Send(sel("setNeedsLayout:"), true) // the line goes on a whole pixel
+		}},
 	))
 	registerWindowDelegate()
 	registerContent()

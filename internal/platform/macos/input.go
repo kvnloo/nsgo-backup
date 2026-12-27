@@ -3,6 +3,7 @@
 package macos
 
 import (
+	"math"
 	"runtime"
 	"slices"
 	"sync"
@@ -2196,6 +2197,11 @@ func inputLayout(self objc.ID, cmd objc.SEL) {
 	}
 	h := objc.Send[apple.CGSize](in.field, selIntrinsicContentSize).Height
 	y := float64(box.Origin.Y) + (float64(box.Size.Height)-h)/2
+	if window := in.field.Send(selWindow); window != 0 {
+		// On a whole pixel: AppKit stretches the editor of a field between two to whole pixels and, once the process edited another field, centers it over the field, which raises the text by up to two pixels as the field takes the focus. The cell draws at the same place either way.
+		scale := objc.Send[float64](window, sel("backingScaleFactor"))
+		y = math.Round(y*scale) / scale
+	}
 	want := apple.Rect(x, y, w, h)
 	if objc.Send[apple.CGRect](in.field, selFrame) != want {
 		// Resizing an active single-line NSTextField can make AppKit restart
