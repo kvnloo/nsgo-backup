@@ -2322,7 +2322,8 @@ func (w *window) apply(b *driver.MountBatch) {
 			if inv != invalidateNone {
 				pointerTargetsDirty, cursorDirty, inputRegionDirty = true, true, true
 			}
-			if v.kind == driver.KindScroll && resized {
+			// The laid out size, as clampOffset has it: a layout animation still shows the old one here.
+			if v.kind == driver.KindScroll && v.frame.Size != oldTarget {
 				rescroll = append(rescroll, v)
 			}
 			if v.kind == driver.KindImage && v.frame.Size != oldTarget {
