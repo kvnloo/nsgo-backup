@@ -375,7 +375,7 @@ func TestWebAudioSchedulesStarts(t *testing.T) {
 	currentTime := func() float64 { return a.output.Get("currentTime").Float() }
 	// The second voice is scheduled after the context's clock moved on. Chrome may not have rendered when the first is, as it starts rendering once a source plays, while the context already reports running.
 	starts("scheduled starts", func() {}, func() { time.Sleep(70 * time.Millisecond) })
-	// The first voice is scheduled on a suspended clock that then stays stopped for over 100 ms, past the 50 ms the anchor lets currentTime stray: both starts still land on the Go clock once it runs.
+	// The first voice is scheduled on a suspended clock that then stays stopped for over 150 ms, past the 100 ms the anchor lets currentTime fall behind: both starts still land on the Go clock once it runs.
 	starts("starts scheduled on a stopped clock", func() {
 		if _, err := await(a.output.Call("suspend")); err != nil {
 			t.Fatalf("suspend the output: %v", err)
@@ -386,7 +386,7 @@ func TestWebAudioSchedulesStarts(t *testing.T) {
 			t.Fatalf("suspend the output: %v", err)
 		}
 		stopped := currentTime()
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
 		if _, err := await(a.output.Call("resume")); err != nil {
 			t.Fatalf("resume the output: %v", err)
 		}
