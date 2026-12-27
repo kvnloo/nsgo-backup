@@ -335,6 +335,10 @@ func (st *navStack) joinParent() {
 	if parent == st.nav.Send(sel("parentViewController")) {
 		return
 	}
+	if sp := splitsOf[parent]; sp != nil && !sp.contained {
+		// The split has it join once its columns stand (contain).
+		return
+	}
 	st.leaveParent()
 	if parent != 0 {
 		parent.Send(sel("addChildViewController:"), st.nav)
