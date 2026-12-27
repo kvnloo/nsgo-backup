@@ -306,12 +306,43 @@ func (s *surface) setBlockNative(id driver.NodeID) {
 	}
 	for _, p := range s.gestures.pointers {
 		if p.pan != nil && p.pan.id != id {
-			if p.panState == 1 {
-				s.send(p.pan, s.panEvent(p, driver.GestureCancelled))
-			}
+			v := p.pan
+			active := p.panState == 1
 			p.pan = nil
 			p.panState = -1
+			if active {
+				s.send(v, s.panEventFor(v, p, driver.GestureCancelled))
+			}
 		}
+	}
+}
+
+// cancelPan cancels any pending or active pointer gestures when the page loses
+// focus or hides, reporting GestureCancelled for an active pan so views do not
+// keep stale drag state or block future pans when focus returns.
+func (s *surface) cancelPan() {
+	s.holdPointer(false)
+	g := &s.gestures
+	ps := g.pointers
+	g.pointers = nil
+	if t := g.two; t != nil {
+		g.two = nil
+		s.sendTwoFinger(t, driver.GestureCancelled)
+	}
+	for _, p := range ps {
+		v := p.pan
+		active := p.panState == 1
+		p.pan = nil
+		p.panState = -1
+		if v == nil || !active {
+			continue
+		}
+		if v.el.Truthy() && v.el.Get("hasPointerCapture").Type() == js.TypeFunction && v.el.Call("hasPointerCapture", p.id).Bool() {
+			safeCall(func() { v.el.Call("releasePointerCapture", p.id) })
+		}
+		ev := s.panEventFor(v, p, driver.GestureCancelled)
+		ev.Velocity = driver.Point{}
+		s.send(v, ev)
 	}
 }
 
@@ -364,9 +395,17 @@ func (p *pointer) readScreen(e js.Value) {
 }
 
 func (s *surface) panEvent(p *pointer, phase driver.GesturePhase) driver.Event {
+	return s.panEventFor(p.pan, p, phase)
+}
+
+func (s *surface) panEventFor(v *view, p *pointer, phase driver.GesturePhase) driver.Event {
 	vx, vy := velocity(p.samples)
-	lx, ly := p.pan.localPoint(p.x, p.y)
-	page := s.pagePoint(p.pan, p.x, p.y)
+	var lx, ly float64
+	var page driver.Point
+	if v != nil && v.el.Truthy() {
+		lx, ly = v.localPoint(p.x, p.y)
+		page = s.pagePoint(v, p.x, p.y)
+	}
 	screen := page
 	if p.hasScreen {
 		screen = driver.Point{X: driver.Points(p.screenX), Y: driver.Points(p.screenY)}

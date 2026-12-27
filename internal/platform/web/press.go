@@ -126,7 +126,9 @@ func (s *surface) closePresses() {
 func (s *surface) holdPointer(on bool) {
 	if s.pressing.held != on {
 		s.pressing.held = on
-		s.doc.Get("documentElement").Get("classList").Call("toggle", "nsgo-pointer-held", on)
+		if s.doc.Truthy() {
+			s.doc.Get("documentElement").Get("classList").Call("toggle", "nsgo-pointer-held", on)
+		}
 	}
 }
 

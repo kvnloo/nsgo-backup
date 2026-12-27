@@ -140,16 +140,19 @@ func (s *surface) watchChanges() {
 		})
 		w.tzTimer = g.Call("setInterval", w.tzTick, timeZoneCheckIntervalMS)
 	}
-	// A page that loses the focus or hides hears no key or mouse button come up, so every held one comes up then.
+	// A page that loses the focus or hides hears no key, mouse button or drag release, so held ones end then.
 	w.listeners.on(g, "blur", func(js.Value) {
 		s.aux.Cancel()
 		s.releaseKeys(driver.Modifiers{}, true)
 		s.releaseMouseButtons()
+		s.cancelPan()
 	})
 	w.listeners.on(s.doc, "visibilitychange", func(js.Value) {
 		if s.doc.Get("visibilityState").String() == "hidden" {
+			s.aux.Cancel()
 			s.releaseKeys(driver.Modifiers{}, true)
 			s.releaseMouseButtons()
+			s.cancelPan()
 		}
 	})
 	w.listeners.on(s.doc, "fullscreenchange", func(js.Value) { s.updateEnv() })
@@ -158,8 +161,10 @@ func (s *surface) watchChanges() {
 	// in its back-forward cache to show again, where it may also discard
 	// it unheard: the OnQuit handlers run then too, kept for the next.
 	w.listeners.on(g, "pagehide", func(e js.Value) {
+		s.aux.Cancel()
 		s.releaseKeys(driver.Modifiers{}, true)
 		s.releaseMouseButtons()
+		s.cancelPan()
 		s.stopHapticPattern()
 		if e.Get("persisted").Bool() {
 			if s.engine != nil {

@@ -27,6 +27,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/engine"
+	"github.com/nsgo-dev/nsgo/internal/platform/canvaslang"
 	"github.com/nsgo-dev/nsgo/internal/platform/wasmhost"
 	"github.com/nsgo-dev/nsgo/internal/platform/webstorage"
 	"github.com/nsgo-dev/nsgo/internal/platform/webstyle"
@@ -153,9 +154,16 @@ type surface struct {
 	effectStyled bool
 	// glass manages Liquid Glass via HTML-in-Canvas + WebGL 2 (glass.go).
 	glass            *glassStage
-	measureRoot      js.Value   // hidden contain:strict root isolating DOM text measurements
-	measure          js.Value   // a hidden element text is measured in
-	measureCSS       *cssBox    // its style
+	measureRoot      js.Value // hidden contain:strict root isolating DOM text measurements
+	measure          js.Value // a hidden element text is measured in
+	measureCSS       *cssBox  // its style
+	extentProbe      js.Value // hidden inline probe measuring font ascent/descent
+	extentCSS        *cssBox  // extentProbe's style
+	extentLang       string   // extentProbe's lang attribute
+	extentBase       js.Value // 0x0 baseline marker in extentProbe
+	extentTop        js.Value // 0x0 text-top marker in extentProbe
+	extentBottom     js.Value // 0x0 text-bottom marker in extentProbe
+	fontExtents      map[driver.FontKey]driver.FontExtent
 	widths           textWidths // texts measured on a canvas
 	paragraphs       map[paragraphKey]*paragraphStyle
 	classes          classSheet
@@ -955,6 +963,9 @@ type richText struct {
 	style       map[string]string
 	spans       []span
 	attachments []driver.TextAttachment
+	// aligns are the resolved CSS vertical-align values of attachments that
+	// depend on surrounding font metrics (VerticalAlignCenter).
+	aligns []string
 	// copies are what a copy takes in place of each attachment (driver.TextSpan.Copy).
 	copies []string
 	// copyItems are extra clipboard representations for single-attachment copies (driver.TextSpan.CopyItem).
@@ -1179,7 +1190,15 @@ func (s *surface) Prepare(t *driver.AttributedText) driver.PreparedText {
 	}
 	var copies []string
 	var copyItems []*driver.ClipboardItem
+	var aligns []string
 	for i, a := range t.Attachments {
+		if a.Align == driver.VerticalAlignCenter {
+			if aligns == nil {
+				aligns = make([]string, len(t.Attachments))
+			}
+			ext := s.fontExtent(placeholderStyle(t, a.Offset))
+			aligns[i] = webstyle.Px(a.Ascent(ext) - a.Size.Height)
+		}
 		for _, sp := range t.Spans {
 			if sp.Start == a.Offset {
 				if sp.Copy != "" {
@@ -1197,8 +1216,12 @@ func (s *surface) Prepare(t *driver.AttributedText) driver.PreparedText {
 			}
 		}
 	}
-	p := &preparedText{s: s, text: t.Text, language: t.Style.Font.Language, style: style, spans: spans,
-		attachments: t.Attachments, copies: copies, copyItems: copyItems, drawn: drawn, maxLines: t.MaxLines, para: ps}
+	p := &preparedText{
+		s:    s,
+		text: t.Text, language: t.Style.Font.Language, style: style, spans: spans,
+		attachments: t.Attachments, aligns: aligns, copies: copies, copyItems: copyItems,
+		drawn: drawn, maxLines: t.MaxLines, para: ps,
+	}
 	// A canvas measures no indent, so an indented text takes the DOM's.
 	if len(spans) == 0 && len(t.Attachments) == 0 && oneLine(t.Text) && t.Style.Indent <= 0 {
 		p.line = ps.line
@@ -1364,15 +1387,115 @@ func (s *surface) paragraphCSS(ps *paragraphStyle, r *richText) cssText {
 	return c
 }
 
-// verticalAligns are the CSS of the vertical aligns, which core defines
-// as CSS's vertical-align of a replaced inline box against the font
-// around it. CSS has no font-box center keyword, so VerticalAlignCenter
-// falls back to "middle".
+const maxWebFontExtents = 256
+
+// placeholderStyle returns the text style surrounding the attachment at byte
+// offset i: the enclosing span's style when one covers i, else the paragraph's.
+func placeholderStyle(t *driver.AttributedText, i int) driver.TextStyle {
+	for _, sp := range t.Spans {
+		if sp.Start <= i && i < sp.End {
+			return sp.Style
+		}
+	}
+	return t.Style
+}
+
+// fontExtent returns the ascent and descent of st's font in points, measured
+// once per FontKey against the browser's inline text-top/text-bottom box inside
+// measureRoot (falling back to Canvas2D fontBoundingBox metrics when
+// measureRoot is absent).
+func (s *surface) fontExtent(st driver.TextStyle) driver.FontExtent {
+	key := driver.FontKeyOf(st.Font)
+	if ext, ok := s.fontExtents[key]; ok {
+		return ext
+	}
+	var asc, desc float64
+	if s.doc.Truthy() && s.measureRoot.Truthy() && s.measureRoot.Get("isConnected").Bool() {
+		if !s.extentProbe.Truthy() {
+			probe := s.doc.Call("createElement", "div")
+			setStyle(probe, map[string]string{
+				"position": "absolute", "left": "0", "top": "0",
+				"white-space": "nowrap", "line-height": "normal",
+			})
+			mk := func(va string) js.Value {
+				sp := s.doc.Call("createElement", "span")
+				setStyle(sp, map[string]string{
+					"display": "inline-block", "width": "0", "height": "0", "vertical-align": va,
+				})
+				probe.Call("appendChild", sp)
+				return sp
+			}
+			probe.Call("append", "\u200b")
+			s.extentBase = mk("baseline")
+			s.extentTop = mk("text-top")
+			s.extentBottom = mk("text-bottom")
+			s.extentCSS = newCSSBox(probe)
+			s.measureRoot.Call("appendChild", probe)
+			s.extentProbe = probe
+		}
+		css := fontStyleBase(st)
+		css["line-height"] = "normal"
+		css["vertical-align"] = "baseline"
+		css["white-space"] = "nowrap"
+		s.extentCSS.set(css)
+		if s.extentLang != st.Font.Language {
+			s.extentLang = st.Font.Language
+			setAttr(s.extentProbe, "lang", st.Font.Language)
+		}
+		baseY := s.extentBase.Call("getBoundingClientRect").Get("bottom").Float()
+		topY := s.extentTop.Call("getBoundingClientRect").Get("top").Float()
+		botY := s.extentBottom.Call("getBoundingClientRect").Get("bottom").Float()
+		asc = baseY - topY
+		desc = botY - baseY
+	}
+	if !(asc+desc > 0) && s.doc.Truthy() {
+		if s.metrics.IsUndefined() || s.metrics.IsNull() {
+			s.metrics = s.doc.Call("createElement", "canvas").Call("getContext", "2d")
+		}
+		if s.metrics.Truthy() {
+			italic := "normal"
+			if st.Font.Italic {
+				italic = "italic"
+			}
+			weight := st.Font.Weight
+			if weight == 0 {
+				weight = 400
+			}
+			var lang canvaslang.Lang
+			changed := lang.Set(s.metrics, st.Font.Language)
+			lang.Font(s.metrics, italic+" "+strconv.Itoa(int(weight))+" "+webstyle.Px(st.Font.Size)+" "+cssFamily(st.Font.Family), changed)
+			m := s.metrics.Call("measureText", "H")
+			a, d := m.Get("fontBoundingBoxAscent"), m.Get("fontBoundingBoxDescent")
+			if a.Type() == js.TypeNumber && d.Type() == js.TypeNumber {
+				if fa, fd := a.Float(), d.Float(); fa+fd > 0 {
+					asc, desc = fa, fd
+				}
+			}
+		}
+	}
+	if !(asc+desc > 0) {
+		asc = float64(st.Font.Size) * 0.8
+		desc = float64(st.Font.Size) * 0.2
+	}
+	ext := driver.FontExtent{
+		Ascent:  driver.Points(max(0, asc)),
+		Descent: driver.Points(max(0, desc)),
+	}
+	if s.fontExtents == nil || len(s.fontExtents) >= maxWebFontExtents {
+		s.fontExtents = map[driver.FontKey]driver.FontExtent{}
+	}
+	s.fontExtents[key] = ext
+	return ext
+}
+
+// verticalAligns are the CSS keywords of the vertical aligns that correspond
+// directly to CSS's vertical-align of a replaced inline box against the font
+// around it; VerticalAlignCenter has no CSS keyword and resolves in Prepare to
+// a vertical-align length from the surrounding font's ascent and descent.
 var verticalAligns = map[driver.VerticalAlign]string{
 	driver.VerticalAlignTextTop:    "text-top",
 	driver.VerticalAlignTextBottom: "text-bottom",
 	driver.VerticalAlignMiddle:     "middle",
-	driver.VerticalAlignCenter:     "middle",
 }
 
 // appendText appends the text from byte start to end to el, an empty inline block of its size in place of each attachment's character: the line holds it as core.TextAttachment.Extent says, its baseline its bottom less its Descent, and its view is drawn over it. A block carries what a copy takes in its place in data-copy.
@@ -1400,6 +1523,9 @@ func (r *richText) appendText(doc, el js.Value, start, end int) {
 			glue()
 		}
 		align := verticalAligns[a.Align]
+		if i < len(r.aligns) && r.aligns[i] != "" {
+			align = r.aligns[i]
+		}
 		if align == "" {
 			align = "baseline"
 			if a.Descent > 0 {
@@ -3857,8 +3983,10 @@ func (s *surface) unmount() {
 	}
 	s.unmounting = true
 	if !s.closed {
+		s.aux.Cancel()
 		s.releaseKeys(driver.Modifiers{}, true)
 		s.releaseMouseButtons()
+		s.cancelPan()
 		s.stopHapticPattern()
 	}
 	s.closeResources()
@@ -4008,6 +4136,12 @@ func (s *surface) closeResources() {
 		s.measure.Call("remove")
 	}
 	s.measure = js.Undefined()
+	s.extentProbe = js.Undefined()
+	s.extentBase = js.Undefined()
+	s.extentTop = js.Undefined()
+	s.extentBottom = js.Undefined()
+	s.extentCSS = nil
+	s.fontExtents = nil
 	if s.measureRoot.Truthy() && s.measureRoot.Get("remove").Type() == js.TypeFunction {
 		s.measureRoot.Call("remove")
 	}
