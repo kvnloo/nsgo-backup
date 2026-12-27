@@ -612,6 +612,15 @@ func TestAppStoreDeclarationsValidationFailsBeforeAnyRequest(t *testing.T) {
 			},
 		},
 		{
+			name: "third-party encryption outside the French store",
+			yaml: "version: 1\nencryption:\n  app_description: TLS and SSH\n  contains_proprietary_cryptography: false\n  contains_third_party_cryptography: true\n  available_on_french_store: false\n",
+			wantKeys: []string{
+				"declarations.yaml",
+				"encryption",
+				"uses_non_exempt_encryption",
+			},
+		},
+		{
 			name: "missing encryption document file",
 			yaml: "version: 1\nencryption:\n  app_description: Custom cipher\n  contains_proprietary_cryptography: true\n  contains_third_party_cryptography: false\n  available_on_french_store: false\n  document: missing.pdf\n",
 			wantKeys: []string{
