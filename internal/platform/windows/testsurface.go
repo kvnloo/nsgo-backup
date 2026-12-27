@@ -993,9 +993,12 @@ func (t *testSurface) SetEnvironment(pin testhost.EnvironmentPin) error {
 func (t *testSurface) ChooseMenu(id uint32) error {
 	var err error
 	t.onMain(func() {
+		t.w.validateMenuBarNow()
 		for i, r := range t.w.chrome.entries {
 			if r.id == id {
-				postMessageW.Call(t.w.hwnd, wmCommand, uintptr(i+1), 0)
+				if !winMenuCommandDisabled(t.w.chrome.tree, uint32(i+1)) {
+					postMessageW.Call(t.w.hwnd, wmCommand, uintptr(i+1), 0)
+				}
 				return
 			}
 		}

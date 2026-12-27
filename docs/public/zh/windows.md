@@ -52,7 +52,7 @@ func App(app *core.Scope) {
 
 ## 标题栏
 
-默认标题栏会取内容顶部的颜色，与内容融为一体。`desktop.TitleBarSystem` 保留系统的不透明标题栏。
+默认标题栏会取内容顶部的颜色，与内容融为一体；在 Windows 和 Linux 上，其下的菜单栏也是如此。`desktop.TitleBarSystem` 保留系统的不透明标题栏和菜单栏。
 
 `desktop.TitleBarHidden` 去掉标题栏，适合游戏或沉浸式应用；窗口按钮保留。给你自己的标题栏加上 `Desktop.WindowDrag`，窗口仍可拖动：
 

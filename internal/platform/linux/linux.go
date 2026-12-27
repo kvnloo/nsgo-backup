@@ -45,6 +45,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/hover"
 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
 	"github.com/nsgo-dev/nsgo/internal/platform/loopback"
+	"github.com/nsgo-dev/nsgo/internal/platform/menutext"
 	"github.com/nsgo-dev/nsgo/internal/platform/queue"
 	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
 	"github.com/nsgo-dev/nsgo/internal/platform/textselect"
@@ -554,8 +555,9 @@ type window struct {
 	popover   uintptr
 	popoverID uint32
 	popupRefs map[uintptr]menuRef
-	// menuFocus retains the focus before a keyboard application-menu popup.
+	// menuFocus retains what had the focus before a menu took it, and lastFocus what has it outside menus (menuvalidate.go).
 	menuFocus        uintptr
+	lastFocus        uintptr
 	menuFocusPending bool
 	trays            map[uint32]*linuxTray
 	// transparent is set while the window or panel is undecorated and clear wherever the app draws nothing (look.go).
@@ -571,6 +573,8 @@ type menuBuild struct {
 	group  uintptr
 	prefix string
 	refs   map[uintptr]menuRef
+	// edits is what the menu's editing roles can do, once one asked (validEditingRole).
+	edits *menutext.EditState
 }
 
 // updateConfig is how the app Run runs updates. Linux has no updater of its own: a check reads the app's appcast, and package updater hands a verified package to the package manager that installed the app or replaces its AppImage, as the app's update policy chose (ResolveUpdates), or offers the release's page.
@@ -1145,6 +1149,7 @@ func (w *window) cancelPinchTimeout() {
 func (w *window) stop() {
 	w.stopMemoryPressure()
 	w.restoreMenuFocus()
+	w.keepLastFocus(0)
 	w.devFrame.close()
 	if !w.closing.Load() {
 		w.closeEngine(false)
@@ -1201,6 +1206,7 @@ func (w *window) createWindow(opts Options) {
 	}
 	w.setupInputs()
 	gSignalConnect(w.win, "close-request", cbCloseRequest, w.handle)
+	gSignalConnect(w.win, "notify::focus-widget", cbFocusWidget, w.handle)
 	gSignalConnect(w.win, "map", cbWindowMapped, w.handle)
 	for _, name := range []string{"maximized", "fullscreened", "visible", "default-width", "default-height"} {
 		gSignalConnect(w.win, "notify::"+name, cbWindowState, w.handle)
@@ -1556,6 +1562,7 @@ func (w *window) shutdown(forced bool) {
 	}
 	w.clearWaylandParent()
 	w.restoreMenuFocus()
+	w.keepLastFocus(0)
 	w.shieldScroll.reset()
 	w.wheelGesture = false
 	w.wheelLast = time.Time{}

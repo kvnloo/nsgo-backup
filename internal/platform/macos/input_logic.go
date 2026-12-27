@@ -2,7 +2,6 @@ package macos
 
 import (
 	"math"
-	"slices"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
@@ -167,48 +166,6 @@ func testEventChars(code uint16, flags uint, chars, ignoring string) (string, st
 		return s
 	}
 	return upperASCII(chars), upperASCII(ignoring)
-}
-
-// editRoleBindingNames returns the normalized key-binding spellings on macOS
-// corresponding to an Edit menu role.
-func editRoleBindingNames(role driver.MenuRole) []string {
-	switch role {
-	case driver.MenuUndo:
-		return []string{"mod+z", "meta+z"}
-	case driver.MenuRedo:
-		return []string{"mod+shift+z", "shift+meta+z"}
-	case driver.MenuCut:
-		return []string{"mod+x", "meta+x"}
-	case driver.MenuCopy:
-		return []string{"mod+c", "meta+c"}
-	case driver.MenuPaste:
-		return []string{"mod+v", "meta+v"}
-	case driver.MenuSelectAll:
-		return []string{"mod+a", "meta+a"}
-	}
-	return nil
-}
-
-// matchEditMenuBinding returns the newest active single-stroke key binding in
-// keys that handles role for the current focus use when no IME composition is
-// active.
-func matchEditMenuBinding(keys []driver.KeyBinding, role driver.MenuRole, focus driver.KeyUse, composing bool) (uint32, bool) {
-	if composing || len(keys) == 0 {
-		return 0, false
-	}
-	names := editRoleBindingNames(role)
-	if len(names) == 0 {
-		return 0, false
-	}
-	for _, b := range slices.Backward(keys) {
-		if b.Key == "" || driver.IsMultiStrokeKey(b.Key) || !b.FiresOver(focus) {
-			continue
-		}
-		if slices.Contains(names, b.Key) {
-			return b.ID, true
-		}
-	}
-	return 0, false
 }
 
 // AppKit NSUnderlineStyle bitmasks (NSAttributedString.h).

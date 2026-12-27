@@ -713,6 +713,9 @@ func (w *window) blendsCaption() bool {
 
 // applyCaption has DWM draw the title bar as captionLookFor says: blending with the content in its color on Windows 11, and on Windows 10, which has no caption colors, in the dark mode that color reads in; else the system's in the window's appearance.
 func (w *window) applyCaption() {
+	if w.chrome.bar != 0 && w.hwnd != 0 {
+		drawMenuBar.Call(w.hwnd)
+	}
 	if dwmSetWindowAttribute.Find() != nil {
 		return
 	}

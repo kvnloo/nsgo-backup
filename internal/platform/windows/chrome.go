@@ -207,6 +207,9 @@ type chrome struct {
 	revealed, menuOpen, altAlone bool
 	// barExtra is how many pixels the window grew for the menu bar, so its content keeps its height (fitMenuBar).
 	barExtra int32
+	// menuFont is the font of a blended menu bar's labels, for menuFontDPI (menuBarFont).
+	menuFont    uintptr
+	menuFontDPI uint32
 }
 
 // hidden reports whether the title bar is hidden now: full screen has
@@ -1088,6 +1091,7 @@ func (w *window) ncActivate(wParam, lParam uintptr) uintptr {
 		lParam = ^uintptr(0)
 	}
 	r, _, _ := defWindowProcW.Call(w.hwnd, wmNCActivate, wParam, lParam)
+	w.paintMenuBarBottomBorder()
 	return r
 }
 
@@ -1259,7 +1263,7 @@ func (w *window) menuChar(char uintptr) bool {
 		}
 		if len(e.Items) > 0 {
 			w.popupApplicationMenu(e.Items)
-		} else {
+		} else if !w.menuEntryDisabled(e) {
 			w.chooseMenu(menuRef{e.ID, e.Role, e.NotInText})
 		}
 		return true
@@ -1287,7 +1291,7 @@ func (w *window) showMenuBar() {
 		return
 	}
 	var refs []menuRef
-	next := buildWinMenuTree(c.menu, w.language, w.menuTypeFlags(), speakAvailable(), w.menuIconLook(), &refs)
+	next := buildWinMenuTreeValidated(c.menu, w.language, w.menuTypeFlags(), speakAvailable(), w.menuIconLook(), &refs, w.validateEditingMenuRole)
 	ops := win32MenuOps{w}
 	if c.bar != 0 {
 		c.entries = refs
@@ -1420,7 +1424,7 @@ func (win32MenuOps) deleteItem(menu uintptr, pos uint32) {
 
 func (o win32MenuOps) iconBitmap(icon driver.MenuIcon) uintptr {
 	if fn, ok := winMenuIcons.Get(); ok {
-		return fn(o.w, icon)
+		return fn(o.w, icon, o.w != nil && o.w.shownDark())
 	}
 	return 0
 }
@@ -1478,8 +1482,11 @@ func (w *window) popupFlags() uintptr {
 
 // appendMenuTo appends entries to menu, numbering their commands by their index in refs plus one, records the HBITMAPs it creates in bitmaps, and returns how many items it appended. A separator goes between items only, so the roles Windows leaves out leave no separator at either end, and a submenu left with no items is left out too (buildWinMenuTree).
 func (w *window) appendMenuTo(menu uintptr, entries []driver.MenuEntry, refs *[]menuRef, bitmaps *[]uintptr) int {
-	tree := buildWinMenuTree(entries, w.language, w.menuTypeFlags(), speakAvailable(), w.menuIconLook(), refs)
+	tree := buildWinMenuTreeValidated(entries, w.language, w.menuTypeFlags(), speakAvailable(), w.menuIconLook(), refs, w.validateEditingMenuRole)
 	syncWinMenu(win32MenuOps{w}, menu, nil, tree)
+	if w != nil {
+		w.popupHMenu, w.popupTree = menu, tree
+	}
 	if bitmaps != nil {
 		*bitmaps = appendWinMenuBitmaps(*bitmaps, tree)
 	}
@@ -1541,7 +1548,7 @@ func (w *window) chooseMenu(ref menuRef) {
 			w.toggleFullScreen()
 		}
 	case driver.MenuUndo, driver.MenuRedo, driver.MenuCut, driver.MenuCopy, driver.MenuPaste, driver.MenuPasteAndMatchStyle, driver.MenuDelete, driver.MenuSelectAll:
-		edited = w.menuEdit(ref.role)
+		edited = w.menuEdit(ref.role, ref.id != 0)
 	case driver.MenuStartSpeaking:
 		w.speakMenu(true)
 	case driver.MenuStopSpeaking:
@@ -1552,17 +1559,22 @@ func (w *window) chooseMenu(ref menuRef) {
 	}
 }
 
-// menuEdit carries out an editing role with the focused field's own keys, else the focused page's editing command, else on the text selection (Copy and Select All), reporting whether one of them took it. A focused field takes every editing role, even one it has nothing to do for.
-func (w *window) menuEdit(role driver.MenuRole) bool {
+// menuEdit carries out an editing role with the focused field's own keys, else the focused page's editing command, else, for an item with no OnSelect of its own (fallback), with the app's key binding for its shortcut, else on the text selection (Copy and Select All), reporting whether one of them took it. A focused field takes every editing role, even one it has nothing to do for.
+func (w *window) menuEdit(role driver.MenuRole, fallback bool) bool {
 	in := w.focusedField()
 	switch {
 	case in == nil:
 		if wh := webViews.Load(); wh != nil && wh.edit(w, role) {
 			return true
 		}
+		if !fallback && w.editMenuBinding(role, true) {
+			return true
+		}
 		return w.selectionEdit(role)
 	case role == driver.MenuPasteAndMatchStyle:
-		w.paste(in)
+		if in.editable() {
+			w.paste(in)
+		}
 	case role == driver.MenuDelete:
 		// Delete removes the selection alone, as the field's context menu does; with none it would remove the character after the caret.
 		if in.model.hasSelection() {

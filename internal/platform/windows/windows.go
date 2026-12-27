@@ -612,6 +612,8 @@ type window struct {
 	popupChoice *uint32
 	// popupShown are the items of the context menu tracking.
 	popupShown []driver.MenuEntry
+	popupHMenu uintptr
+	popupTree  []winMenuItem
 	// trayOpen tracks the tray popup menu currently inside TrackPopupMenuEx so
 	// live ItemTrayMenu updates refresh its labels, states, and command IDs in place.
 	trayOpen *openTrayMenu
@@ -3827,6 +3829,14 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 		w.menuLoop(message == wmEnterMenuLoop, wParam != 0)
+	case wmInitMenu:
+		if !w.embedded {
+			w.initMenu(wParam)
+		}
+	case wmInitMenuPopup:
+		if !w.embedded && lParam>>16&0xffff == 0 {
+			w.initMenu(wParam)
+		}
 	case wmSettingChange:
 		// Theme ("ImmersiveColorSet"), locale, time zone ("intl") and accessibility changes.
 		if isTimeZoneSettingChange(lParam) {
@@ -4198,6 +4208,24 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		if !w.embedded && w.hidden() {
 			return 0
 		}
+	case wmUAHDrawMenu:
+		if !w.embedded {
+			if r, ok := w.uahDrawMenu(lParam); ok {
+				return r
+			}
+		}
+	case wmUAHDrawMenuItem:
+		if !w.embedded {
+			if r, ok := w.uahDrawMenuItem(lParam); ok {
+				return r
+			}
+		}
+	case wmNCPaint:
+		if !w.embedded && w.blendsMenuBar() {
+			r, _, _ := defWindowProcW.Call(hwnd, uintptr(message), wParam, lParam)
+			w.paintMenuBarBottomBorder()
+			return r
+		}
 	case wmNCActivate:
 		if !w.embedded {
 			return w.ncActivate(wParam, lParam)
@@ -4517,6 +4545,7 @@ func (w *window) onDestroy(hwnd uintptr) {
 		fn(w)
 	}
 	w.freeMenuBitmaps()
+	w.freeMenuFont()
 	w.canvasLists.Clear()
 	if fn, ok := winCanvasClose.Get(); ok {
 		fn(w)

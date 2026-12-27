@@ -12,6 +12,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/caption"
+	"github.com/nsgo-dev/nsgo/internal/platform/menutext"
 )
 
 // Keyvals GTK uses for named keys.
@@ -2287,7 +2288,7 @@ func (w *window) menuChosen(ref menuRef) bool {
 }
 
 func (w *window) menuChosenFor(ref menuRef, owner *window) bool {
-	if (ref.role.EditsText() || ref.role == driver.MenuPasteAndMatchStyle) && w.menuEdit(ref.role) {
+	if menutext.IsEditingRole(ref.role) && w.menuEdit(ref.role, ref.id != 0) {
 		return true
 	}
 	if ref.id != 0 {
@@ -2325,8 +2326,8 @@ func (w *window) menuChosenFor(ref menuRef, owner *window) bool {
 	return true
 }
 
-// menuEdit carries out an editing role in the focused field, else the focused page, else the text selection (Copy and Select All), reporting whether one of them took it.
-func (w *window) menuEdit(role driver.MenuRole) bool {
+// menuEdit carries out an editing role in the focused field, else the focused page, else, for an item with no OnSelect of its own (fallback), with the app's key binding for its shortcut, else on the text selection (Copy and Select All), reporting whether one of them took it.
+func (w *window) menuEdit(role driver.MenuRole, fallback bool) bool {
 	if w.focus != nil {
 		if role == driver.MenuSelectAll && w.focus.textView == 0 {
 			gtkEditableSelectRegion(w.focus.entry, 0, -1)
@@ -2338,11 +2339,19 @@ func (w *window) menuEdit(role driver.MenuRole) bool {
 			driver.MenuPaste: "clipboard.paste", driver.MenuPasteAndMatchStyle: "clipboard.paste",
 			driver.MenuDelete: "selection.delete", driver.MenuSelectAll: "selection.select-all",
 		}[role]
-		gtkWidgetActivateAction(w.focus.entry, cstr(action), 0)
+		gtkWidgetActivateAction(editorWidget(w.focus), cstr(action), 0)
 		return true
 	}
 	if wh := webViews.Load(); wh != nil && wh.edit(w, role) {
 		return true
+	}
+	if !fallback {
+		if id, ok := w.editBinding(role); ok {
+			if id != 0 {
+				w.engine.Dispatch(driver.Event{Kind: driver.EventKey, Count: id})
+			}
+			return true
+		}
 	}
 	return w.selectionEdit(role)
 }

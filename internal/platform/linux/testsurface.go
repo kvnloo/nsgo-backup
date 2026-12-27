@@ -957,6 +957,7 @@ func (t *testSurface) ChooseMenu(id uint32) error {
 			err = testhost.ErrNoMenu
 			return
 		}
+		t.w.validateMenuBar()
 		for action, r := range t.w.actionRefs {
 			if r.id == id {
 				gActionActivate(action, 0)

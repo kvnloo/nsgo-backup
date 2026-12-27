@@ -54,7 +54,7 @@ Keep resize handlers quick: a resize waits up to 16 ms for your layout.
 
 ## Title bars
 
-The default title bar takes the color along the top of your content, so it blends in. `desktop.TitleBarSystem` keeps the system's opaque bar.
+The default title bar takes the color along the top of your content, so it blends in, and so does the menu bar below it on Windows and Linux. `desktop.TitleBarSystem` keeps the system's opaque bars.
 
 `desktop.TitleBarHidden` removes the title bar, as a game or immersive app wants; the window controls stay. Mark your own bar with `Desktop.WindowDrag` so the window still moves:
 

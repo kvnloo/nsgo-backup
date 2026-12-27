@@ -753,7 +753,7 @@ func (w *window) showPopupMenu(entries []driver.MenuEntry, p driver.Point, id ui
 	if w.popover != 0 {
 		gtkPopoverPopdown(w.popover) // reports the one before closed
 	}
-	if keyboard {
+	if keyboard && !w.menuFocusPending {
 		w.menuFocus, w.menuFocusPending = gtkWindowGetFocus(w.toplevel()), true
 		if w.menuFocus != 0 {
 			gObjectRefSink(w.menuFocus)
@@ -808,9 +808,7 @@ func popoverClosedCallback(popover, data uintptr) {
 	id := w.popoverID
 	if w.popover == popover {
 		w.popover, w.popoverID = 0, 0
-		if id == 0 {
-			w.restoreMenuFocus()
-		}
+		w.restoreMenuFocus()
 	}
 	if !w.post(func() {
 		dropPopover(popover)

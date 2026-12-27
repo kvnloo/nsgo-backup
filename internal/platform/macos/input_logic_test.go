@@ -122,36 +122,6 @@ func TestBackspaceMenuShortcutUsesNSDeleteCharacter(t *testing.T) {
 	}
 }
 
-func TestMatchEditMenuBinding(t *testing.T) {
-	keys := []driver.KeyBinding{
-		{ID: 1, Key: "mod+z"},
-		{ID: 2, Key: "mod+shift+z"},
-		{ID: 3, Key: "mod+c"},
-		{ID: 4, Key: "mod+z mod+x", InText: true},
-	}
-	if id, ok := matchEditMenuBinding(keys, driver.MenuUndo, 0, false); !ok || id != 1 {
-		t.Fatalf("MenuUndo unfocused = (%d, %v), want (1, true)", id, ok)
-	}
-	if id, ok := matchEditMenuBinding(keys, driver.MenuRedo, 0, false); !ok || id != 2 {
-		t.Fatalf("MenuRedo unfocused = (%d, %v), want (2, true)", id, ok)
-	}
-	if id, ok := matchEditMenuBinding(keys, driver.MenuCopy, 0, false); !ok || id != 3 {
-		t.Fatalf("MenuCopy unfocused = (%d, %v), want (3, true)", id, ok)
-	}
-	// While editing text, KeyNotEditing bindings yield to the text editor.
-	if id, ok := matchEditMenuBinding(keys, driver.MenuUndo, driver.KeyUseText, false); ok || id != 0 {
-		t.Fatalf("MenuUndo while editing = (%d, %v), want (0, false)", id, ok)
-	}
-	// While composing, bindings yield to the input method.
-	if id, ok := matchEditMenuBinding(keys, driver.MenuUndo, 0, true); ok || id != 0 {
-		t.Fatalf("MenuUndo while composing = (%d, %v), want (0, false)", id, ok)
-	}
-	// Unbound role returns false.
-	if id, ok := matchEditMenuBinding(keys, driver.MenuPaste, 0, false); ok || id != 0 {
-		t.Fatalf("MenuPaste unbound = (%d, %v), want (0, false)", id, ok)
-	}
-}
-
 func TestRelativeMarkedSelection(t *testing.T) {
 	cases := []struct {
 		name                             string
