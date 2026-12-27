@@ -656,7 +656,7 @@ func (c *appStoreClient) syncContentRightsDeclaration(ctx context.Context, appID
 
 func (c *appStoreClient) syncEncryptionDeclaration(ctx context.Context, appID string, desired *appStoreEncryptionConfig, docPath string, dryRun bool) ([]string, error) {
 	var listResp ascListResponse
-	if err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("/v1/apps/%s/appEncryptionDeclarations", url.PathEscape(appID)), nil, &listResp); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/appEncryptionDeclarations?"+url.Values{"filter[app]": {appID}}.Encode(), nil, &listResp); err != nil {
 		return nil, err
 	}
 

@@ -200,7 +200,7 @@ func (f *fakeASCDeclarationsServer) handle(w http.ResponseWriter, r *http.Reques
 			"data": map[string]any{"id": f.ageRatingID, "type": "ageRatingDeclarations"},
 		})
 
-	case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/"+f.appID+"/appEncryptionDeclarations":
+	case r.Method == http.MethodGet && r.URL.Path == "/v1/appEncryptionDeclarations" && r.URL.Query().Get("filter[app]") == f.appID:
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": f.encryptionDecls})
 
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/appEncryptionDeclarations":
