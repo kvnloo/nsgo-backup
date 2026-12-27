@@ -228,6 +228,12 @@ public class Paint {
         bounds.set(0, -Math.round(textSize * 0.6f), Math.round(measureText(text, start, end)), 0);
     }
 
+    /** Counts from the side the run's direction starts at, as Android's does. */
+    public float getRunAdvance(CharSequence text, int start, int end, int contextStart, int contextEnd,
+            boolean isRtl, int offset) {
+        return measureText(text, start, offset);
+    }
+
     public float measureText(CharSequence text, int start, int end) {
         if (end <= start) return 0f;
         String sub = text.subSequence(start, end).toString();

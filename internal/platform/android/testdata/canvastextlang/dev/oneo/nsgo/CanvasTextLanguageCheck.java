@@ -161,7 +161,7 @@ public final class CanvasTextLanguageCheck {
             boolean expectGrad = in.readUnsignedByte() != 0;
             boolean expectShadow = in.readUnsignedByte() != 0;
             boolean expectOutline = in.readUnsignedByte() != 0;
-            boolean expectShear = in.readUnsignedByte() != 0;
+            boolean expectEmoji = in.readUnsignedByte() != 0;
             byte[] ops = new byte[in.readInt()];
             in.readFully(ops);
 
@@ -170,22 +170,25 @@ public final class CanvasTextLanguageCheck {
             Canvas c = new Canvas(bm);
             CanvasNode.play(c, 220, 200, ops);
 
-            if (c.draws.size() != 3) {
-                throw new AssertionError(mode + ": draw count = " + c.draws.size() + ", want 3");
+            // Beside emoji, each op draws its letters' outline and then its emoji, the only one sheared.
+            int per = expectEmoji ? 2 : 1;
+            if (c.draws.size() != 3 * per) {
+                throw new AssertionError(mode + ": draw count = " + c.draws.size() + ", want " + 3 * per);
             }
             String[] wantTags = {"ja", "default", "zh-Hans"};
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < c.draws.size(); i++) {
                 Canvas.RecordedDraw d = c.draws.get(i);
-                String wantKind = expectOutline ? "path" : "text";
+                boolean emoji = i % per == 1;
+                String wantKind = expectOutline && !emoji ? "path" : "text";
                 if (!wantKind.equals(d.kind)) {
-                    throw new AssertionError(mode + " op " + i + ": kind = " + d.kind + ", want " + wantKind);
+                    throw new AssertionError(mode + " draw " + i + ": kind = " + d.kind + ", want " + wantKind);
                 }
-                if (!wantTags[i].equals(d.localeTag)) {
-                    throw new AssertionError(mode + " op " + i + ": locale = " + d.localeTag + ", want " + wantTags[i]);
+                if (!wantTags[i / per].equals(d.localeTag)) {
+                    throw new AssertionError(mode + " draw " + i + ": locale = " + d.localeTag + ", want " + wantTags[i / per]);
                 }
                 if (d.stroked != expectStroke || d.gradient != expectGrad
-                        || d.shadowed != expectShadow || d.sheared != expectShear) {
-                    throw new AssertionError(mode + " op " + i + ": flags stroke=" + d.stroked
+                        || d.shadowed != expectShadow || d.sheared != emoji) {
+                    throw new AssertionError(mode + " draw " + i + ": flags stroke=" + d.stroked
                             + " grad=" + d.gradient + " shadow=" + d.shadowed + " shear=" + d.sheared);
                 }
             }

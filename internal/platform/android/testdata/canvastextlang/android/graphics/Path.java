@@ -2,6 +2,7 @@ package android.graphics;
 
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
+import java.awt.geom.Rectangle2D;
 
 public final class Path {
     public enum FillType { WINDING, EVEN_ODD }
@@ -36,6 +37,14 @@ public final class Path {
 
     public void addOval(RectF oval, Direction dir) {
         awt.append(new Ellipse2D.Float(oval.left, oval.top, oval.right - oval.left, oval.bottom - oval.top), false);
+    }
+
+    public void addPath(Path src) { awt.append(src.awt, false); }
+    public boolean isEmpty() { return awt.getCurrentPoint() == null; }
+
+    public void computeBounds(RectF bounds, boolean exact) {
+        Rectangle2D r = awt.getBounds2D();
+        bounds.set((float) r.getMinX(), (float) r.getMinY(), (float) r.getMaxX(), (float) r.getMaxY());
     }
 
     public void transform(Matrix matrix, Path dst) {

@@ -100,8 +100,6 @@ func TestWriteDrawingWithLanguageGatesWireBytes(t *testing.T) {
 
 func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 	testhost.RequireSource(t)
-	javac, java := androidJDK(t)
-
 	const sample = "骨直。"
 	encodeOps := func(d *driver.Drawing) []byte {
 		var w writer
@@ -146,7 +144,7 @@ func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 	input.buf = append(input.buf, combinedOps...)
 
 	// 2. Per-mode drawings covering filled, stroked, gradient (fill & stroke), shadowed,
-	// geometric-precision outlines, and geometric-precision color-glyph shear.
+	// geometric-precision outlines, and those beside color glyphs.
 	grad := driver.CanvasLinear(10, 0, 130, 0,
 		driver.GradientStop{Offset: 0, Color: driver.RGB(0x1133bb)},
 		driver.GradientStop{Offset: 1, Color: driver.RGB(0xdd2244)},
@@ -154,7 +152,7 @@ func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 	type modeSpec struct {
 		name                   string
 		stroke, gradient, shad bool
-		outline, shear         bool
+		outline, emoji         bool
 		build                  func() *driver.Drawing
 	}
 	threeLines := func(text string, setup func(*driver.Drawing), drawLine func(*driver.Drawing, string, float32, driver.Font)) *driver.Drawing {
@@ -231,7 +229,19 @@ func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 			},
 		},
 		{
-			name: "geometric_emoji_shear", shear: true,
+			name: "geometric_beside_emoji_stroked_gradient_shadow", stroke: true, gradient: true, shad: true, outline: true, emoji: true,
+			build: func() *driver.Drawing {
+				return threeLines(sample+"😀",
+					func(d *driver.Drawing) {
+						d.SetStrokeGradient(grad).SetLineWidth(1.5).
+							SetShadow(driver.RGBA(0x2266cc, 0.8), 3, 3, 5).
+							SetTextRendering(driver.TextRenderingGeometricPrecision)
+					},
+					func(d *driver.Drawing, s string, y float32, f driver.Font) { d.StrokeText(s, 10, y, f) })
+			},
+		},
+		{
+			name: "geometric_beside_emoji", outline: true, emoji: true,
 			build: func() *driver.Drawing {
 				return threeLines(sample+"😀",
 					func(d *driver.Drawing) {
@@ -255,7 +265,7 @@ func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 		input.byte(b2u8(m.gradient))
 		input.byte(b2u8(m.shad))
 		input.byte(b2u8(m.outline))
-		input.byte(b2u8(m.shear))
+		input.byte(b2u8(m.emoji))
 		ops := encodeOps(m.build())
 		input.u32(uint32(len(ops)))
 		input.buf = append(input.buf, ops...)
@@ -286,8 +296,31 @@ func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 	input.buf = append(input.buf, splitOps...)
 	input.u32(animOffset)
 
-	// Compile real runtime sources + testdata/canvastextlang (inheriting non-overridden stand-ins from testdata/hiddenspan).
-	classes := t.TempDir()
+	java, classes := compileCanvasText(t)
+	cmd := exec.CommandContext(t.Context(), java, "-Djava.awt.headless=true", "-cp", classes, "dev.oneo.nsgo.CanvasTextLanguageCheck")
+	cmd.Stdin = bytes.NewReader(input.buf)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("CanvasTextLanguageCheck: %v\n%s", err, &stderr)
+	}
+	if len(out) != 1 {
+		t.Fatalf("unexpected JVM output len = %d", len(out))
+	}
+	if out[0] == 0 {
+		t.Log("host JVM lacks distinct ja and zh-Hans CJK fonts; verified Paint.setTextLocale, reset, modes, MeasureText parity and CanvasSplit")
+	}
+}
+
+// compileCanvasText compiles CanvasNode and what it uses with
+// testdata/canvastextlang, which takes the stand-ins it does not override
+// from testdata/hiddenspan, and returns the java to run its checks with and
+// their class path.
+func compileCanvasText(t *testing.T) (java, classes string) {
+	t.Helper()
+	javac, java := androidJDK(t)
+	classes = t.TempDir()
 	args := []string{"-encoding", "UTF-8", "-d", classes}
 	for _, src := range []string{
 		"Protocol", "FontFallback", "Text", "CanvasNode", "CanvasSplit",
@@ -332,18 +365,5 @@ func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 	if out, err := exec.CommandContext(t.Context(), javac, args...).CombinedOutput(); err != nil {
 		t.Fatalf("javac: %v\n%s", err, out)
 	}
-	cmd := exec.CommandContext(t.Context(), java, "-Djava.awt.headless=true", "-cp", classes, "dev.oneo.nsgo.CanvasTextLanguageCheck")
-	cmd.Stdin = bytes.NewReader(input.buf)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("CanvasTextLanguageCheck: %v\n%s", err, &stderr)
-	}
-	if len(out) != 1 {
-		t.Fatalf("unexpected JVM output len = %d", len(out))
-	}
-	if out[0] == 0 {
-		t.Log("host JVM lacks distinct ja and zh-Hans CJK fonts; verified Paint.setTextLocale, reset, modes, MeasureText parity and CanvasSplit")
-	}
+	return java, classes
 }

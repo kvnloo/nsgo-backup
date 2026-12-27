@@ -16,7 +16,7 @@ import (
 // filled, and stroked in the row below, and checks on the screen that its
 // ink follows evenly on both axes and its fill stays on its stroke, where
 // glyphs snapped to the pixel grid would jump — both for plain text and for
-// letters beside a color emoji (#6230).
+// letters beside a color emoji (#6230, #6649).
 func TestCanvasGeometricTextMovesSmoothly(t *testing.T) {
 	if nsgotest.Target() == "" {
 		t.Skip("run with nsgo test -target")
@@ -36,9 +36,6 @@ func TestCanvasGeometricTextMovesSmoothly(t *testing.T) {
 		{name: "beside-emoji", text: "Hg   \U0001F44D\U0001F3FD", cellW: 76},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "beside-emoji" && nsgotest.Target() == "android" {
-				t.Skip("Android whole-run colorGlyphs fallback tracked in #6649")
-			}
 			var scale float32
 			var inkW int
 			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {

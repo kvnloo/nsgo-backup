@@ -27,9 +27,21 @@ public class Canvas {
         public final boolean gradient;
         public final boolean shadowed;
         public final boolean sheared;
+        /** A path's outline; a text's left edge and direction. */
+        public final Path path;
+        public final float x;
+        public final boolean rtl;
 
         RecordedDraw(String kind, String text, String localeTag, boolean stroked,
                 boolean gradient, boolean shadowed, boolean sheared) {
+            this(kind, text, localeTag, stroked, gradient, shadowed, sheared, null, 0f, false);
+        }
+
+        RecordedDraw(String kind, String text, String localeTag, boolean stroked,
+                boolean gradient, boolean shadowed, boolean sheared, Path path, float x, boolean rtl) {
+            this.path = path;
+            this.x = x;
+            this.rtl = rtl;
             this.kind = kind;
             this.text = text;
             this.localeTag = localeTag;
@@ -131,13 +143,22 @@ public class Canvas {
     }
 
     public void drawPath(Path path, Paint paint) {
-        record("path", "", paint);
+        record("path", "", paint, path, 0f, false);
         Graphics2D g = active();
         if (g != null) renderShape(g, path.awt, paint);
     }
 
     public void drawText(String text, float x, float y, Paint paint) {
-        record("text", text, paint);
+        drawText(text, x, y, false, paint);
+    }
+
+    public void drawTextRun(CharSequence text, int start, int end, int contextStart, int contextEnd,
+            float x, float y, boolean isRtl, Paint paint) {
+        drawText(text.subSequence(start, end).toString(), x, y, isRtl, paint);
+    }
+
+    private void drawText(String text, float x, float y, boolean rtl, Paint paint) {
+        record("text", text, paint, null, x, rtl);
         Graphics2D g = active();
         if (g == null || text.isEmpty()) return;
         GlyphVector gv = paint.awtFont().createGlyphVector(Paint.FRC, text);
@@ -145,7 +166,7 @@ public class Canvas {
         renderShape(g, shape, paint);
     }
 
-    private void record(String kind, String text, Paint paint) {
+    private void record(String kind, String text, Paint paint, Path path, float x, boolean rtl) {
         Locale loc = paint.getTextLocale();
         String tag = loc == null ? "default" : loc.toLanguageTag();
         float[] v = new float[9];
@@ -158,7 +179,10 @@ public class Canvas {
                 paint.getStyle() == Paint.Style.STROKE,
                 paint.getShader() != null,
                 paint.hasShadow(),
-                sheared));
+                sheared,
+                path,
+                x,
+                rtl));
     }
 
     private static java.awt.Color awtColor(int argb) {

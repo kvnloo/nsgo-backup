@@ -15,6 +15,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PathMeasure;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.RadialGradient;
@@ -25,6 +26,8 @@ import android.graphics.SweepGradient;
 import android.graphics.Typeface;
 import android.icu.lang.UCharacter;
 import android.icu.lang.UProperty;
+import android.icu.text.Bidi;
+import android.icu.text.BidiRun;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.MotionEvent;
@@ -36,6 +39,7 @@ import android.view.accessibility.AccessibilityNodeProvider;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -1769,52 +1773,172 @@ class CanvasNode extends View {
             if (Build.VERSION.SDK_INT >= 26) paint.setFontVariationSettings(variations);
             canvas.save();
             canvas.concat(state.ctm);
-            if (geometric && !colorGlyphs(text)) {
+            boolean color = geometric && colorGlyphs(text);
+            int[] emoji = color ? emojiRuns(text) : null;
+            if (geometric && (!color || emoji.length > 0)) {
                 // Skia places glyphs at quarter pixels across, while their
                 // unhinted outlines, filled or stroked, go where they are
                 // on the backing bitmap (geometricText).
                 paint.setHinting(Paint.HINTING_OFF);
                 Path outline = new Path();
                 paint.getTextPath(text, 0, text.length(), x, y, outline);
-                draw(() -> canvas.drawPath(outline, paint), true);
+                ArrayList<GlyphRun> glyphs = color ? glyphRuns(text, emoji, x) : new ArrayList<>();
+                for (GlyphRun run : glyphs) dropOutline(outline, text, run, y);
+                draw(() -> {
+                    canvas.drawPath(outline, paint);
+                    for (GlyphRun run : glyphs) {
+                        canvas.save();
+                        shearText(run.x + run.advance / 2f);
+                        canvas.drawTextRun(text, run.start, run.end, 0, text.length(), run.x, y, run.rtl, paint);
+                        canvas.restore();
+                    }
+                }, true);
             } else {
-                if (geometric) shearText(text, x);
+                if (geometric) shearText(x + paint.measureText(text) / 2f);
                 draw(() -> canvas.drawText(text, x, y, paint), true);
             }
             canvas.restore();
         }
 
+        /** Part of a text, in one direction, that draws as glyphs beside the others' outlines. */
+        private static final class GlyphRun {
+            final int start, end;
+            final boolean rtl;
+            /** Its left edge where the whole text places it, and its width. */
+            final float x, advance;
+
+            GlyphRun(int start, int end, boolean rtl, float x, float advance) {
+                this.start = start;
+                this.end = end;
+                this.rtl = rtl;
+                this.x = x;
+                this.advance = advance;
+            }
+        }
+
         /**
-         * Reports whether text may draw color glyphs, such as emoji, which
-         * have no outlines to fill, so its geometric-precision run still
-         * draws as glyphs.
+         * Reports whether text may draw color glyphs, such as emoji, or
+         * holds a character emoji are made with, such as a joiner.
          */
         private static boolean colorGlyphs(String text) {
             for (int i = 0; i < text.length(); ) {
                 int cp = text.codePointAt(i);
                 // ASCII's digits, # and * draw as emoji only when U+FE0F, which this finds, follows.
-                if (cp > 0x7F && (UCharacter.hasBinaryProperty(cp, UProperty.EMOJI)
-                        || UCharacter.hasBinaryProperty(cp, UProperty.EMOJI_COMPONENT))) {
-                    return true;
-                }
+                if (emojiPart(cp)) return true;
                 i += Character.charCount(cp);
             }
             return false;
         }
 
+        private static boolean emojiPart(int cp) {
+            return cp > 0x7F && (UCharacter.hasBinaryProperty(cp, UProperty.EMOJI)
+                    || UCharacter.hasBinaryProperty(cp, UProperty.EMOJI_COMPONENT));
+        }
+
         /**
-         * Shears a geometric-precision text's y by its x around its middle,
-         * TEXT_SHEAR in device space: Skia rounds the baseline of glyphs
-         * under a transform it counts axis-aligned, skewed under 1/4096,
-         * even with subpixel text, as the web backend's shearText says.
+         * Returns the starts and ends of text's emoji, which have no
+         * outlines to fill, each run as long as they follow one another
+         * and whole sequences: joined ones, skin tones, flags and keycaps.
          */
-        private void shearText(String text, float x) {
+        private static int[] emojiRuns(String text) {
+            int[] runs = new int[0];
+            int n = text.length();
+            for (int i = 0; i < n; ) {
+                int cp = text.codePointAt(i);
+                int end = i + Character.charCount(cp);
+                char next = end < n ? text.charAt(end) : 0;
+                // A joiner or selector without an emoji before it shapes letters, such as Persian's.
+                if (!UCharacter.hasBinaryProperty(cp, UProperty.EMOJI)
+                        || cp <= 0x7F && next != 0xFE0F && next != 0x20E3) {
+                    i = end;
+                    continue;
+                }
+                while (end < n) {
+                    cp = text.codePointAt(end);
+                    if (!emojiPart(cp) && cp != 0xFE0E) break;
+                    end += Character.charCount(cp);
+                }
+                int k = runs.length;
+                if (k > 0 && runs[k - 1] == i) {
+                    runs[k - 1] = end;
+                } else {
+                    runs = Arrays.copyOf(runs, k + 2);
+                    runs[k] = i;
+                    runs[k + 1] = end;
+                }
+                i = end;
+            }
+            return runs;
+        }
+
+        /**
+         * Places the emoji runs of text drawn at x, in the paint's font,
+         * where drawText does: it orders the directions as ICU does and
+         * advances over the whole of each, so kerning beside an emoji stays.
+         */
+        private ArrayList<GlyphRun> glyphRuns(String text, int[] emoji, float x) {
+            ArrayList<GlyphRun> out = new ArrayList<>();
+            Bidi bidi = new Bidi();
+            bidi.setPara(text, Bidi.LEVEL_DEFAULT_LTR, null);
+            for (int i = 0; i < bidi.countRuns(); i++) {
+                BidiRun part = bidi.getVisualRun(i);
+                int start = part.getStart(), limit = part.getLimit();
+                boolean rtl = part.isOddRun();
+                float width = advance(text, start, limit, rtl, limit);
+                for (int e = 0; e < emoji.length; e += 2) {
+                    int from = Math.max(emoji[e], start), to = Math.min(emoji[e + 1], limit);
+                    if (from >= to) continue;
+                    // From the side the direction starts at.
+                    float before = advance(text, start, limit, rtl, from);
+                    float after = advance(text, start, limit, rtl, to);
+                    out.add(new GlyphRun(from, to, rtl, x + (rtl ? width - after : before), after - before));
+                }
+                x += width;
+            }
+            return out;
+        }
+
+        private float advance(String text, int start, int end, boolean rtl, int to) {
+            return paint.getRunAdvance(text, start, end, 0, text.length(), rtl, to);
+        }
+
+        /**
+         * Takes run's glyphs out of its text's outline, so none draws twice.
+         * Color glyphs have no outline there on API 35, but those a text font
+         * draws, such as Roboto's ©, do.
+         */
+        private void dropOutline(Path outline, String text, GlyphRun run, float y) {
+            Path own = new Path();
+            paint.getTextPath(text, run.start, run.end, run.x, y, own);
+            if (own.isEmpty()) return;
+            RectF box = new RectF(), bounds = new RectF();
+            own.computeBounds(box, true);
+            float slack = paint.getTextSize() / 256f; // for rounding
+            box.inset(-slack, -slack);
+            Path kept = new Path();
+            PathMeasure contours = new PathMeasure(outline, false);
+            do {
+                Path contour = new Path();
+                if (!contours.getSegment(0f, contours.getLength(), contour, true)) continue;
+                if (contours.isClosed()) contour.close();
+                contour.computeBounds(bounds, true);
+                if (!box.contains(bounds)) kept.addPath(contour);
+            } while (contours.nextContour());
+            outline.set(kept);
+        }
+
+        /**
+         * Shears a geometric-precision text's y by its x around mid, its
+         * middle, TEXT_SHEAR in device space: Skia rounds the baseline of
+         * glyphs under a transform it counts axis-aligned, skewed under
+         * 1/4096, even with subpixel text, as the web backend's shearText says.
+         */
+        private void shearText(float mid) {
             float[] v = new float[9];
             canvas.getMatrix().getValues(v);
             float scale = (float) Math.sqrt(Math.abs(v[Matrix.MSCALE_X] * v[Matrix.MSCALE_Y] - v[Matrix.MSKEW_X] * v[Matrix.MSKEW_Y]));
             if (!(scale > 0f)) return;
             float e = TEXT_SHEAR / scale;
-            float mid = x + paint.measureText(text) / 2f;
             Matrix shear = new Matrix();
             shear.setValues(new float[] {1f, 0f, 0f, e, 1f, -e * mid, 0f, 0f, 1f});
             canvas.concat(shear);
