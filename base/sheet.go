@@ -19,7 +19,9 @@ import (
 // Env.KeyboardHeight is positive, a bottom sheet lifts above the
 // keyboard, subtracts the keyboard height from its bottom safe-area
 // inset, caps its maximum height to the remaining height below the top
-// safe area, and calls Scope.DismissKeyboard when closing.
+// safe area, and calls Scope.DismissKeyboard when closing. A sheet that
+// opens while the keyboard is up takes it from what is behind: a field
+// inside with AutoFocus gets it, else it is dismissed.
 //
 // A bottom sheet given Detents rests at one of those heights, as tall as
 // the largest and lower for a smaller one: a drag moves it between them,

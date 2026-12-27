@@ -99,6 +99,10 @@ func (m *Motion) follow(open bool) {
 		if m.shown.GetUntracked() {
 			return
 		}
+		if core.Untracked(m.cx, m.cx.Env().KeyboardHeight) > 0 {
+			// Before the content is mounted: a field in it with AutoFocus asks for the focus after this, and keeps the keyboard up.
+			m.cx.DismissKeyboard()
+		}
 		m.fade.Set(0)
 		m.drag.Set(0)
 		m.shown.Set(true)
