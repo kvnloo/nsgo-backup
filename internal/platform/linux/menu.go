@@ -178,6 +178,7 @@ func (w *window) syncMenuBar() {
 	gtkWidgetSetVisible(bar, 1)
 	w.menuBar = bar
 	w.watchBarMenus()
+	w.setBarFocus(false)
 }
 
 // menuIconLook names what a menu icon's pixels depend on besides the icon: their size in pixels and, for a template icon, the appearance it is tinted for.

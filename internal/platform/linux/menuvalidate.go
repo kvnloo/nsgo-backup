@@ -12,6 +12,8 @@ import (
 )
 
 // GTK moves the keyboard focus into a menu it opens and does not give it back, so the window remembers what had it: the editing roles are validated against, and carried out on, that widget (restoreMenuFocus). GMenu has no hook before a menu shows, so the roles' actions are validated as each menu of the bar emits "show", before GTK draws it.
+//
+// The bar takes the focus only while one of its menus shows (setBarFocus): up to 4.16 GTK focuses the bar's item the pointer enters, which it also does as a menu goes from under the pointer, after the focus was given back.
 
 var (
 	gtkPopoverGetType   func() uintptr
@@ -40,6 +42,9 @@ func focusWidgetCallback(_, _, data uintptr) {
 	default:
 		if f != 0 && w.menuFocusPending {
 			w.dropMenuFocus()
+			if w.menuBar != 0 && !w.barMenuOpen() {
+				w.setBarFocus(false)
+			}
 		}
 		w.keepLastFocus(f)
 	}
@@ -77,6 +82,9 @@ func (w *window) dropMenuFocus() {
 	w.menuFocus, w.menuFocusPending = 0, false
 }
 
+// setBarFocus lets the menu bar take the focus or not.
+func (w *window) setBarFocus(on bool) { gtkWidgetSetCanFocus(w.menuBar, boolInt(on)) }
+
 // watchBarMenus connects the menus of the menu bar GTK made since the last sync.
 func (w *window) watchBarMenus() {
 	bindMenuValidation()
@@ -95,29 +103,38 @@ func (w *window) watchBarMenus() {
 	}
 }
 
-// barMenuShowCallback validates the bar's editing roles as one of its menus shows. GTK has just focused the menu's first enabled item, which may be another now.
+// barMenuShowCallback validates the bar's editing roles as one of its menus shows. The focus enters the menu first, which keeps the editor that had it, and then goes to the first enabled item, which may be another now.
 func barMenuShowCallback(popover, data uintptr) {
 	w := windowOf(data)
 	if w == nil || w.closing.Load() {
 		return
 	}
+	const tabForward = 0 // GTK_DIR_TAB_FORWARD
+	if w.win != 0 && w.menuBar != 0 {
+		w.setBarFocus(true)
+		if !w.inMenu(gtkWindowGetFocus(w.win)) {
+			gtkWidgetChildFocus(popover, tabForward)
+		}
+	}
 	w.validateMenuBar()
 	if w.win != 0 && w.inMenu(gtkWindowGetFocus(w.win)) {
 		gtkWindowSetFocus(w.win, 0)
-		const tabForward = 0 // GTK_DIR_TAB_FORWARD
 		gtkWidgetChildFocus(popover, tabForward)
 	}
 }
 
-// barMenuClosedCallback gives the focus back once the bar's menu is gone, unless the bar went on to another or keeps the focus itself, as after F10.
+// barMenuClosedCallback gives the focus back once the bar's menu is gone, unless the bar went on to another.
 func barMenuClosedCallback(_, data uintptr) {
-	if w := windowOf(data); w != nil && !w.closing.Load() {
-		w.post(func() {
-			if !w.closing.Load() && w.popover == 0 && !w.barMenuOpen() {
-				w.restoreMenuFocus()
-			}
-		})
+	w := windowOf(data)
+	if w == nil || w.closing.Load() || w.menuBar == 0 || w.barMenuOpen() {
+		return
 	}
+	w.setBarFocus(false)
+	w.post(func() {
+		if !w.closing.Load() && w.popover == 0 && !w.barMenuOpen() {
+			w.restoreMenuFocus()
+		}
+	})
 }
 
 // barMenuOpen reports whether a menu of the bar shows.

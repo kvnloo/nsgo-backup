@@ -63,6 +63,10 @@ func newXTest(t *testing.T, w *window) *xtest {
 	if x.dpy = open(nil); x.dpy == 0 {
 		t.Skip("needs an X display")
 	}
+	var closeDisplay func(uintptr) int32
+	purego.RegisterLibFunc(&closeDisplay, x11, "XCloseDisplay")
+	// The server takes 256 clients, which one run's windows can use up.
+	t.Cleanup(func() { closeDisplay(x.dpy) })
 	var queryPointer func(dpy, w uintptr, root, child *uintptr, rootX, rootY, winX, winY *int32, mask *uint32) int32
 	purego.RegisterLibFunc(&queryPointer, x11, "XQueryPointer")
 	var root, under uintptr

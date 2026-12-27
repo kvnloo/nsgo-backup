@@ -180,6 +180,7 @@ var (
 	gtkWidgetGrabFocus                     func(uintptr) int32
 	gtkWidgetGetRoot                       func(uintptr) uintptr
 	gtkWidgetSetFocusable                  func(uintptr, int32)
+	gtkWidgetSetCanFocus                   func(uintptr, int32)
 	gtkWidgetGetFocusable                  func(uintptr) int32
 	gtkWidgetGetWidth                      func(uintptr) int32
 	gtkWidgetGetHeight                     func(uintptr) int32
@@ -616,6 +617,7 @@ func bind() {
 	purego.RegisterLibFunc(&gtkWidgetGrabFocus, gtkLib, "gtk_widget_grab_focus")
 	bindSyscall(&gtkWidgetGetRoot, gtkLib, "gtk_widget_get_root")
 	bindSyscall(&gtkWidgetSetFocusable, gtkLib, "gtk_widget_set_focusable")
+	bindSyscall(&gtkWidgetSetCanFocus, gtkLib, "gtk_widget_set_can_focus")
 	bindSyscall(&gtkWidgetGetFocusable, gtkLib, "gtk_widget_get_focusable")
 	bindSyscall(&gtkWidgetGetWidth, gtkLib, "gtk_widget_get_width")
 	bindSyscall(&gtkWidgetGetHeight, gtkLib, "gtk_widget_get_height")
