@@ -591,7 +591,7 @@ func (a *App) LongPress(selector string) {
 			hold = max(hold, 900*time.Millisecond)
 		}
 		hold = max(hold, defaultLongPress) + 200*time.Millisecond
-		a.target.pressWhile(at, hold, func() { a.target.advance(hold, true) })
+		a.target.pressWhile(at, hold, func() { a.target.rest(hold) })
 		if len(entries) > 0 {
 			a.openNativeContextMenu(entries, at)
 		}
@@ -676,7 +676,7 @@ func (a *App) LongPressAt(selector string, at driver.Point) {
 			hold = max(hold, 900*time.Millisecond)
 		}
 		hold = max(hold, defaultLongPress) + 200*time.Millisecond
-		a.target.pressWhile(page, hold, func() { a.target.advance(hold, true) })
+		a.target.pressWhile(page, hold, func() { a.target.rest(hold) })
 		if len(entries) > 0 {
 			a.openNativeContextMenu(entries, page)
 		}

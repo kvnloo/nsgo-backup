@@ -1277,6 +1277,32 @@ func (t *target) advance(d time.Duration, run bool) {
 	t.settle()
 }
 
+// rest moves the test's clock by d at the pace of the real one, while a finger
+// the platform times rests on a view: what the engine times, such as a context
+// menu's hold, then keeps its order with the platform's long press.
+func (t *target) rest(d time.Duration) {
+	if t.owner != nil {
+		t.owner.rest(d)
+		return
+	}
+	if t.a.measure {
+		t.advance(d, true)
+		return
+	}
+	frame := t.a.frameInterval()
+	start := time.Now()
+	for moved := time.Duration(0); moved < d; {
+		time.Sleep(min(frame, d-moved) - (time.Since(start) - moved))
+		for now := min(time.Since(start), d); moved < now; {
+			step := min(frame, now-moved)
+			t.a.Clock.Advance(step)
+			moved += step
+			t.stepFrameAt()
+		}
+	}
+	t.settle()
+}
+
 // stepFrameAt drives the pending display frame at the clock's time and
 // waits for the engine's commit.
 func (t *target) stepFrameAt() {

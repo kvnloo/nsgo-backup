@@ -192,7 +192,11 @@ func (t *testSurface) Hover(at driver.Point) error {
 	return t.do(with(t.page(at), "op", "hover"))
 }
 
+// Type types text with the browser's key events. While the focused field composes, the text is what the input method commits, as a browser sends no typed character then.
 func (t *testSurface) Type(text string) error {
+	if v := t.s.fieldOf(t.s.doc.Get("activeElement")); v != nil && v.input.fs.Composing() {
+		return t.Commit(text)
+	}
 	return t.do(map[string]any{"op": "type", "text": text})
 }
 

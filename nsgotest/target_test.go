@@ -2135,3 +2135,44 @@ func TestTargetPressesTheMiddleOfATextInAPressable(t *testing.T) {
 		t.Errorf("presses at %v, want one at the middle %v", surf.presses, middle)
 	}
 }
+
+// restingSurface reports the platform's long press once a finger has rested for delay of real time.
+type restingSurface struct {
+	noSurface
+	delay time.Duration
+	long  func()
+}
+
+func (s *restingSurface) Sync() {}
+
+func (s *restingSurface) PressWhile(_ driver.Point, _ time.Duration, _ driver.Modifiers, during func()) error {
+	timer := time.AfterFunc(s.delay, s.long)
+	defer timer.Stop()
+	during()
+	return nil
+}
+
+// TestTargetLongPressKeepsTheClockWithTheFinger has the platform time a long press that comes well before a timer of the app's, such as a context menu's hold: the app's must not run first.
+func TestTargetLongPressKeepsTheClockWithTheFinger(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	a := Start(t, func(*core.Scope) core.Node {
+		return core.View{TestID: "pad", OnLongPress: func(core.PressEvent) {},
+			Style: core.Style{Width: core.Pt(100), Height: core.Pt(100)}}
+	})
+	began := a.Clock.Now()
+	var moved atomic.Int64
+	moved.Store(-1)
+	a.target = &target{a: a, surface: &restingSurface{delay: 50 * time.Millisecond, long: func() {
+		moved.Store(int64(a.Clock.Now().Sub(began)))
+	}}}
+	defer func() { a.target = nil }()
+	a.LongPress("id:pad")
+	if at := time.Duration(moved.Load()); at < 0 || at > 300*time.Millisecond {
+		t.Errorf("the app's clock had moved %v as the platform's long press came after 50ms", at)
+	}
+	if rested := a.Clock.Now().Sub(began); rested < defaultLongPress {
+		t.Errorf("the app's clock moved %v over the whole press, want at least %v", rested, defaultLongPress)
+	}
+}
