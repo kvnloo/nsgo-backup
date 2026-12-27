@@ -279,6 +279,16 @@ func DiscardStagedUpdate(cx *Scope) {
 	}
 }
 
+// ChooseUpdate is part of package updater. It keeps what the user chose while an update downloads, for whoever started the download to run once it ended (TakeChosenUpdate). A new download forgets it.
+func ChooseUpdate(cx *Scope, chosen func(app *Scope)) { cx.rt.updateChosen = chosen }
+
+// TakeChosenUpdate is part of package updater. It returns what ChooseUpdate kept, or nil, and forgets it.
+func TakeChosenUpdate(cx *Scope) func(app *Scope) {
+	chosen := cx.rt.updateChosen
+	cx.rt.updateChosen = nil
+	return chosen
+}
+
 // DownloadUpdateInBackground is the core's part of updater.Download: off the graph's goroutine it streams and verifies update's package into dir (DownloadUpdate, or what RootOptions.UpdateDownload answers), cancelling only if no bytes arrive for updateDownloadStallTimeout, reporting download progress to UpdaterStatus and SetTaskProgress, and stages it, replacing any staged before, for InstallStagedUpdate, with UpdaterStatus's Phase UpdateReady. An update the platform prepared itself (UpdateCheck.Restart) stages at once, with no package. The work belongs to the app's root scope rather than cx, so it finishes though the scope that asked is disposed meanwhile; done runs on the graph's goroutine under the root scope, which it is given, with the package's path and what failed.
 func DownloadUpdateInBackground(cx *Scope, update UpdateCheck, dir string, done func(app *Scope, path string, err error)) {
 	app := cx.rt.root
@@ -290,7 +300,7 @@ func DownloadUpdateInBackground(cx *Scope, update UpdateCheck, dir string, done 
 		return
 	}
 	rt.updateActive.Store(true)
-	rt.updateStaged, rt.updateOnQuit = nil, nil
+	rt.updateStaged, rt.updateOnQuit, rt.updateChosen = nil, nil, nil
 	initialTotal := max(update.Size, 0)
 	app.setUpdaterProgress(UpdateDownloading, 0, initialTotal)
 	app.SetTaskProgress(TaskProgress{State: TaskProgressIndeterminate})

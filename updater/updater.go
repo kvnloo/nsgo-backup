@@ -288,7 +288,11 @@ func present(cx *core.Scope, background bool, u Update) {
 		}
 	case background && u.Size > 0 && Status(cx).AutomaticDownloads:
 		// Downloaded without asking: Linux, Windows and macOS install it as the app quits, and Android, whose installer the user confirms, offers it once it is here.
-		Download(cx, u, func(err error) {
+		download(cx, u, func(app *core.Scope, err error) {
+			if chosen := core.TakeChosenUpdate(app); chosen != nil {
+				chosen(app)
+				return
+			}
 			switch {
 			case errors.Is(err, ErrGone):
 				findAgain(cx, true, u)
@@ -362,10 +366,10 @@ func loadNotes(cx *core.Scope, releases []Release, done func([]string)) {
 	finish()
 }
 
-// update downloads u, unless it is ready, and installs it, after the user chose Update, which is their approval; package managers still ask for their own elevation or install permission. A failure offers the release's page, where the user can get the package themselves. Update chosen again while one runs is ignored.
+// update downloads u, unless it is ready, and installs it, after the user chose Update, which is their approval; package managers still ask for their own elevation or install permission. A failure offers the release's page, where the user can get the package themselves. Update chosen while a copy with automatic downloads fetches one without asking installs it once that ended (present); chosen again while the chosen one downloads or installs, it is ignored.
 func update(cx *core.Scope, u Update) {
 	if cx.UpdateActive() {
-		logging.Warnf("updater: an update is already downloading or installing")
+		core.ChooseUpdate(cx, func(app *core.Scope) { update(app, u) })
 		return
 	}
 	download(cx, u, func(app *core.Scope, err error) {
