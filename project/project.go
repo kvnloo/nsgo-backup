@@ -708,6 +708,8 @@ type WidgetParameter struct {
 type LiveActivities struct {
 	Enabled         bool `yaml:"enabled"`
 	FrequentUpdates bool `yaml:"frequent_updates"`
+	// Push says whether a server updates the activities through APNs, which takes the push notifications capability on iOS. It is true when unset; an app that updates its activities only itself sets false.
+	Push *bool `yaml:"push"`
 }
 
 // AppClip is nsgo.yaml's app_clip section.
