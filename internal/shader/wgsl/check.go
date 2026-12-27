@@ -140,13 +140,14 @@ type fnInfo struct {
 	privatePtrCalls []privatePtrCall
 	fragmentOnly    *stageOnlyUse // the first use of what only fragment shaders have, nil for none
 	computeOnly     *stageOnlyUse // the first barrier, nil for none
+	atomics         *stageOnlyUse // the first atomic built-in, nil for none
 	state           uint8         // 1 while its body is written, 2 after
 	writes          bool          // it, or a function it calls, writes memory other than function variables
 	discards        bool          // it, or a function it calls, discards
 	waits           bool          // it, or a function it calls, waits at a barrier
 }
 
-// stageOnlyUse is a statement or built-in that WGSL allows only in functions reached from entry points of one stage, where a function uses it.
+// stageOnlyUse is a statement or built-in that WGSL allows only in functions reached from entry points of some stages, where a function uses it.
 type stageOnlyUse struct {
 	name string
 	pos  int

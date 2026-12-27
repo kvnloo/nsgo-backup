@@ -696,6 +696,7 @@ func (c *checker) compileVertexEntry(f *fnDecl) *fnInfo {
 	if reachWorkgroup(info) {
 		fail(f.pos, "var<workgroup> is only allowed in @compute shaders")
 	}
+	checkAtomics(info)
 	if !returns(f.body.stmts) {
 		fail(f.pos, "%s does not return a value on every path", f.name)
 	}
@@ -1445,13 +1446,23 @@ func (c *checker) useFragmentOnly(name string, pos int) {
 
 // checkFragmentOnly fails when entry, a vertex or compute entry point as stage says, or a function it reaches uses what WGSL allows only in a fragment shader (#6053).
 func checkFragmentOnly(entry *fnInfo, stage string) {
-	f, use := reachedUse(entry, func(f *fnInfo) *stageOnlyUse { return f.fragmentOnly })
+	refuseUse(entry, stage, func(f *fnInfo) *stageOnlyUse { return f.fragmentOnly })
+}
+
+// checkAtomics fails when entry, a vertex entry point, or a function it reaches calls an atomic built-in, which WGSL allows in every other stage (#6784).
+func checkAtomics(entry *fnInfo) {
+	refuseUse(entry, "vertex", func(f *fnInfo) *stageOnlyUse { return f.atomics })
+}
+
+// refuseUse fails when entry, whose stage does not allow what use returns, or a function it reaches has such a use.
+func refuseUse(entry *fnInfo, stage string, use func(*fnInfo) *stageOnlyUse) {
+	f, u := reachedUse(entry, use)
 	switch {
-	case use == nil:
+	case u == nil:
 	case f == entry:
-		fail(use.pos, "%s is not allowed in a %s shader", use.name, stage)
+		fail(u.pos, "%s is not allowed in a %s shader", u.name, stage)
 	default:
-		fail(use.pos, "%s is not allowed in a %s shader, and @%s %s reaches it through %s", use.name, stage, stage, entry.decl.name, f.decl.name)
+		fail(u.pos, "%s is not allowed in a %s shader, and @%s %s reaches it through %s", u.name, stage, stage, entry.decl.name, f.decl.name)
 	}
 }
 
@@ -1547,6 +1558,9 @@ func (c *checker) pipelineAtomicBuiltin(name string, x *callExpr, out *[]shaderi
 	}
 	if c.cur == nil {
 		fail(x.at(), "the call is not a constant")
+	}
+	if c.cur.info.atomics == nil {
+		c.cur.info.atomics = &stageOnlyUse{name: name, pos: x.at()}
 	}
 	if len(x.args) != wantArgs {
 		fail(x.at(), "%s takes %d argument(s), not %d", name, wantArgs, len(x.args))
