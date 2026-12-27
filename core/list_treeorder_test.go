@@ -11,7 +11,7 @@ import (
 func TestScrollSendsTheRowOrderWithoutInserts(t *testing.T) {
 	for _, takes := range []bool{false, true} {
 		h := newHost(t, Size{Width: 200, Height: 400}, func(*Scope) Node {
-			return List{Style: Style{Height: Pt(400)}, EstimatedSize: 50, Count: func() int { return 1000 },
+			return List{Style: Style{Height: Pt(400)}, EstimatedSize: 50, Header: View{Style: Style{Height: Pt(50)}}, Footer: View{Style: Style{Height: Pt(50)}}, Count: func() int { return 1000 },
 				Row: func(*Scope, ListRow) Node { return View{Style: Style{Height: Pt(50)}} }}
 		})
 		h.tree.SetEnvironment(Environment{OS: OSLinux, TreeOrder: takes})
@@ -56,11 +56,17 @@ func TestScrollSendsTheRowOrderWithoutInserts(t *testing.T) {
 				if len(order) == 0 {
 					order = native()
 				}
-				at := -1
+				at, footer := -1, false
 				for _, id := range driver.InTreeOrder(native(), order, func(id NodeID) NodeID { return id }) {
+					if id == list.list.extras[extraFooter].id {
+						footer = true
+					}
 					for row, c := range list.list.byIndex {
 						if c.node.id != id {
 							continue
+						}
+						if footer {
+							t.Fatalf("after a scroll to %v row %d comes after the footer", y, row)
 						}
 						if row < at {
 							t.Fatalf("after a scroll to %v row %d comes after row %d", y, row, at)

@@ -306,7 +306,7 @@ type listNode struct {
 	// reordered is set as cells take other rows, until syncRowOrders tells the platform their order, order the last one told.
 	reordered bool
 	order     []NodeID
-	rowBuf    []*listCell // inRowOrder's
+	rowBuf    []*listCell // inTreeOrder's
 	cmds      []listCommand
 	// keyScrolls holds the indices in cmds of queued keyboard document keys
 	// so a relative scroll key before updateList cancels them.
@@ -1288,19 +1288,21 @@ func (t *Tree) restick(ln *listNode, c *listCell, sticky bool) {
 	t.childrenChanged(from)
 }
 
-// inRowOrder returns kids, the native children of ln's view in the order of the tree's nodes, with the cells in the order of the rows they show, sticky ones among them, and the spare ones after. Cells keep the place they were made at as they take other rows, so a scroll moves no native views.
-func (ln *listNode) inRowOrder(kids []*node) []*node {
-	isCell := func(k *node) bool { return k.parent == ln.cells || k.parent == ln.stuck }
-	at := slices.IndexFunc(kids, isCell)
-	if at < 0 {
-		return kids
+// inTreeOrder returns kids, the native children of ln's view in the order of its nodes, in the order they read in: the header, the cells in the order of the rows they show, sticky ones among them, the spare cells, what shows for an empty list, then the footer. Cells keep the place they were made at as they take other rows, and the footer stacks below the sticky ones, so none of this moves a native view.
+func (ln *listNode) inTreeOrder(kids []*node) []*node {
+	empty, footer := ln.extras[extraEmpty], ln.extras[extraFooter]
+	cells, end := 0, 0
+	for i, k := range kids {
+		cell := k.parent == ln.cells || k.parent == ln.stuck
+		if cell {
+			cells++
+		}
+		if cell || k == empty || k == footer {
+			end = i + 1
+		}
 	}
-	count := 1
-	for at+count < len(kids) && isCell(kids[at+count]) {
-		count++
-	}
-	if count != len(ln.byIndex)+len(ln.free) {
-		// A row is being built: its cell is in neither, and the end of the commit orders them all.
+	if end == 0 || cells != len(ln.byIndex)+len(ln.free) {
+		// A row being built has its cell in neither, and the end of the commit orders them all.
 		return kids
 	}
 	rows := ln.rowBuf[:0]
@@ -1309,13 +1311,23 @@ func (ln *listNode) inRowOrder(kids []*node) []*node {
 	}
 	slices.SortFunc(rows, func(a, b *listCell) int { return a.index - b.index })
 	rows = append(rows, ln.free...)
-	out := slices.Clone(kids)
-	for i, c := range rows {
-		out[at+i] = c.node
+	out := make([]*node, 0, len(kids))
+	for _, k := range kids[:end] {
+		if k != empty && k != footer && k.parent != ln.cells && k.parent != ln.stuck {
+			out = append(out, k)
+		}
+	}
+	for _, c := range rows {
+		out = append(out, c.node)
+	}
+	for _, x := range []*node{empty, footer} {
+		if x != nil && slices.Contains(kids[:end], x) {
+			out = append(out, x)
+		}
 	}
 	clear(rows)
 	ln.rowBuf = rows[:0]
-	return out
+	return append(out, kids[end:]...)
 }
 
 // syncRowOrders tells a platform that follows the tree's order (Environment.TreeOrder) of the lists whose cells took other rows, after the views they need are there.
