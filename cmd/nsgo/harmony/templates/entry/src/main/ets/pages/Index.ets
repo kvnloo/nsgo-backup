@@ -26,7 +26,7 @@ import {
 } from './FolderBridge';
 import { SpanBackgroundPaint, SpanRectangle, backgroundBand, spanLineRange, joinSpanBoxes } from './SpanBackground';
 import {
-  CoalescingDispatcher, MeasureTextRequest, MeasureTextSize, clipPathCommands, measureTextJSON, POINTER_PEN, POINTER_TOUCH, textShear, touchDeviceJSON
+  CoalescingDispatcher, MeasureTextRequest, MeasureTextSize, clipPathCommands, measureTextJSON, POINTER_PEN, POINTER_TOUCH, setClipboardWith, textShear, touchDeviceJSON
 } from './HostBridge';
 import { canInsertInput, clampInputText, decideInputPaste } from './InputLimits';
 import {
@@ -1157,9 +1157,9 @@ class Bridge {
     }
   }
 
-  clipset(text: string): void {
+  clipset(text: string, id: number): void {
     if (this.host !== undefined) {
-      this.host.clipset(text);
+      this.host.clipset(text, id);
     }
   }
 
@@ -1422,12 +1422,22 @@ struct Index {
     });
   }
 
-  // clipset replaces the clipboard with text.
-  clipset(text: string): void {
-    const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
-    pasteboard.getSystemPasteboard().setData(data).catch((e: Error) => {
-      console.error('NSGO harmony: clipboard: ' + e);
-    });
+  // clipset replaces the clipboard with text and answers ItemSetClipboard when id > 0.
+  clipset(text: string, id: number): void {
+    setClipboardWith(
+      text,
+      id,
+      (value: string): Promise<void> => {
+        const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, value);
+        return pasteboard.getSystemPasteboard().setData(data);
+      },
+      (errText: string): void => {
+        console.error('NSGO harmony: clipboard: ' + errText);
+      },
+      (reqId: number, ok: boolean, errText: string): void => {
+        this.send('clip', reqId, 2, ok ? 1 : 0, errText);
+      }
+    );
   }
 
   // clipimage puts an image on the system clipboard, decoding the app's

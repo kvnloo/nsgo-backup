@@ -201,9 +201,9 @@ type ClipboardOptions struct {
 type ClipboardWrite uint8
 
 const (
-	// ClipboardRequested means the text went to a platform that does not say whether its clipboard took it: iOS, Android, Linux, HarmonyOS, mini programs and the terminal.
+	// ClipboardRequested means the text went to a platform that does not say whether its clipboard took it: iOS, Linux and the terminal, or an older prebuilt Android runtime.
 	ClipboardRequested ClipboardWrite = iota
-	// ClipboardWritten means the system's clipboard took the text: macOS, Windows and the web say so.
+	// ClipboardWritten means the system's clipboard took the text: macOS, Windows, Android, the web, HarmonyOS, mini programs and mini games say so.
 	ClipboardWritten
 	// ClipboardFailed means the text did not reach the clipboard: the system refused it, the device has none (tvOS and watchOS), Access refused the clipboard, or the scope has no window to write through.
 	ClipboardFailed

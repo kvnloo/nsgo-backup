@@ -15,20 +15,21 @@ import (
 
 // fakeHost records what the mounter hands the mini program.
 type fakeHost struct {
-	batches     [][]any
-	submits     int
-	released    []driver.NodeID
-	events      []driver.Event
-	services    []driver.ItemKind
-	ticks       int
-	pixelImages bool
-	pixelFrames []*image.RGBA
-	pixelTints  []driver.Color
-	clipboard   []string
-	maskURL     string
-	assetPaths  map[string]string
-	onLoadAsset func(driver.ImageSource, func(error)) bool
-	paints      []fakePaint
+	batches      [][]any
+	submits      int
+	released     []driver.NodeID
+	events       []driver.Event
+	services     []driver.ItemKind
+	ticks        int
+	pixelImages  bool
+	pixelFrames  []*image.RGBA
+	pixelTints   []driver.Color
+	clipboard    []string
+	clipboardErr error
+	maskURL      string
+	assetPaths   map[string]string
+	onLoadAsset  func(driver.ImageSource, func(error)) bool
+	paints       []fakePaint
 	// canvasNodes has canvases draw on canvas nodes, those in nodes once their component handed them over; loading has an image a drawing draws load.
 	canvasNodes bool
 	nodes       map[driver.NodeID]bool
@@ -56,8 +57,16 @@ func (h *fakeHost) submit(ops []byte) {
 	}
 	h.batches = append(h.batches, batch)
 }
-func (h *fakeHost) dispatch(ev driver.Event)     { h.events = append(h.events, ev) }
-func (h *fakeHost) service(it *driver.MountItem) { h.services = append(h.services, it.Kind) }
+func (h *fakeHost) dispatch(ev driver.Event) { h.events = append(h.events, ev) }
+func (h *fakeHost) service(it *driver.MountItem) {
+	h.services = append(h.services, it.Kind)
+	if it.Kind == driver.ItemSetClipboard {
+		h.clipboard = append(h.clipboard, it.Value)
+		if it.Count != 0 {
+			h.dispatch(driver.Event{Kind: driver.EventClipboard, Count: it.Count, Data: driver.ClipboardResult{Err: h.clipboardErr}})
+		}
+	}
+}
 func (h *fakeHost) imageURL(src driver.ImageSource) string {
 	if p, ok := strings.CutPrefix(src.URI, "asset:"); ok {
 		rel := strings.TrimPrefix(p, "/")

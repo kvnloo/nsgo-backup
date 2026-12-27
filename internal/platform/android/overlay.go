@@ -324,6 +324,7 @@ func (s *surface) surfaceReport(r *reader) {
 		size, folds := readSize(r)
 		g := foldGeometry(size, folds)
 		env := readEnvironment(r)
+		s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 		env.Battery = readBattery()
 		fillDeviceHints(&env)
 		if id == 0 {

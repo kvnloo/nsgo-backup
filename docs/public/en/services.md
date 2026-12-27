@@ -59,7 +59,7 @@ cx.SetClipboard(token, core.ClipboardOptions{Sensitive: true, Expire: time.Minut
 cx.SetClipboard("Hello", core.ClipboardOptions{HTML: "<b>Hello</b>"})
 ```
 
-- `ClipboardOptions.Done` hears what became of a write: `ClipboardWritten` or `ClipboardFailed` where the system says (macOS, Windows and the web), `ClipboardFailed` on tvOS and watchOS, which have no clipboard, `ClipboardRequested` at once where it does not (iOS, Android, Linux, HarmonyOS, mini programs and the terminal). In tests it is `ClipboardWritten`:
+- `ClipboardOptions.Done` hears what became of a write: `ClipboardWritten` or `ClipboardFailed` where the system says (macOS, Windows, Android, the web, HarmonyOS, mini programs and mini games), `ClipboardFailed` on tvOS and watchOS, which have no clipboard, `ClipboardRequested` at once where it does not (iOS, Linux and the terminal). In tests it is `ClipboardWritten`:
 
 ```go
 cx.SetClipboard(link, core.ClipboardOptions{Done: func(w core.ClipboardWrite) { copied.Set(w != core.ClipboardFailed) }})

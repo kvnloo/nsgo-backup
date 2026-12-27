@@ -151,48 +151,22 @@ final class Services {
         data[0] = out.toString();
     }
 
-    /** The text this runtime last put on the clipboard with setClipboardText and its clip's timestamp, so an expiry clears only that, and whether an expiry waits for the window's focus to check it; on the UI thread. */
-    private static String clipboardText;
-    private static long clipboardStamp;
-    private static boolean clipboardClearPending;
-
     /**
-     * Puts text on the clipboard, with its HTML unless null. A sensitive one carries ClipDescription.EXTRA_IS_SENSITIVE, by its key as Android's docs ask before Android 13, so the system's copy preview and keyboards' clipboard suggestions hide it.
+     * Puts text on the clipboard, with its HTML unless null, and returns "" once
+     * ClipboardManager.setPrimaryClip accepts it or why it failed.
      */
-    static void setClipboardText(ClipboardManager cm, String text, String html, boolean sensitive) {
-        if (cm == null) return;
-        ClipData clip = html == null ? ClipData.newPlainText("", text) : ClipData.newHtmlText("", text, html);
-        if (sensitive) {
-            PersistableBundle extras = new PersistableBundle();
-            extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
-            clip.getDescription().setExtras(extras);
-        }
-        cm.setPrimaryClip(clip);
-        ClipDescription d = cm.getPrimaryClipDescription();
-        clipboardText = text;
-        clipboardStamp = d == null ? 0 : d.getTimestamp();
-        clipboardClearPending = false;
+    static String setClipboardText(ClipboardManager cm, String text, String html, boolean sensitive) {
+        return Clipboard.setText(cm, text, html, sensitive);
     }
 
-    /**
-     * Empties the clipboard if it still holds the clip setClipboardText put there for text. The description's timestamp tells a later copy apart without reading the clip, which would show Android's paste notice. Since Android 10 an app without input focus gets no description, as when the user switched to another app to paste the text, so the clear waits for the window to regain focus (retryClipboardClear).
-     */
+    /** Empties the clipboard if it still holds the clip setClipboardText put there for text. */
     static void clearClipboardText(ClipboardManager cm, String text) {
-        if (cm == null || text.isEmpty() || !text.equals(clipboardText) || clipboardStamp == 0) return;
-        ClipDescription d = cm.getPrimaryClipDescription();
-        if (d == null) {
-            clipboardClearPending = true;
-            return;
-        }
-        if (d.getTimestamp() == clipboardStamp) cm.clearPrimaryClip();
-        clipboardText = null;
-        clipboardStamp = 0;
-        clipboardClearPending = false;
+        Clipboard.clearText(cm, text);
     }
 
     /** Carries out an expiry clearClipboardText left waiting for the window's focus, which it has again. */
     static void retryClipboardClear(ClipboardManager cm) {
-        if (clipboardClearPending) clearClipboardText(cm, clipboardText);
+        Clipboard.retryClear(cm);
     }
 
     /**
@@ -219,10 +193,12 @@ final class Services {
         } catch (IOException e) {
             return;
         }
-        cm.setPrimaryClip(ClipData.newUri(context.getContentResolver(), "Image", uri));
-        clipboardText = null;
-        clipboardStamp = 0;
-        clipboardClearPending = false;
+        try {
+            cm.setPrimaryClip(ClipData.newUri(context.getContentResolver(), "Image", uri));
+        } catch (RuntimeException e) {
+            return;
+        }
+        Clipboard.forgetText();
     }
 
     /** Opens url in the app that handles it; false when none does. */

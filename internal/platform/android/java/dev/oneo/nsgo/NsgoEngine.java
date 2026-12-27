@@ -1109,6 +1109,11 @@ public final class NsgoEngine {
                         if (token != 0) writeUnroutedReply(Protocol.GPU_FRAME_DONE, out -> out.writeLong(token));
                         return;
                     }
+                    if (ext == Protocol.EXT_CLIPBOARD) {
+                        byte[] reply = Protocol.unroutedClipboardReply(payload, 1, noView);
+                        if (reply != null) write(Protocol.CLIPBOARD_REPLY, reply);
+                        return;
+                    }
                     if (!surfaceScoped) {
                         Log.w(TAG, "dropping unrouted extended message ext=" + ext + ": " + noView);
                     }

@@ -754,6 +754,8 @@ func readEnvironment(r *reader) driver.Environment {
 	env.Purchases = purchasesSupported(third, sixth)
 	readSeventhCapabilities(r)
 	readEnvironmentAppearance(r, &env)
+	eighth := readEighthCapabilities(r)
+	env.ClipboardWriteResult = clipboardWriteResultSupported(third, eighth)
 	return env
 }
 
@@ -995,6 +997,22 @@ func readSeventhCapabilities(r *reader) byte {
 		return r.byte()
 	}
 	return 0
+}
+
+// capClipboardWriteResult is the eighth capability byte's bit, written after the short date pattern, for a runtime that reads extClipboard's reply flag (bit 2) with its surface and count and answers clipboardSet in msgClipboardReply with whether ClipboardManager.setPrimaryClip took the text (Protocol.CAP_CLIPBOARD_WRITE_RESULT). Older prebuilt runtimes leave it absent so Env.ClipboardWriteResult stays false and SetClipboard answers ClipboardRequested immediately without waiting for a reply.
+const capClipboardWriteResult = 1
+
+// readEighthCapabilities reads the eighth capability byte appended after the short date pattern; older runtimes stop earlier and read as 0.
+func readEighthCapabilities(r *reader) byte {
+	if len(r.buf) > 0 {
+		return r.byte()
+	}
+	return 0
+}
+
+// clipboardWriteResultSupported reports whether a runtime with these third and eighth capability bytes answers extClipboard text writes in msgClipboardReply.
+func clipboardWriteResultSupported(third, eighth byte) bool {
+	return eighth&capClipboardWriteResult != 0 && third&capExtendedMessages != 0
 }
 
 // notificationImageSupported reports whether a runtime with these third and seventh capability bytes accepts extNotification with icon and image bytes.

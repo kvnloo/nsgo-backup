@@ -1654,18 +1654,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                                     return true;
                                 }
                                 case Protocol.EXT_CLIPBOARD: {
-                                    int op = message.readUnsignedByte();
-                                    int flags = message.readUnsignedByte();
-                                    String text = Protocol.readString(message);
-                                    String html = (flags & 2) != 0 ? Protocol.readString(message) : null;
-                                    main.post(() -> {
-                                        ClipboardManager cm = appContext.getSystemService(ClipboardManager.class);
-                                        if (op == Protocol.CLIPBOARD_SET) {
-                                            Services.setClipboardText(cm, text, html, (flags & 1) != 0);
-                                        } else if (op == Protocol.CLIPBOARD_CLEAR) {
-                                            Services.clearClipboardText(cm, text);
-                                        }
-                                    });
+                                    Clipboard.Command cmd = Clipboard.read(message);
+                                    main.post(() -> cmd.run(appContext.getSystemService(ClipboardManager.class),
+                                            reply -> engine.write(Protocol.CLIPBOARD_REPLY, reply)));
                                     return true;
                                 }
                                 default:
@@ -2330,17 +2321,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 Attestation.handle(getContext(), Arrays.copyOfRange(payload, 1, payload.length), report -> write(Protocol.ATTEST_REPORT, report));
                 break;
             case Protocol.EXT_CLIPBOARD: {
-                int op = message.readUnsignedByte();
-                int flags = message.readUnsignedByte();
-                String text = Protocol.readString(message);
-                String html = (flags & 2) != 0 ? Protocol.readString(message) : null;
-                ui.post(() -> {
-                    if (op == Protocol.CLIPBOARD_SET) {
-                        Services.setClipboardText(clipboard(), text, html, (flags & 1) != 0);
-                    } else if (op == Protocol.CLIPBOARD_CLEAR) {
-                        Services.clearClipboardText(clipboard(), text);
-                    }
-                });
+                Clipboard.Command cmd = Clipboard.read(message);
+                ui.post(() -> cmd.run(clipboard(), reply -> write(Protocol.CLIPBOARD_REPLY, reply)));
                 break;
             }
             case Protocol.EXT_NOTIFICATION: {
@@ -2619,6 +2601,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     | Protocol.CAP_IMAGE_FILE | Protocol.CAP_ALERT_INPUT | Protocol.CAP_ACCESSIBILITY_DOCUMENT | Protocol.CAP_SCROLL_FADING_AND_PIN);
             DynamicColors.write(getContext(), d);
             Protocol.writeString(d, first.shortDatePattern(formatLocale));
+            // The seventh capability byte's bits are all taken: an eighth follows the short date pattern. Its bits: Protocol.CAP_CLIPBOARD_WRITE_RESULT.
+            d.writeByte(Protocol.CAP_CLIPBOARD_WRITE_RESULT);
         } catch (IOException impossible) {
             throw new AssertionError(impossible);
         }
@@ -5821,7 +5805,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 break;
             }
             case Protocol.ITEM_SET_CLIPBOARD:
-                clipboard().setPrimaryClip(ClipData.newPlainText("", Protocol.readString(in)));
+                Services.setClipboardText(clipboard(), Protocol.readString(in), null, false);
                 break;
             case Protocol.ITEM_READ_CLIPBOARD: {
                 long count = in.readInt() & 0xffffffffL;

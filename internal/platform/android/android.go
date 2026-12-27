@@ -180,6 +180,8 @@ const (
 	msgDecodersReply = 57
 	// msgGPUFrameDone answers the done token of an extGPUFrame, a u64, once the GPU has finished the frame or the runtime dropped it, where the runtime negotiated featGPUFrameDone (gpu_runtime.go, GpuView.java).
 	msgGPUFrameDone = 58
+	// msgClipboardReply answers an extClipboard clipboardSet that asked for its outcome (flag bit 2): surface, request count and error ("" when written; clipboard.go, Clipboard.java).
+	msgClipboardReply = 59
 )
 
 // Extended Go-to-Java message kinds, the sub-kind byte of a msgExtended message, kept in sync with Protocol.java's EXT_* constants (TestJavaExtendedKindsMatchGo). Each is extName = n, with n from 1 up: 0 is never a kind, so a msgExtended message whose sub-kind was left out is refused rather than read as one.
@@ -360,13 +362,14 @@ type surface struct {
 	imageStillCap         atomic.Bool
 	imageFileCap          atomic.Bool
 	// alertInputCap is set once the runtime's environment says it reads an alert's text field (capAlertInput).
-	alertInputCap       atomic.Bool
-	deviceCredentialCap atomic.Bool
-	headerSearchCap     atomic.Bool
-	purchasesCap        atomic.Bool
-	purchasePendingMu   sync.Mutex
-	purchasePending     [][]byte
-	nowPlaying          nowPlayingState
+	alertInputCap           atomic.Bool
+	clipboardWriteResultCap atomic.Bool
+	deviceCredentialCap     atomic.Bool
+	headerSearchCap         atomic.Bool
+	purchasesCap            atomic.Bool
+	purchasePendingMu       sync.Mutex
+	purchasePending         [][]byte
+	nowPlaying              nowPlayingState
 	// perf measures the surface when an app or test asks (-fps).
 	perf *performance
 
@@ -724,6 +727,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 		case msgResize:
 			size, g, env := readResize(&r)
 			if env != nil {
+				s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 				env.Battery = readBattery()
 				fillDeviceHints(env)
 			}
@@ -861,6 +865,9 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			sixth := readSixthCapabilities(&r)
 			seventh := readSeventhCapabilities(&r)
 			readEnvironmentAppearance(&r, &env)
+			eighth := readEighthCapabilities(&r)
+			env.ClipboardWriteResult = clipboardWriteResultSupported(third, eighth)
+			s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 			s.webSubresources.Store(fifth&capWebSubresources != 0)
 			env.WebViewCapabilities.RestrictSubresources = fifth&capWebSubresources != 0
 			s.webSnapshots.Store(fifth&capWebSnapshot != 0)
@@ -1009,6 +1016,9 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			s.gpuEvent(&r)
 		case msgGPUFrameDone:
 			s.gpuFrames.complete(r.u64())
+		case msgClipboardReply:
+			from, ev := readClipboardReply(&r)
+			s.dispatchTo(from, ev)
 		case msgAudioOutputReport:
 			if fn, ok := andAudioOutReport.Get(); ok {
 				fn(s, &r)
@@ -2147,7 +2157,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 		b = fn(s, v.id, b)
 	}
 	// A runtime that reads extClipboard takes every text write and clear through it, so text writes keep their order among themselves. An image, items or files write stays in the batch, and as each write replaces the clipboard, the commit's last write decides what it holds: when that is text after another kind, the extClipboard messages go after the batch, else before it.
-	clipboardExt := s.protocolFeatures.Load()&featClipboard != 0
+	clipboardExt := s.protocolFeatures.Load()&featClipboard != 0 || s.clipboardWriteResultCap.Load()
 	var clipboardAfter []driver.MountItem
 	if clipboardExt {
 		otherWrite, textLast := false, false
@@ -2246,7 +2256,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 				if clipboardAfter != nil {
 					clipboardAfter = append(clipboardAfter, it)
 				} else if clipboardExt {
-					s.sendClipboardItem(it)
+					s.sendClipboardItem(v.id, it)
 				}
 			case driver.ItemTrimMemory:
 				imageload.Trim()
@@ -2336,7 +2346,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 		first, requests, nativeItems, frames, canvasesMap = false, nil, nil, nil, nil
 	}
 	for i := range clipboardAfter {
-		s.sendClipboardItem(clipboardAfter[i])
+		s.sendClipboardItem(v.id, clipboardAfter[i])
 	}
 	s.releasePrograms()
 	if fn, ok := andAudioStage.Get(); ok {
@@ -2721,14 +2731,26 @@ func cloudStorageUnavailable(command []byte) []byte {
 // errNoExtendedMessages is sendExtended's error for a runtime that does not read msgExtended messages, built before them; the caller does without the message.
 var errNoExtendedMessages = errors.New("the Android runtime does not read extended messages")
 
-// sendClipboardItem sends an ItemSetClipboard or ItemClearClipboard as an extClipboard message; only a runtime that negotiated featClipboard gets one.
-func (s *surface) sendClipboardItem(it driver.MountItem) {
+// sendClipboardItem sends an ItemSetClipboard or ItemClearClipboard as an extClipboard message; only a runtime that negotiated featClipboard or advertises capClipboardWriteResult gets one.
+func (s *surface) sendClipboardItem(surface uint32, it driver.MountItem) {
 	op, sensitive := clipboardSet, it.On
+	var count uint32
 	if it.Kind == driver.ItemClearClipboard {
 		op, sensitive = clipboardClear, false
+	} else if s.clipboardWriteResultCap.Load() {
+		count = it.Count
 	}
-	if err := s.sendExtended(extClipboard, func(w *writer) { writeClipboard(w, op, it.Value, it.HTML(), sensitive) }); err != nil {
+	if err := s.sendExtended(extClipboard, func(w *writer) {
+		writeClipboardWithReply(w, op, it.Value, it.HTML(), sensitive, surface, count)
+	}); err != nil {
 		logging.Errorf("nsgo: clipboard: %v", err)
+		if it.Kind == driver.ItemSetClipboard && it.Count != 0 {
+			s.dispatchTo(surface, driver.Event{
+				Kind:  driver.EventClipboard,
+				Count: it.Count,
+				Data:  driver.ClipboardResult{Err: err},
+			})
+		}
 	}
 }
 

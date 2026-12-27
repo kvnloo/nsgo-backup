@@ -59,7 +59,7 @@ cx.SetClipboard(token, core.ClipboardOptions{Sensitive: true, Expire: time.Minut
 cx.SetClipboard("Hello", core.ClipboardOptions{HTML: "<b>Hello</b>"})
 ```
 
-- `ClipboardOptions.Done` 告诉应用这次写入的结果：系统会回报的平台（macOS、Windows 和 Web）给出 `ClipboardWritten` 或 `ClipboardFailed`，没有剪贴板的 tvOS 和 watchOS 给出 `ClipboardFailed`，不回报的平台（iOS、Android、Linux、HarmonyOS、小程序和终端）立即给出 `ClipboardRequested`。测试中为 `ClipboardWritten`：
+- `ClipboardOptions.Done` 告诉应用这次写入的结果：系统会回报的平台（macOS、Windows、Android、Web、HarmonyOS、小程序和小游戏）给出 `ClipboardWritten` 或 `ClipboardFailed`，没有剪贴板的 tvOS 和 watchOS 给出 `ClipboardFailed`，不回报的平台（iOS、Linux 和终端）立即给出 `ClipboardRequested`。测试中为 `ClipboardWritten`：
 
 ```go
 cx.SetClipboard(link, core.ClipboardOptions{Done: func(w core.ClipboardWrite) { copied.Set(w != core.ClipboardFailed) }})

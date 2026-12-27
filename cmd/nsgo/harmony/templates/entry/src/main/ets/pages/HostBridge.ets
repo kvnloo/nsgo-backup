@@ -215,3 +215,49 @@ export function textShear(a: number, b: number, c: number, d: number, density: n
   const e = TEXT_SHEAR / scale;
   return [e, -e * mid];
 }
+
+// clipboardErrorText formats a caught @ohos.pasteboard BusinessError or JS
+// Error for EventClipboard's ClipboardResult.Err.
+export function clipboardErrorText(e: Error | null | undefined): string {
+  if (e === null || e === undefined) {
+    return 'the pasteboard refused the text';
+  }
+  if (typeof e.message === 'string' && e.message !== '') {
+    return e.message;
+  }
+  const s: string = '' + e;
+  return s !== '' ? s : 'the pasteboard refused the text';
+}
+
+// setClipboardWith writes text through writeFn and reports completion once via
+// reply(id, ok, errText) when id > 0.
+export function setClipboardWith(
+  text: string,
+  id: number,
+  writeFn: (text: string) => Promise<void>,
+  onError: (errText: string) => void,
+  reply: (id: number, ok: boolean, errText: string) => void
+): void {
+  let settled = false;
+  const finish = (ok: boolean, errText: string): void => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (!ok) {
+      onError(errText);
+    }
+    if (id > 0) {
+      reply(id, ok, ok ? '' : errText);
+    }
+  };
+  try {
+    writeFn(text).then((): void => {
+      finish(true, '');
+    }).catch((e: Error): void => {
+      finish(false, clipboardErrorText(e));
+    });
+  } catch (e) {
+    finish(false, clipboardErrorText(e as Error));
+  }
+}

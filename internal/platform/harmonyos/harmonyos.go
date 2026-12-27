@@ -15,6 +15,7 @@ package harmonyos
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"sync/atomic"
 	"syscall/js"
@@ -573,13 +574,23 @@ func (s *surface) event(args []js.Value) {
 		// button, or -1 for a cancelled one.
 		s.dispatch(driver.Event{Kind: driver.EventAlert, Count: uint32(id), Index: int(num(2))})
 	case "clip":
-		// A clipboard read answered: flag 0 carries its text, 1 whether it
-		// holds text at all.
+		// A clipboard read or write answered: flag 0 carries read text, 1 whether
+		// the pasteboard holds text at all, and 2 whether setData took a text write.
 		switch int(num(2)) {
 		case 0:
 			s.dispatch(driver.Event{Kind: driver.EventClipboard, Count: uint32(id), Text: str(4)})
 		case 1:
 			s.dispatch(driver.Event{Kind: driver.EventClipboard, Count: uint32(id), Finished: str(4) == "1"})
+		case 2:
+			var err error
+			if int(num(3)) != 1 {
+				msg := str(4)
+				if msg == "" {
+					msg = "the pasteboard refused the text"
+				}
+				err = errors.New(msg)
+			}
+			s.dispatch(driver.Event{Kind: driver.EventClipboard, Count: uint32(id), Data: driver.ClipboardResult{Err: err}})
 		}
 	case "openurl":
 		s.dispatch(driver.Event{Kind: driver.EventOpenURL, Count: uint32(id), Finished: num(2) == 1})

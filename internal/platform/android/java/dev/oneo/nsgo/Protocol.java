@@ -311,7 +311,7 @@ final class Protocol {
     static final int EXT_ENGINE_HANDSHAKE = 21;
     /** Carries an in-app purchase request as JSON to the embedded host's NsgoBillingBridge (purchases.go, Purchases), answered by PURCHASE_REPLY. */
     static final int EXT_PURCHASE = 22;
-    /** Puts text on the clipboard, with its HTML or not, marked sensitive or not, or clears it if it still holds the text this runtime last put there (Services.setClipboardText, clipboard.go); sent where FEAT_CLIPBOARD was negotiated. */
+    /** Puts text on the clipboard, with its HTML or not, marked sensitive or not, and answers in CLIPBOARD_REPLY when flag bit 2 carries surface and count, or clears it if it still holds the text this runtime last put there (Clipboard, clipboard.go); sent where FEAT_CLIPBOARD or CAP_CLIPBOARD_WRITE_RESULT is set. */
     static final int EXT_CLIPBOARD = 23;
     /** EXT_CLIPBOARD's operations (clipboardSet and clipboardClear in clipboard.go). */
     static final int CLIPBOARD_SET = 1;
@@ -546,6 +546,8 @@ final class Protocol {
     static final int CAP_ACCESSIBILITY_DOCUMENT = 64;
     /** The environment's seventh capability byte's bit for a runtime that reads FadingEdge.Start and FadingEdge.End at the end of ITEM_SCROLL_CONFIG and the Pinned flag on each ITEM_STICKY_CELLS entry (capScrollFadingAndPin in protocol.go). */
     static final int CAP_SCROLL_FADING_AND_PIN = 128;
+    /** The environment's eighth capability byte's bit, written after the short date pattern, for a runtime that reads EXT_CLIPBOARD's reply flag (bit 2) with its surface and count and answers CLIPBOARD_SET in CLIPBOARD_REPLY with whether ClipboardManager.setPrimaryClip took the text (capClipboardWriteResult in protocol.go). */
+    static final int CAP_CLIPBOARD_WRITE_RESULT = 1;
     /** What follows the seventh capability byte, ending the environment: no dynamic colors, Material 3's roles in light and dark (Android 14 and later), or the five tonal palettes they come from (Android 12 and 13), as DynamicColors writes them (dynamicColors* in protocol.go). */
     static final int DYNAMIC_COLORS_NONE = 0;
     static final int DYNAMIC_COLORS_ROLES = 1;
@@ -687,6 +689,8 @@ final class Protocol {
     static final int DECODERS_REPLY = 57;
     /** Answers an EXT_GPU_FRAME's done token, a long, once the GPU has finished the frame or the frame was dropped (GpuView, gpu_runtime.go). */
     static final int GPU_FRAME_DONE = 58;
+    /** Answers an EXT_CLIPBOARD CLIPBOARD_SET that asked (flag bit 2): surface, request count and error ("" for none). */
+    static final int CLIPBOARD_REPLY = 59;
 
     // MemoryPressure levels, matching driver.MemoryPressure.
     static final int MEMORY_PRESSURE_WARNING = 1;
@@ -1450,6 +1454,35 @@ final class Protocol {
     static long gpuDoneToken(byte[] frame) {
         if (frame == null || frame.length < 21 || !flag(frame[12] & 0xff, 1)) return 0;
         return ((long) readIntAt(frame, 13) << 32) | (readIntAt(frame, 17) & 0xffffffffL);
+    }
+
+    /** Encodes a CLIPBOARD_REPLY payload: surface, request count and error ("" when written). */
+    static byte[] encodeClipboardReply(int surface, int count, String error) {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(16);
+        DataOutputStream out = new DataOutputStream(bytes);
+        try {
+            out.writeInt(surface);
+            out.writeInt(count);
+            writeString(out, error == null ? "" : error);
+        } catch (IOException impossible) {
+            throw new AssertionError(impossible);
+        }
+        return bytes.toByteArray();
+    }
+
+    /** Encodes a CLIPBOARD_REPLY for an unrouted EXT_CLIPBOARD payload (starting at offset, past the sub-kind byte) when it asked for a reply, or null when none was requested. */
+    static byte[] unroutedClipboardReply(byte[] payload, int offset, String error) throws IOException {
+        if (payload == null || payload.length <= offset + 2) return null;
+        DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(payload, offset, payload.length - offset));
+        int op = in.readUnsignedByte();
+        int flags = in.readUnsignedByte();
+        if (op != CLIPBOARD_SET || !flag(flags, 2)) return null;
+        readString(in);
+        if (flag(flags, 1)) readString(in);
+        int from = in.readInt();
+        int count = in.readInt();
+        if (count == 0) return null;
+        return encodeClipboardReply(from, count, error);
     }
 
     /** Whether bit i of a flags byte is set; Go writes the first flag lowest. */
