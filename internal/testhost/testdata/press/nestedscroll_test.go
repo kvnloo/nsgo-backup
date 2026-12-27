@@ -102,7 +102,7 @@ func TestNestedScrollDragOwnership(t *testing.T) {
 
 	t.Run("orthogonal horizontal in vertical list", func(t *testing.T) {
 		var listRef, fitRef, wideRef core.Ref
-		app := Start(t, func(*core.Scope) core.Node {
+		app := nsgotest.Start(t, func(*core.Scope) core.Node {
 			return core.List{
 				Ref:           &listRef,
 				TestID:        "list",
@@ -138,7 +138,7 @@ func TestNestedScrollDragOwnership(t *testing.T) {
 					}
 				},
 			}
-		}, Size(width, height))
+		}, nsgotest.Size(width, height))
 
 		reset := func() {
 			app.Post(func() {
