@@ -499,7 +499,7 @@ func (t *testSurface) Screenshot() ([]byte, error) {
 	}
 }
 
-func (t *testSurface) Animating() bool { return t.s.anim.Running() }
+func (t *testSurface) Animating() bool { return t.s.m.animating() }
 
 func (t *testSurface) Resize(size driver.Size) error {
 	t.s.size0 = size

@@ -60,9 +60,12 @@ func (n *touchNode) shownFrame() driver.Bounds {
 
 // touchScene maintains the HarmonyOS view hierarchy for presentation-space touch hit testing and local coordinate snapshotting.
 type touchScene struct {
-	nodes   map[driver.NodeID]*touchNode
-	root    driver.NodeID
-	anim    *driver.Animator
+	nodes map[driver.NodeID]*touchNode
+	root  driver.NodeID
+	anim  *driver.Animator
+	// style returns the in-flight transitioned style the mounter currently
+	// draws for a view (before bound animated values), when wired.
+	style   func(driver.NodeID) (driver.ViewStyle, bool)
 	tracker driver.TouchTracker
 }
 
@@ -287,6 +290,11 @@ func (s *touchScene) stick(n *touchNode) {
 
 func (s *touchScene) shownStyle(n *touchNode) driver.ViewStyle {
 	st := *n.viewStyle()
+	if s.style != nil {
+		if drawn, ok := s.style(n.id); ok {
+			st = drawn
+		}
+	}
 	if s.anim != nil {
 		if vals, ok := s.anim.Values(n.id); ok {
 			st = vals.Apply(st)
@@ -323,6 +331,47 @@ func (s *touchScene) surfacePoint(n *touchNode, p driver.Point) (driver.Point, b
 			if n.parent.zoom > 0 && n.parent.zoom != 1 {
 				p.X /= driver.Points(n.parent.zoom)
 				p.Y /= driver.Points(n.parent.zoom)
+			}
+		}
+	}
+	return driver.IntoView(n.shownFrame(), s.pointerMatrix(n), p)
+}
+
+// reaches reports whether page still reaches n itself under the currently
+// shown styles, transforms and ancestor clips.
+func (s *touchScene) reaches(n *touchNode, page driver.Point) bool {
+	at, ok := s.reachTo(n, page)
+	if !ok {
+		return false
+	}
+	st := s.shownStyle(n)
+	if st.Hidden || (n.kind != driver.KindModal && st.Opacity <= 0) {
+		return false
+	}
+	self, _ := driver.ReachView(n.frame.Size, n.viewProps(), driver.Bounds{}, false, st.ClipPath(), at)
+	return self
+}
+
+func (s *touchScene) reachTo(n *touchNode, p driver.Point) (driver.Point, bool) {
+	if pNode := n.parent; pNode != nil {
+		var ok bool
+		p, ok = s.reachTo(pNode, p)
+		if !ok {
+			return driver.Point{}, false
+		}
+		pst := s.shownStyle(pNode)
+		if pst.Hidden || (pNode.kind != driver.KindModal && pst.Opacity <= 0) {
+			return driver.Point{}, false
+		}
+		if _, children := driver.ReachView(pNode.frame.Size, pNode.viewProps(), driver.Bounds{}, !pst.Clip && pNode.kind != driver.KindScroll, pst.ClipPath(), p); !children {
+			return driver.Point{}, false
+		}
+		if pNode.kind == driver.KindScroll {
+			p.X += pNode.offset.X
+			p.Y += pNode.offset.Y
+			if pNode.zoom > 0 && pNode.zoom != 1 {
+				p.X /= driver.Points(pNode.zoom)
+				p.Y /= driver.Points(pNode.zoom)
 			}
 		}
 	}

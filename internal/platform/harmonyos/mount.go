@@ -89,9 +89,11 @@ type view struct {
 	// zero style (viewStyle).
 	style *driver.ViewStyle
 	// styled says the view was given a style, which the next one
-	// transitions from; trans is the transition running, if any.
+	// transitions from; trans is the transition running, if any, and drawn
+	// is the mixed style last written while trans runs.
 	styled    bool
 	trans     *driver.StyleTransition
+	drawn     *driver.ViewStyle
 	text      *driver.TextContent
 	value     string
 	selection driver.TextRange
@@ -155,6 +157,7 @@ func newMounter(s *surface) *mounter {
 		droppedNative: map[string]bool{},
 		cookieFilters: map[uint32]driver.WebCookieFilter{},
 	}
+	m.scene.style = m.drawnStyle
 	m.presses = newTouchInput(m.scene, func(ev driver.Event) { m.s.dispatch(ev) }, m.refresh)
 	return m
 }
@@ -165,6 +168,7 @@ func (m *mounter) touch(ev driver.Event) {
 		m.keyMatcher.Reset()
 	}
 	m.scene.anim = m.anim
+	m.scene.style = m.drawnStyle
 	m.presses.touch(ev)
 }
 
@@ -210,7 +214,7 @@ func (m *mounter) mount(b *driver.MountBatch) {
 	}
 	m.reportScreenInsets()
 	m.reportTabBarSizes()
-	if m.animating() {
+	if m.animating() && m.s != nil {
 		m.s.RequestFrame()
 	}
 }
@@ -244,27 +248,55 @@ func (m *mounter) setStyle(v *view, s *driver.ViewStyle) {
 	if m.anim != nil {
 		anim, _ = m.anim.Values(v.id)
 	}
-	v.trans = driver.StartStyleTransition(v.trans, prev, *v.style, m.now(), driver.TransitionDrawn, anim)
+	v.trans = driver.StartStyleTransition(v.trans, prev, *v.viewStyle(), m.now(), driver.TransitionDrawn, anim)
 	if v.trans != nil {
 		if m.styling == nil {
 			m.styling = map[driver.NodeID]struct{}{}
 		}
 		m.styling[v.id] = struct{}{}
+	} else {
+		v.drawn = nil
+		delete(m.styling, v.id)
 	}
 }
 
-// shownStyle is the style v shows now, mid transition or its own,
+// shownStyle is the style v currently draws, mid transition or its own,
 // without its animated values.
 func (m *mounter) shownStyle(v *view) driver.ViewStyle {
+	if v.drawn != nil {
+		return *v.drawn
+	}
+	return *v.viewStyle()
+}
+
+// stepStyle advances v's style transition to now as it is written, retiring
+// the transition once it reaches its target.
+func (m *mounter) stepStyle(v *view) driver.ViewStyle {
 	if v.trans == nil {
+		v.drawn = nil
 		return *v.viewStyle()
 	}
 	st, done := v.trans.At(m.now())
 	if done {
 		v.trans = nil
+		v.drawn = nil
 		delete(m.styling, v.id)
+		return st
 	}
+	v.drawn = &st
 	return st
+}
+
+// drawnStyle reports v's in-flight transitioned style to touchScene so
+// hit-testing and touch coordinates match what the render layer shows.
+func (m *mounter) drawnStyle(id driver.NodeID) (driver.ViewStyle, bool) {
+	if len(m.styling) == 0 {
+		return driver.ViewStyle{}, false
+	}
+	if v := m.views[id]; v != nil && v.drawn != nil {
+		return *v.drawn, true
+	}
+	return driver.ViewStyle{}, false
 }
 
 func (m *mounter) flush() {
@@ -418,7 +450,7 @@ func (m *mounter) tabSelected(id driver.NodeID, index int) {
 // style with its animated values, and each canvas's drawing with its slots.
 // It reports whether it wrote anything, which is a frame the screen shows.
 func (m *mounter) applyAnimated() bool {
-	if m.anim == nil {
+	if m.anim == nil && len(m.styling) == 0 {
 		return false
 	}
 	changed := false
@@ -428,18 +460,20 @@ func (m *mounter) applyAnimated() bool {
 			changed = true
 		}
 	}
-	m.anim.Changed(func(id driver.NodeID, _ driver.AnimatedValues) {
-		if v := m.views[id]; v != nil {
-			m.style(id, v.viewStyle())
-			changed = true
-		}
-	})
-	m.anim.ChangedCanvases(func(id driver.NodeID) {
-		if v := m.views[id]; v != nil && v.drawing != nil {
-			m.o.op("cv", id).str(encodeCanvas(v.drawing, m.anim.CanvasOps(id, v.drawing), m.packedAtlas))
-			changed = true
-		}
-	})
+	if m.anim != nil {
+		m.anim.Changed(func(id driver.NodeID, _ driver.AnimatedValues) {
+			if v := m.views[id]; v != nil {
+				m.style(id, v.viewStyle())
+				changed = true
+			}
+		})
+		m.anim.ChangedCanvases(func(id driver.NodeID) {
+			if v := m.views[id]; v != nil && v.drawing != nil {
+				m.o.op("cv", id).str(encodeCanvas(v.drawing, m.anim.CanvasOps(id, v.drawing), m.packedAtlas))
+				changed = true
+			}
+		})
+	}
 	if changed {
 		m.flush()
 	}
@@ -455,6 +489,9 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem) {
 // parent child compaction into detached for batch mounts.
 func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, detached *driver.DetachBatch[touchNode]) {
 	if m.scene != nil {
+		if m.scene.style == nil {
+			m.scene.style = m.drawnStyle
+		}
 		m.scene.applyItemBatched(b.Root, it, detached)
 	}
 	switch it.Kind {
@@ -511,7 +548,8 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 			num(float64(it.Frame.Size.Width)).num(float64(it.Frame.Size.Height))
 		// A clip path's rectangle is resolved against the view's size.
 		if v := m.views[it.ID]; v != nil && resized {
-			if st := m.shownStyle(v); st.ClipPath() != nil {
+			st := m.shownStyle(v)
+			if st.ClipPath() != nil || v.viewStyle().ClipPath() != nil {
 				m.style(it.ID, v.viewStyle())
 			}
 		}
@@ -1062,7 +1100,9 @@ func (m *mounter) style(id driver.NodeID, s *driver.ViewStyle) {
 	var size driver.Size
 	if v := m.views[id]; v != nil {
 		if v.trans != nil {
-			vs = m.shownStyle(v)
+			vs = m.stepStyle(v)
+		} else {
+			v.drawn = nil
 		}
 		size = v.frame.Size
 	}

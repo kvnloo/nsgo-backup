@@ -268,3 +268,55 @@ func TestTouchSceneBulkDetachOrderAndScaling(t *testing.T) {
 		t.Fatal("deleted nodes retained or removed node stayed attached")
 	}
 }
+
+func TestTouchSceneTransitioningTransformInUnclippedParent(t *testing.T) {
+	scene := newTouchScene(nil)
+	from := driver.DefaultViewStyle
+	from.Transform = driver.Transform{TranslateX: 100}
+	to := driver.DefaultViewStyle
+	to.Transition = driver.Transition{Duration: time.Second, Easing: driver.Linear}
+
+	// Parent 2 is 60x60 unclipped with Transformed=false (target child style has no transform), while child 3 transitions TranslateX from 100 back to 0.
+	scene.applyBatch(&driver.MountBatch{Root: 1, Items: []driver.MountItem{
+		{Kind: driver.ItemCreate, ID: 1, View: driver.KindView},
+		{Kind: driver.ItemCreate, ID: 2, View: driver.KindView},
+		{Kind: driver.ItemCreate, ID: 3, View: driver.KindView},
+		{Kind: driver.ItemInsert, ID: 2, Parent: 1},
+		{Kind: driver.ItemInsert, ID: 3, Parent: 2},
+		{Kind: driver.ItemFrame, ID: 1, Frame: driver.Bounds{Size: driver.Size{Width: 300, Height: 200}}},
+		{Kind: driver.ItemFrame, ID: 2, Frame: driver.Bounds{Size: driver.Size{Width: 60, Height: 60}}},
+		{Kind: driver.ItemFrame, ID: 3, Frame: driver.Bounds{Size: driver.Size{Width: 60, Height: 60}}},
+		{Kind: driver.ItemViewStyle, ID: 3, ViewStyle: &to},
+		{Kind: driver.ItemEvents, ID: 3, Events: 1 << driver.EventTouch},
+	}})
+
+	// Standalone fallback without scene.style uses target style ([0, 60)).
+	if h := scene.hit(scene.nodes[1], driver.Point{X: 80, Y: 30}); h == nil || h.id != 1 {
+		t.Fatalf("standalone hit(80,30) = %v, want root 1", h)
+	}
+
+	tr := driver.StartStyleTransition(nil, from, to, 0, driver.TransitionDrawn, driver.AnimatedValues{})
+	if tr == nil {
+		t.Fatal("expected transform transition")
+	}
+	halfway, _ := tr.At(500 * time.Millisecond) // TranslateX = 50 -> [50, 110)
+	scene.style = func(id driver.NodeID) (driver.ViewStyle, bool) {
+		if id == 3 {
+			return halfway, true
+		}
+		return driver.ViewStyle{}, false
+	}
+
+	ev := driver.Event{
+		Kind:    driver.EventTouch,
+		Phase:   driver.GestureBegan,
+		Touches: []driver.Touch{{ID: 0, PagePosition: driver.Point{X: 80, Y: 30}, Changed: true}},
+	}
+	scene.captureTouches(&ev)
+	if got := ev.TouchGeometry.Targets[0]; got != 3 {
+		t.Fatalf("mid-transition target at (80,30) = %d, want 3", got)
+	}
+	if pts := ev.TouchGeometry.Positions[3]; len(pts) != 1 || !nearPoint(pts[0], driver.Point{X: 30, Y: 30}) {
+		t.Fatalf("mid-transition child local = %v, want (30, 30)", pts)
+	}
+}

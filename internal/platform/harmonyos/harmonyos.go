@@ -237,7 +237,11 @@ func (s *surface) MountCommit(_ uint64, b *driver.MountBatch) {
 
 // RequestFrame implements engine.Platform: the host keeps a display frame
 // clock running, which calls nsgoFrame until the animator stops.
-func (s *surface) RequestFrame() { s.bridge.Call("tick") }
+func (s *surface) RequestFrame() {
+	if s.hasBridge("tick") {
+		s.bridge.Call("tick")
+	}
+}
 func (s *surface) SubmitGPU(frame driver.GPUFrame) {
 	if frame.OnComplete != nil {
 		frame.OnComplete()
