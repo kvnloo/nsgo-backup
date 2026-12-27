@@ -244,6 +244,8 @@ func (tv TextView) Render(cx *core.Scope) core.Node {
 	}
 	root := tv.Ref
 	if search != nil {
+		// A match can be in a block, list item or table row that has never entered the viewport.
+		core.ProvideEagerRows(cx, core.NewMemo(cx, func() bool { return search.finder.Get() != nil }).Get)
 		r.search = search.join(cx, root)
 		root = r.search.root
 	}
