@@ -1496,7 +1496,9 @@ var (
 	mtlLibCacheGen   uint64
 	mtlLibCache      = map[mtlLibCacheKey]objc.ID{}
 	mtlLibCacheOrder []mtlLibCacheKey
-	selRetain        = sel("retain")
+	// mtlLibBusy holds the libraries being compiled, so that pipelines made at the same time from one source compile it once.
+	mtlLibBusy = map[mtlLibCacheKey]chan struct{}{}
+	selRetain  = sel("retain")
 )
 
 const mtlLibCacheMaxEntries = 256
@@ -1568,12 +1570,29 @@ func gpuGetMetalLibrary(dev objc.ID, devGen uint64, source string, preciseMath b
 		mtlLibCacheDev = dev
 		mtlLibCacheGen = devGen
 	}
-	if cached, ok := mtlLibCache[key]; ok && cached != 0 {
-		cached.Send(selRetain)
+	for {
+		if cached, ok := mtlLibCache[key]; ok && cached != 0 {
+			cached.Send(selRetain)
+			mtlLibCacheMu.Unlock()
+			return cached, nil
+		}
+		busy := mtlLibBusy[key]
+		if busy == nil {
+			break
+		}
 		mtlLibCacheMu.Unlock()
-		return cached, nil
+		<-busy
+		mtlLibCacheMu.Lock()
 	}
+	busy := make(chan struct{})
+	mtlLibBusy[key] = busy
 	mtlLibCacheMu.Unlock()
+	defer func() {
+		mtlLibCacheMu.Lock()
+		delete(mtlLibBusy, key)
+		mtlLibCacheMu.Unlock()
+		close(busy)
+	}()
 
 	compileSource := source
 	opts := gpuMetalCompileOptions(preciseMath)
@@ -1749,6 +1768,15 @@ func (p *gpuPipeline) state(depth uint) (objc.ID, error) {
 	if s, ok := p.states[depth]; ok {
 		return s, nil
 	}
+	s, err := p.makeState(depth)
+	if err == nil {
+		p.states[depth] = s
+	}
+	return s, err
+}
+
+// makeState compiles p's Metal state for a depth attachment of pixel format depth. It changes nothing of p, so several may be made at once.
+func (p *gpuPipeline) makeState(depth uint) (objc.ID, error) {
 	d := objc.ID(Class("MTLRenderPipelineDescriptor")).Send(selNew)
 	defer d.Send(selRelease)
 	d.Send(sel("setVertexFunction:"), p.vertex)
@@ -1834,7 +1862,6 @@ func (p *gpuPipeline) state(depth uint) (objc.ID, error) {
 			_ = p.desc.BlobCache.PutBackendBlob(blobKey, "metal", data)
 		}
 	}
-	p.states[depth] = s
 	return s, nil
 }
 
@@ -1925,6 +1952,7 @@ type gpuReadback struct {
 // frameRun is one frame's command buffer and the blit encoder its uploads and copies share.
 type frameRun struct {
 	r             *gpuRender
+	compiled      map[*driver.GPUResourceOp]compiledPipeline // the pipelines of the frame's operations, compiled ahead of them
 	cb, blit      objc.ID
 	accel         objc.ID // the MTLAccelerationStructureCommandEncoder open, if any
 	readbacks     []gpuReadback
@@ -2012,9 +2040,11 @@ func (r *gpuRender) run(frame driver.GPUFrame) {
 			f.sampleBuf = r.acquireSampleBuffer(timedCount * mtlTimestampSamplesPerPass)
 		}
 	}
+	f.compilePipelines(frame.Ops)
 	for i := range frame.Ops {
 		r.op(f, &frame.Ops[i])
 	}
+	r.compileStates(frame.Passes)
 	copyIdx, accelIdx := 0, 0
 	// before encodes the copies and acceleration structure builds recorded before pass passIdx, or all that are left for -1, in the order the encoder recorded them.
 	before := func(passIdx int) {
@@ -2240,7 +2270,7 @@ func (r *gpuRender) op(f *frameRun, op *driver.GPUResourceOp) {
 		if op.Pipeline == nil {
 			return
 		}
-		p, err := gpuNewPipeline(r.device, r.deviceGen, op.Pipeline)
+		p, err := f.newPipeline(op)
 		if err != nil {
 			r.fail(driver.GPUErrorShaderCompile, "Metal could not compile pipeline %q: %v", op.Pipeline.Label, err)
 			return
