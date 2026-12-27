@@ -700,6 +700,9 @@ final class TestAgent {
                 viewParent.addView(view);
                 viewParent = null;
                 break;
+            case "late-view-safe-area":
+                lateViewSafeArea(id);
+                return;
             case "widget-pin":
                 view.testReply(id, "", Boolean.toString(AppWidgets.pin(activity(),op.getString("kind"))));
                 return;
@@ -765,6 +768,34 @@ final class TestAgent {
         } finally {
             ownsEngine.setBoolean(view, owned);
         }
+    }
+
+    /**
+     * Adds a second view over the app's in its window, long after the window gave out its insets, as a host does behind
+     * its own loading screen, and answers with the safe area both have. The second starts no app.
+     */
+    private void lateViewSafeArea(int id) {
+        NsgoView late = new NsgoView(view.getContext());
+        late.detachFromEngine();
+        ViewGroup parent = (ViewGroup) view.getParent();
+        parent.addView(late, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        whenLaidOut(id, () -> {
+            try {
+                JSONObject safe = new JSONObject().put("late", safeArea(late)).put("shown", safeArea(view));
+                view.testReply(id, "", safe.toString());
+            } catch (Exception e) {
+                view.testReply(id, e.toString(), "");
+            } finally {
+                parent.removeView(late);
+            }
+        });
+    }
+
+    /** The safe area v last took from its window, in pixels. */
+    private static JSONArray safeArea(NsgoView v) throws Exception {
+        JSONArray edges = new JSONArray();
+        for (String edge : new String[] {"safeTop", "safeRight", "safeBottom", "safeLeft"}) edges.put(field(v, edge));
+        return edges;
     }
 
     /** Reads the real native tree, including while its Go graph is detached. */

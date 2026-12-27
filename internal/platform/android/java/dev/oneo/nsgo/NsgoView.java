@@ -961,6 +961,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
+        // A window gives its insets out as it is first laid out, not for a view that joins it later.
+        requestApplyInsets();
         updateGestureRects();
         if (preferredFrameRate > 0) refreshRateHint();
         if (!effects.isEmpty()) getViewTreeObserver().addOnPreDrawListener(drawEffects);
