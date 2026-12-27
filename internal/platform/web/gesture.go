@@ -623,3 +623,9 @@ func (v *view) hasGestures() bool {
 	m := v.events
 	return m.Has(driver.EventPan) || m.Has(driver.EventPinch) || m.Has(driver.EventRotation)
 }
+
+// safeCall invokes fn and recovers any js.Error thrown by browser APIs (such as drawElementImage on an element awaiting its first layout).
+func safeCall(fn func()) {
+	defer func() { _ = recover() }()
+	fn()
+}

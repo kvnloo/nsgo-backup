@@ -1185,9 +1185,3 @@ func drawGlassOuterShadows(ctx js.Value, vs *driver.ViewStyle, x, y, w, h float6
 		ctx.Call("restore")
 	}
 }
-
-// safeCall invokes fn and recovers any js.Error thrown by browser APIs (such as drawElementImage on an element awaiting its first layout).
-func safeCall(fn func()) {
-	defer func() { _ = recover() }()
-	fn()
-}
