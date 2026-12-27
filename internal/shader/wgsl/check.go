@@ -39,6 +39,7 @@ type checker struct {
 	members  []Uniform
 	// inInit is true while evaluating module-scope var<private> initializers.
 	inInit   bool
+	bodies   map[*fnInfo]shaderir.Func // the functions compiled wrote
 	initPriv *shaderir.Func
 	// depth is the expression nesting checker.expr is inside.
 	depth int
@@ -139,6 +140,10 @@ type fnInfo struct {
 	privatePtrCalls []privatePtrCall
 	fragmentOnly    *stageOnlyUse // the first use of what only fragment shaders have, nil for none
 	computeOnly     *stageOnlyUse // the first barrier, nil for none
+	state           uint8         // 1 while its body is written, 2 after
+	writes          bool          // it, or a function it calls, writes memory other than function variables
+	discards        bool          // it, or a function it calls, discards
+	waits           bool          // it, or a function it calls, waits at a barrier
 }
 
 // stageOnlyUse is a statement or built-in that WGSL allows only in functions reached from entry points of one stage, where a function uses it.
@@ -156,8 +161,16 @@ type fnState struct {
 	top      *shaderir.Block
 	blocks   []*shaderir.Block
 	flows    []*flow
-	stage    string // "", "vertex", or "fragment"
+	hoists   []hoist
+	lone     *callExpr // the call the statement being written may keep in its expression, nil for none
+	stage    string    // "", "vertex", or "fragment"
 	onReturn func(v value, out *[]shaderir.Stmt)
+}
+
+// hoist is a call written as a statement of its own before the expression it is in, and what it may change.
+type hoist struct {
+	memory bool      // storage, workgroup or private memory
+	roots  []ptrRoot // the variables it takes pointers to
 }
 
 // flowKind is what a break or a continue leaves, as the IR writes WGSL's
@@ -360,7 +373,7 @@ func (c *checker) check() {
 	for len(queue) > 0 {
 		f := queue[0]
 		queue = queue[1:]
-		p.Funcs = append(p.Funcs, c.function(f))
+		p.Funcs = append(p.Funcs, c.compiled(f))
 		for _, g := range f.calls {
 			enqueue(g)
 		}
@@ -835,6 +848,29 @@ func (c *checker) templateLength(a any, pos int) int {
 	return int(n)
 }
 
+// compiled returns f as an IR function, written once: callFn writes a function when it meets the first call of it, to know what it does, wherever the source declares it.
+func (c *checker) compiled(f *fnInfo) shaderir.Func {
+	if fn, ok := c.bodies[f]; ok {
+		return fn
+	}
+	cur, scope, depth := c.cur, c.scope, c.depth
+	c.scope, c.depth = c.global, 0
+	f.state = 1
+	fn := c.function(f)
+	for _, g := range f.calls {
+		f.writes = f.writes || g.writes
+		f.discards = f.discards || g.discards
+		f.waits = f.waits || g.waits
+	}
+	f.state = 2
+	c.cur, c.scope, c.depth = cur, scope, depth
+	if c.bodies == nil {
+		c.bodies = map[*fnInfo]shaderir.Func{}
+	}
+	c.bodies[f] = fn
+	return fn
+}
+
 // function writes f as an IR function.
 func (c *checker) function(f *fnInfo) shaderir.Func {
 	d := f.decl
@@ -1078,6 +1114,7 @@ func (c *checker) stmt(st stmt, out *[]shaderir.Stmt) {
 		if !isInt(lhs.t.k) || !lhs.t.isScalar() {
 			fail(s.pos, "%s takes an integer variable", s.op)
 		}
+		c.writes(lhs)
 		one := value{t: tAbsInt, c: constant.MakeInt64(1)}
 		op := "+"
 		if s.op == "--" {
@@ -1086,7 +1123,7 @@ func (c *checker) stmt(st stmt, out *[]shaderir.Stmt) {
 		r := c.arith(op, lhs, one, s.pos, out)
 		*out = append(*out, assign(lhs.e, c.ir(r)))
 	case *callStmt:
-		v := c.call(s.call, out, true)
+		v := c.call(s.call, out, callStatement)
 		if v.t.k == kNone {
 			*out = append(*out, shaderir.Stmt{Type: shaderir.ExprStmt, Exprs: []shaderir.Expr{v.e}})
 		} else if v.e.Type == shaderir.Call && v.e.Exprs[0].Type == shaderir.FunctionExpr {
@@ -1106,7 +1143,7 @@ func (c *checker) stmt(st stmt, out *[]shaderir.Stmt) {
 		if f.ret.k == kNone {
 			fail(s.pos, "%s returns no value", f.decl.name)
 		}
-		v := c.convert(c.expr(s.x, out), f.ret, s.x.at())
+		v := c.convert(c.whole(s.x, out), f.ret, s.x.at())
 		if c.cur.onReturn != nil {
 			c.cur.onReturn(v, out)
 			return
@@ -1124,6 +1161,7 @@ func (c *checker) stmt(st stmt, out *[]shaderir.Stmt) {
 			} else if c.cur.info.decl.name != "shade" {
 				fail(s.pos, "discard is supported in shade only")
 			}
+			c.cur.info.discards = true
 			*out = append(*out, shaderir.Stmt{Type: shaderir.Discard})
 		}
 	case *forStmt:
@@ -1181,7 +1219,7 @@ func (c *checker) decl(s *declStmt, out *[]shaderir.Stmt) {
 		if s.init == nil {
 			fail(s.pos, "let %s has no value", s.name)
 		}
-		v := c.expr(s.init, out)
+		v := c.whole(s.init, out)
 		if s.typ != nil {
 			v = c.convert(v, c.resolveType(s.typ), s.init.at())
 		}
@@ -1226,7 +1264,7 @@ func (c *checker) decl(s *declStmt, out *[]shaderir.Stmt) {
 		var t ty
 		var v value
 		if s.init != nil {
-			v = c.expr(s.init, out)
+			v = c.whole(s.init, out)
 		}
 		switch {
 		case s.typ != nil:
@@ -1274,7 +1312,13 @@ func (c *checker) decl(s *declStmt, out *[]shaderir.Stmt) {
 
 func (c *checker) assign(s *assignStmt, out *[]shaderir.Stmt) {
 	if s.lhs == nil {
-		v := c.expr(s.rhs, out) // the phony assignment: checked, then dropped unless it calls a function
+		// The phony assignment: checked, then dropped unless it is a call of a function.
+		var v value
+		if x, ok := s.rhs.(*callExpr); ok {
+			v = c.callValue(x, out, callWhole)
+		} else {
+			v = c.expr(s.rhs, out)
+		}
 		if v.e.Type == shaderir.Call && v.e.Exprs[0].Type == shaderir.FunctionExpr {
 			*out = append(*out, shaderir.Stmt{Type: shaderir.ExprStmt, Exprs: []shaderir.Expr{v.e}})
 		}
@@ -1287,10 +1331,23 @@ func (c *checker) assign(s *assignStmt, out *[]shaderir.Stmt) {
 	if holdsRayTracing(lhs.t) {
 		fail(s.pos, "cannot assign a %s", lhs.t)
 	}
+	c.writes(lhs)
+	read := lhs
+	read.ref = false
 	var rhsPre []shaderir.Stmt
-	rhs := c.expr(s.rhs, &rhsPre)
+	before := len(c.cur.hoists)
+	var rhs value
+	if !indexReadsMemory(lhs.e) && (s.op == "=" || lhs.addrSpace == "function") {
+		rhs = c.whole(s.rhs, &rhsPre)
+	} else {
+		rhs = c.expr(s.rhs, &rhsPre)
+	}
 	if len(rhsPre) > 0 {
 		lhs.e = c.freezePointerExpr(lhs.e, out)
+		read.e = lhs.e
+		if s.op != "=" && mayChange(read.e, c.cur.hoists[before:]) {
+			read = c.snapshotValue(read, out) // a compound assignment reads its variable before its right side
+		}
 		*out = append(*out, rhsPre...)
 	}
 	if containsAtomic(rhs.t) {
@@ -1301,8 +1358,6 @@ func (c *checker) assign(s *assignStmt, out *[]shaderir.Stmt) {
 	}
 	if s.op != "=" {
 		op := strings.TrimSuffix(s.op, "=")
-		read := lhs
-		read.ref = false
 		switch op {
 		case "&", "|", "^", "<<", ">>":
 			rhs = c.bitwise(op, read, rhs, s.pos, out)
@@ -1319,6 +1374,13 @@ func (c *checker) assign(s *assignStmt, out *[]shaderir.Stmt) {
 		r = selectNumber(r, 1, 0)
 	}
 	*out = append(*out, assign(lhs.e, r))
+}
+
+// writes records that the function being written changes v, unless v is a function variable, which only a call that takes a pointer to it can change.
+func (c *checker) writes(v value) {
+	if v.addrSpace != "function" {
+		c.cur.info.writes = true
+	}
 }
 
 // ref evaluates e as a variable to assign to.
@@ -1349,7 +1411,7 @@ func (c *checker) ref(e expr, out *[]shaderir.Stmt) value {
 }
 
 func (c *checker) cond(e expr, out *[]shaderir.Stmt) shaderir.Expr {
-	v := c.expr(e, out)
+	v := c.whole(e, out)
 	if v.t.k != kBool {
 		fail(e.at(), "the condition is a %s, not a bool", v.t)
 	}
@@ -1743,7 +1805,7 @@ func (c *checker) loop(cond expr, body *block, update *block, breakIf expr, out 
 }
 
 func (c *checker) switchStmt(s *switchStmt, out *[]shaderir.Stmt) {
-	x := c.concrete(c.expr(s.x, out), s.x.at())
+	x := c.concrete(c.whole(s.x, out), s.x.at())
 	if !x.t.isScalar() || (x.t.k != kI32 && x.t.k != kU32) {
 		fail(s.x.at(), "a switch takes an i32 or a u32, not a %s", x.t)
 	}

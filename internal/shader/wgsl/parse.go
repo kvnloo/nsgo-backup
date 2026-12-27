@@ -12,6 +12,11 @@ type (
 		name string
 		pos  int
 	}
+	// valueExpr is an operand the checker has evaluated already.
+	valueExpr struct {
+		v   value
+		pos int
+	}
 	litExpr   struct{ tok lexeme }
 	unaryExpr struct {
 		op  string
@@ -47,6 +52,7 @@ func (e *binaryExpr) at() int { return e.pos }
 func (e *callExpr) at() int   { return e.fn.pos }
 func (e *memberExpr) at() int { return e.pos }
 func (e *indexExpr) at() int  { return e.pos }
+func (e *valueExpr) at() int  { return e.pos }
 
 // typeExpr names a type, with its template's types and expressions
 // (vec3<f32>, array<vec4f, 4>).
@@ -163,7 +169,6 @@ type (
 		retAttrs []attr
 		body     *block
 		attrs    []attr
-		calls    []string // the names its body calls, types and built-ins included
 		pos      int
 	}
 	member struct {
@@ -204,7 +209,6 @@ type parser struct {
 	toks     []lexeme
 	i        int
 	pipeline bool
-	calls    []string // the names called so far in the function being parsed
 }
 
 func parse(src string) (*module, error) {
@@ -460,9 +464,7 @@ func (p *parser) fn() *fnDecl {
 		f.retAttrs = p.attrs()
 		f.ret = p.typ()
 	}
-	p.calls = nil
 	f.body = p.block()
-	f.calls = p.calls
 	return f
 }
 
@@ -839,7 +841,6 @@ func (p *parser) primary() expr {
 			fn.args = p.template()
 		}
 		if p.is("(") {
-			p.calls = append(p.calls, t.text)
 			return &callExpr{fn: fn, args: p.args()}
 		}
 		if fn.args != nil {

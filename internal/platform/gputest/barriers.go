@@ -1,7 +1,6 @@
 package gputest
 
 import (
-	"encoding/binary"
 	"math"
 	"testing"
 
@@ -141,17 +140,7 @@ func CheckBarrierHelpers(t *testing.T, r Renderer) {
 	for i := range values {
 		values[i] = uint32(i*7919) % 1000
 	}
-	buffer := func(usage gpu.BufferUsage, vals []uint32) *gpu.Buffer {
-		data := make([]byte, 4*len(vals))
-		for i, v := range vals {
-			binary.LittleEndian.PutUint32(data[4*i:], v)
-		}
-		b, err := dev.CreateBuffer(nil, gpu.BufferDesc{Usage: usage, Data: data})
-		if err != nil {
-			t.Fatalf("CreateBuffer: %v", err)
-		}
-		return b
-	}
+	buffer := func(usage gpu.BufferUsage, vals []uint32) *gpu.Buffer { return wordBuffer(t, dev, usage, vals) }
 	module := gpu.MustCompileWGSL(barrierWGSL)
 	layout, err := dev.CreateBindGroupLayout(nil, []gpu.BindGroupLayoutEntry{
 		{Binding: 0, Visibility: gpu.StageCompute, Type: gpu.BindingTypeReadOnlyStorageBuffer},
@@ -213,38 +202,10 @@ func CheckBarrierHelpers(t *testing.T, r Renderer) {
 			if err != nil {
 				t.Fatalf("CreateBindGroup: %v", err)
 			}
-			pipe, err := dev.CreateComputePipeline(nil, gpu.ComputePipelineDesc{
-				Compute: gpu.ShaderStage{Module: module, EntryPoint: tc.entry},
-				Layouts: []*gpu.BindGroupLayout{layout},
-			})
-			if err != nil {
-				t.Fatalf("CreateComputePipeline: %v", err)
-			}
-			enc := dev.BeginEncoder()
-			pass := enc.BeginComputePass()
-			pass.SetPipeline(pipe)
-			pass.SetBindGroup(0, group)
-			if err := pass.Dispatch(barrierGroups, 1, 1); err != nil {
-				t.Fatalf("Dispatch: %v", err)
-			}
-			pass.End()
-			dev.Submit(enc.Finish())
-			var raw []byte
-			dev.ReadBuffer(out, 0, 4*barrierGroups, func(data []byte, e error) { raw, err = data, e })
-			r.WaitIdle()
-			if err != nil {
-				t.Fatalf("ReadBuffer: %v", err)
-			}
-			if err := r.LastError(); err != nil {
-				t.Fatalf("device error: %v", err)
-			}
-			if len(raw) != 4*barrierGroups {
-				t.Fatalf("read %d bytes, want %d", len(raw), 4*barrierGroups)
-			}
+			sums := runCompute(t, r, module, tc.entry, layout, group, out, barrierGroups, barrierGroups)
 			for g := range barrierGroups {
-				got := binary.LittleEndian.Uint32(raw[4*g:])
-				if want := tc.want(values[g*barrierInvocations : (g+1)*barrierInvocations]); got != want {
-					t.Errorf("workgroup %d = %d, want %d", g, got, want)
+				if want := tc.want(values[g*barrierInvocations : (g+1)*barrierInvocations]); sums[g] != want {
+					t.Errorf("workgroup %d = %d, want %d", g, sums[g], want)
 				}
 			}
 		})
