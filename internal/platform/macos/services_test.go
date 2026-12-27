@@ -52,7 +52,8 @@ func TestSavePanelValidationDelegate(t *testing.T) {
 	onMain(func() {
 		loadAppKit()
 		_ = objc.ID(apple.Class("NSApplication")).Send(sel("sharedApplication"))
-		s := &surface{}
+		// Mount queues applyFn on the main thread, and a nil one would crash the next test that runs the main loop.
+		s := &surface{applyFn: func() {}}
 		s.engine = engine.Start(actionEngine{}, func(*core.Scope) core.Node { return core.View{} }, engine.Options{
 			Event: func(_ uint32, ev driver.Event) {
 				if ev.Kind != driver.EventSavePreflight {
