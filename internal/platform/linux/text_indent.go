@@ -14,11 +14,17 @@ func (s *textSource) centersIndent() bool {
 	return s.style.Indent > 0 && s.style.Align == driver.TextAlignCenter
 }
 
-// lineOffset is how far right of where Pango has it the line at iter belongs, in Pango units, in a box width wide: 0 but in text that centersIndent. Everything that takes a position from such a layout adds it.
+// placesLines reports whether lineOffset, not Pango, places the lines of s.
+func (s *textSource) placesLines() bool {
+	return s.centersIndent() ||
+		s.clipsOneLine() && (s.style.RTL || s.style.Align == driver.TextAlignCenter || s.style.Align == driver.TextAlignEnd)
+}
+
+// lineOffset is how far right of where Pango has it the line at iter belongs, in Pango units, in a box width wide: 0 but in a text that placesLines. Everything that takes a position from such a layout adds it.
 //
-// A line is centered in the room its indent leaves, as CSS, CoreText and DirectWrite do, so a paragraph's first line moves by half the indent away from the start edge. One wider than that room starts at the indent.
+// A line is aligned in the room its indent leaves, as CSS, CoreText and DirectWrite do, so a centered paragraph's first line moves by half the indent away from the start edge. One wider than that room starts at the indent, however it is aligned.
 func (s *textSource) lineOffset(iter uintptr, width driver.Points) int32 {
-	if !s.centersIndent() {
+	if !s.placesLines() {
 		return 0
 	}
 	var ink, logical pangoRectangle
@@ -27,11 +33,17 @@ func (s *textSource) lineOffset(iter uintptr, width driver.Points) int32 {
 	if !width.IsAuto() {
 		box = toPango(width)
 	}
-	var indent int32
+	var x int32
 	if startsParagraph(s.text, int(*(*int32)(unsafe.Add(cPointer(pangoLayoutIterGetLine(iter)), 8)))) {
-		indent = s.indentUnits()
+		x = max(s.indentUnits(), 0)
 	}
-	x := indent + max(box-indent-logical.Width, 0)/2
+	room := max(box-x-logical.Width, 0)
+	switch s.style.Align {
+	case driver.TextAlignCenter:
+		x += room / 2
+	case driver.TextAlignEnd:
+		x += room
+	}
 	if s.style.RTL {
 		x = box - logical.Width - x
 	}
@@ -45,7 +57,7 @@ func (s *textSource) indentUnits() int32 {
 
 // lineOffsetAt is the lineOffset of the line at y in l's PangoLayout, in Pango units.
 func (l *textLayout) lineOffsetAt(y int32) int32 {
-	if !l.centersIndent() {
+	if !l.placesLines() {
 		return 0
 	}
 	iter := pangoLayoutGetIter(l.layout)
