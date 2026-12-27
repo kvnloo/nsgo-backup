@@ -836,6 +836,31 @@ func TestLeavingPageTakesNoInputAndDropsHoistsImmediately(t *testing.T) {
 	}
 }
 
+// A page shown under the one sliding over it is hidden from screen readers until it shows alone again.
+func TestPageUnderAnotherIsHiddenFromScreenReaders(t *testing.T) {
+	h, pushed, _ := motionStack(t, Environment{OS: OSAndroid}, ScreenSlide)
+	under := h.find("main")
+	readable := func(when string, want bool) {
+		t.Helper()
+		if p := under.sent.props; p.ElementsHidden == want || (p.Accessible == AccessibleNo) == want {
+			t.Fatalf("%s: sent props = %+v, want readable = %v", when, p, want)
+		}
+	}
+	readable("alone", true)
+
+	pushed.Set(true)
+	b := h.commit()
+	if !under.screen.under {
+		t.Fatal("main is not under the page sliding in")
+	}
+	readable("under the page sliding in", false)
+	finishPage(t, h, b)
+
+	pushed.Set(false)
+	finishPage(t, h, h.commit())
+	readable("alone again", true)
+}
+
 func TestLeavingPageInterruptedByPushPopRemountAndStackUnmount(t *testing.T) {
 	newStackHost := func(t *testing.T) (*host, *Signal[[]string], *Signal[bool], *[]string) {
 		var routes *Signal[[]string]

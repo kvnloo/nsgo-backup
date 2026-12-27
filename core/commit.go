@@ -1906,7 +1906,8 @@ func (t *Tree) emitParts(n *node) bool {
 		n.sent.viewStyle, n.sent.props, n.sent.events = &defaultViewStyle, &zeroViewProps, 0
 		n.flags &^= flagSentVSOwned
 	}
-	if n.isDefaultViewStyle() {
+	// A check of the commit (checkCommit) takes neither shortcut below, holding what they sent to viewStyle and sentPropsWith.
+	if !t.checking && n.isDefaultViewStyle() {
 		if n.sent.viewStyle != &defaultViewStyle && *n.sent.viewStyle != defaultViewStyle {
 			n.sent.viewStyle = &defaultViewStyle
 			n.flags &^= flagSentVSOwned
@@ -1916,7 +1917,7 @@ func (t *Tree) emitParts(n *node) bool {
 		}
 	} else {
 		var vs driver.ViewStyle
-		if n.style.CursorImage == nil && (n.nodeExtra == &zeroExtra || n.canvas == nil && n.cursorPixels == nil) {
+		if !t.checking && n.style.CursorImage == nil && (n.nodeExtra == &zeroExtra || n.canvas == nil && n.cursorPixels == nil) {
 			n.fillSimpleViewStyle(&vs)
 		} else {
 			vs = n.viewStyle()
@@ -1942,8 +1943,9 @@ func (t *Tree) emitParts(n *node) bool {
 			t.topBgDirty = true
 		}
 	}
-	simpleProps := len(t.tooltips) == 0 &&
-		(n.nodeExtra == &zeroExtra || n.appearance == 0 && n.hoist == nil && n.input == nil && n.native == nil && n.responder == nil && n.tip == nil && n.labels == nil && n.tooltipDescription == "" && !n.yielded) &&
+	simpleProps := !t.checking && len(t.tooltips) == 0 &&
+		(n.nodeExtra == &zeroExtra || n.appearance == 0 && n.hoist == nil && n.input == nil && n.native == nil && n.responder == nil && n.tip == nil && n.labels == nil && n.tooltipDescription == "" && !n.yielded &&
+			(n.screen == nil || !n.screen.under && !n.screen.leaving)) &&
 		n.props.Appearance == 0 &&
 		(n.props.Accessible != AccessibleYes || n.props.Label != "") &&
 		(n.text == nil || n.props.Label != "" || !n.text.text.HasHidden())
