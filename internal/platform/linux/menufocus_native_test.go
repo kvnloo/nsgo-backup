@@ -48,7 +48,7 @@ func TestTypingGoesOnAfterABarMenu(t *testing.T) {
 				time.Sleep(150 * time.Millisecond)
 				x.press(xkEsc)
 			}, "abxcd"},
-			// The first menu's end takes the focus from the bar just as the next one shows. In GTK 4.14 the arrow keys must not go between menus with the pointer on the bar, which hangs GTK (#6736).
+			// The first menu's end takes the focus from the bar just as the next one shows.
 			{"F10 and Right then Escape", func(x *xtest, bar, _ func() (int, int)) {
 				x.press(xkF10)
 				x.arrowToMenu(xkRight, 1)
@@ -66,6 +66,25 @@ func TestTypingGoesOnAfterABarMenu(t *testing.T) {
 				x.arrowToMenu(xkRight, 1)
 				x.press(xkEsc)
 			}, "abxcd"},
+			// Before GTK 4.22 a menu that closes says the pointer entered a title, though it rests (#6736).
+			{"the pointer on the title, Right then Escape", func(x *xtest, bar, _ func() (int, int)) {
+				x.clickAt(bar())
+				x.arrowToMenu(xkRight, 1)
+				x.press(xkEsc)
+			}, "abxcd"},
+			{"the pointer on the title, arrows, then the next title", func(x *xtest, bar, _ func() (int, int)) {
+				px, py := bar()
+				x.clickAt(px, py)
+				for range 2 {
+					x.arrowToMenu(xkRight, 1)
+					x.arrowToMenu(xkLeft, 0)
+				}
+				x.moveToMenu(px+titleWidth(x), py, 1)
+				x.arrowToMenu(xkLeft, 0)
+				x.arrowToMenu(xkRight, 1)
+				x.moveToMenu(px, py, 0)
+				x.press(xkEsc)
+			}, "abxcd"},
 			// Down passes the menu's first item for Select All. The pointer stays clear of the menu, whose item under it GTK would select.
 			{"Select All by the keyboard in the next menu", func(x *xtest, bar, _ func() (int, int)) {
 				x.move(300, 250)
@@ -77,11 +96,9 @@ func TestTypingGoesOnAfterABarMenu(t *testing.T) {
 			{"the pointer to the next menu then Escape", func(x *xtest, bar, _ func() (int, int)) {
 				px, py := bar()
 				x.clickAt(px, py)
-				var width int32
-				x.w.onLoop(x.t, func() { width = gtkWidgetGetWidth(gtkWidgetGetFirstChild(x.w.menuBar)) })
-				x.move(px+int(width), py)
-				time.Sleep(150 * time.Millisecond)
-				x.wantMenu(1)
+				x.moveToMenu(px+titleWidth(x), py, 1)
+				x.moveToMenu(px, py, 0)
+				x.moveToMenu(px+titleWidth(x), py, 1)
 				x.press(xkEsc)
 			}, "abxcd"},
 			{"the pointer passing over the bar", func(x *xtest, bar, _ func() (int, int)) {
@@ -171,6 +188,20 @@ func (x *xtest) arrowToMenu(arrow uint, i int) {
 	x.press(arrow)
 	time.Sleep(150 * time.Millisecond)
 	x.wantMenu(i)
+}
+
+// moveToMenu moves the pointer to a title, whose menu i opens.
+func (x *xtest) moveToMenu(px, py, i int) {
+	x.t.Helper()
+	x.move(px, py)
+	time.Sleep(150 * time.Millisecond)
+	x.wantMenu(i)
+}
+
+// titleWidth is the width of the bar's first title, from whose middle it reaches into the next.
+func titleWidth(x *xtest) (width int) {
+	x.w.onLoop(x.t, func() { width = int(gtkWidgetGetWidth(gtkWidgetGetFirstChild(x.w.menuBar))) })
+	return width
 }
 
 // wantMenu checks that the bar's menu i alone shows, with the focus in it.

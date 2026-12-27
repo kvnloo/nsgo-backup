@@ -88,10 +88,12 @@ func (w *window) setBarFocus(on bool) { gtkWidgetSetCanFocus(w.menuBar, boolInt(
 // watchBarMenus connects the menus of the menu bar GTK made since the last sync.
 func (w *window) watchBarMenus() {
 	bindMenuValidation()
+	bindMenuTitles()
 	popover := gtkPopoverGetType()
 	key := cstr("nsgo-menu-watched")
 	// Each top-level item holds its menu; submenus are popovers further down, validated with it.
 	for item := gtkWidgetGetFirstChild(w.menuBar); item != 0; item = gtkWidgetGetNextSibling(item) {
+		w.watchBarTitle(item)
 		for child := gtkWidgetGetFirstChild(item); child != 0; child = gtkWidgetGetNextSibling(child) {
 			if gTypeIsA(child, popover) == 0 || gObjectGetData(child, key) != 0 {
 				continue
@@ -100,6 +102,9 @@ func (w *window) watchBarMenus() {
 			gSignalConnect(child, "show", cbBarMenuShow, w.handle)
 			gSignalConnect(child, "closed", cbBarMenuClosed, w.handle)
 		}
+	}
+	if w.barMenuOpen() {
+		w.holdBarTitles(true)
 	}
 }
 
@@ -111,6 +116,7 @@ func barMenuShowCallback(popover, data uintptr) {
 	}
 	const tabForward = 0 // GTK_DIR_TAB_FORWARD
 	if w.win != 0 && w.menuBar != 0 {
+		w.holdBarTitles(true)
 		w.setBarFocus(true)
 		if !w.inMenu(gtkWindowGetFocus(w.win)) {
 			gtkWidgetChildFocus(popover, tabForward)
@@ -131,7 +137,13 @@ func barMenuClosedCallback(_, data uintptr) {
 	}
 	w.setBarFocus(false)
 	w.post(func() {
-		if !w.closing.Load() && w.popover == 0 && !w.barMenuOpen() {
+		if w.closing.Load() || w.barMenuOpen() {
+			return
+		}
+		if w.menuBar != 0 {
+			w.holdBarTitles(false)
+		}
+		if w.popover == 0 {
 			w.restoreMenuFocus()
 		}
 	})
