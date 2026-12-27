@@ -2075,7 +2075,28 @@ func (c *Config) validateSteam() error {
 const (
 	androidRuntimeMinSDK    = 28
 	androidDefaultTargetSDK = 36
+	harmonyRuntimeMinSDK    = 20
+	harmonyTargetSDK        = 26
 )
+
+// HarmonyOrientations are the values harmonyos.orientation takes: HarmonyOS's own for module.json5's abilities[].orientation.
+var HarmonyOrientations = []string{
+	"unspecified",
+	"landscape",
+	"portrait",
+	"follow_recent",
+	"landscape_inverted",
+	"portrait_inverted",
+	"auto_rotation",
+	"auto_rotation_landscape",
+	"auto_rotation_portrait",
+	"auto_rotation_restricted",
+	"auto_rotation_landscape_restricted",
+	"auto_rotation_portrait_restricted",
+	"locked",
+	"auto_rotation_unspecified",
+	"follow_desktop",
+}
 
 // androidChannelName is a valid channel key in nsgo.yaml's android.channels.
 var androidChannelName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -2109,6 +2130,21 @@ func (c *Config) validateAndroid() error {
 	}
 	if a.ScreenOrientation != "" && !slices.Contains(AndroidScreenOrientations, a.ScreenOrientation) {
 		return fmt.Errorf("android.screen_orientation: %q is not one of %s", a.ScreenOrientation, strings.Join(AndroidScreenOrientations, ", "))
+	}
+	return nil
+}
+
+// validateHarmony checks harmonyos.min_sdk and harmonyos.orientation.
+func (c *Config) validateHarmony() error {
+	h := c.Harmonyos
+	if h.MinSDK < 0 || (h.MinSDK > 0 && h.MinSDK < harmonyRuntimeMinSDK) {
+		return fmt.Errorf("harmonyos.min_sdk: %d is below the HarmonyOS runtime floor %d", h.MinSDK, harmonyRuntimeMinSDK)
+	}
+	if h.MinSDK > harmonyTargetSDK {
+		return fmt.Errorf("harmonyos.min_sdk: %d exceeds the HarmonyOS target SDK %d", h.MinSDK, harmonyTargetSDK)
+	}
+	if h.Orientation != "" && !slices.Contains(HarmonyOrientations, h.Orientation) {
+		return fmt.Errorf("harmonyos.orientation: %q is not one of %s", h.Orientation, strings.Join(HarmonyOrientations, ", "))
 	}
 	return nil
 }

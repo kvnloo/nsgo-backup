@@ -832,7 +832,11 @@ type SteamCompliance struct {
 
 // HarmonyConfig is nsgo.yaml's harmonyos section.
 type HarmonyConfig struct {
-	Permissions []string        `yaml:"permissions"`
+	Permissions []string `yaml:"permissions"`
+	// MinSDK raises the HAP's compatibleSdkVersion and minAPIVersion above the runtime's floor (20), up to the target API version (26).
+	MinSDK int `yaml:"min_sdk"`
+	// Orientation is EntryAbility's orientation in module.json5 from a cold launch, one of HarmonyOS's values such as landscape or auto_rotation_landscape; empty leaves the field out.
+	Orientation string          `yaml:"orientation"`
 	Signing     *HarmonySigning `yaml:"signing"`
 }
 
@@ -1306,6 +1310,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
 	if err := c.validateAndroidChannels(); err != nil {
+		return fmt.Errorf("nsgo.yaml: %w", err)
+	}
+	if err := c.validateHarmony(); err != nil {
 		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
 	if err := c.validateIOSShareTypes(); err != nil {

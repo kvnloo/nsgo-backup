@@ -185,6 +185,7 @@ build:
 # android: { allow_backup: false }  # keep the app's data out of Android's backups and device-to-device transfers (android:allowBackup="false" and data extraction rules)
 # android: { min_sdk: 30 }  # the oldest API level the APK, App Bundle and development host install on (minSdkVersion), from 28, the default, to target_sdk
 # android: { screen_orientation: landscape }  # the launcher activity's android:screenOrientation from a cold launch, one of Android's values such as portrait, sensorLandscape or fullUser
+# harmonyos: { min_sdk: 23, orientation: landscape }  # the HAP's minimum API version (compatibleSdkVersion, 20 to 26) and EntryAbility's launch orientation, such as portrait or auto_rotation_landscape
 # android: { play_integrity_project: 123456789012 }  # Google Cloud project number for attest.IntegrityToken (Play Integrity Standard API)
 # android: { play_games: { server_client_id: 1234567890-abc.apps.googleusercontent.com } }  # OAuth 2.0 web client ID for gameservices.IdentityProof on Android
 # android: { channels: { appgallery: { app_id: "100123456" }, xiaomi: { min_sdk: 29, exclude_resources: [play-only/] }, oppo: {}, vivo: {}, taptap: {} } }  # per-store Android APK channels for -android-channel and mobile.InstallChannel

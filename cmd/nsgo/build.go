@@ -1909,15 +1909,20 @@ func buildHarmonyHAP(ctx context.Context, p *project, dir, site string, code int
 	if mode == "" {
 		mode = "auto"
 	}
+	opts := harmony.Options{
+		Permissions: p.Harmonyos.Permissions,
+		MinSDK:      p.Harmonyos.MinSDK,
+		Orientation: p.Harmonyos.Orientation,
+	}
 	exact := func(output string) (string, error) {
-		hostDir, err := harmony.CompileHost(ctx, p.ID)
+		hostDir, err := harmony.CompileHost(ctx, p.ID, opts)
 		if err != nil {
 			return "", err
 		}
-		return harmony.PackageWithHost(output, site, hostDir, p.Name, p.ID, p.Version, code, p.Harmonyos.Permissions)
+		return harmony.PackageWithHost(output, site, hostDir, p.Name, p.ID, p.Version, code, opts)
 	}
 	padded := func() (string, error) {
-		return harmony.Package(dir, site, p.Name, p.ID, p.Version, code, p.Harmonyos.Permissions)
+		return harmony.Package(dir, site, p.Name, p.ID, p.Version, code, opts)
 	}
 	report := func(name string) {
 		if name != "" {
