@@ -1077,6 +1077,12 @@ func (c *canvasPlayer) text(op *driver.DrawOp) {
 			return
 		}
 		defer b.release()
+		if c.st.alpha < 1 {
+			if nonColor, color := monochromeRanges(layout); color {
+				c.fadedColorText(layout, nonColor, at, x, y, b)
+				return
+			}
+		}
 		c.paint(func(dc *comObject, base matrix) {
 			c.setTransform(dc, at.then(base))
 			dc.callPoint(rtDrawTextLayout, 0, 0, layout.ptr(), b.ptr(), d2dDrawTextEnableColorFont)
@@ -1155,15 +1161,57 @@ func (c *canvasPlayer) drawTextRuns(layout *comObject, runs []*comObject, fill, 
 		}
 		if color {
 			if c.st.alpha < 1 && colorBrush != nil {
-				params := layerParameters1{contentBounds: infinite, maskAntialias: d2dAntialiasPerPrimitive,
-					maskTransform: identity.d2d(), opacity: c.st.alpha}
-				dc.call(dcPushLayer, uintptr(unsafe.Pointer(&params)), 0)
-				dc.callPoint(rtDrawTextLayout, 0, 0, layout.ptr(), colorBrush.ptr(), textOpts)
-				dc.call(rtPopLayer)
+				c.drawLayoutFaded(dc, layout, colorBrush, textOpts)
 			} else {
 				dc.callPoint(rtDrawTextLayout, 0, 0, layout.ptr(), b.ptr(), textOpts)
 			}
 		}
+	})
+}
+
+// drawLayoutFaded draws layout in a layer of the global alpha, as Direct2D paints
+// color glyphs in their own colors whatever the brush's opacity.
+func (c *canvasPlayer) drawLayoutFaded(dc, layout, brush *comObject, textOpts uintptr) {
+	params := layerParameters1{contentBounds: infinite, maskAntialias: d2dAntialiasPerPrimitive,
+		maskTransform: identity.d2d(), opacity: c.st.alpha}
+	dc.call(dcPushLayer, uintptr(unsafe.Pointer(&params)), 0)
+	dc.callPoint(rtDrawTextLayout, 0, 0, layout.ptr(), brush.ptr(), textOpts)
+	dc.call(rtPopLayer)
+}
+
+// fadedColorText fills layout, which has color glyphs, under a global alpha
+// below 1: the letters in nonColor in b, which carries the alpha, as text
+// without color glyphs draws, so they keep their antialiasing, then the
+// color glyphs in a layer. Each pass hides the other's glyphs in a clear
+// brush; without one, all of the text draws in the layer.
+func (c *canvasPlayer) fadedColorText(layout *comObject, nonColor []textRange, at matrix, x, y float32, b *comObject) {
+	colorBrush := c.colorRunBrush(x, y, b)
+	if colorBrush == nil {
+		return
+	}
+	defer colorBrush.release()
+	var clearBrush *comObject
+	if len(nonColor) > 0 {
+		if clearBrush = c.clearTextBrush(); clearBrush != nil {
+			defer clearBrush.release()
+		}
+	}
+	setLetters := func(effect uintptr) {
+		for _, r := range nonColor {
+			layout.callRange(layoutSetDrawingEffect, 0, r.start, r.length, effect)
+		}
+	}
+	c.paint(func(dc *comObject, base matrix) {
+		c.setTransform(dc, at.then(base))
+		if clearBrush != nil {
+			layout.callRange(layoutSetDrawingEffect, 0, 0, math.MaxUint32, clearBrush.ptr())
+			setLetters(0)
+			// Color glyphs ignore the clear brush too, unless drawn without their colors.
+			dc.callPoint(rtDrawTextLayout, 0, 0, layout.ptr(), b.ptr(), 0)
+			layout.callRange(layoutSetDrawingEffect, 0, 0, math.MaxUint32, 0)
+			setLetters(clearBrush.ptr())
+		}
+		c.drawLayoutFaded(dc, layout, colorBrush, d2dDrawTextEnableColorFont)
 	})
 }
 

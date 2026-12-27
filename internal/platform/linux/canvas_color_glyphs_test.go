@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"bytes"
 	"image"
 	"math"
 	"sync"
@@ -288,5 +289,69 @@ func TestCanvasPathFilledSystemEmoji(t *testing.T) {
 		if n := countRGBAPixels(img, image.Rect(28, 46, 84, 76), isStrongBlue); n < 20 {
 			t.Errorf("shadowed emoji cast %d blue shadow pixels, want >= 20", n)
 		}
+	})
+}
+
+// TestCanvasTextAlphaFadesColorGlyphs draws ordinary text under half a global
+// alpha: a color glyph's pixels lie halfway from their opaque colors to the
+// white below, and letters beside an emoji are those the text draws without
+// it (#6678).
+func TestCanvasTextAlphaFadesColorGlyphs(t *testing.T) {
+	if err := openLibs(); err != nil {
+		t.Skip(err)
+	}
+	ensureTestColorFont(t)
+	w := &window{animator: driver.NewAnimator(nil), env: driver.Environment{PixelRatio: canvastest.Scale}}
+	const width, height = 140, 60
+	render := func(text string, font driver.Font, alpha float32) *image.RGBA {
+		return playImage(w, driver.NewDrawing(nil).SetAlpha(alpha).
+			SetFillColor(driver.RGB(0)).FillText(text, 8, 42, font), width, height)
+	}
+	// checkHalf compares the pixels from x0 points on.
+	checkHalf := func(t *testing.T, opaque, faded *image.RGBA, x0 int) {
+		t.Helper()
+		colored, off := 0, 0
+		for y := range height * canvastest.Scale {
+			for x := x0 * canvastest.Scale; x < width*canvastest.Scale; x++ {
+				a, b := opaque.RGBAAt(x, y), faded.RGBAAt(x, y)
+				if !isColored(a.R, a.G, a.B) {
+					continue
+				}
+				colored++
+				for _, c := range [][2]uint8{{a.R, b.R}, {a.G, b.G}, {a.B, b.B}} {
+					if d := int(c[1]) - (int(c[0])+255)/2; d < -3 || d > 3 {
+						off++
+						break
+					}
+				}
+			}
+		}
+		if colored < 40 {
+			t.Fatalf("the opaque color glyph drew %d colored pixels, want at least 40", colored)
+		}
+		if off > 0 {
+			t.Errorf("%d of the color glyph's %d colored pixels did not fade by half", off, colored)
+		}
+	}
+
+	t.Run("color-font", func(t *testing.T) {
+		font := driver.Font{Family: testColorFontFamily, Size: 36}
+		checkHalf(t, render("O", font, 1), render("O", font, 0.5), 0)
+	})
+
+	t.Run("letters-beside-emoji", func(t *testing.T) {
+		font := driver.Font{Size: 30}
+		if img := render("\U0001F600", font, 1); countRGBAPixels(img, image.Rect(0, 0, width, height), isColored) < 40 {
+			t.Skip("no color emoji font installed on this host")
+		}
+		faded, letters := render("Go \U0001F600", font, 0.5), render("Go", font, 0.5)
+		const split = 52 // points: right of "Go", left of the emoji
+		for y := range height * canvastest.Scale {
+			row := y * faded.Stride
+			if !bytes.Equal(faded.Pix[row:row+split*canvastest.Scale*4], letters.Pix[row:row+split*canvastest.Scale*4]) {
+				t.Fatalf("row %d of the letters differs from the same letters without an emoji", y)
+			}
+		}
+		checkHalf(t, render("Go \U0001F600", font, 1), faded, split)
 	})
 }

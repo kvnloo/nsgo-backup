@@ -713,6 +713,13 @@ func (p *canvasPlayer) text(op *driver.DrawOp) {
 	// Cairo shows glyphs at whole pixels down, where their outlines
 	// fill exactly.
 	if !stroke && !precise && p.st.fillGrad == nil && p.st.shadow.Color&0xff == 0 {
+		if p.st.alpha < 1 {
+			var runBuf [8]textRun
+			if runs, hasColor := layoutTextRuns(l, x, y, runBuf[:0]); hasColor {
+				p.showFadedTextRuns(l, runs)
+				return
+			}
+		}
 		cairoMoveTo(cr, x, y)
 		setColorAlpha(cr, p.st.fill, p.st.alpha)
 		pangoCairoShowLayout(cr, l)
@@ -866,14 +873,7 @@ func (p *canvasPlayer) fillMixedTextRuns(l uintptr, runs []textRun) {
 				continue
 			}
 			if p.st.alpha < 1 {
-				cairoPushGroup(cr)
-				cairoMoveTo(cr, r.x, r.y)
-				p.sourceWithAlpha(cr, p.st.fill, p.st.fillGrad, 1)
-				pangoCairoShowGlyphItem(cr, cText, r.run)
-				pat := cairoPopGroup(cr)
-				cairoSetSource(cr, pat)
-				cairoPaintWithAlpha(cr, p.st.alpha)
-				cairoPatternDestroy(pat)
+				p.showFadedColorRun(cr, cText, r)
 			} else {
 				cairoMoveTo(cr, r.x, r.y)
 				p.source(cr, p.st.fill, p.st.fillGrad, nil)
@@ -881,6 +881,34 @@ func (p *canvasPlayer) fillMixedTextRuns(l uintptr, runs []textRun) {
 			}
 		}
 	})
+}
+
+// showFadedColorRun shows a color-glyph run in a group of the global alpha,
+// as Cairo paints color glyphs in their own colors whatever the source's.
+func (p *canvasPlayer) showFadedColorRun(cr, text uintptr, r textRun) {
+	cairoPushGroup(cr)
+	cairoMoveTo(cr, r.x, r.y)
+	p.sourceWithAlpha(cr, p.st.fill, p.st.fillGrad, 1)
+	pangoCairoShowGlyphItem(cr, text, r.run)
+	pat := cairoPopGroup(cr)
+	cairoSetSource(cr, pat)
+	cairoPaintWithAlpha(cr, p.st.alpha)
+	cairoPatternDestroy(pat)
+}
+
+// showFadedTextRuns shows the runs of l, some of which have color glyphs,
+// under a global alpha below 1: the others as pango_cairo_show_layout does.
+func (p *canvasPlayer) showFadedTextRuns(l uintptr, runs []textRun) {
+	text := pangoLayoutGetText(l)
+	for _, r := range runs {
+		if r.color {
+			p.showFadedColorRun(p.cr, text, r)
+			continue
+		}
+		cairoMoveTo(p.cr, r.x, r.y)
+		setColorAlpha(p.cr, p.st.fill, p.st.alpha)
+		pangoCairoShowGlyphItem(p.cr, text, r.run)
+	}
 }
 
 // sharedTextLayout reuses a per-player PangoLayout and cached

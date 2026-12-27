@@ -171,6 +171,13 @@ func glyphOutlines(factory, layout *comObject, baseline float32, fill bool) ([]*
 	return o.runs, o.nonColor, o.color
 }
 
+// monochromeRanges returns the UTF-16 ranges of layout's glyphs without
+// colors, and whether any glyph has them, outlining none.
+func monochromeRanges(layout *comObject) ([]textRange, bool) {
+	_, nonColor, color := glyphOutlines(nil, layout, 0, true)
+	return nonColor, color
+}
+
 func outlinerQueryInterface(o *outliner, iid *guid, out *unsafe.Pointer) uintptr {
 	if *iid == iidUnknown || *iid == iidDWriteTextRenderer || *iid == iidDWritePixelSnap {
 		*out = unsafe.Pointer(o)
@@ -255,7 +262,12 @@ func (o *outliner) glyphRun(run *glyphRun, desc *glyphRunDescription) uintptr {
 	return sOK
 }
 
+// addOutline adds the outline of a slice of run, and reports whether it did.
+// Without a factory, which monochromeRanges leaves out, it adds none.
 func (o *outliner) addOutline(run *glyphRun, s glyphOutlineSlice, x float32) bool {
+	if o.factory == nil {
+		return true
+	}
 	sub := sliceGlyphRun(run, s.start, s.count)
 	var geometry, sink *comObject
 	if failed(o.factory.call(d2dFactoryCreatePathGeometry, uintptr(unsafe.Pointer(&geometry)))) || geometry == nil {
