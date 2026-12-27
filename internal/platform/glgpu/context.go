@@ -513,6 +513,7 @@ type glGPUContext struct {
 	surfaceBlitFormat   driver.GPUTextureFormat
 	surfaceBlitProg     uint32
 	surfaceBlitVAO      uint32
+	surfaceBlitFlipLoc  int32
 
 	hasDisjoint      bool
 	pendingTimings   []glPendingTimingFrame
@@ -585,7 +586,9 @@ func glSupportsMSAA4x(gl glAPI) bool {
 
 // glSwapchainMSAA manages a 4x multisampled color (+ optional depth/stencil)
 // renderbuffer framebuffer that swapchain passes render into before resolving
-// into a single-sampled framebuffer via glBlitFramebuffer.
+// into a single-sampled framebuffer. It holds the top row first, as textures do
+// (glRowsDown), so a pass that brings 4x textures of the app's own attaches
+// colorRB beside them and the next pass finds every sample (#6723).
 type glSwapchainMSAA struct {
 	fbo         uint32
 	colorRB     uint32
@@ -686,16 +689,21 @@ func (m *glSwapchainMSAA) ensure(c *glGPUContext, width, height int32, samples i
 	return fbo
 }
 
-func (m *glSwapchainMSAA) resolveTo(gl glAPI, dstFBO uint32, width, height int32) {
-	if gl == nil || m.fbo == 0 || width <= 0 || height <= 0 {
-		return
+// resolveTo resolves m into the single-sampled dstFBO, whose bottom row comes first. A multisampled blit cannot turn the rows over in OpenGL ES, so it goes through a texture.
+func (m *glSwapchainMSAA) resolveTo(c *glGPUContext, dstFBO uint32, width, height int32) *glGPUError {
+	if m.fbo == 0 || width <= 0 || height <= 0 {
+		return nil
 	}
-	gl.Disable(gpuGLScissorTest)
-	gl.BindFramebuffer(gpuGLReadFramebuffer, m.fbo)
-	gl.ReadBuffer(gpuGLColorAttachment0)
-	gl.BindFramebuffer(gpuGLDrawFramebuffer, dstFBO)
-	gl.BlitFramebuffer(0, 0, width, height, 0, 0, width, height, gpuGLColorBufferBit, gpuGLNearest)
-	gl.BindFramebuffer(gpuGLFramebuffer, dstFBO)
+	if _, err := c.resolveToBlitTex(m.fbo, gpuGLColorAttachment0, width, height); err != nil {
+		c.gl.BindFramebuffer(gpuGLFramebuffer, dstFBO)
+		return err
+	}
+	c.gl.BindFramebuffer(gpuGLReadFramebuffer, c.drawFBO)
+	c.gl.ReadBuffer(gpuGLColorAttachment0)
+	c.gl.BindFramebuffer(gpuGLDrawFramebuffer, dstFBO)
+	c.blitSurfaceRows(width, height, width, height, true)
+	c.gl.BindFramebuffer(gpuGLFramebuffer, dstFBO)
+	return nil
 }
 
 // mergeGPULimits combines queried GL driver limits with conservative defaults.
@@ -874,13 +882,19 @@ func (c *glGPUContext) pollTimings(force bool) {
 
 // executeFrame runs one submitted driver.GPUFrame against the active GL context: non-readback resource ops -> interleaved copy ops and render passes in recorded order -> readbacks.
 func (c *glGPUContext) executeFrame(frame driver.GPUFrame, defaultFBO uint32, surfaceW, surfaceH int32) ([]glGPUReadback, []glGPUError) {
-	return c.executeFrameResolved(frame, defaultFBO, defaultFBO, surfaceW, surfaceH)
+	return c.executeFrameResolved(frame, nil, defaultFBO, surfaceW, surfaceH)
 }
 
-// executeFrameResolved executes frame with swapchain passes targeting drawFBO
-// (for example, a 4x MSAA framebuffer) and resolves into single-sampled
-// resolveFBO before any surface readback and at frame end.
-func (c *glGPUContext) executeFrameResolved(frame driver.GPUFrame, drawFBO, resolveFBO uint32, surfaceW, surfaceH int32) ([]glGPUReadback, []glGPUError) {
+// executeFrameResolved executes frame with swapchain passes drawing into msaa
+// and resolves it into single-sampled resolveFBO before any surface readback
+// and at frame end. Without an msaa framebuffer they draw into resolveFBO.
+func (c *glGPUContext) executeFrameResolved(frame driver.GPUFrame, msaa *glSwapchainMSAA, resolveFBO uint32, surfaceW, surfaceH int32) ([]glGPUReadback, []glGPUError) {
+	drawFBO := resolveFBO
+	if msaa != nil && msaa.fbo != 0 {
+		drawFBO = msaa.fbo
+	} else {
+		msaa = nil
+	}
 	if c.outOfMemory {
 		return c.refuseFrame(frame, nil)
 	}
@@ -939,7 +953,7 @@ func (c *glGPUContext) executeFrameResolved(frame driver.GPUFrame, drawFBO, reso
 			passErr = c.execComputePass(pass)
 		} else {
 			c.flushComputeBarrier()
-			passErr = c.execPass(pass, drawFBO, drawFBO != resolveFBO, surfaceW, surfaceH)
+			passErr = c.execPass(pass, drawFBO, msaa, surfaceW, surfaceH)
 			if !passIsOffscreen(pass) {
 				wroteSwapchain = true
 			}
@@ -984,13 +998,13 @@ func (c *glGPUContext) executeFrameResolved(frame driver.GPUFrame, drawFBO, reso
 			errs = append(errs, *err)
 		}
 	}
-	if drawFBO != resolveFBO && wroteSwapchain && surfaceW > 0 && surfaceH > 0 {
-		c.gl.Disable(gpuGLScissorTest)
-		c.gl.BindFramebuffer(gpuGLReadFramebuffer, drawFBO)
-		c.gl.ReadBuffer(gpuGLColorAttachment0)
-		c.gl.BindFramebuffer(gpuGLDrawFramebuffer, resolveFBO)
-		c.gl.BlitFramebuffer(0, 0, surfaceW, surfaceH, 0, 0, surfaceW, surfaceH, gpuGLColorBufferBit, gpuGLNearest)
-		c.gl.BindFramebuffer(gpuGLFramebuffer, resolveFBO)
+	if msaa != nil && wroteSwapchain {
+		if err := msaa.resolveTo(c, resolveFBO, surfaceW, surfaceH); err != nil {
+			errs = append(errs, *err)
+			if c.ranOutOfMemory() {
+				return c.refuseFrame(frame, errs)
+			}
+		}
 	}
 	for _, rop := range pendingRead {
 		if rop.Kind == driver.GPUOpReadBuffer {
@@ -2446,7 +2460,7 @@ func glFlipYRect(y, h, targetH int32) int32 {
 	return targetH - (y + h)
 }
 
-// glRowsDown is the glsl.RowsUniform of a pass that draws into a texture. Every texture holds its top row first, whether a pass drew it or an upload or a compute pass wrote it, so sampling, texel loads, copies and readbacks need not tell them apart. The surface's framebuffer keeps OpenGL's order, bottom row first, as whoever shows it expects.
+// glRowsDown is the glsl.RowsUniform of a pass that draws into a texture. Every texture holds its top row first, whether a pass drew it or an upload or a compute pass wrote it, so sampling, texel loads, copies and readbacks need not tell them apart. So does glSwapchainMSAA. The surface's own framebuffer keeps OpenGL's order, bottom row first, as whoever shows it expects.
 const glRowsDown = -1
 
 // glWindowY is the window y of a rect (y, h) counted from the top of the target whose glsl.RowsUniform is rows.
@@ -2537,7 +2551,8 @@ func frameNeedsSurfacePresent(frame driver.GPUFrame) bool {
 	return frameHasSwapchainPass(frame) || frameHasSurfaceReadback(frame)
 }
 
-func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, defaultMSAA bool, surfaceW, surfaceH int32) *glGPUError {
+// execPass runs pass, whose surface attachment is msaa when it is not nil, else defaultFBO. defaultFBO is msaa's framebuffer then.
+func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, msaa *glSwapchainMSAA, surfaceW, surfaceH int32) *glGPUError {
 	targetW, targetH := surfaceW, surfaceH
 	isOffscreen := passIsOffscreen(pass)
 	surfaceScratch := passNeedsSurfaceScratch(pass)
@@ -2545,7 +2560,7 @@ func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, defaultM
 	var (
 		drawBufs    []uint32
 		scratchFBO  uint32
-		surfaceMSAA = defaultMSAA
+		surfaceMSAA = msaa != nil
 		passSamples = int32(1)
 	)
 
@@ -2597,6 +2612,10 @@ func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, defaultM
 					haveSize = true
 				}
 			}
+			if msaa != nil && passSamples == int32(msaa.samples) {
+				// The other attachments have the samples of msaa.colorRB, which goes beside them.
+				surfaceScratch = false
+			}
 		}
 
 		scratchFBO = c.ensureFBO(&c.scratchFBO)
@@ -2606,6 +2625,11 @@ func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, defaultM
 		for i, ca := range pass.ColorAttachments {
 			attach := gpuGLColorAttachment0 + uint32(i)
 			if ca.Texture == 0 {
+				if msaa != nil && !surfaceScratch {
+					c.gl.FramebufferRenderbuffer(gpuGLFramebuffer, attach, gpuGLRenderbuffer, msaa.colorRB)
+					drawBufs = append(drawBufs, attach)
+					continue
+				}
 				if !surfaceScratch {
 					continue
 				}
@@ -2671,7 +2695,7 @@ func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, defaultM
 	}
 
 	rows := targetH
-	if renderOffscreen {
+	if renderOffscreen || msaa != nil {
 		rows = glRowsDown
 	}
 
@@ -2684,7 +2708,7 @@ func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, defaultM
 
 	var clearMask uint32
 	if len(pass.ColorAttachments) > 1 {
-		c.clearColorAttachments(pass.ColorAttachments, surfaceScratch)
+		c.clearColorAttachments(pass.ColorAttachments, renderOffscreen)
 	} else if len(pass.ColorAttachments) > 0 && pass.ColorAttachments[0].LoadOp == driver.GPULoadClear {
 		r, g, b, a := pass.ColorAttachments[0].ClearColor.Components()
 		c.gl.ClearColor(float32(r), float32(g), float32(b), float32(a))
@@ -2715,7 +2739,7 @@ func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, defaultM
 				continue
 			}
 			loaded = true
-			if err := c.loadSurfaceScratch(i, scratchFBO, defaultFBO, surfaceMSAA, srcW, srcH, targetW, targetH); err != nil {
+			if err := c.loadSurfaceScratch(i, scratchFBO, defaultFBO, surfaceMSAA, msaa != nil, srcW, srcH, targetW, targetH); err != nil {
 				c.gl.BindFramebuffer(gpuGLFramebuffer, defaultFBO)
 				return err
 			}
@@ -2902,7 +2926,7 @@ func (c *glGPUContext) execPass(pass driver.GPUPass, defaultFBO uint32, defaultM
 				if ca.Texture != 0 || ca.StoreOp == driver.GPUStoreDiscard {
 					continue
 				}
-				if err := c.storeSurfaceScratch(i, scratchFBO, defaultFBO, surfaceMSAA, targetW, targetH, dstW, dstH); err != nil {
+				if err := c.storeSurfaceScratch(i, scratchFBO, defaultFBO, surfaceMSAA, msaa != nil, targetW, targetH, dstW, dstH); err != nil {
 					c.gl.BindFramebuffer(gpuGLFramebuffer, defaultFBO)
 					return err
 				}
@@ -3018,19 +3042,19 @@ func (c *glGPUContext) ensureSurfaceBlitTex(width, height int32) (uint32, *glGPU
 }
 
 const (
-	glSurfaceFlipVS330 = "#version 330 core\nout vec2 v_uv;\nvoid main() {\n\tvec2 c = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n\tv_uv = vec2(c.x, 1.0 - c.y);\n\tgl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);\n}\n"
-	glSurfaceFlipFS330 = "#version 330 core\nuniform sampler2D u_tex;\nin vec2 v_uv;\nout vec4 o_color;\nvoid main() {\n\to_color = texture(u_tex, v_uv);\n}\n"
-	glSurfaceFlipVSES3 = "#version 300 es\nprecision highp float;\nout vec2 v_uv;\nvoid main() {\n\tvec2 c = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n\tv_uv = vec2(c.x, 1.0 - c.y);\n\tgl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);\n}\n"
-	glSurfaceFlipFSES3 = "#version 300 es\nprecision highp float;\nuniform sampler2D u_tex;\nin vec2 v_uv;\nout vec4 o_color;\nvoid main() {\n\to_color = texture(u_tex, v_uv);\n}\n"
+	glSurfaceBlitVS330 = "#version 330 core\nuniform int u_flip;\nout vec2 v_uv;\nvoid main() {\n\tvec2 c = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n\tv_uv = vec2(c.x, u_flip != 0 ? 1.0 - c.y : c.y);\n\tgl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);\n}\n"
+	glSurfaceBlitFS330 = "#version 330 core\nuniform sampler2D u_tex;\nin vec2 v_uv;\nout vec4 o_color;\nvoid main() {\n\to_color = texture(u_tex, v_uv);\n}\n"
+	glSurfaceBlitVSES3 = "#version 300 es\nprecision highp float;\nuniform int u_flip;\nout vec2 v_uv;\nvoid main() {\n\tvec2 c = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n\tv_uv = vec2(c.x, u_flip != 0 ? 1.0 - c.y : c.y);\n\tgl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);\n}\n"
+	glSurfaceBlitFSES3 = "#version 300 es\nprecision highp float;\nuniform sampler2D u_tex;\nin vec2 v_uv;\nout vec4 o_color;\nvoid main() {\n\to_color = texture(u_tex, v_uv);\n}\n"
 )
 
 func (c *glGPUContext) ensureSurfaceBlitProg() (uint32, uint32, *glGPUError) {
 	if c.surfaceBlitProg != 0 && c.surfaceBlitVAO != 0 {
 		return c.surfaceBlitProg, c.surfaceBlitVAO, nil
 	}
-	vsSrc, fsSrc := glSurfaceFlipVS330, glSurfaceFlipFS330
+	vsSrc, fsSrc := glSurfaceBlitVS330, glSurfaceBlitFS330
 	if c.es {
-		vsSrc, fsSrc = glSurfaceFlipVSES3, glSurfaceFlipFSES3
+		vsSrc, fsSrc = glSurfaceBlitVSES3, glSurfaceBlitFSES3
 	}
 	vs := c.gl.CreateShader(gpuGLVertexShader)
 	c.gl.ShaderSource(vs, vsSrc)
@@ -3066,14 +3090,15 @@ func (c *glGPUContext) ensureSurfaceBlitProg() (uint32, uint32, *glGPUError) {
 	}
 	c.gl.UseProgram(0)
 	vao := c.gl.GenVertexArray()
+	c.surfaceBlitFlipLoc = c.gl.GetUniformLocation(prog, "u_flip")
 	c.surfaceBlitProg = prog
 	c.surfaceBlitVAO = vao
 	return prog, vao, nil
 }
 
-// drawSurfaceFlipBlit renders 1x texture texID onto dstFBO with Y flipped,
+// drawSurfaceBlit renders 1x texture texID onto dstFBO, upside down if flip,
 // bypassing glBlitFramebuffer's restriction against multisampled destinations.
-func (c *glGPUContext) drawSurfaceFlipBlit(dstFBO, texID uint32, dstW, dstH int32) *glGPUError {
+func (c *glGPUContext) drawSurfaceBlit(dstFBO, texID uint32, dstW, dstH int32, flip bool) *glGPUError {
 	prog, vao, err := c.ensureSurfaceBlitProg()
 	if err != nil {
 		return err
@@ -3088,6 +3113,11 @@ func (c *glGPUContext) drawSurfaceFlipBlit(dstFBO, texID uint32, dstW, dstH int3
 	c.gl.ColorMask(true, true, true, true)
 	c.gl.Viewport(0, 0, dstW, dstH)
 	c.gl.UseProgram(prog)
+	var flipped int32
+	if flip {
+		flipped = 1
+	}
+	c.gl.Uniform1i(c.surfaceBlitFlipLoc, flipped)
 	c.gl.BindVertexArray(vao)
 	c.gl.ActiveTexture(gpuGLTexture0)
 	c.gl.BindSampler(0, 0)
@@ -3105,9 +3135,38 @@ func glSingleAttachmentDrawBuffers(index int) []uint32 {
 	return bufs
 }
 
-// loadSurfaceScratch copies defaultFBO (bottom-row-first) into surfaceScratch[index]
-// (top-row-first) with Y flipped vertically, obeying GLES 3.0 multisample blit rules.
-func (c *glGPUContext) loadSurfaceScratch(index int, scratchFBO, defaultFBO uint32, surfaceMSAA bool, srcW, srcH, targetW, targetH int32) *glGPUError {
+// resolveToBlitTex copies an attachment of fbo as it lies into the 1x blit texture, which it leaves attached to drawFBO.
+func (c *glGPUContext) resolveToBlitTex(fbo, attachment uint32, width, height int32) (uint32, *glGPUError) {
+	blitTex, err := c.ensureSurfaceBlitTex(width, height)
+	if err != nil {
+		return 0, err
+	}
+	dFBO := c.ensureFBO(&c.drawFBO)
+	c.gl.Disable(gpuGLScissorTest)
+	c.gl.BindFramebuffer(gpuGLReadFramebuffer, fbo)
+	if fbo != 0 {
+		c.gl.ReadBuffer(attachment)
+	}
+	c.gl.BindFramebuffer(gpuGLDrawFramebuffer, dFBO)
+	c.gl.FramebufferTexture2D(gpuGLDrawFramebuffer, gpuGLColorAttachment0, gpuGLTexture2D, blitTex, 0)
+	c.gl.DrawBuffers([]uint32{gpuGLColorAttachment0})
+	c.gl.BlitFramebuffer(0, 0, width, height, 0, 0, width, height, gpuGLColorBufferBit, gpuGLNearest)
+	return blitTex, nil
+}
+
+// blitSurfaceRows blits a 1x color image to another, upside down if flip.
+func (c *glGPUContext) blitSurfaceRows(srcW, srcH, dstW, dstH int32, flip bool) {
+	top, bottom := int32(0), srcH
+	if flip {
+		top, bottom = srcH, 0
+	}
+	c.gl.BlitFramebuffer(0, top, srcW, bottom, 0, 0, dstW, dstH, gpuGLColorBufferBit, gpuGLNearest)
+}
+
+// loadSurfaceScratch copies defaultFBO into surfaceScratch[index], whose top row
+// comes first, turning the rows over unless defaultFBO holds them so too
+// (topFirst), and obeying GLES 3.0 multisample blit rules.
+func (c *glGPUContext) loadSurfaceScratch(index int, scratchFBO, defaultFBO uint32, surfaceMSAA, topFirst bool, srcW, srcH, targetW, targetH int32) *glGPUError {
 	s := c.surfaceScratch[index]
 	if !surfaceMSAA && !s.isRB {
 		c.gl.Disable(gpuGLScissorTest)
@@ -3117,78 +3176,60 @@ func (c *glGPUContext) loadSurfaceScratch(index int, scratchFBO, defaultFBO uint
 		}
 		c.gl.BindFramebuffer(gpuGLDrawFramebuffer, scratchFBO)
 		c.gl.DrawBuffers(glSingleAttachmentDrawBuffers(index))
-		c.gl.BlitFramebuffer(0, srcH, srcW, 0, 0, 0, targetW, targetH, gpuGLColorBufferBit, gpuGLNearest)
+		c.blitSurfaceRows(srcW, srcH, targetW, targetH, !topFirst)
 		return nil
 	}
-	// Resolve or copy defaultFBO unflipped into a 1x texture first.
-	blitTex, err := c.ensureSurfaceBlitTex(srcW, srcH)
+	// Resolve or copy defaultFBO as it lies into a 1x texture first.
+	blitTex, err := c.resolveToBlitTex(defaultFBO, gpuGLColorAttachment0, srcW, srcH)
 	if err != nil {
 		return err
 	}
-	rFBO := c.ensureFBO(&c.readFBO)
-	c.gl.Disable(gpuGLScissorTest)
-	c.gl.BindFramebuffer(gpuGLReadFramebuffer, defaultFBO)
-	if defaultFBO != 0 {
-		c.gl.ReadBuffer(gpuGLColorAttachment0)
-	}
-	c.gl.BindFramebuffer(gpuGLDrawFramebuffer, rFBO)
-	c.gl.FramebufferTexture2D(gpuGLDrawFramebuffer, gpuGLColorAttachment0, gpuGLTexture2D, blitTex, 0)
-	c.gl.DrawBuffers([]uint32{gpuGLColorAttachment0})
-	c.gl.BlitFramebuffer(0, 0, srcW, srcH, 0, 0, srcW, srcH, gpuGLColorBufferBit, gpuGLNearest)
 	if !s.isRB {
-		c.gl.BindFramebuffer(gpuGLReadFramebuffer, rFBO)
+		c.gl.BindFramebuffer(gpuGLReadFramebuffer, c.drawFBO)
 		c.gl.ReadBuffer(gpuGLColorAttachment0)
 		c.gl.BindFramebuffer(gpuGLDrawFramebuffer, scratchFBO)
 		c.gl.DrawBuffers(glSingleAttachmentDrawBuffers(index))
-		c.gl.BlitFramebuffer(0, srcH, srcW, 0, 0, 0, targetW, targetH, gpuGLColorBufferBit, gpuGLNearest)
+		c.blitSurfaceRows(srcW, srcH, targetW, targetH, !topFirst)
 		return nil
 	}
-	dFBO := c.ensureFBO(&c.drawFBO)
+	dFBO := c.drawFBO
 	c.gl.BindFramebuffer(gpuGLFramebuffer, dFBO)
 	c.gl.FramebufferRenderbuffer(gpuGLFramebuffer, gpuGLColorAttachment0, gpuGLRenderbuffer, s.glID)
 	c.gl.DrawBuffers([]uint32{gpuGLColorAttachment0})
-	err = c.drawSurfaceFlipBlit(dFBO, blitTex, targetW, targetH)
+	err = c.drawSurfaceBlit(dFBO, blitTex, targetW, targetH, !topFirst)
 	c.gl.BindFramebuffer(gpuGLFramebuffer, dFBO)
 	c.gl.FramebufferRenderbuffer(gpuGLFramebuffer, gpuGLColorAttachment0, gpuGLRenderbuffer, 0)
 	return err
 }
 
-// storeSurfaceScratch copies surfaceScratch[index] (top-row-first) back onto
-// defaultFBO (bottom-row-first) with Y flipped vertically.
-func (c *glGPUContext) storeSurfaceScratch(index int, scratchFBO, defaultFBO uint32, surfaceMSAA bool, targetW, targetH, dstW, dstH int32) *glGPUError {
+// storeSurfaceScratch copies surfaceScratch[index] back onto defaultFBO, turning
+// the rows over unless defaultFBO holds its top row first too (topFirst).
+func (c *glGPUContext) storeSurfaceScratch(index int, scratchFBO, defaultFBO uint32, surfaceMSAA, topFirst bool, targetW, targetH, dstW, dstH int32) *glGPUError {
 	s := c.surfaceScratch[index]
 	if !s.isRB && !surfaceMSAA {
 		c.gl.Disable(gpuGLScissorTest)
 		c.gl.BindFramebuffer(gpuGLReadFramebuffer, scratchFBO)
 		c.gl.ReadBuffer(gpuGLColorAttachment0 + uint32(index))
 		c.gl.BindFramebuffer(gpuGLDrawFramebuffer, defaultFBO)
-		c.gl.BlitFramebuffer(0, targetH, targetW, 0, 0, 0, dstW, dstH, gpuGLColorBufferBit, gpuGLNearest)
+		c.blitSurfaceRows(targetW, targetH, dstW, dstH, !topFirst)
 		return nil
 	}
-	if !s.isRB && surfaceMSAA {
-		return c.drawSurfaceFlipBlit(defaultFBO, s.glID, dstW, dstH)
+	if !s.isRB {
+		return c.drawSurfaceBlit(defaultFBO, s.glID, dstW, dstH, !topFirst)
 	}
-	// Multisampled scratch target: resolve unflipped to 1x blitTex first.
-	blitTex, err := c.ensureSurfaceBlitTex(targetW, targetH)
+	// Multisampled scratch target: resolve it as it lies to the 1x blitTex first.
+	blitTex, err := c.resolveToBlitTex(scratchFBO, gpuGLColorAttachment0+uint32(index), targetW, targetH)
 	if err != nil {
 		return err
 	}
-	dFBO := c.ensureFBO(&c.drawFBO)
-	c.gl.Disable(gpuGLScissorTest)
-	c.gl.BindFramebuffer(gpuGLReadFramebuffer, scratchFBO)
-	c.gl.ReadBuffer(gpuGLColorAttachment0 + uint32(index))
-	c.gl.BindFramebuffer(gpuGLDrawFramebuffer, dFBO)
-	c.gl.FramebufferTexture2D(gpuGLDrawFramebuffer, gpuGLColorAttachment0, gpuGLTexture2D, blitTex, 0)
-	c.gl.DrawBuffers([]uint32{gpuGLColorAttachment0})
-	c.gl.BlitFramebuffer(0, 0, targetW, targetH, 0, 0, targetW, targetH, gpuGLColorBufferBit, gpuGLNearest)
 	if !surfaceMSAA {
-		c.gl.BindFramebuffer(gpuGLReadFramebuffer, dFBO)
+		c.gl.BindFramebuffer(gpuGLReadFramebuffer, c.drawFBO)
 		c.gl.ReadBuffer(gpuGLColorAttachment0)
 		c.gl.BindFramebuffer(gpuGLDrawFramebuffer, defaultFBO)
-		c.gl.BlitFramebuffer(0, targetH, targetW, 0, 0, 0, dstW, dstH, gpuGLColorBufferBit, gpuGLNearest)
+		c.blitSurfaceRows(targetW, targetH, dstW, dstH, !topFirst)
 		return nil
 	}
-	return c.drawSurfaceFlipBlit(defaultFBO, blitTex, dstW, dstH)
+	return c.drawSurfaceBlit(defaultFBO, blitTex, dstW, dstH, !topFirst)
 }
 
 func glIndexType(f driver.GPUIndexFormat) (glType uint32, elemBytes uint64) {

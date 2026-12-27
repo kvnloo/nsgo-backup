@@ -1537,11 +1537,8 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 	if hdrFBO := g.ensureHDRTarget(pw, ph); hdrFBO != 0 {
 		singleFBO = hdrFBO
 	}
-	drawFBO := singleFBO
 	if g.cfg.SampleCount == 4 && g.ctx.Features().MSAA4x {
-		if msaaFBO := g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, g.surfaceFormat, g.cfg.DepthFormat); msaaFBO != 0 {
-			drawFBO = msaaFBO
-		}
+		_ = g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, g.surfaceFormat, g.cfg.DepthFormat)
 	} else if g.msaa.FBO() != 0 {
 		g.msaa.Release(g.ctx.GL())
 	}
@@ -1554,11 +1551,11 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 		if fr.Generation != 0 && fr.Generation != g.generation {
 			continue
 		}
-		if drawFBO != singleFBO && g.hasRendered && !wroteSwapchain && !resolvedMSAA && glgpu.FrameHasSurfaceReadback(fr) && !glgpu.FrameHasSwapchainPass(fr) {
-			g.msaa.ResolveTo(g.ctx.GL(), singleFBO, int32(pw), int32(ph))
+		if g.msaa.FBO() != 0 && g.hasRendered && !wroteSwapchain && !resolvedMSAA && glgpu.FrameHasSurfaceReadback(fr) && !glgpu.FrameHasSwapchainPass(fr) {
+			g.msaa.ResolveTo(g.ctx, singleFBO, int32(pw), int32(ph))
 			resolvedMSAA = true
 		}
-		readbacks, errs := g.ctx.ExecuteFrameResolved(fr, drawFBO, singleFBO, int32(pw), int32(ph))
+		readbacks, errs := g.ctx.ExecuteFrameResolved(fr, &g.msaa, singleFBO, int32(pw), int32(ph))
 		if glgpu.FrameHasSwapchainPass(fr) {
 			g.hasRendered = true
 			wroteSwapchain = true
@@ -1600,8 +1597,8 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 		return 0
 	}
 	if g.hasRendered {
-		if drawFBO != singleFBO && !wroteSwapchain && !resolvedMSAA {
-			g.msaa.ResolveTo(g.ctx.GL(), singleFBO, int32(pw), int32(ph))
+		if g.msaa.FBO() != 0 && !wroteSwapchain && !resolvedMSAA {
+			g.msaa.ResolveTo(g.ctx, singleFBO, int32(pw), int32(ph))
 		}
 		if singleFBO != defaultFBO {
 			g.ctx.GL().Disable(glgpu.GLScissorTest)

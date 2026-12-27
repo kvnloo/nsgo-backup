@@ -122,6 +122,7 @@ type mockGL struct {
 	enabledCaps    map[uint32]bool
 	viewport       [4]int32
 	rows           int32  // glsl.RowsUniform
+	flip           bool   // the surface blit program's u_flip
 	glError        uint32 // what GetError returns next
 	noMemory       bool   // whether allocations fail
 	depthRange     [2]float32
@@ -234,9 +235,15 @@ func (m *mockGL) UseProgram(prog uint32)          { m.boundProg = prog }
 // mockRowsLoc is where every program of mockGL has glsl.RowsUniform.
 const mockRowsLoc = 1000
 
+// mockFlipLoc is where the surface blit program has u_flip.
+const mockFlipLoc = 1001
+
 func (m *mockGL) GetUniformLocation(prog uint32, name string) int32 {
 	if name == glsl.RowsUniform {
 		return mockRowsLoc
+	}
+	if name == "u_flip" {
+		return mockFlipLoc
 	}
 	// Return deterministic non-negative location for each sampler name.
 	m.samplerUniforms[name] = -1
@@ -245,6 +252,10 @@ func (m *mockGL) GetUniformLocation(prog uint32, name string) int32 {
 func (m *mockGL) Uniform1i(loc, v int32) {
 	if loc == mockRowsLoc {
 		m.rows = v
+		return
+	}
+	if loc == mockFlipLoc {
+		m.flip = v != 0
 		return
 	}
 	for k, cur := range m.samplerUniforms {
@@ -1118,6 +1129,20 @@ func TestGLGPUSurfaceColorWithDepthTextureUsesScratchTarget(t *testing.T) {
 	}
 }
 
+// checkSwapchainResolve checks that blits resolve fbo as it lies, then turn its rows over into dst.
+func checkSwapchainResolve(t *testing.T, blits []mockBlitCall, fbo, dst uint32, w, h int32) {
+	t.Helper()
+	if len(blits) != 2 {
+		t.Fatalf("%d blits, want a resolve and a flip (%+v)", len(blits), blits)
+	}
+	if b := blits[0]; b.readFBO != fbo || b.drawFBO == dst || b.srcX1 != w || b.srcY0 != 0 || b.srcY1 != h || b.dstX1 != w || b.dstY0 != 0 || b.dstY1 != h || b.scissorEnabled {
+		t.Errorf("resolve blit = %+v, want all of %d unflipped, unscissored", b, fbo)
+	}
+	if b := blits[1]; b.readFBO != blits[0].drawFBO || b.drawFBO != dst || b.srcX1 != w || b.srcY0 != h || b.srcY1 != 0 || b.dstX1 != w || b.dstY0 != 0 || b.dstY1 != h || b.scissorEnabled {
+		t.Errorf("flip blit = %+v, want all of %d flipped into %d, unscissored", b, blits[0].drawFBO, dst)
+	}
+}
+
 func TestGLGPUSurfaceColorWithDepthTextureMSAA(t *testing.T) {
 	ir := compileTestWGSL(t, testTexturedLitWGSL)
 	const (
@@ -1160,7 +1185,7 @@ func TestGLGPUSurfaceColorWithDepthTextureMSAA(t *testing.T) {
 					{Kind: driver.GPUCmdDraw, U0: 3},
 				},
 			}},
-		}, msaaFBO, resolveFBO, surfW, surfH)
+		}, &msaa, resolveFBO, surfW, surfH)
 		if len(errs) != 0 {
 			t.Fatalf("executeFrameResolved: %+v", errs)
 		}
@@ -1170,7 +1195,7 @@ func TestGLGPUSurfaceColorWithDepthTextureMSAA(t *testing.T) {
 		if gl.rows != glRowsDown {
 			t.Errorf("rows = %d, want glRowsDown (%d)", gl.rows, glRowsDown)
 		}
-		// Draw 0: scene triangle into 1x scratchFBO; Draw 1: Y-flip fullscreen triangle sampling 1x scratch texture into 4x msaaFBO.
+		// Draw 0: scene triangle into 1x scratchFBO; Draw 1: fullscreen triangle sampling 1x scratch texture into 4x msaaFBO, whose top row is first too.
 		if len(gl.drawCalls) != 2 {
 			t.Fatalf("drawCalls = %d, want 2 (%+v)", len(gl.drawCalls), gl.drawCalls)
 		}
@@ -1179,29 +1204,80 @@ func TestGLGPUSurfaceColorWithDepthTextureMSAA(t *testing.T) {
 		if ctx.surfaceScratch[0].isRB || ctx.surfaceScratch[0].samples != 1 {
 			t.Fatalf("surfaceScratch[0] = %+v, want 1x texture matching 1x depth texture", ctx.surfaceScratch[0])
 		}
-		if gl.drawCalls[1].fbo != msaaFBO || gl.drawCalls[1].tex0 != scratchTex || gl.drawCalls[1].count != 3 {
-			t.Errorf("store flip draw = %+v, want fullscreen triangle sampling scratchTex %d into msaaFBO %d", gl.drawCalls[1], scratchTex, msaaFBO)
+		if gl.drawCalls[1].fbo != msaaFBO || gl.drawCalls[1].tex0 != scratchTex || gl.drawCalls[1].count != 3 || gl.flip {
+			t.Errorf("store draw = %+v (flip %v), want unflipped fullscreen triangle sampling scratchTex %d into msaaFBO %d", gl.drawCalls[1], gl.flip, scratchTex, msaaFBO)
 		}
-		// Blit 0: unflipped MSAA resolve msaaFBO -> readFBO (blitTex).
-		// Blit 1: Y-flipped 1x blit readFBO (blitTex) -> 1x scratchFBO.
-		// Blit 2: end-of-frame unflipped MSAA resolve msaaFBO -> resolveFBO.
-		if len(gl.blitRecords) != 3 {
-			t.Fatalf("blitRecords = %d, want 3 (%+v)", len(gl.blitRecords), gl.blitRecords)
+		// Blit 0: unflipped MSAA resolve msaaFBO -> drawFBO (blitTex).
+		// Blit 1: unflipped 1x blit drawFBO (blitTex) -> 1x scratchFBO.
+		// Blits 2 and 3: end-of-frame resolve msaaFBO -> drawFBO (blitTex), then Y-flipped -> resolveFBO.
+		if len(gl.blitRecords) != 4 {
+			t.Fatalf("blitRecords = %d, want 4 (%+v)", len(gl.blitRecords), gl.blitRecords)
 		}
 		if b := gl.blitRecords[0]; b.readFBO != msaaFBO || b.srcY0 != 0 || b.srcY1 != surfH || b.dstY0 != 0 || b.dstY1 != surfH {
 			t.Errorf("load MSAA resolve blit = %+v, want unflipped (0,0,%d,%d)", b, surfW, surfH)
 		}
-		if b := gl.blitRecords[1]; b.drawFBO != scratchFBO || b.srcY0 != surfH || b.srcY1 != 0 || b.dstY0 != 0 || b.dstY1 != surfH {
-			t.Errorf("load Y-flip 1x blit = %+v, want flipped into scratchFBO %d", b, scratchFBO)
+		if b := gl.blitRecords[1]; b.drawFBO != scratchFBO || b.srcY0 != 0 || b.srcY1 != surfH || b.dstY0 != 0 || b.dstY1 != surfH {
+			t.Errorf("load 1x blit = %+v, want unflipped into scratchFBO %d", b, scratchFBO)
 		}
-		if b := gl.blitRecords[2]; b.readFBO != msaaFBO || b.drawFBO != resolveFBO || b.srcY0 != 0 || b.srcY1 != surfH {
-			t.Errorf("frame resolve blit = %+v, want unflipped %d -> %d", b, msaaFBO, resolveFBO)
-		}
+		checkSwapchainResolve(t, gl.blitRecords[2:], msaaFBO, resolveFBO, surfW, surfH)
 
 		msaa.release(gl)
 		ctx.destroyAll()
 		if len(gl.liveTextures) != 0 || len(gl.liveRenderbuffers) != 0 || len(gl.liveFBOs) != 0 || len(gl.livePrograms) != 0 || len(gl.liveVAOs) != 0 {
 			t.Errorf("leaked GL objects: tex=%d rb=%d fbo=%d prog=%d vao=%d", len(gl.liveTextures), len(gl.liveRenderbuffers), len(gl.liveFBOs), len(gl.livePrograms), len(gl.liveVAOs))
+		}
+	})
+
+	t.Run("msaa4x_swapchain_with_4x_depth", func(t *testing.T) {
+		gl := newMockGL()
+		ctx := newGLGPUContext(gl, true, 1, driver.DefaultGPULimits(), driver.GPUFeatures{MSAA4x: true, Depth32Float: true})
+		var msaa glSwapchainMSAA
+		msaaFBO := msaa.ensure(ctx, surfW, surfH, 4, driver.GPUFormatRGBA8Unorm, driver.GPUFormatDepth24Plus)
+		pass := func(load driver.GPULoadOp) driver.GPUPass {
+			return driver.GPUPass{
+				ColorAttachments: []driver.GPUColorAttachment{{LoadOp: load, StoreOp: driver.GPUStoreStore}},
+				DepthStencil:     &driver.GPUDepthStencilAttachment{Texture: 2, DepthLoadOp: driver.GPULoadClear, ClearDepth: 1},
+				Commands:         []driver.GPUCommand{{Kind: driver.GPUCmdSetPipeline, ID: 1}, {Kind: driver.GPUCmdDraw, U0: 3}},
+			}
+		}
+		_, errs := ctx.executeFrameResolved(driver.GPUFrame{
+			Ops: []driver.GPUResourceOp{
+				{Kind: driver.GPUOpCreateTexture, ID: 2, Texture: &driver.GPUTextureDesc{
+					Width: surfW, Height: surfH, SampleCount: 4, Format: driver.GPUFormatDepth32Float, Usage: driver.GPUTextureRenderAttachment,
+				}},
+				{Kind: driver.GPUOpCreatePipeline, ID: 1, Pipeline: &driver.GPUPipelineDesc{
+					Vertex:       driver.GPUShaderStage{IR: ir},
+					Fragment:     driver.GPUShaderStage{IR: ir},
+					DepthStencil: &driver.GPUDepthStencilState{Format: driver.GPUFormatDepth32Float, DepthWrite: true, DepthCompare: driver.GPUCompareLess},
+					Targets:      []driver.GPUColorTargetState{{Format: driver.GPUFormatRGBA8Unorm}},
+					SampleCount:  4,
+				}},
+			},
+			Passes: []driver.GPUPass{pass(driver.GPULoadClear), pass(driver.GPULoadLoad)},
+		}, &msaa, resolveFBO, surfW, surfH)
+		if len(errs) != 0 {
+			t.Fatalf("executeFrameResolved: %+v", errs)
+		}
+		// Both passes draw into the swapchain's own renderbuffer beside the depth texture, so the second finds every sample of the first (#6723).
+		if len(gl.drawCalls) != 2 || len(ctx.surfaceScratch) != 0 {
+			t.Fatalf("draws %+v with %d scratch targets, want the 2 of the passes and none", gl.drawCalls, len(ctx.surfaceScratch))
+		}
+		for _, d := range gl.drawCalls {
+			if got := gl.fboAttachments[[2]uint32{d.fbo, gpuGLColorAttachment0}]; got != msaa.colorRB {
+				t.Errorf("framebuffer %d draws into %d, want colorRB %d", d.fbo, got, msaa.colorRB)
+			}
+		}
+		if gl.rows != glRowsDown {
+			t.Errorf("rows = %d, want glRowsDown (%d)", gl.rows, glRowsDown)
+		}
+		checkSwapchainResolve(t, gl.blitRecords, msaaFBO, resolveFBO, surfW, surfH)
+		if len(gl.invalidBlits) != 0 || len(gl.invalidDrawBufs) != 0 {
+			t.Errorf("invalid GLES3 blits=%v drawBufs=%v", gl.invalidBlits, gl.invalidDrawBufs)
+		}
+		msaa.release(gl)
+		ctx.destroyAll()
+		if len(gl.liveTextures) != 0 || len(gl.liveRenderbuffers) != 0 || len(gl.liveFBOs) != 0 {
+			t.Errorf("leaked GL objects: tex=%d rb=%d fbo=%d", len(gl.liveTextures), len(gl.liveRenderbuffers), len(gl.liveFBOs))
 		}
 	})
 
@@ -2360,7 +2436,7 @@ func TestGLSwapchainMSAA4xResolveAndReadback(t *testing.T) {
 	}
 
 	// Execute a swapchain pass with a scissor enabled and a ReadSurface op:
-	// the pass must render into msaa.fbo, resolve-blit to defaultFBO (99) with
+	// the pass must render into msaa.fbo, resolve to defaultFBO (99) with
 	// scissor disabled, and ReadPixels must read from single-sampled defaultFBO (99).
 	const defaultFBO = 99
 	gl.readPixelsSource = make([]byte, 4*4*4)
@@ -2386,17 +2462,11 @@ func TestGLSwapchainMSAA4xResolveAndReadback(t *testing.T) {
 				Kind: driver.GPUCmdSetScissor, I0: 2, I1: 2, I2: 10, I3: 10,
 			}},
 		}},
-	}, fbo, defaultFBO, 64, 48)
+	}, &msaa, defaultFBO, 64, 48)
 	if len(errs) != 0 {
 		t.Fatalf("unexpected errors: %+v", errs)
 	}
-	if len(gl.blitRecords) != 1 {
-		t.Fatalf("blitCalls = %d, want 1", len(gl.blitRecords))
-	}
-	bl := gl.blitRecords[0]
-	if bl.readFBO != fbo || bl.drawFBO != defaultFBO || bl.srcX1 != 64 || bl.srcY1 != 48 || bl.dstX1 != 64 || bl.dstY1 != 48 || bl.mask != gpuGLColorBufferBit || bl.filter != gpuGLNearest || bl.scissorEnabled {
-		t.Fatalf("resolve blit = %+v, want read=%d draw=%d 64x48 color nearest scissor=false", bl, fbo, defaultFBO)
-	}
+	checkSwapchainResolve(t, gl.blitRecords, fbo, defaultFBO, 64, 48)
 	if len(rbs) != 1 || rbs[0].errMsg != "" {
 		t.Fatalf("readbacks = %+v, want 1 clean readback", rbs)
 	}
@@ -2421,7 +2491,7 @@ func TestGLSwapchainMSAA4xResolveAndReadback(t *testing.T) {
 	if bad := msaa.ensure(ctx, 256, 256, 4, driver.GPUFormatRGBA8Unorm, driver.GPUFormatDepth24Plus); bad != 0 {
 		t.Fatalf("incomplete FBO returned %d, want 0", bad)
 	}
-	if len(gl.liveFBOs) != 0 || len(gl.liveRenderbuffers) != 0 {
+	if len(gl.liveFBOs) != 1 || !gl.liveFBOs[ctx.drawFBO] || len(gl.liveRenderbuffers) != 0 { // The context keeps the framebuffer it resolves through.
 		t.Fatalf("incomplete FBO leaked resources: fbos=%d rbs=%d", len(gl.liveFBOs), len(gl.liveRenderbuffers))
 	}
 
@@ -2672,11 +2742,9 @@ func TestGLSwapchainMSAA4xPartialPassStillResolves(t *testing.T) {
 				ID:   999,
 			}},
 		}},
-	}, fbo, defaultFBO, 32, 32)
+	}, &msaa, defaultFBO, 32, 32)
 	if len(errs) != 1 {
 		t.Fatalf("expected 1 unknown-pipeline error, got %+v", errs)
 	}
-	if len(gl.blitRecords) != 1 || gl.blitRecords[0].readFBO != fbo || gl.blitRecords[0].drawFBO != defaultFBO {
-		t.Fatalf("expected MSAA resolve blit after partial swapchain pass, got %+v", gl.blitRecords)
-	}
+	checkSwapchainResolve(t, gl.blitRecords, fbo, defaultFBO, 32, 32)
 }

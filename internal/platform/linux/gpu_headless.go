@@ -441,11 +441,7 @@ func (h *headlessGPU) run(frame driver.GPUFrame) {
 	if frame.Generation != 0 && frame.Generation != h.gl.Generation() {
 		return
 	}
-	drawFBO := h.fbo
-	if h.msaa.FBO() != 0 {
-		drawFBO = h.msaa.FBO()
-	}
-	readbacks, errs := h.gl.ExecuteFrameResolved(frame, drawFBO, h.fbo, h.width, h.height)
+	readbacks, errs := h.gl.ExecuteFrameResolved(frame, &h.msaa, h.fbo, h.width, h.height)
 	for _, e := range errs {
 		h.emit(&driver.GPUEvent{Kind: driver.GPUEventError, Generation: h.gl.Generation(), ErrorCode: e.Code, Message: e.Message})
 	}

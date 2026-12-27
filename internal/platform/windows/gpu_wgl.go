@@ -1337,11 +1337,7 @@ func (r *wglRunner) run(frame driver.GPUFrame) {
 	if frame.Generation != 0 && frame.Generation != r.gl.Generation() {
 		return
 	}
-	drawFBO := r.fbo
-	if r.msaa.FBO() != 0 {
-		drawFBO = r.msaa.FBO()
-	}
-	readbacks, errs := r.gl.ExecuteFrameResolved(frame, drawFBO, r.fbo, r.width, r.height)
+	readbacks, errs := r.gl.ExecuteFrameResolved(frame, &r.msaa, r.fbo, r.width, r.height)
 	for _, e := range errs {
 		r.emit(&driver.GPUEvent{Kind: driver.GPUEventError, Generation: r.gl.Generation(), ErrorCode: e.Code, Message: e.Message})
 	}

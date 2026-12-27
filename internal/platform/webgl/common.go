@@ -60,8 +60,6 @@ const (
 	glColorBufferBit        uint32 = 0x4000
 	glDepthBufferBit        uint32 = 0x0100
 	glStencilBufferBit      uint32 = 0x0400
-	glSampleBuffers         uint32 = 0x80A8
-	glSamples               uint32 = 0x80A9
 	glColorEnum             uint32 = 0x1800
 	glDepthStencilEnum      uint32 = 0x84F9
 	glInvalidIndex          uint32 = 0xFFFFFFFF
