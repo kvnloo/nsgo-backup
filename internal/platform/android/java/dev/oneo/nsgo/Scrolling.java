@@ -412,7 +412,8 @@ final class Scrolling {
         private boolean momentum;
         // What ItemScrollBy moved the motion running by, in pixels.
         private int carry;
-        private int resizeTarget, resizeCommands;
+        private int resizeTarget, resizeCommands, resizeStartPos, resizeStartHeight;
+        private boolean resizeGrowing, resizeTrackDelta;
         // The pull to refresh, in pixels, and its spinner.
         private float pull, pullTarget;
         /** The finger's place from which it pulls: where the content came to its top. */
@@ -595,6 +596,8 @@ final class Scrolling {
                 // frame currently on screen. Finish the command as the range grows.
                 resizeTarget = target;
                 resizeCommands = 1;
+                resizeGrowing = false;
+                resizeTrackDelta = false;
                 move(end);
                 return;
             }
@@ -612,10 +615,40 @@ final class Scrolling {
             return !horizontal && view.getHeight() > host.scrollTargetHeight();
         }
 
+        private boolean growing() {
+            int targetH = host.scrollTargetHeight();
+            return !horizontal && targetH < Integer.MAX_VALUE && view.getHeight() < targetH;
+        }
+
         private void followResize() {
             if (resizeCommands == 0) return;
-            int target = Math.min(resizeTarget, range());
-            boolean finished = target == resizeTarget || !shrinking();
+            int end = range();
+            int target;
+            boolean finished;
+            if (!resizeTrackDelta) {
+                target = Math.min(resizeTarget, end);
+                finished = target == resizeTarget || !shrinking();
+            } else if (!resizeGrowing) {
+                if (!shrinking()) {
+                    target = Math.min(resizeTarget, end);
+                    finished = true;
+                } else {
+                    int shrunk = Math.max(0, resizeStartHeight - view.getHeight());
+                    int step = Math.min(resizeTarget, resizeStartPos + shrunk);
+                    target = Math.min(step, end);
+                    finished = resizeStartPos + shrunk >= resizeTarget && target == resizeTarget;
+                }
+            } else {
+                if (!growing()) {
+                    target = Math.min(resizeTarget, end);
+                    finished = true;
+                } else {
+                    int grown = Math.max(0, view.getHeight() - resizeStartHeight);
+                    int step = Math.max(resizeTarget, resizeStartPos - grown);
+                    target = Math.min(step, end);
+                    finished = resizeStartPos - grown <= resizeTarget && target == resizeTarget;
+                }
+            }
             if (finished) finishResize();
             if (pos() != target) {
                 move(target);
@@ -626,6 +659,8 @@ final class Scrolling {
         private void finishResize() {
             host.scrollApplied(resizeCommands);
             resizeCommands = 0;
+            resizeGrowing = false;
+            resizeTrackDelta = false;
         }
 
         void move(int px) {
@@ -639,6 +674,21 @@ final class Scrolling {
             if (resizeCommands != 0) {
                 resizeTarget = Math.max(0, resizeTarget + d);
                 resizeCommands++;
+                if (resizeTrackDelta && ((!resizeGrowing && growing()) || (resizeGrowing && shrinking()))) {
+                    resizeStartPos = pos();
+                    resizeStartHeight = view.getHeight();
+                    resizeGrowing = growing();
+                }
+                followResize();
+                return;
+            }
+            if (motion == null && ((d > 0 && shrinking()) || (d < 0 && growing()))) {
+                resizeStartPos = pos();
+                resizeStartHeight = view.getHeight();
+                resizeTarget = Math.max(0, resizeStartPos + d);
+                resizeGrowing = d < 0;
+                resizeTrackDelta = true;
+                resizeCommands = 1;
                 followResize();
                 return;
             }
