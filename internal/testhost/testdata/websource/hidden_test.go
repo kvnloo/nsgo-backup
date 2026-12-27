@@ -112,12 +112,19 @@ func TestWebViewLoadsInAHiddenLayer(t *testing.T) {
 			err  error
 		}
 		answers := make(chan answer, 1)
-		a.Post(func() {
-			ref.Evaluate(`[document.title, innerWidth, innerHeight]`, func(json string, err error) { answers <- answer{json, err} })
-		})
-		a.WaitUntil(10*time.Second, func() bool { return len(answers) > 0 })
-		if got := <-answers; got.err != nil || got.json != `["`+title+`",240,140]` {
-			t.Fatalf("the hidden page %s answered %s, %v", title, got.json, got.err)
+		// The size reaches the page on another way than its content, so the page can answer before it has it.
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			a.Post(func() {
+				ref.Evaluate(`[document.title, innerWidth, innerHeight]`, func(json string, err error) { answers <- answer{json, err} })
+			})
+			a.WaitUntil(10*time.Second, func() bool { return len(answers) > 0 })
+			got := <-answers
+			if got.err == nil && got.json == `["`+title+`",240,140]` {
+				break
+			}
+			if got.err != nil || time.Now().After(deadline) {
+				t.Fatalf("the hidden page %s answered %s, %v", title, got.json, got.err)
+			}
 		}
 	}
 	// red reports whether the page is on screen in its color, over the window's blue. It looks near the corner, as a phone captures its whole screen, most of it beside the page.
