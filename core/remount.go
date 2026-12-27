@@ -8,6 +8,9 @@ func (t *Tree) Remount() {
 	if t.closed || t.remounting {
 		return
 	}
+	for stack, m := range t.pageMotions {
+		t.endPageMotion(stack, m, true)
+	}
 	for _, n := range t.nodes {
 		if n == nil {
 			continue

@@ -929,7 +929,8 @@ func (t *Tree) keyPlacesOf(round uint64) *keyPlaces {
 	// walk reports whether n shows.
 	var walk func(n *node, above bool) bool
 	walk = func(n *node, above bool) bool {
-		if n.deleted || n.style.Display == DisplayNone || n.hoist != nil && n.hoist.dismissed || n.screen != nil && n.screen.under {
+		if n.deleted || n.style.Display == DisplayNone || n.hoist != nil && n.hoist.dismissed ||
+			n.screen != nil && (n.screen.under || n.screen.leaving || n.screen.popped) {
 			return false
 		}
 		if n == top || n.hoist != nil && slices.ContainsFunc(hosts[1:], func(m *node) bool { return aboveModal(n, m) }) {

@@ -486,7 +486,7 @@ type auxClick struct {
 // once OnMouseUp's changes have been made (deliverAuxClicks).
 func (t *Tree) queueAuxClick(ev driver.Event) {
 	press, release := t.node(driver.NodeID(ev.Index)), t.node(ev.ID)
-	if press == nil || release == nil {
+	if press == nil || release == nil || t.inInactiveScreen(press) || t.inInactiveScreen(release) {
 		return
 	}
 	t.auxClicks = append(t.auxClicks, auxClick{ev: ev, press: press, release: release})
@@ -500,7 +500,7 @@ func (t *Tree) deliverAuxClicks() {
 	clicks := t.auxClicks
 	t.auxClicks = nil
 	for _, c := range clicks {
-		if !c.press.alive() || !c.release.alive() {
+		if !c.press.alive() || !c.release.alive() || t.inInactiveScreen(c.press) || t.inInactiveScreen(c.release) {
 			continue
 		}
 		shared := c.release

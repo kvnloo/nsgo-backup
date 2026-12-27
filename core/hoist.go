@@ -746,7 +746,8 @@ func displayHiddenIn(n *node) bool {
 // an unplaced holder, or an overlay waiting for its opening position.
 func hiddenIn(n *node) bool {
 	for ; n != nil; n = n.parent {
-		if n.style.Display == DisplayNone || n.parent == nil && n.held != nil {
+		if n.style.Display == DisplayNone || n.parent == nil && n.held != nil ||
+			n.screen != nil && (n.screen.under || n.screen.leaving || n.screen.popped) {
 			return true
 		}
 		if h := n.hoist; h != nil && h.anchorSample != nil && !h.anchorSample.ready {

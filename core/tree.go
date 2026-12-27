@@ -110,17 +110,19 @@ type Tree struct {
 	// pictured are the nodes whose shaders read pictures; shaderStarts
 	// the transitions starting in the next batch, which come first in it;
 	// navTops each stack's top screen as the last commit showed it.
-	pictured     []*node
-	shaderStarts []NodeID
-	navTops      map[*node]*node
-	pagesTurned  []*node // the pages that came to the top in this commit and may take the focus (turnPageFocus)
-	pageMotions  map[*node]*pageMotion
-	backPage     *node
-	lists        []*node
-	scrolls      []*node
-	cull         cullState
-	pips         []*node
-	accessories  []*node
+	pictured         []*node
+	shaderStarts     []NodeID
+	navTops          map[*node]*node
+	pagesTurned      []*node // the pages that came to the top in this commit and may take the focus (turnPageFocus)
+	pageMotions      map[*node]*pageMotion
+	discardedScreens int
+	blurLeaving      []NodeID
+	backPage         *node
+	lists            []*node
+	scrolls          []*node
+	cull             cullState
+	pips             []*node
+	accessories      []*node
 	// labels registers elements declaring label associations; labelled also holds controls named by those labels in the previous round.
 	labels, labelled []*node
 	labelScratch     *labelScratch
@@ -288,6 +290,7 @@ type Tree struct {
 	devNative          *devGeometryState
 	devSource          func(func(driver.GeometrySnapshot))
 	webDispatch        func(*Tree, *node, driver.Event)
+	webClose           func(*Tree, *node)
 	updateListsFn      func() bool
 	flushListsFn       func()
 	listContentChanged []*node
@@ -2278,6 +2281,13 @@ func (t *Tree) discard(n *node) {
 		n.parent = nil
 		return
 	}
+	if t.holdLeavingScreen(n) {
+		return
+	}
+	if n.screen != nil && n.screen.discarded {
+		n.screen.discarded = false
+		t.discardedScreens--
+	}
 	n.deleted = true
 	if d := t.drag; d != nil {
 		delete(d.checked, n)
@@ -2599,7 +2609,7 @@ func (t *Tree) restyle(n *node) bool {
 	// Fast path: static view sharing its interned base style directly, or a
 	// classed view with no inline style sharing its resolved normal class style.
 	if n.dyn == nil && !n.hasFlag(flagBaseOwned) && n.env == nil &&
-		(n.screen == nil || !n.screen.hidden && !n.screen.under) && len(t.suspended) == 0 && !n.hasParentSpacing() {
+		(n.screen == nil || !n.screen.hidden && !n.screen.under && !n.screen.leaving) && len(t.suspended) == 0 && !n.hasParentSpacing() {
 		var shared *Style
 		switch {
 		case n.cls == nil:
@@ -2677,8 +2687,8 @@ func (t *Tree) restyle(n *node) bool {
 	if n.covered {
 		t.sscratch.Display = DisplayNone
 	}
-	if n.screen != nil && n.screen.under {
-		// A page a push covers shows until the motion ends but takes no input.
+	if n.screen != nil && (n.screen.under || n.screen.leaving) {
+		// A page a push covers or a pop takes away shows until the motion ends without input.
 		t.sscratch.PointerEvents = PointerEventsNone
 	}
 	if len(t.suspended) > 0 && t.suspendedIn(n) {
@@ -3130,7 +3140,7 @@ func (t *Tree) updatePointerEvents() {
 	}
 	var mark func(n *node, none bool) bool
 	mark = func(n *node, none bool) bool {
-		if n.hoist != nil && n.hoist.closing {
+		if n.hoist != nil && n.hoist.closing || n.screen != nil && (n.screen.under || n.screen.leaving) {
 			n.pointerNone, n.pointerTarget = true, false
 			return false
 		}
@@ -3155,10 +3165,16 @@ func (t *Tree) updatePointerEvents() {
 	}
 	var apply func(n *node, covered bool)
 	apply = func(n *node, covered bool) {
-		if n.hoist != nil && n.hoist.closing {
+		if n.hoist != nil && n.hoist.closing || n.screen != nil && (n.screen.under || n.screen.leaving) {
 			if n.props.PointerEvents != PointerEventsNone {
 				n.ownProps().PointerEvents = PointerEventsNone
 				t.touch(n)
+			}
+			for _, k := range n.children {
+				if k.headerView && k.props.PointerEvents != PointerEventsNone {
+					k.ownProps().PointerEvents = PointerEventsNone
+					t.touch(k)
+				}
 			}
 			return
 		}
@@ -4063,13 +4079,13 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		t.changed = true
 		return
 	case driver.EventScreenHeader:
-		if n := t.node(ev.ID); n != nil && n.screen != nil {
+		if n := t.node(ev.ID); n != nil && n.screen != nil && !n.screen.discarded {
 			t.invalidatePageOrigins()
 			t.screenHeader(n, Points(ev.Value), ev.Size.Width)
 		}
 		return
 	case driver.EventScreenInsets:
-		if n := t.node(ev.ID); n != nil && n.screen != nil {
+		if n := t.node(ev.ID); n != nil && n.screen != nil && !n.screen.discarded {
 			t.invalidatePageOrigins()
 			if r := n.screen.reported.GetUntracked(); r == nil || *r != ev.Insets {
 				in := ev.Insets
@@ -4078,7 +4094,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		}
 		return
 	case driver.EventScreenSearch:
-		if n := t.node(ev.ID); n != nil && n.screen != nil {
+		if n := t.node(ev.ID); n != nil && n.screen != nil && !n.screen.popped && !n.screen.leaving && !n.screen.under {
 			t.screenSearch(n, ev)
 		}
 		return
@@ -4169,7 +4185,12 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		return
 	}
 	n := t.node(ev.ID)
-	if n == nil {
+	if n == nil || t.inDiscardedScreen(n) {
+		return
+	}
+	if t.inInactiveScreen(n) && ev.Kind != driver.EventBlur &&
+		ev.Kind != driver.EventLoadStart && ev.Kind != driver.EventProgress &&
+		ev.Kind != driver.EventLoad && ev.Kind != driver.EventLoadEnd && ev.Kind != driver.EventError {
 		return
 	}
 	switch ev.Kind {
@@ -4856,7 +4877,7 @@ func (t *Tree) Wheel(ev driver.Event) bool {
 		}
 	}
 	n := t.node(ev.ID)
-	if n == nil {
+	if n == nil || t.inInactiveScreen(n) {
 		return false
 	}
 	return t.wheel(n, ev)
@@ -4935,6 +4956,9 @@ func (t *Tree) keyDown(ev driver.Event) bool {
 	}
 	t.observeKeyCode(ev.KeyCode, ev.Text)
 	n := t.node(ev.ID)
+	if n != nil && t.inInactiveScreen(n) {
+		return false
+	}
 	if n != nil && n.kind == driver.KindInput {
 		return t.passKeyDown(n, ev)
 	}
@@ -4992,6 +5016,9 @@ func (t *Tree) passKeyUp(ev driver.Event) {
 func (t *Tree) keyUp(ev driver.Event) {
 	t.holdKey(ev.Text, ev.KeyCode, -1)
 	n := t.node(ev.ID)
+	if n != nil && t.inInactiveScreen(n) {
+		return
+	}
 	if n != nil && n.kind == driver.KindInput {
 		t.passKeyUp(ev)
 		return
@@ -5041,7 +5068,7 @@ func (t *Tree) valueDropEvent(ev driver.Event, includePayload bool) ValueDropEve
 func (t *Tree) mouseButton(ev driver.Event, down bool) {
 	t.holdMouseButton(ev.Button, down)
 	n := t.node(ev.ID)
-	if n == nil {
+	if n == nil || t.inInactiveScreen(n) {
 		return
 	}
 	t.activated = n.owner

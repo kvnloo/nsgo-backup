@@ -24,7 +24,7 @@ const (
 
 // SetAccessibilityFocus moves the screen reader's focus to the element, as after a change the user should hear about first. The web and desktops move the keyboard focus with it, to a field at least, so under a confined owner it does only as Scope.Confine allows.
 func (r *Ref) SetAccessibilityFocus() {
-	if r.placed() && r.t.mayMoveFocus(r.n.owner) {
+	if r.placed() && r.t.coveredPage(r.n) == nil && r.t.mayMoveFocus(r.n.owner) {
 		r.t.command(driver.ItemAccessibilityFocus, r.n)
 	}
 }
@@ -33,7 +33,7 @@ func (r *Ref) SetAccessibilityFocus() {
 // with the given ID (or TestID when ID is empty) inside the referenced Canvas.
 // Under a confined owner it does only as Scope.Confine allows.
 func (r *Ref) SetAccessibilityFocusNode(id string) {
-	if id != "" && r.placed() && r.t.mayMoveFocus(r.n.owner) {
+	if id != "" && r.placed() && r.t.coveredPage(r.n) == nil && r.t.mayMoveFocus(r.n.owner) {
 		r.t.commands = append(r.t.commands, driver.MountItem{
 			Kind:  driver.ItemAccessibilityFocus,
 			ID:    r.n.id,
@@ -250,6 +250,10 @@ func (n *node) sentPropsWith(hasTooltips bool) driver.ViewProps {
 		var b strings.Builder
 		n.appendText(&b)
 		p.Label = b.String()
+	}
+	if n.screen != nil && (n.screen.under || n.screen.leaving) {
+		p.Accessible, p.ElementsHidden = driver.AccessibleNo, true
+		p.Role, p.LiveRegion = RoleNone, LiveRegionNone
 	}
 	if hasTooltips && n.inTooltip() {
 		// A tooltip is a visual description of its trigger, never a second screen-reader element or a live announcement.

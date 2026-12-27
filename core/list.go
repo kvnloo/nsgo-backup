@@ -1512,7 +1512,7 @@ func (t *Tree) updateLists() bool {
 		if l.deleted { // an earlier list may have discarded this one's row
 			continue
 		}
-		if t.detached(l) {
+		if t.detached(l) || t.inDiscardedScreen(l) {
 			l.list.cmds = slices.DeleteFunc(l.list.cmds, func(c listCommand) bool { return c.transient })
 			continue
 		}
@@ -1584,7 +1584,7 @@ func (t *Tree) listHasPendingRows(v *node) bool {
 // content size changed and whose visible rows have finished measuring.
 func (t *Tree) flushLists() {
 	for _, l := range t.lists {
-		if l.deleted || t.detached(l) || l.hidden {
+		if l.deleted || t.detached(l) || t.inDiscardedScreen(l) || l.hidden {
 			continue
 		}
 		ln := l.list

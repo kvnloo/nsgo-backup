@@ -666,7 +666,7 @@ func (t *Tree) fontsChangedFor(families []string) {
 	}
 	for _, key := range keys {
 		for n := range t.fontDeps[key] {
-			if n == nil || n.deleted {
+			if n == nil || n.deleted || t.inDiscardedScreen(n) {
 				continue
 			}
 			switch {
@@ -708,7 +708,7 @@ func (t *Tree) FontsChanged() {
 	t.fonts++
 	t.fontsSeq++
 	for _, n := range t.nodes {
-		if n == nil || n.deleted {
+		if n == nil || n.deleted || t.inDiscardedScreen(n) {
 			continue
 		}
 		switch {

@@ -145,6 +145,15 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 	// Resign the old editor before the platform hides it or focuses its replacement, and any view on a page another covers.
 	// Keep focus state native-reported, and target only the view that stopped showing.
 	if !t.remounting {
+		if len(t.blurLeaving) > 0 {
+			blurs := make([]driver.MountItem, 0, len(t.blurLeaving))
+			for _, id := range t.blurLeaving {
+				if n := t.nodes[id]; n != nil && !n.deleted && n.created {
+					blurs = append(blurs, driver.MountItem{Kind: driver.ItemBlur, ID: id})
+				}
+			}
+			t.items = slices.Insert(t.items, 0, blurs...)
+		}
 		if n := t.focus; n != nil && t.blurredHidden != n && n.created && !n.deleted && !t.detached(n) {
 			page := t.coveredPage(n)
 			if page != nil && (page.screen.focus == nil || page.screen.focus.deleted) {
@@ -158,6 +167,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		}
 		t.settlePageFocus()
 	}
+	t.blurLeaving = t.blurLeaving[:0]
 	t.giveModalFocusBack()
 	t.sendFocusStart()
 	t.emitOrientation()
@@ -565,6 +575,7 @@ func (t *Tree) commitRound(last bool) {
 	for _, s := range t.stacks {
 		if !s.deleted {
 			t.navigate(s, t.topScreen(s))
+			t.releaseUnclaimedLeaving(s)
 			t.showTop(s)
 			t.markScreens(s)
 			live = append(live, s)
@@ -574,6 +585,9 @@ func (t *Tree) commitRound(last bool) {
 	}
 	clear(t.stacks[len(live):]) // still in the array, which would keep the stacks removed
 	t.stacks = live
+	if t.pointersMoved {
+		t.updatePointerEvents()
+	}
 	t.updatePeerStyles()
 	t.updateClassKids()
 	t.updateContainerReaders()
@@ -782,7 +796,7 @@ func (t *Tree) commitRound(last bool) {
 	t.deleted = t.deleted[:0]
 	t.lap(phaseMount)
 	for _, n := range t.laidOut {
-		if !n.deleted && n.h.layout != nil {
+		if !n.deleted && !t.inDiscardedScreen(n) && n.h.layout != nil {
 			frame := n.frame
 			t.within(n.owner, func() { n.h.layout(frame) })
 		}
@@ -801,7 +815,7 @@ func (t *Tree) commitRound(last bool) {
 	reports := t.reports
 	t.reports = nil
 	for _, r := range reports {
-		if !r.owner.deleted {
+		if !r.owner.deleted && !t.inDiscardedScreen(r.owner) {
 			t.within(r.owner.owner, r.fn)
 		}
 	}
@@ -1010,6 +1024,10 @@ func (t *Tree) resolve(n *node, inherited textFields, force bool) {
 }
 
 func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, force bool) {
+	if n.screen != nil && n.screen.discarded {
+		n.unresolved, n.resolveKids = false, false
+		return
+	}
 	if end := n.owner.BeginWork(); end != nil {
 		defer end()
 	}
@@ -1625,6 +1643,9 @@ func (t *Tree) sizeCanvases() {
 			continue
 		}
 		live = append(live, n)
+		if t.inDiscardedScreen(n) {
+			continue
+		}
 		if n.canvas.size.GetUntracked() != n.frame.Size {
 			size := n.frame.Size
 			t.within(n.owner, func() { n.canvas.size.Set(size) })
