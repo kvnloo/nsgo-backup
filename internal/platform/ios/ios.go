@@ -552,6 +552,7 @@ func loadUIKit() {
 				return
 			}
 			keepDoubleTaps(self, event)
+			ignoreHandledTaps(event)
 			apple.Super(self, cmd, event)
 			if onWindowEvent != nil {
 				onWindowEvent(self, event)
@@ -3159,9 +3160,11 @@ func (v *view) pressable() bool {
 // doubleTapRecognizer names the recognizer of the double-tap interaction iPadOS 26 puts on every window. It recognizes a double tap anywhere and, cancelling touches in the view by default, cancels the second tap's touches, so a view never heard that tap end and OnPress never reported its second click.
 const doubleTapRecognizer = "com.apple.UIKit._UIDoubleTapInteraction.tap"
 
+// eventTypeTouches is UIEventTypeTouches.
+const eventTypeTouches = 0
+
 // keepDoubleTaps lets the views under a touch hear it end while window's double-tap interaction recognizes it, as before iPadOS 26: the interaction still runs, and a pressable view reports both clicks of a double tap.
 func keepDoubleTaps(window, event objc.ID) {
-	const eventTypeTouches = 0 // UIEventTypeTouches
 	if event == 0 || objc.Send[int](event, sel("type")) != eventTypeTouches {
 		return
 	}
@@ -3175,6 +3178,27 @@ func keepDoubleTaps(window, event objc.ID) {
 			g.Send(sel("setCancelsTouchesInView:"), false)
 		}
 	}
+}
+
+// ignoreHandledTaps keeps a touch that goes down on a pressable view or a text field from the double-tap interactions around it. From iOS 26 on UIKit puts one on navigation bars as well, and takes a single tap there as one on the status bar unless it lands in a UIControl. NSGo's views are none, so a press on a header's button scrolled the page to its top.
+func ignoreHandledTaps(event objc.ID) {
+	const touchBegan = 0 // UITouchPhaseBegan
+	if event == 0 || objc.Send[int](event, sel("type")) != eventTypeTouches {
+		return
+	}
+	apple.ForEach(event.Send(sel("allTouches")), func(t objc.ID) {
+		if objc.Send[int](t, sel("phase")) != touchBegan {
+			return
+		}
+		if under := t.Send(selView); !handlesTouches(under, 0) && !onInput(under, 0) {
+			return
+		}
+		apple.ForEach(t.Send(sel("gestureRecognizers")), func(g objc.ID) {
+			if apple.GoString(g.Send(sel("name"))) == doubleTapRecognizer {
+				g.Send(sel("ignoreTouch:forEvent:"), t, event)
+			}
+		})
+	})
 }
 
 // Touches a view does not handle go up the responder chain to a pressable

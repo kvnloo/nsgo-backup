@@ -96,7 +96,6 @@ func init() {
 		if event == 0 {
 			return
 		}
-		const eventTypeTouches = 0 // UIEventTypeTouches
 		if objc.Send[int](event, sel("type")) != eventTypeTouches {
 			return
 		}
