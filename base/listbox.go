@@ -1119,7 +1119,7 @@ const typeaheadChars = "abcdefghijklmnopqrstuvwxyz0123456789"
 // active holds and no text input edits, to typed with the character.
 func typeaheadKeys(active func() bool, typed func(rune)) core.Node {
 	return core.Show{When: active, Then: func(cx *core.Scope) core.Node {
-		for i := 0; i < len(typeaheadChars); i++ {
+		for i := range len(typeaheadChars) {
 			r := rune(typeaheadChars[i])
 			cx.OnKeyWith(typeaheadChars[i:i+1], core.KeyOptions{When: core.KeyNotEditing}, func() { typed(r) })
 		}
