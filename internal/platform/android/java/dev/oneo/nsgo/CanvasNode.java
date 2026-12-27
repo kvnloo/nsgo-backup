@@ -39,6 +39,7 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -1741,11 +1742,13 @@ class CanvasNode extends View {
             boolean hasAxes = (flags & 2) != 0;
             boolean hasFeatures = (flags & 4) != 0;
             boolean geometric = (flags & 8) != 0;
+            boolean hasLanguage = (flags & 16) != 0;
             int variant = b.get() & 0xff;
             String variations = hasAxes ? string(b) : null;
             if (variations != null && variations.isEmpty()) variations = null;
             String features = hasFeatures ? string(b) : Text.features(variant);
             if (features != null && features.isEmpty()) features = null;
+            String language = hasLanguage ? string(b) : null;
             if (unseen(stroke ? state.stroke : state.fill, stroke ? state.strokeGradient : state.fillGradient)) {
                 return;
             }
@@ -1756,6 +1759,9 @@ class CanvasNode extends View {
                 if (!paintWith(state.fill, state.fillGradient, new Matrix())) return;
                 paint.setStyle(Paint.Style.FILL);
             }
+            Locale locale = Text.textLocale(language);
+            // Without one, paintWith's reset left the user's whole locale list, which Text measures with too.
+            if (locale != null) paint.setTextLocale(locale);
             paint.setTypeface(Text.typeface(family, weight, italic, variations));
             paint.setTextSize(size);
             paint.setFlags(paint.getFlags() | Paint.LINEAR_TEXT_FLAG | Paint.SUBPIXEL_TEXT_FLAG);

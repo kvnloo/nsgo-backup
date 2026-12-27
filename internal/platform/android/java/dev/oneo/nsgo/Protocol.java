@@ -552,6 +552,8 @@ final class Protocol {
     static final int CAP_ACCESSIBILITY_CURRENT = 2;
     /** The environment's eighth capability byte's bit for a runtime that reads ITEM_TREE_ORDER in mount batches and orders accessibility children by the logical tree order (capTreeOrder in protocol.go). */
     static final int CAP_TREE_ORDER = 4;
+    /** The environment's eighth capability byte's bit for a runtime whose CanvasNode, CanvasSplit and CanvasDamage read bit 4 of DRAW_FILL_TEXT and DRAW_STROKE_TEXT's flags byte and the trailing language tag, setting Paint.setTextLocale from it (capCanvasTextLanguage in protocol.go). */
+    static final int CAP_CANVAS_TEXT_LANGUAGE = 8;
     /** What follows the seventh capability byte, ending the environment: no dynamic colors, Material 3's roles in light and dark (Android 14 and later), or the five tonal palettes they come from (Android 12 and 13), as DynamicColors writes them (dynamicColors* in protocol.go). */
     static final int DYNAMIC_COLORS_NONE = 0;
     static final int DYNAMIC_COLORS_ROLES = 1;

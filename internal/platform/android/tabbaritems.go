@@ -8,6 +8,10 @@ import (
 
 // tabBarItems encodes the tab bar's items as JSON for TabBar.java, each SVG drawing as the operations CanvasNode plays, which json writes in base64; the runtime rasterizes them once at the display's density and tints the result as it does a drawable. An icon's own color crosses as ARGB.
 func tabBarItems(value any) ([]byte, error) {
+	return tabBarItemsWith(value, true)
+}
+
+func tabBarItemsWith(value any, sendLanguage bool) ([]byte, error) {
 	items, ok := value.([]any)
 	if !ok {
 		return json.Marshal(value)
@@ -23,7 +27,7 @@ func tabBarItems(value any) ([]byte, error) {
 		for name, v := range props {
 			if d, ok := v.(*driver.Drawing); name == "drawing" && ok {
 				w := &writer{}
-				writeDrawing(w, d)
+				writeDrawingWithLanguage(w, d, sendLanguage)
 				// The first word is the operations' byte count; the slots and accessibility nodes that follow mean nothing to a static icon.
 				r := &reader{buf: w.buf}
 				n := r.u32()

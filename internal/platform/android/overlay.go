@@ -327,6 +327,7 @@ func (s *surface) surfaceReport(r *reader) {
 		s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 		s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
 		s.treeOrderCap.Store(env.TreeOrder)
+		s.canvasTextLanguageCap.Store(eighth&capCanvasTextLanguage != 0)
 		env.Battery = readBattery()
 		fillDeviceHints(&env)
 		if id == 0 {
@@ -428,6 +429,7 @@ func (s *surface) surfaceReport(r *reader) {
 		s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 		s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
 		s.treeOrderCap.Store(env.TreeOrder)
+		s.canvasTextLanguageCap.Store(eighth&capCanvasTextLanguage != 0)
 		fillDeviceHints(&env)
 		s.omu.Lock()
 		densityChanged := o.initEnv.PixelRatio != env.PixelRatio

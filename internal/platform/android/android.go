@@ -366,6 +366,7 @@ type surface struct {
 	clipboardWriteResultCap atomic.Bool
 	accessibilityCurrentCap atomic.Bool
 	treeOrderCap            atomic.Bool
+	canvasTextLanguageCap   atomic.Bool
 	deviceCredentialCap     atomic.Bool
 	headerSearchCap         atomic.Bool
 	purchasesCap            atomic.Bool
@@ -732,6 +733,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 				s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 				s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
 				s.treeOrderCap.Store(env.TreeOrder)
+				s.canvasTextLanguageCap.Store(eighth&capCanvasTextLanguage != 0)
 				env.Battery = readBattery()
 				fillDeviceHints(env)
 			}
@@ -875,6 +877,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 			s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
 			s.treeOrderCap.Store(env.TreeOrder)
+			s.canvasTextLanguageCap.Store(eighth&capCanvasTextLanguage != 0)
 			s.webSubresources.Store(fifth&capWebSubresources != 0)
 			env.WebViewCapabilities.RestrictSubresources = fifth&capWebSubresources != 0
 			s.webSnapshots.Store(fifth&capWebSnapshot != 0)
@@ -2335,7 +2338,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 		err := s.sendBatch(frames, func(w *writer) {
 			w.u32(v.id)
 			feats := s.protocolFeatures.Load()
-			encodeBatchWithCurrent(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
+			encodeBatchWithCanvasTextLanguage(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.canvasTextLanguageCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
 		})
 		if err != nil {
 			sendErr = err
@@ -2989,6 +2992,10 @@ func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollT
 }
 
 func encodeBatchWithCurrent(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath, sendAccessibilityCurrent bool, ids *eventIDs, lang string, requests []uint32, nativeItems []nativeItem, shaderItems []shaderItem, canvasesMap map[int][]string) {
+	encodeBatchWithCanvasTextLanguage(w, b, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath, sendAccessibilityCurrent, false, ids, lang, requests, nativeItems, shaderItems, canvasesMap)
+}
+
+func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath, sendAccessibilityCurrent, sendCanvasTextLanguage bool, ids *eventIDs, lang string, requests []uint32, nativeItems []nativeItem, shaderItems []shaderItem, canvasesMap map[int][]string) {
 	w.u32(uint32(b.Root))
 	writeLayoutAnimation(w, b.LayoutAnimation)
 	w.flags(first)
@@ -3140,7 +3147,7 @@ func encodeBatchWithCurrent(w *writer, b *driver.MountBatch, first, sendScrollTa
 			// The ops' length first: Java keeps them as they are and plays
 			// them on each draw.
 			if ch := canvases.Load(); ch != nil {
-				ch.write(w, it.Drawing)
+				ch.write(w, it.Drawing, sendCanvasTextLanguage)
 			} else {
 				// An empty drawing: no ops, slots or nodes, at full resolution.
 				w.u32(0)

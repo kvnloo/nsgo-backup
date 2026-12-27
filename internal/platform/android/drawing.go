@@ -2,6 +2,7 @@ package android
 
 import (
 	"encoding/binary"
+	"strings"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
@@ -13,6 +14,13 @@ import (
 // the recorder reads, are left out, and DrawShader, as CanvasNode has no
 // GPU path: an image op that shades draws plain.
 func writeDrawing(w *writer, d *driver.Drawing) {
+	writeDrawingWithLanguage(w, d, true)
+}
+
+// writeDrawingWithLanguage writes d as writeDrawing does, appending a text op's
+// Font.Language only when sendLanguage is true (capCanvasTextLanguage) so older
+// prebuilt runtimes keep reading the prior op encoding.
+func writeDrawingWithLanguage(w *writer, d *driver.Drawing, sendLanguage bool) {
 	type slot struct {
 		at    int
 		color bool
@@ -146,14 +154,19 @@ func writeDrawing(w *writer, d *driver.Drawing) {
 			hasAxes := variations != ""
 			hasFeatures := len(font.Features) > 0
 			precise := op.TextRendering() == driver.TextRenderingGeometricPrecision
+			language := strings.TrimSpace(font.Language)
+			hasLanguage := sendLanguage && language != ""
 			geometric = geometric || precise
-			w.flags(font.Italic, hasAxes, hasFeatures, precise)
+			w.flags(font.Italic, hasAxes, hasFeatures, precise, hasLanguage)
 			w.byte(byte(font.Variant))
 			if hasAxes {
 				w.str(variations)
 			}
 			if hasFeatures {
 				w.str(driver.FontAndroidFeatureSettings(font))
+			}
+			if hasLanguage {
+				w.str(language)
 			}
 		case driver.DrawAtlas:
 			writeAtlas(w, d, op)

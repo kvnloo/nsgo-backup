@@ -1029,6 +1029,9 @@ const capAccessibilityCurrent = 2
 // capTreeOrder is the eighth capability byte's bit for a runtime that reads ItemTreeOrder in mount batches and orders accessibility children in logical tree order (Protocol.CAP_TREE_ORDER). Older prebuilt runtimes leave it clear so Env.TreeOrder stays false and Go never writes ItemTreeOrder onto the pipe.
 const capTreeOrder = 4
 
+// capCanvasTextLanguage is the eighth capability byte's bit for a runtime whose CanvasNode, CanvasSplit and CanvasDamage read bit 4 of DrawFillText and DrawStrokeText's flags byte and the trailing language tag, applying it via Paint.setTextLocale (Protocol.CAP_CANVAS_TEXT_LANGUAGE). Older prebuilt runtimes leave it clear so Go omits the language tag and keeps the prior op encoding.
+const capCanvasTextLanguage = 8
+
 // readEighthCapabilities reads the eighth capability byte appended after the short date pattern; older runtimes stop earlier and read as 0.
 func readEighthCapabilities(r *reader) byte {
 	if len(r.buf) > 0 {

@@ -480,6 +480,14 @@ final class Text {
         return tag + "-u-lw-keepall";
     }
 
+    /** Resolves a BCP 47 language tag (accepting underscores) to a Paint text Locale, or null when empty. */
+    static Locale textLocale(String language) {
+        if (language == null) return null;
+        String tag = language.trim();
+        if (tag.isEmpty()) return null;
+        return Locale.forLanguageTag(keepAllLanguage(tag).replace('_', '-'));
+    }
+
     private static String insertSubtags(String[] parts, int at, String... extra) {
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < at; i++) {
@@ -524,7 +532,7 @@ final class Text {
             family = Protocol.readString(in);
             String language = Protocol.readString(in);
             keepAll = isKorean(language);
-            locale = language.isEmpty() ? null : Locale.forLanguageTag(keepAllLanguage(language));
+            locale = textLocale(language);
             size = in.readFloat() * density;
             weight = in.readUnsignedShort();
             color = argb(in.readInt());
