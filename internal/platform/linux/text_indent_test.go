@@ -99,30 +99,51 @@ func TestCenteredTextIndentsEachParagraph(t *testing.T) {
 	}
 }
 
-// TestCenteredIndentWidensItsText checks that centered text measures wide enough for its indent and keeps its lines at that width.
-func TestCenteredIndentWidensItsText(t *testing.T) {
+// TestIndentWidensItsText checks that a text measures wide enough for its indent and its letter spacing together, and keeps its lines at that width, however it is aligned.
+func TestIndentWidensItsText(t *testing.T) {
 	if err := openLibs(); err != nil {
 		t.Skip(err)
 	}
 	w := &window{}
 	defer w.releaseTextContexts()
-	for _, spacing := range []driver.Points{0, 3} {
-		for _, content := range []string{"One\nTwo", "alpha beta gamma"} {
-			plain, indented := centeredText(content, 0, false), centeredText(content, 24, false)
-			plain.Style.LetterSpacing, indented.Style.LetterSpacing = spacing, spacing
-			measure := func(text *driver.AttributedText) (driver.Size, driver.Size) {
-				p := w.Prepare(text)
+	const indent = 24
+	for _, align := range []driver.TextAlign{driver.TextAlignStart, driver.TextAlignCenter, driver.TextAlignEnd, driver.TextAlignJustify} {
+		for _, tc := range []struct {
+			name, text string
+			rtl        bool
+			spacing    driver.Points
+			// spaced is how many bytes at the text's start take the spacing, 0 for all.
+			spaced int
+		}{
+			{name: "paragraphs", text: "One\nTwo"},
+			{name: "words", text: "alpha beta gamma"},
+			{name: "spaced paragraphs", text: "One\nTwo", spacing: 3},
+			{name: "spaced words", text: "alpha beta gamma", spacing: 3},
+			{name: "spaced first word", text: "alpha beta gamma", spacing: 8, spaced: 5},
+			{name: "spaced, right to left", text: "אחד שתיים שלוש", rtl: true, spacing: 3},
+		} {
+			measure := func(indent driver.Points) (size, again driver.Size) {
+				text := centeredText(tc.text, indent, tc.rtl)
+				text.Style.Align = align
+				if tc.spaced > 0 {
+					st := text.Style
+					st.LetterSpacing = tc.spacing
+					text.Spans = []driver.TextSpan{{Start: 0, End: tc.spaced, Style: st}}
+				} else {
+					text.Style.LetterSpacing = tc.spacing
+				}
+				p := w.Prepare(&text)
 				defer p.Release()
-				size := p.Measure(driver.Auto)
+				size = p.Measure(driver.Auto)
 				return size, p.Measure(size.Width)
 			}
-			a, _ := measure(&plain)
-			b, again := measure(&indented)
-			if math.Abs(float64(b.Width-a.Width-24)) > 1 || a.Height != b.Height {
-				t.Errorf("%q with spacing %v: indented size %+v, want %+v widened by 24", content, spacing, b, a)
+			plain, _ := measure(0)
+			size, again := measure(indent)
+			if math.Abs(float64(size.Width-plain.Width-indent)) > 0.01 || size.Height != plain.Height {
+				t.Errorf("%s, alignment %v: indented size %+v, want %+v widened by %d", tc.name, align, size, plain, indent)
 			}
-			if again.Height != b.Height {
-				t.Errorf("%q with spacing %v: height %v at its measured width, want %v", content, spacing, again.Height, b.Height)
+			if again != size {
+				t.Errorf("%s, alignment %v: size %+v at its measured width, want %+v", tc.name, align, again, size)
 			}
 		}
 	}

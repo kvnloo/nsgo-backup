@@ -822,7 +822,7 @@ func startsParagraph(text string, i int) bool {
 	return r == '\n' || r == '\r' || r == '\u2029'
 }
 
-// spacedWidth returns, in Pango units, the width at which the measuring layout breaks its lines as it has at limit: Pango leaves the letter spacing before a line's first cluster and after its last out of the line's width, but counts it when it breaks lines, so a text laid out again at its measured width would break once more (#489). It is no wider than limit, at which the lines already fit.
+// spacedWidth returns, in Pango units, the width at which the measuring layout breaks its lines as it has at limit: Pango leaves the letter spacing before a line's first cluster and after its last out of the line's width, but counts it when it breaks lines, so a text laid out again at its measured width would break once more (#489). A paragraph's first line takes the indent beside its spacing. It is no wider than limit, at which the lines already fit.
 func (p *preparedText) spacedWidth(limit int32) int32 {
 	if !p.letterSpaced() {
 		return 0
@@ -841,7 +841,7 @@ func (p *preparedText) spacedWidth(limit int32) int32 {
 			before, _ := letterSpace(p.styleAt(from).LetterSpacing)
 			_, after := letterSpace(p.styleAt(to - last).LetterSpacing)
 			width := logical.Width + before + after
-			if p.centersIndent() && startsParagraph(p.text, from) {
+			if p.style.Indent > 0 && startsParagraph(p.text, from) {
 				width += p.indentUnits()
 			}
 			need = max(need, width)
