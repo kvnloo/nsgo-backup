@@ -134,8 +134,8 @@ type ed struct {
 	// decorations, matchRev counts search matches, and compRev counts the
 	// completion list. slotRevs invalidates only edited mounted row slots on
 	// row-local edits.
-	textRev, editRev, selRev, hlRev, marksRev, matchRev, compRev, geoRev *core.Signal[int]
-	slotRevs                                                             map[int]*core.Signal[int]
+	textRev, editRev, selRev, hlRev, marksRev, matchRev, compRev, geoRev, imeRev *core.Signal[int]
+	slotRevs                                                                     map[int]*core.Signal[int]
 	// slotRefs are the row slots' texts, which the accessibility document and
 	// non-ASCII row geometry queries read from.
 	slotRefs             map[int]*core.Ref
@@ -146,6 +146,12 @@ type ed struct {
 	viewport             *core.Signal[core.Size]
 	focused              *core.Signal[bool]
 	composing            *core.Signal[string]
+	inComposition        bool
+	imeSel               core.TextRange
+	imeHasSel            bool
+	imeClauses           []core.CompositionClause
+	imeID                uint64
+	compLaidPx           float32
 	resettingComposition bool
 	sink                 *core.Signal[string]
 	typed                string // the sink's text the editor has
@@ -265,6 +271,7 @@ func newEd(cx *core.Scope, p Editor) *ed {
 	e := &ed{p: p, cx: cx, st: newState(text), reported: reported, echoSeed: maphash.MakeSeed(), looks: stylesMemo(cx, p.Under, p.Styles, p.StylesFunc),
 		textRev: core.NewSignal(cx, 0), editRev: core.NewSignal(cx, 0), selRev: core.NewSignal(cx, 0), hlRev: core.NewSignal(cx, 0),
 		marksRev: core.NewSignal(cx, 0), matchRev: core.NewSignal(cx, 0), compRev: core.NewSignal(cx, 0), geoRev: core.NewSignal(cx, 0),
+		imeRev:  core.NewSignal(cx, 0),
 		scrollX: core.NewSignal(cx, core.Points(0)), scrollY: core.NewSignal(cx, core.Points(0)),
 		viewport: core.NewSignal(cx, core.Size{}), focused: core.NewSignal(cx, false),
 		composing: core.NewSignal(cx, ""), sink: core.NewSignal(cx, ""),
@@ -299,7 +306,7 @@ func newEd(cx *core.Scope, p Editor) *ed {
 	var m fontMetrics
 	cx.Untrack(func() { m = e.readMetrics() })
 	e.applyMetrics(m)
-	e.st.lineInlays = e.inlaysIn
+	e.st.lineInlays = e.layoutInlaysIn
 	e.setLanguage(initialLang, false)
 	if p.Ref != nil {
 		p.Ref.e = e
@@ -676,7 +683,7 @@ func (e *ed) metricsChanged(m fontMetrics) {
 			e.vs.ScrollTo(core.Point{Y: core.Points(y)}, false)
 			e.scrollY.Set(core.Points(y))
 		}
-		for _, rev := range []*core.Signal[int]{e.textRev, e.selRev, e.marksRev, e.matchRev, e.compRev} {
+		for _, rev := range []*core.Signal[int]{e.textRev, e.selRev, e.marksRev, e.matchRev, e.compRev, e.imeRev} {
 			rev.Update(inc)
 		}
 	})
@@ -710,12 +717,7 @@ func (e *ed) replaceText(text string, recorded, report bool) {
 	}
 	e.endCompletion()
 	e.endSnippet()
-	if e.composing.GetUntracked() != "" {
-		// The platform can still send a pending edit before acknowledging the composition's end. It belongs to the old document.
-		e.resettingComposition = true
-		e.composing.Set("")
-		e.sinkRef.CommitComposition()
-	}
+	e.endCompositionForApp()
 	e.clearSink()
 	if e.hoverStop != nil {
 		e.hoverStop()
@@ -1089,7 +1091,7 @@ func (e *ed) sinkChanged(text string) {
 		return
 	}
 	e.sink.Set(text)
-	if e.composing.GetUntracked() == "" {
+	if !e.inComposition && e.composing.GetUntracked() == "" {
 		e.flushSink()
 	}
 }
@@ -1128,7 +1130,7 @@ func (e *ed) sinkFits() bool {
 }
 
 func (e *ed) clearSink() {
-	if e.composing.GetUntracked() == "" && (e.sink.GetUntracked() != "" || e.typed != "") {
+	if !e.inComposition && e.composing.GetUntracked() == "" && (e.sink.GetUntracked() != "" || e.typed != "") {
 		e.typed = ""
 		e.sink.Set("")
 	}
@@ -1617,19 +1619,21 @@ func (e *ed) posAt(pt core.Point) pos {
 	}
 	cw := e.lineCharW(d.line)
 	shapes := e.shapesIn(d.line)
-	if rowIsRenderedASCII(l, start, rowEnd, shapes) {
-		col := e.colAtEdge(d.line, start, edgeStart) + int((float32(pt.X)-pad+cw/2)/cw)
-		return pos{d.line, e.byteAtShownCol(d.line, start, end, col)}
+	rc := e.rowCompOn(row, d, l)
+	if rowIsRenderedASCIIComp(l, start, rowEnd, shapes, rc) {
+		inlays := e.inlaysIn(d.line)
+		col := colOfComp(l, shapes, inlays, rc, 0, e.st.tab, start, edgeStart) + int((float32(pt.X)-pad+cw/2)/cw)
+		return pos{d.line, e.byteAtShownColComp(d.line, start, end, col, rc)}
 	}
 	inlays := e.inlaysIn(d.line)
 	owns := e.ownsEnd(row)
 	if ref := e.mountedRowRef(row, d, l); ref != nil {
 		rh := e.rowHeight(row)
 		if u, _, ok := ref.TextCaretAt(core.Point{X: core.Points(float32(pt.X) - pad), Y: core.Points(rh / 2)}); ok {
-			return pos{d.line, rowByteAtUTF16(l, d, end, shapes, inlays, e.st.tab, owns, u)}
+			return pos{d.line, rowByteAtUTF16Comp(l, d, end, shapes, inlays, rc, e.st.tab, owns, u)}
 		}
 	}
-	return pos{d.line, rowByteAtXFallback(l, d, end, shapes, inlays, e.st.tab, owns, float32(pt.X)-pad, cw, e.lineWideW(d.line))}
+	return pos{d.line, rowByteAtXFallbackComp(l, d, end, shapes, inlays, rc, e.st.tab, owns, float32(pt.X)-pad, cw, e.lineWideW(d.line))}
 }
 
 func (e *ed) gutterWidth() float32 {
@@ -2674,6 +2678,9 @@ func (e *ed) pointerLeft() {
 // three, extending with Shift, adding a caret with Alt.
 func (e *ed) pressDown(pt core.Point, clicks int, mods core.Modifiers) {
 	e.endCompletion()
+	if e.inComposition {
+		e.endCompositionForApp()
+	}
 	e.st.buf.open = false
 	p := e.posAt(pt)
 	sel := caret(p)

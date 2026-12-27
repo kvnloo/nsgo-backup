@@ -102,6 +102,7 @@ func (e *ed) glyphs() core.Node {
 		e.textRev.Get()
 		e.marksRev.Get()
 		e.geoRev.Get()
+		e.imeRev.Get()
 		s, end := e.windowRows()
 		r := e.st.r()
 		var out []glyph
@@ -114,10 +115,11 @@ func (e *ed) glyphs() core.Node {
 			rowEnd := min(d.end, len(l))
 			start := min(max(d.start, 0), rowEnd)
 			shapes, inlays := e.shapesIn(d.line), e.inlaysIn(d.line)
+			rc := e.rowCompOn(row, d, l)
 			y, rh := e.rowTop(row), e.rowHeight(row)
 			cw, fs := e.lineCharW(d.line), e.lineFontSize(d.line)
-			ascii := rowIsRenderedASCII(l, start, rowEnd, shapes)
-			base := colOf(l, shapes, inlays, e.st.tab, start, edgeStart)
+			ascii := rowIsRenderedASCIIComp(l, start, rowEnd, shapes, rc)
+			base := colOfComp(l, shapes, inlays, rc, 0, e.st.tab, start, edgeStart)
 			col := base
 			run, runCol, runByte := 0, 0, 0
 			flush := func() {
@@ -131,10 +133,21 @@ func (e *ed) glyphs() core.Node {
 				}
 			}
 			ii := 0
+			compDone := rc.text == ""
 			for i, c := range l[start:rowEnd] {
-				// An inlay ends a run of spaces.
+				// An inlay or composition ends a run of spaces.
 				for ii < len(inlays) && inlays[ii].at < start+i {
 					ii++
+				}
+				for ; ii < len(inlays) && inlays[ii].at == start+i && inlays[ii].before; ii++ {
+					flush()
+					col += inlays[ii].cols
+				}
+				if !compDone && start+i == rc.at {
+					compDone = true
+					flush()
+					cCols, _, _ := compPrefixMetrics(rc.text, col, e.st.tab, 0, 0, math.MaxInt)
+					col += cCols
 				}
 				for ; ii < len(inlays) && inlays[ii].at == start+i; ii++ {
 					flush()

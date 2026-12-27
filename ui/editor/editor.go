@@ -88,6 +88,7 @@ func Styles(cx *core.Scope) editor.Styles {
 		ActiveLine:             core.Style{Background: ui.Alpha(c.Text, 0.04)},
 		Selection:              core.Style{Background: ui.Alpha(c.Accent, 0.22)},
 		Caret:                  core.Style{Background: c.Accent, Width: core.Pt(2)},
+		Composition:            core.Style{TextDecoration: core.TextDecorationUnderline},
 		SearchMatch:            core.Style{Background: core.RGBA(0xfbbf24, 0.25)},
 		CurrentSearchMatch:     core.Style{Background: core.RGBA(0xfbbf24, 0.55)},
 		MatchingBracket:        core.Style{BorderWidth: 1, BorderColor: ui.Alpha(c.Muted, 0.6)},

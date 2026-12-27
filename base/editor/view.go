@@ -2,6 +2,7 @@ package editor
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -401,6 +402,9 @@ func (e *ed) boxWidth() float32 {
 	if wpx == 0 && e.widest > 0 {
 		wpx = float32(e.widest) * e.charW
 	}
+	if compW := e.compLinePx(); compW > wpx {
+		wpx = compW
+	}
 	return max(wpx+2*e.charW+2*pad, w)
 }
 
@@ -567,7 +571,7 @@ func (e *ed) textArea() core.Node {
 		e.inlineView(),
 		core.Show{When: func() bool {
 			e.textRev.Get()
-			return e.p.Placeholder != "" && e.st.r().lines() == 1 && e.st.line(0) == ""
+			return e.p.Placeholder != "" && e.composing.Get() == "" && e.st.r().lines() == 1 && e.st.line(0) == ""
 		},
 			Then: func(cx *core.Scope) core.Node {
 				return core.Text{Content: e.p.Placeholder, MaxLines: 1, Class: c.Placeholder, Style: core.Style{Position: core.Absolute, Left: core.Pt(pad),
@@ -622,6 +626,8 @@ type slotGeoState struct {
 	marksRev        int
 	tab             int
 	text            string
+	comp            string
+	compAt          int
 	laidWidth       float32
 	nonASCII        bool
 	pending         bool
@@ -653,6 +659,10 @@ func rowIsRenderedASCII(l string, start, end int, shapes []shape) bool {
 		i++
 	}
 	return true
+}
+
+func rowIsRenderedASCIIComp(l string, start, end int, shapes []shape, rc rowComp) bool {
+	return (rc.text == "" || isASCII(rc.text)) && rowIsRenderedASCII(l, start, end, shapes)
 }
 
 func spansHaveCollapsedSpaces(spans []core.Span) bool {
@@ -697,12 +707,17 @@ func (e *ed) rowSpansForSlot(sidx, row int) []core.Span {
 	end := min(d.end, len(l))
 	start := min(max(d.start, 0), end)
 	seg := l[start:end]
-	if rowIsRenderedASCII(l, start, end, e.shapesIn(d.line)) {
+	rc := e.rowCompOn(row, d, l)
+	if rowIsRenderedASCIIComp(l, start, end, e.shapesIn(d.line), rc) {
 		e.clearSlotGeo(sidx)
 		return spans
 	}
 	mr := e.marksRev.GetUntracked()
 	collapsed := !e.preservesSpaces && spansHaveCollapsedSpaces(spans)
+	compAt := -1
+	if rc.text != "" {
+		compAt = rc.at
+	}
 	next := slotGeoState{
 		row:             row,
 		line:            d.line,
@@ -711,6 +726,8 @@ func (e *ed) rowSpansForSlot(sidx, row int) []core.Span {
 		marksRev:        mr,
 		tab:             e.st.tab,
 		text:            seg,
+		comp:            rc.text,
+		compAt:          compAt,
 		nonASCII:        true,
 		pending:         true,
 		collapsedSpaces: collapsed,
@@ -720,7 +737,8 @@ func (e *ed) rowSpansForSlot(sidx, row int) []core.Span {
 	}
 	if prev, ok := e.slotGeo[sidx]; ok && !prev.pending &&
 		prev.row == next.row && prev.line == next.line && prev.start == next.start && prev.end == next.end &&
-		prev.marksRev == next.marksRev && prev.tab == next.tab && prev.text == next.text && prev.collapsedSpaces == next.collapsedSpaces {
+		prev.marksRev == next.marksRev && prev.tab == next.tab && prev.text == next.text &&
+		prev.comp == next.comp && prev.compAt == next.compAt && prev.collapsedSpaces == next.collapsedSpaces {
 		return spans
 	}
 	e.slotGeo[sidx] = next
@@ -728,10 +746,10 @@ func (e *ed) rowSpansForSlot(sidx, row int) []core.Span {
 }
 
 func (e *ed) rowSlotLaidOut(sidx int, w float32, fromFrame bool) {
-	if !e.measuredAll {
+	sg, ok := e.slotGeo[sidx]
+	if !e.measuredAll && (!ok || sg.comp == "") {
 		e.widen(w)
 	}
-	sg, ok := e.slotGeo[sidx]
 	if !ok || !sg.nonASCII {
 		return
 	}
@@ -745,7 +763,14 @@ func (e *ed) rowSlotLaidOut(sidx int, w float32, fromFrame bool) {
 	}
 	sg.pending = false
 	e.slotGeo[sidx] = sg
-	e.widen(w)
+	if sg.comp != "" {
+		if !e.softWrap() && w > e.compLaidPx+0.5 {
+			e.compLaidPx = w
+			e.textRev.Update(inc)
+		}
+	} else {
+		e.widen(w)
+	}
 	e.geoRev.Update(inc)
 }
 
@@ -770,8 +795,14 @@ func (e *ed) mountedRowRef(row int, d dispRow, l string) *core.Ref {
 	}
 	sidx := row % count
 	sg, ok := e.slotGeo[sidx]
+	rc := e.rowCompOn(row, d, l)
+	compAt := -1
+	if rc.text != "" {
+		compAt = rc.at
+	}
 	if !ok || sg.pending || sg.collapsedSpaces || sg.row != row || sg.line != d.line || sg.start != d.start || sg.end != min(d.end, len(l)) ||
-		sg.tab != e.st.tab || sg.marksRev != e.marksRev.GetUntracked() || sg.text != l[min(max(d.start, 0), len(l)):min(d.end, len(l))] {
+		sg.tab != e.st.tab || sg.marksRev != e.marksRev.GetUntracked() || sg.text != l[min(max(d.start, 0), len(l)):min(d.end, len(l))] ||
+		sg.comp != rc.text || sg.compAt != compAt {
 		return nil
 	}
 	return e.slotRefs[sidx]
@@ -780,18 +811,43 @@ func (e *ed) mountedRowRef(row int, d dispRow, l string) *core.Ref {
 // rowUTF16 maps byte offset targetByte at edge on display row d to its UTF-16
 // code unit offset in the row's rendered core.Text, matching rowSpansRuns.
 func rowUTF16(l string, d dispRow, shapes []shape, inlays []inlay, tab int, ownsEnd bool, targetByte int, edge colEdge) int {
+	return rowUTF16Comp(l, d, shapes, inlays, rowComp{}, 0, tab, ownsEnd, targetByte, edge)
+}
+
+func rowUTF16Comp(l string, d dispRow, shapes []shape, inlays []inlay, rc rowComp, innerU16, tab int, ownsEnd bool, targetByte int, edge colEdge) int {
 	end := min(d.end, len(l))
 	start := min(max(d.start, 0), end)
 	targetByte = min(max(targetByte, start), end)
-	col := colOf(l, shapes, inlays, tab, start, edgeStart)
+	col := colOfComp(l, shapes, inlays, rc, 0, tab, start, edgeStart)
 	u, i, si, ii := 0, start, 0, 0
+	compDone := rc.text == ""
 	for {
 		if i < end || ownsEnd {
 			for ii < len(inlays) && inlays[ii].at < i {
 				ii++
 			}
+			for ; ii < len(inlays) && inlays[ii].at == i && inlays[ii].before; ii++ {
+				if i == targetByte && edge == edgeStart {
+					return u
+				}
+				u += inlays[ii].cols
+				col += inlays[ii].cols
+			}
+			if !compDone && i == rc.at {
+				compDone = true
+				if i == targetByte && edge == edgeStart {
+					return u
+				}
+				if i == targetByte && edge == edgeCaret {
+					_, _, cUnits := compPrefixMetrics(rc.text, col, tab, 0, 0, innerU16)
+					return u + cUnits
+				}
+				cCols, _, cUnits := compPrefixMetrics(rc.text, col, tab, 0, 0, math.MaxInt)
+				col += cCols
+				u += cUnits
+			}
 			for ; ii < len(inlays) && inlays[ii].at == i; ii++ {
-				if i == targetByte && (edge == edgeStart || edge == edgeCaret && !inlays[ii].before) {
+				if i == targetByte && (edge == edgeStart || edge == edgeCaret) {
 					return u
 				}
 				u += inlays[ii].cols
@@ -836,15 +892,30 @@ func rowUTF16(l string, d dispRow, shapes []shape, inlays []inlay, tab int, owns
 // rowByteAtUTF16 maps a UTF-16 offset in the row's rendered core.Text back to
 // the corresponding byte offset in l within [d.start, end].
 func rowByteAtUTF16(l string, d dispRow, end int, shapes []shape, inlays []inlay, tab int, ownsEnd bool, targetU int) int {
+	return rowByteAtUTF16Comp(l, d, end, shapes, inlays, rowComp{}, tab, ownsEnd, targetU)
+}
+
+func rowByteAtUTF16Comp(l string, d dispRow, end int, shapes []shape, inlays []inlay, rc rowComp, tab int, ownsEnd bool, targetU int) int {
 	rowEnd := min(d.end, len(l))
 	start := min(max(d.start, 0), rowEnd)
 	end = min(max(end, start), rowEnd)
-	col := colOf(l, shapes, inlays, tab, start, edgeStart)
+	col := colOfComp(l, shapes, inlays, rc, 0, tab, start, edgeStart)
 	u, i, si, ii := 0, start, 0, 0
+	compDone := rc.text == ""
 	for {
 		if i < rowEnd || ownsEnd {
 			for ii < len(inlays) && inlays[ii].at < i {
 				ii++
+			}
+			for ; ii < len(inlays) && inlays[ii].at == i && inlays[ii].before; ii++ {
+				u += inlays[ii].cols
+				col += inlays[ii].cols
+			}
+			if !compDone && i == rc.at {
+				compDone = true
+				cCols, _, cUnits := compPrefixMetrics(rc.text, col, tab, 0, 0, math.MaxInt)
+				col += cCols
+				u += cUnits
 			}
 			for ; ii < len(inlays) && inlays[ii].at == i; ii++ {
 				u += inlays[ii].cols
@@ -900,19 +971,44 @@ func rowByteAtUTF16(l string, d dispRow, end int, shapes []shape, inlays []inlay
 // rowWidthFallback estimates the X offset (without pad) of targetByte at edge
 // on row d using cw and ww when the row's Text is not mounted or laid out yet.
 func rowWidthFallback(l string, d dispRow, shapes []shape, inlays []inlay, tab int, ownsEnd bool, targetByte int, edge colEdge, cw, ww float32) float32 {
+	return rowWidthFallbackComp(l, d, shapes, inlays, rowComp{}, 0, tab, ownsEnd, targetByte, edge, cw, ww)
+}
+
+func rowWidthFallbackComp(l string, d dispRow, shapes []shape, inlays []inlay, rc rowComp, innerU16, tab int, ownsEnd bool, targetByte int, edge colEdge, cw, ww float32) float32 {
 	end := min(d.end, len(l))
 	start := min(max(d.start, 0), end)
 	targetByte = min(max(targetByte, start), end)
-	col := colOf(l, shapes, inlays, tab, start, edgeStart)
+	col := colOfComp(l, shapes, inlays, rc, 0, tab, start, edgeStart)
 	var x float32
 	i, si, ii := start, 0, 0
+	compDone := rc.text == ""
 	for {
 		if i < end || ownsEnd {
 			for ii < len(inlays) && inlays[ii].at < i {
 				ii++
 			}
+			for ; ii < len(inlays) && inlays[ii].at == i && inlays[ii].before; ii++ {
+				if i == targetByte && edge == edgeStart {
+					return x
+				}
+				col += inlays[ii].cols
+				x += float32(inlays[ii].cols) * cw
+			}
+			if !compDone && i == rc.at {
+				compDone = true
+				if i == targetByte && edge == edgeStart {
+					return x
+				}
+				if i == targetByte && edge == edgeCaret {
+					_, cPx, _ := compPrefixMetrics(rc.text, col, tab, cw, ww, innerU16)
+					return x + cPx
+				}
+				cCols, cPx, _ := compPrefixMetrics(rc.text, col, tab, cw, ww, math.MaxInt)
+				col += cCols
+				x += cPx
+			}
 			for ; ii < len(inlays) && inlays[ii].at == i; ii++ {
-				if i == targetByte && (edge == edgeStart || edge == edgeCaret && !inlays[ii].before) {
+				if i == targetByte && (edge == edgeStart || edge == edgeCaret) {
 					return x
 				}
 				col += inlays[ii].cols
@@ -961,17 +1057,32 @@ func rowWidthFallback(l string, d dispRow, shapes []shape, inlays []inlay, tab i
 // rowByteAtXFallback finds the byte offset in [d.start, end] nearest targetX
 // (without pad) when a non-ASCII row is not mounted or laid out yet.
 func rowByteAtXFallback(l string, d dispRow, end int, shapes []shape, inlays []inlay, tab int, ownsEnd bool, targetX, cw, ww float32) int {
+	return rowByteAtXFallbackComp(l, d, end, shapes, inlays, rowComp{}, tab, ownsEnd, targetX, cw, ww)
+}
+
+func rowByteAtXFallbackComp(l string, d dispRow, end int, shapes []shape, inlays []inlay, rc rowComp, tab int, ownsEnd bool, targetX, cw, ww float32) int {
 	rowEnd := min(d.end, len(l))
 	start := min(max(d.start, 0), rowEnd)
 	end = min(max(end, start), rowEnd)
-	col := colOf(l, shapes, inlays, tab, start, edgeStart)
+	col := colOfComp(l, shapes, inlays, rc, 0, tab, start, edgeStart)
 	var x float32
 	i, si, ii := start, 0, 0
+	compDone := rc.text == ""
 	for {
 		xBefore := x
 		if i < rowEnd || ownsEnd {
 			for ii < len(inlays) && inlays[ii].at < i {
 				ii++
+			}
+			for ; ii < len(inlays) && inlays[ii].at == i && inlays[ii].before; ii++ {
+				col += inlays[ii].cols
+				x += float32(inlays[ii].cols) * cw
+			}
+			if !compDone && i == rc.at {
+				compDone = true
+				cCols, cPx, _ := compPrefixMetrics(rc.text, col, tab, cw, ww, math.MaxInt)
+				col += cCols
+				x += cPx
 			}
 			for ; ii < len(inlays) && inlays[ii].at == i; ii++ {
 				col += inlays[ii].cols
@@ -1033,18 +1144,23 @@ func (e *ed) rowXAt(row int, d dispRow, l string, shapes []shape, inlays []inlay
 	end := min(d.end, len(l))
 	start := min(max(d.start, 0), end)
 	cw := e.lineCharW(d.line)
-	if rowIsRenderedASCII(l, start, end, shapes) {
-		base := colOf(l, shapes, inlays, e.st.tab, start, edgeStart)
-		return pad + float32(colOf(l, shapes, inlays, e.st.tab, byteCol, edge)-base)*cw
+	rc := e.rowCompOn(row, d, l)
+	innerU16 := 0
+	if rc.text != "" {
+		innerU16 = e.innerCaretUTF16()
+	}
+	if rowIsRenderedASCIIComp(l, start, end, shapes, rc) {
+		base := colOfComp(l, shapes, inlays, rc, 0, e.st.tab, start, edgeStart)
+		return pad + float32(colOfComp(l, shapes, inlays, rc, innerU16, e.st.tab, byteCol, edge)-base)*cw
 	}
 	owns := e.ownsEnd(row)
 	if ref := e.mountedRowRef(row, d, l); ref != nil {
-		u := rowUTF16(l, d, shapes, inlays, e.st.tab, owns, byteCol, edge)
+		u := rowUTF16Comp(l, d, shapes, inlays, rc, innerU16, e.st.tab, owns, byteCol, edge)
 		if box, ok := ref.TextCaretBox(u, false); ok {
 			return pad + float32(box.Origin.X)
 		}
 	}
-	return pad + rowWidthFallback(l, d, shapes, inlays, e.st.tab, owns, byteCol, edge, cw, e.lineWideW(d.line))
+	return pad + rowWidthFallbackComp(l, d, shapes, inlays, rc, innerU16, e.st.tab, owns, byteCol, edge, cw, e.lineWideW(d.line))
 }
 
 // rowRects is the boxes of the text from a to b on rows from to to.
@@ -1074,13 +1190,14 @@ func (e *ed) rowRects(a, b pos, from, to int, style *core.Style, class string, o
 		cw := e.lineCharW(d.line)
 		shapes, inlays := e.shapesIn(d.line), e.inlaysIn(d.line)
 		owns := e.ownsEnd(row)
-		if rowIsRenderedASCII(l, start, rowEnd, shapes) {
-			base := colOf(l, shapes, inlays, e.st.tab, start, edgeStart)
+		rc := e.rowCompOn(row, d, l)
+		if rowIsRenderedASCIIComp(l, start, rowEnd, shapes, rc) {
+			base := colOfComp(l, shapes, inlays, rc, 0, e.st.tab, start, edgeStart)
 			// Measure on this row: a wrapped row's end is the next row's start,
 			// whose inlays show on the next row. The boxes pass behind the
 			// inlays inside the range and leave out those at its ends.
 			xAt := func(col int, edge colEdge) float32 {
-				return pad + float32(colOf(l, shapes, inlays, e.st.tab, col, edge)-base)*cw
+				return pad + float32(colOfComp(l, shapes, inlays, rc, 0, e.st.tab, col, edge)-base)*cw
 			}
 			x0 := float32(pad)
 			if a.line == d.line && a.col >= start {
@@ -1106,17 +1223,17 @@ func (e *ed) rowRects(a, b pos, from, to int, style *core.Style, class string, o
 		if ref := e.mountedRowRef(row, d, l); ref != nil {
 			u0 := 0
 			if a.line == d.line && a.col >= start {
-				u0 = rowUTF16(l, d, shapes, inlays, e.st.tab, owns, a.col, edgeChar)
+				u0 = rowUTF16Comp(l, d, shapes, inlays, rc, 0, e.st.tab, owns, a.col, edgeChar)
 			}
 			var u1 int
 			trailing := false
 			switch {
 			case b.line == d.line && b.col <= rowEnd:
-				u1 = rowUTF16(l, d, shapes, inlays, e.st.tab, owns, b.col, edgeStart)
+				u1 = rowUTF16Comp(l, d, shapes, inlays, rc, 0, e.st.tab, owns, b.col, edgeStart)
 			case !owns:
-				u1 = rowUTF16(l, d, shapes, inlays, e.st.tab, owns, rowEnd, edgeStart)
+				u1 = rowUTF16Comp(l, d, shapes, inlays, rc, 0, e.st.tab, owns, rowEnd, edgeStart)
 			default:
-				u1 = rowUTF16(l, d, shapes, inlays, e.st.tab, owns, rowEnd, edgeChar)
+				u1 = rowUTF16Comp(l, d, shapes, inlays, rc, 0, e.st.tab, owns, rowEnd, edgeChar)
 				trailing = rowEnd == len(l)
 			}
 			if u1 > u0 {
@@ -1144,7 +1261,7 @@ func (e *ed) rowRects(a, b pos, from, to int, style *core.Style, class string, o
 		}
 		ww := e.lineWideW(d.line)
 		xAt := func(col int, edge colEdge) float32 {
-			return pad + rowWidthFallback(l, d, shapes, inlays, e.st.tab, owns, col, edge, cw, ww)
+			return pad + rowWidthFallbackComp(l, d, shapes, inlays, rc, 0, e.st.tab, owns, col, edge, cw, ww)
 		}
 		x0 := float32(pad)
 		if a.line == d.line && a.col >= start {
@@ -1220,6 +1337,7 @@ func (e *ed) matchRects() []rect {
 	e.matchRev.Get()
 	e.selRev.Get()
 	e.geoRev.Get()
+	e.imeRev.Get()
 	if len(e.matches) == 0 || e.st.disp.count() == 0 {
 		return nil
 	}
@@ -1251,11 +1369,17 @@ func (e *ed) selectionRects() []rect {
 	e.selRev.Get()
 	e.marksRev.Get()
 	e.geoRev.Get()
+	e.imeRev.Get()
+	e.composing.Get()
 	var out []rect
 	for _, sel := range e.st.sels {
 		if !sel.empty() {
 			out = e.spanRects(sel.start(), sel.end(), &e.styles().Selection, e.p.Classes.Selection, out)
 		}
+	}
+	if e.composing.GetUntracked() != "" {
+		s, end := e.windowRows()
+		out = e.compSelectionRects(s, end, out)
 	}
 	return out
 }
@@ -1264,6 +1388,7 @@ func (e *ed) bracketRects() []rect {
 	e.selRev.Get()
 	e.marksRev.Get()
 	e.geoRev.Get()
+	e.imeRev.Get()
 	if !e.focused.Get() || e.styles().MatchingBracket.IsZero() && e.p.Classes.MatchingBracket == "" {
 		return nil
 	}
@@ -1288,6 +1413,7 @@ func (e *ed) linkRects() []rect {
 	}
 	e.marksRev.Get()
 	e.geoRev.Get()
+	e.imeRev.Get()
 	l := e.link.Get()
 	var out []rect
 	for _, r := range e.spanRects(l.from, l.to, &e.styles().DefinitionLink, e.p.Classes.DefinitionLink, nil) {
@@ -1300,10 +1426,22 @@ func (e *ed) caretRects() []rect {
 	e.selRev.Get()
 	e.marksRev.Get()
 	e.geoRev.Get()
-	if !e.focused.Get() || e.composing.Get() != "" || e.st.disp.count() == 0 {
+	e.imeRev.Get()
+	if !e.focused.Get() || e.st.disp.count() == 0 {
 		return nil
 	}
 	s, end := e.windowRows()
+	if e.composing.Get() != "" {
+		if _, _, hasRange := e.innerSelectionUTF16(); hasRange {
+			return nil
+		}
+		h := e.st.primary().head
+		row := e.st.disp.rowOf(h)
+		if row < s || row >= end {
+			return nil
+		}
+		return []rect{{e.xOf(h), e.rowTop(row), 1, e.rowHeight(row), &e.styles().Caret, e.p.Classes.Caret}}
+	}
 	var out []rect
 	for _, sel := range e.st.sels {
 		row := e.st.disp.rowOf(sel.head)
@@ -1387,11 +1525,12 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 		toks = toks[lo:hi]
 	}
 	inlays := e.inlaysIn(d.line)
+	rc := e.rowCompOn(row, d, l)
 
 	// Fast path: syntax-highlighted (or plain) row with no LineSpans, marks,
-	// shapes, inlays, or run tracking. Emits spans directly from sorted
-	// disjoint tokens with exact capacity and no cuts sorting.
-	if runs == nil && e.p.LineSpans == nil && len(e.marks) == 0 && len(shapes) == 0 && len(inlays) == 0 {
+	// shapes, inlays, composition, or run tracking. Emits spans directly from
+	// sorted disjoint tokens with exact capacity and no cuts sorting.
+	if runs == nil && rc.text == "" && e.p.LineSpans == nil && len(e.marks) == 0 && len(shapes) == 0 && len(inlays) == 0 {
 		folded := len(e.st.folded) > 0 && d.end == len(l) &&
 			slices.ContainsFunc(e.st.folded, func(f foldRange) bool { return f.start == d.line && f.end > f.start })
 		spanCount := 0
@@ -1537,6 +1676,9 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 			cuts = append(cuts, in.at)
 		}
 	}
+	if rc.text != "" {
+		cuts = append(cuts, rc.at)
+	}
 	slices.Sort(cuts)
 	cuts = slices.Compact(cuts)
 	out := make([]core.Span, 0, max(len(cuts)-1, 1))
@@ -1552,23 +1694,69 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 		}
 	}
 	rowHasTabs := strings.IndexByte(l[d.start:d.end], '\t') >= 0
+	trackCol := rowHasTabs || len(shapes) > 0 || (rc.text != "" && strings.IndexByte(rc.text, '\t') >= 0)
 	col := 0
-	if d.start > 0 && (rowHasTabs || len(shapes) > 0) {
+	if d.start > 0 && trackCol {
 		col = colOf(l, allShapes, inlays, e.st.tab, d.start, edgeStart)
 	}
-	// Each inlay's columns, as spaces its view draws over.
+	// Each inlay's columns, as spaces its view draws over, ordered around any
+	// inline IME composition at the same byte offset.
 	ii := 0
-	inlaysAt := func(at int) {
-		for ii < len(inlays) && inlays[ii].at < at {
-			ii++
+	compDone := rc.text == ""
+	emitComp := func() {
+		compDone = true
+		baseStyle, baseClass := e.compContextStyle(d.line, rc.at, l, toks)
+		for _, cp := range compositionPieces(rc.text, e.imeClauses) {
+			st := baseStyle
+			if cp.hasClause {
+				st = merge(st, clauseStyle(cp.clause))
+			}
+			txt := cp.text
+			if strings.IndexByte(txt, '\t') >= 0 {
+				var nextCol int
+				txt, nextCol = expandTabs(txt, col, e.st.tab)
+				col = nextCol
+			} else if trackCol {
+				for i := 0; i < len(txt); {
+					if ch := txt[i]; ch < utf8.RuneSelf {
+						col++
+						i++
+						continue
+					}
+					c, sz := utf8.DecodeRuneInString(txt[i:])
+					col += runeCols(c, col, e.st.tab)
+					i += sz
+				}
+			}
+			emit(core.Span{Content: txt, Class: baseClass, Style: st}, 0, 0)
 		}
-		w := 0
-		for ; ii < len(inlays) && inlays[ii].at == at; ii++ {
-			w += inlays[ii].cols
+	}
+	inlaysAndCompAt := func(at int, allowInlays bool) {
+		if allowInlays {
+			for ii < len(inlays) && inlays[ii].at < at {
+				ii++
+			}
+			wBefore := 0
+			for ; ii < len(inlays) && inlays[ii].at == at && inlays[ii].before; ii++ {
+				wBefore += inlays[ii].cols
+			}
+			if wBefore > 0 {
+				emit(core.Span{Content: spaces(wBefore)}, 0, 0)
+				col += wBefore
+			}
 		}
-		if w > 0 {
-			emit(core.Span{Content: spaces(w)}, 0, 0)
-			col += w
+		if !compDone && rc.at == at {
+			emitComp()
+		}
+		if allowInlays {
+			wAfter := 0
+			for ; ii < len(inlays) && inlays[ii].at == at; ii++ {
+				wAfter += inlays[ii].cols
+			}
+			if wAfter > 0 {
+				emit(core.Span{Content: spaces(wAfter)}, 0, 0)
+				col += wAfter
+			}
 		}
 	}
 	ti, si, lsi, mi := 0, 0, 0, 0
@@ -1579,7 +1767,7 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 		if a < d.start || b > d.end || a >= b {
 			continue
 		}
-		inlaysAt(a)
+		inlaysAndCompAt(a, true)
 		for si < len(shapes) && shapes[si].to <= a {
 			si++
 		}
@@ -1678,7 +1866,7 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 		}
 		seg := l[a:b]
 		if !rowHasTabs || strings.IndexByte(seg, '\t') < 0 {
-			if rowHasTabs || len(shapes) > 0 {
+			if trackCol {
 				for i := 0; i < len(seg); {
 					if ch := seg[i]; ch < utf8.RuneSelf {
 						col++
@@ -1726,8 +1914,8 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 		}
 		emit(core.Span{Content: text.String(), Class: class, Style: style}, 0, 0)
 	}
-	if len(inlays) > 0 && e.ownsEnd(row) {
-		inlaysAt(d.end)
+	if (len(inlays) > 0 && e.ownsEnd(row)) || !compDone {
+		inlaysAndCompAt(d.end, len(inlays) > 0 && e.ownsEnd(row))
 	}
 	if folded := slices.ContainsFunc(e.st.folded, func(f foldRange) bool { return f.start == d.line && f.end > f.start }) &&
 		d.end == len(l); folded {
@@ -1834,11 +2022,22 @@ func (e *ed) sinkView() core.Node {
 		OnCompositionChange: func(c core.Composition) {
 			e.resettingComposition = false
 			if c.Composing {
-				e.composing.Set(c.Text)
+				e.setComposition(c)
 				return
 			}
-			e.composing.Set("")
+			if !e.inComposition && e.composing.GetUntracked() == "" {
+				return
+			}
+			compID := e.imeID
+			e.inComposition = false
+			e.imeID = 0
+			e.setComposition(core.Composition{})
+			e.st.buf.activeCompID = compID
 			e.flushSink()
+			e.st.buf.activeCompID = 0
+			if compID != 0 {
+				e.st.buf.open = false
+			}
 		},
 		OnFocus: func() {
 			e.focused.Set(true)
@@ -1855,22 +2054,23 @@ func (e *ed) sinkView() core.Node {
 				e.p.OnBlur()
 			}
 		},
+		CompositionBox: func() core.Bounds {
+			_, _, _, box := e.sinkAnchor()
+			return box
+		},
 		StyleFunc: func() core.Style {
-			e.selRev.Get()
-			e.textRev.Get()
-			e.marksRev.Get()
-			e.geoRev.Get()
-			h := e.st.primary().head
-			row := e.st.disp.rowOf(h)
-			rh := e.rowHeight(row)
-			vp := e.viewport.Get()
-			x := e.gutterWidth() + e.xOf(h) - float32(e.scrollX.Get())
-			y := e.rowTop(row) - float32(e.scrollY.Get())
-			x = max(min(x, float32(vp.Width)-2), 0)
-			y = max(min(y, float32(vp.Height)-rh), 0)
+			x, y, rh, _ := e.sinkAnchor()
+			h := e.st.r().clamp(e.st.primary().head)
+			caret := e.styles().Caret.Background
+			if caret.IsDeferred() || caret&0xff == 0 {
+				caret = 0
+			}
 			return core.Style{Position: core.Absolute, Left: core.Pt(core.Points(x)), Top: core.Pt(core.Points(y)),
-				Width: core.Pt(1), Height: core.Pt(core.Points(rh)), Color: clear, Background: clear,
-				SelectionColor: clear, FontSize: e.lineFontSize(h.line), Padding: core.Edges{}, BorderWidth: 0}
+				Width: core.Pt(1), Height: core.Pt(core.Points(rh)),
+				PhysicalEdges: core.PhysicalEdges{Inset: core.SideLeft | core.SideRight},
+				Overflow:      core.Hidden,
+				Color:         clear, Background: clear, SelectionColor: clear, CaretColor: caret,
+				FontSize: e.lineFontSize(h.line), Padding: core.Edges{}, BorderWidth: 0}
 		},
 	}
 }
@@ -2064,6 +2264,9 @@ func (e *ed) tap(pt core.Point) {
 	if e.touch.dragged {
 		e.touch.dragged = false
 		return
+	}
+	if e.inComposition {
+		e.endCompositionForApp()
 	}
 	now := e.cx.Now()
 	double := now.Sub(e.lastTap) < doubleTap
@@ -2288,6 +2491,9 @@ func (r *Ref) SetSelections(sels []Selection) {
 	if r.e == nil {
 		return
 	}
+	if r.e.inComposition {
+		r.e.endCompositionForApp()
+	}
 	out := make([]selection, len(sels))
 	for i, s := range sels {
 		out[i] = selection{anchor: r.e.pos(s.Anchor), head: r.e.pos(s.Head), goal: -1}
@@ -2390,6 +2596,9 @@ func (r *Ref) RevealPosition(p Position, center bool) {
 func (r *Ref) GoToLine(line int) {
 	if r.e == nil {
 		return
+	}
+	if r.e.inComposition {
+		r.e.endCompositionForApp()
 	}
 	p := r.e.pos(Position{Line: line})
 	r.e.st.setSels([]selection{caret(p)})

@@ -177,6 +177,7 @@ type undoStep struct {
 	changes       []change
 	before, after []selection
 	kind          editKind
+	compID        uint64
 	bytes         int
 }
 
@@ -190,7 +191,8 @@ type buffer struct {
 	maxUndoBytes int
 	// open lets the next step merge into the last one; a move, a press or
 	// a selection set by the app closes it.
-	open bool
+	open         bool
+	activeCompID uint64
 }
 
 func (b *buffer) undoByteLimit() int {
@@ -275,7 +277,7 @@ func (b *buffer) replace(from, to pos, text string) change {
 }
 
 // record keeps changes as an undo step, merged into the last one when
-// both are typing, or deleting, at one place.
+// both belong to the same IME composition or are typing/deleting at one place.
 func (b *buffer) record(changes []change, before, after []selection, kind editKind) {
 	if len(changes) == 0 {
 		return
@@ -283,7 +285,23 @@ func (b *buffer) record(changes []change, before, after []selection, kind editKi
 	clear(b.redo)
 	b.redo = b.redo[:0]
 	addedBytes := changesBytes(changes)
-	if n := len(b.undo); n > 0 && b.open && kind != kindOther && b.undo[n-1].kind == kind && b.merges(b.undo[n-1], changes, kind) {
+	if b.activeCompID != 0 {
+		if n := len(b.undo); n > 0 && b.open && b.undo[n-1].compID == b.activeCompID {
+			last := &b.undo[n-1]
+			last.changes = append(last.changes, changes...)
+			last.after = after
+			last.bytes += addedBytes
+			b.undoBytes += addedBytes
+			b.trimUndo()
+			return
+		}
+		b.undo = append(b.undo, undoStep{changes: changes, before: before, after: after, kind: kind, compID: b.activeCompID, bytes: addedBytes})
+		b.undoBytes += addedBytes
+		b.trimUndo()
+		b.open = true
+		return
+	}
+	if n := len(b.undo); n > 0 && b.open && b.undo[n-1].compID == 0 && kind != kindOther && b.undo[n-1].kind == kind && b.merges(b.undo[n-1], changes, kind) {
 		last := &b.undo[n-1]
 		last.changes = append(last.changes, changes...)
 		last.after = after
