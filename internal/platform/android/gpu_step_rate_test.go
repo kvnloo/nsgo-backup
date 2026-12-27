@@ -10,7 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
-// TestGPUInstanceStepRate checks how a step rate reaches GpuView.java, and that a runtime which doesn't say it reads one is reported without the feature, so that no pipeline carries one to it.
+// TestGPUInstanceStepRate checks how a step rate reaches GpuView.java, and that a runtime which doesn't say it reads one is reported without the feature, so that no pipeline carries one to it. The surface's samples follow it in the ready event, and are 1 for a runtime that doesn't say (#5285).
 func TestGPUInstanceStepRate(t *testing.T) {
 	prog, err := wgsl.CompilePipeline(testhost.GPUStepRateWGSL)
 	if err != nil {
@@ -37,9 +37,10 @@ func TestGPUInstanceStepRate(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		tail []byte
-		want bool
-	}{{nil, false}, {[]byte{0}, false}, {[]byte{1}, true}} {
+		tail    []byte
+		want    bool
+		samples int
+	}{{nil, false, 1}, {[]byte{0}, false, 1}, {[]byte{1}, true, 1}, {[]byte{1, 1}, true, 1}, {[]byte{1, 4}, true, 4}} {
 		// A ready event of a runtime that reports everything up to its float formats, then tc.tail.
 		w := &writer{}
 		w.u32(7)
@@ -56,8 +57,9 @@ func TestGPUInstanceStepRate(t *testing.T) {
 		w.str("")
 		w.buf = append(w.buf, make([]byte, 1+8+5*4+4+1)...) // more features, the compute limits, color attachments and float formats
 		w.buf = append(w.buf, tc.tail...)
-		if _, ev := readGPUEvent(&reader{buf: w.buf}, 0); ev.Data.(*driver.GPUEvent).Features.InstanceStepRate != tc.want {
-			t.Errorf("InstanceStepRate %t after %v, want %t", !tc.want, tc.tail, tc.want)
+		_, ev := readGPUEvent(&reader{buf: w.buf}, 0)
+		if ge := ev.Data.(*driver.GPUEvent); ge.Features.InstanceStepRate != tc.want || ge.SurfaceSamples != tc.samples {
+			t.Errorf("InstanceStepRate %t and SurfaceSamples %d after %v, want %t and %d", ge.Features.InstanceStepRate, ge.SurfaceSamples, tc.tail, tc.want, tc.samples)
 		}
 	}
 }

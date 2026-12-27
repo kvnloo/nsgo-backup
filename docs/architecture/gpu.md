@@ -62,7 +62,7 @@ type View struct {
 	// resized with the view (e.g. Depth24Plus or Depth24PlusStencil8).
 	// Zero disables the default depth buffer.
 	DepthFormat TextureFormat
-	// SampleCount is 1 (default) or 4 for swapchain MSAA. Any other value, or 4 on a device whose Features().MSAA4x is false, gives 1. Device.SurfaceSampleCount reports the result, which pipelines drawing into the swapchain must use as their SampleCount.
+	// SampleCount is 1 (default) or 4 for swapchain MSAA. Any other value, or 4 where the view cannot have it, gives 1. Device.SurfaceSampleCount reports the result, which pipelines drawing into the swapchain must use as their SampleCount.
 	SampleCount int
 
 	// OnReady runs on the engine goroutine when the GPU device and surface
@@ -412,11 +412,12 @@ NSGo runs Android apps as a Go executable started by a prebuilt Java runtime (`c
 
 `internal/platform/android/java/dev/oneo/nsgo/ShaderNode.java` already creates one shared `EGL14` display/context and a dedicated `HandlerThread` (`gl`) that renders OpenGL ES 3.0 into `TextureView` surfaces without blocking the Android UI thread. Stage 1 ([#1109](https://github.com/nsgo-dev/nsgo/issues/1109)) builds on that proven infrastructure:
 
-- **Java runtime host (`GpuNode.java`)**: A sibling to `ShaderNode.java` backed by `TextureView` (so it participates cleanly in Android view clipping, z-ordering, and native HUD overlays) executing on the shared GL `HandlerThread`, compiled once into the committed `classes.dex` and `classes.jar` via `internal/platform/android/runtime/build.sh`.
+- **Java runtime host (`GpuView.java`)**: A sibling to `ShaderNode.java` backed by `TextureView` (so it participates cleanly in Android view clipping, z-ordering, and native HUD overlays) executing on the shared GL `HandlerThread`, compiled once into the committed `classes.dex` and `classes.jar` via `internal/platform/android/runtime/build.sh`.
 - **Coverage and toolchain**: NSGo's Android `minSdkVersion` is 28 (Android 9), where OpenGL ES 3.0 is mandatory across ~99% of active devices. App authors build Android APKs/AABs with Go alone — zero NDK or C++ toolchain.
 - **Shader reuse**: Go translates each `shaderir.Program` once to GLSL ES 3.00 (`internal/shaderir/glsl`) and sends the vertex and fragment sources to Java with the `CreatePipeline` command, matching `internal/platform/android/shader.go`.
 - **Feature completeness**: GLES 3.0 supports every Stage 1 primitive natively: VBO/IBO/VAO, `std140` UBOs, 2D/cube/2D-array/depth textures, `glGenSamplers`, FBO render targets and MRTs, depth/stencil state, face culling, blending, MSAA renderbuffers (`glRenderbufferStorageMultisample` + `glBlitFramebuffer`), and instanced drawing (`glDrawArraysInstanced`/`glDrawElementsInstanced`).
 - **Pipe transport**: Static meshes and textures upload once at load time and stay resident as GL objects on the Java GL thread. Per-frame `Submit` streams contain only compact binary draw/uniform commands (typically a few kilobytes per frame) sent over the existing pipe. For large initial buffer/texture uploads that exceed a single pipe chunk budget, the backend streams chunked payloads (or hands off an unlinked temporary file/shared memory buffer when sizes warrant it) so UI commits are never starved.
+- **Swapchain samples** ([#5285](https://github.com/nsgo-dev/nsgo/issues/5285)): a view that asks for 4 draws into 4x renderbuffers of its own, resolved into the `TextureView`'s framebuffer before `eglSwapBuffers`, rather than into a multisampled `EGLConfig`, as all the runtime's surfaces share one context and config. The renderbuffers hold their top row first, as textures do, so a pass attaches the view's color beside the app's 4x textures and keeps every sample, at the cost of a single-sampled texture that turns the rows over for the window. They are as large as the view, and a view of 1 sample has none. The ready event says how many samples the view got, by resolving once, and a runtime from before that says nothing, which Go reads as 1. If a larger size later runs out of memory, the view reports `ErrOutOfMemory` and draws without them until its size changes.
 - **Lifecycle**: `SurfaceTexture` destruction or `EGL_CONTEXT_LOST` on Activity pause triggers `EventGPUDeviceLost`; recreation on resume restores the EGL surface and triggers `EventGPUDeviceReady`.
 
 ### Stage 2: Vulkan via `purego`
@@ -437,7 +438,7 @@ Stage 1 delivers the six game targets from [#1047](https://github.com/nsgo-dev/n
 | Windows (`internal/platform/windows`) | Stage 1 ([#1106](https://github.com/nsgo-dev/nsgo/issues/1106)) | Direct3D 11 via `syscall` / COM vtables (`D3DCompile`) | Shared DXGI/Direct3D 11 surface composited with Direct2D | HLSL SM 5.0 | `true` (hardware or WARP D3D11 device) |
 | Linux (`internal/platform/linux`) | Stage 1 ([#1107](https://github.com/nsgo-dev/nsgo/issues/1107)) | OpenGL 3.3 Core or OpenGL ES 3.0 via `libepoxy` / `purego` | `GtkGLArea` | GLSL 3.30 / GLSL ES 3.00 | `true` (when GTK creates a GL 3.3 / ES 3.0 context) |
 | Web (`internal/platform/web`) | Stage 1 ([#1108](https://github.com/nsgo-dev/nsgo/issues/1108)) | WebGPU (`navigator.gpu`) primary; WebGL 2 fallback via `syscall/js` | `<canvas>` | WGSL / GLSL ES 3.00 | `true` (when WebGPU or WebGL 2 is available) |
-| Android (`internal/platform/android`) | Stage 1 ([#1109](https://github.com/nsgo-dev/nsgo/issues/1109)) | OpenGL ES 3.0 on Java shared GL thread (`EGL14`/`GLES30`); Vulkan in Stage 2 | `TextureView` (`GpuNode.java`) | GLSL ES 3.00 | `true` (API 28+ GLES 3.0) |
+| Android (`internal/platform/android`) | Stage 1 ([#1109](https://github.com/nsgo-dev/nsgo/issues/1109)) | OpenGL ES 3.0 on Java shared GL thread (`EGL14`/`GLES30`); Vulkan in Stage 2 | `TextureView` (`GpuView.java`) | GLSL ES 3.00 | `true` (API 28+ GLES 3.0) |
 | Headless `nsgotest` | Stage 1 ([#1110](https://github.com/nsgo-dev/nsgo/issues/1110)) | Command validation & recording backend + target offscreen CI readback | Headless model / offscreen target | Validated `shaderir` / native target | `true` by default (configurable in `nsgotest.Options`) |
 | tvOS (`internal/platform/ios`) | Stage 2 (shared Apple Metal) | Metal via `internal/platform/apple` | `CAMetalLayer` | MSL | Deferred until verified on tvOS simulator/device |
 | HarmonyOS (`internal/platform/harmonyos`) | Stage 2 | `XComponent` GLES 3.0/Vulkan or ArkWeb WebGL 2 | ArkUI `XComponent` / `<canvas>` | GLSL ES 3.00 | `false` in Stage 1 |
@@ -538,7 +539,7 @@ Work is staged in reviewable issues (remaining cross-target parity, resolution s
 5. **[#1108](https://github.com/nsgo-dev/nsgo/issues/1108) — Web (`internal/platform/web`)**:
    - WebGPU (`navigator.gpu`) primary backend with automatic WebGL 2 fallback on `<canvas>` via `syscall/js`, covering both paths in headless Chrome tests (with a flag/override to exercise the WebGL 2 fallback explicitly).
 6. **[#1109](https://github.com/nsgo-dev/nsgo/issues/1109) — Android (`internal/platform/android`)**:
-   - OpenGL ES 3.0 `GpuNode.java` on the Java runtime's shared GL `HandlerThread`, binary pipe command/upload encoding, and `classes.dex`/`classes.jar` rebuild via `internal/platform/android/runtime/build.sh`.
+   - OpenGL ES 3.0 `GpuView.java` on the Java runtime's shared GL `HandlerThread`, binary pipe command/upload encoding, and `classes.dex`/`classes.jar` rebuild via `internal/platform/android/runtime/build.sh`.
 7. **[#1110](https://github.com/nsgo-dev/nsgo/issues/1110) — Headless `nsgotest` and CI**:
    - Complete `nsgotest` GPU command validator/recorder, device-loss test hooks, and the shared `internal/platform/gputest` offscreen pixel-readback suite wired into CI.
 

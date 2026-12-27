@@ -1710,23 +1710,25 @@ type GPUEvent struct {
 	Height            int
 	SurfaceFormat     GPUTextureFormat
 	SurfaceColorSpace GPUColorSpace
-	FramesInFlight    int
-	Limits            GPULimits
-	Features          GPUFeatures
-	Adapter           GPUAdapterInfo
-	LostReason        GPUDeviceLostReason
-	ErrorCode         GPUErrorCode
-	Message           string
-	ReadbackID        uint64
-	Pixels            []byte
-	PassTimings       []GPUPassTiming
-	FrameIndex        uint64
-	FrameSlot         int
-	FenceID           uint64
-	RequestID         uint64
-	TextureID         GPUID
-	MipLevels         uint32
-	ImageError        string
+	// SurfaceSamples is how many samples a pixel of the surface has, for a ready event of a backend that finds out as it makes the surface; 0 means what GPUViewConfig.SampleCount asked for, where Features.MSAA4x holds.
+	SurfaceSamples int
+	FramesInFlight int
+	Limits         GPULimits
+	Features       GPUFeatures
+	Adapter        GPUAdapterInfo
+	LostReason     GPUDeviceLostReason
+	ErrorCode      GPUErrorCode
+	Message        string
+	ReadbackID     uint64
+	Pixels         []byte
+	PassTimings    []GPUPassTiming
+	FrameIndex     uint64
+	FrameSlot      int
+	FenceID        uint64
+	RequestID      uint64
+	TextureID      GPUID
+	MipLevels      uint32
+	ImageError     string
 }
 
 // GPUTextureSourceResult holds the decoded pixels returned by a GPUImageLoader.

@@ -23,7 +23,7 @@ type ViewProps struct {
 	// DepthFormat enables an automatic swapchain depth/stencil buffer resized
 	// with the view (e.g. FormatDepth24Plus). FormatUndefined disables it.
 	DepthFormat TextureFormat
-	// SampleCount is 1 (default) or 4 for swapchain MSAA. Any other value, or 4 on a device whose Features().MSAA4x is false, gives 1. Device.SurfaceSampleCount reports the result, which pipelines drawing into the swapchain must use as their SampleCount.
+	// SampleCount is 1 (default) or 4 for swapchain MSAA. Any other value, or 4 where the view cannot have it, as on a device whose Features().MSAA4x is false, gives 1. Device.SurfaceSampleCount reports the result, which pipelines drawing into the swapchain must use as their SampleCount.
 	SampleCount int
 	// FramesInFlight configures the number of rotating per-frame ring-buffer
 	// slots (2 or 3). Zero defaults to DefaultFramesInFlight (2); values outside
@@ -303,7 +303,7 @@ func View(cx *core.Scope, props ViewProps) core.Node {
 				)
 				dev.formatUsages = ev.Features.FormatUsages
 				dev.retainResources = props.RetainResources
-				if props.SampleCount == 4 && dev.features.MSAA4x {
+				if props.SampleCount == 4 && dev.features.MSAA4x && ev.SurfaceSamples != 1 {
 					dev.surfaceSamples = 4
 				} else {
 					dev.surfaceSamples = 1
