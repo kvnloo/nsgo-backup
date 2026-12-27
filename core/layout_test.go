@@ -681,6 +681,37 @@ func TestAspectRatioFollowsTheClampedSize(t *testing.T) {
 	}
 }
 
+// TestAspectRatioOnAFlexedItemTransfersMainToCrossSize checks that an item whose main size comes from flexing takes its auto cross size from its aspect ratio (#5827).
+func TestAspectRatioOnAFlexedItemTransfersMainToCrossSize(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		root  Style
+		board Style
+		want  Bounds
+	}{
+		{
+			"column",
+			Style{Width: Pt(500), Height: Pt(400), AlignItems: AlignCenter},
+			Style{FlexGrow: 1, FlexShrink: Shrink(1), MinHeight: Pt(0), MaxWidth: Pct(100), AspectRatio: 1},
+			Bounds{Origin: Point{X: 50}, Size: Size{Width: 400, Height: 400}},
+		},
+		{
+			"row",
+			Style{Width: Pt(500), Height: Pt(400), Direction: Row, AlignItems: AlignCenter},
+			Style{FlexGrow: 1, FlexShrink: Shrink(1), MinWidth: Pt(0), MaxHeight: Pct(100), AspectRatio: 1},
+			Bounds{Size: Size{Width: 500, Height: 400}},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHost(t, Size{Width: 500, Height: 400}, func(*Scope) Node {
+				return View{Style: c.root, Children: []Node{View{TestID: "board", Style: c.board}}}
+			})
+			h.commit()
+			wantFrames(t, h, map[string]Bounds{"board": c.want})
+		})
+	}
+}
+
 // TestATextShrinksInARowWithFlexShrink is the Sizes section of layout.md (#308): a growing text in a row shrinks below its one-line width and wraps by default, an unset minimum being 0 already. With FlexShrink: NoShrink it keeps its one-line width and overflows; AutoMinimum stops it at its widest word, as CSS's automatic minimum does.
 func TestATextShrinksInARowWithFlexShrink(t *testing.T) {
 	for _, c := range []struct {

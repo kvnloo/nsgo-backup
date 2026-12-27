@@ -200,8 +200,7 @@ func computeBlockInner(n Node, style *Style, in layoutInput, isRoot, isScrollCon
 	// stay content-based. Only a newly filled axis is adopted (and clamped);
 	// an incoming known size is left as the parent resolved it (clamping it
 	// again would undo padding and border overrides).
-	derived := optsClamp(optsAspectRatio(known, aspectRatio), minSize, maxSize)
-	known = Size[Opt]{known.Width.OrOpt(derived.Width), known.Height.OrOpt(derived.Height)}
+	known = transferAspectRatio(known, Size[bool]{true, true}, aspectRatio, minSize, maxSize)
 
 	percentageBasis := Size[Opt]{Width: known.Width}
 	if in.knownDimensionsAreDefinite.Height {
