@@ -6013,11 +6013,19 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 float x = in.readFloat(), y = in.readFloat();
                 if (n == null || !(n.scroller instanceof Scrolling.Scroller)) break;
                 Scrolling.Scroller scroller = (Scrolling.Scroller) n.scroller;
+                scroller.deferScrollBy(1);
                 batchScrolls.add(() -> {
-                    if (n.scroller != scroller || nodes.get(n.id) != n) return;
+                    if (n.scroller != scroller || nodes.get(n.id) != n) {
+                        scroller.deferScrollBy(-1);
+                        return;
+                    }
                     afterLayout(n.scroller, () -> {
-                        if (n.scroller != scroller || nodes.get(n.id) != n) return;
-                        scroller.scrollByPoints(x, y);
+                        try {
+                            if (n.scroller != scroller || nodes.get(n.id) != n) return;
+                            scroller.scrollByPoints(x, y);
+                        } finally {
+                            scroller.deferScrollBy(-1);
+                        }
                     });
                 });
                 break;
