@@ -63,6 +63,28 @@ type Terminal struct {
 	csiSixel  uint8
 	// pic is the Sixel or iTerm2 picture being collected (see pictures.go).
 	pic picture
+
+	// Reusable FFI out-parameter scratch fields to avoid per-call heap
+	// escapes through go:uintptrescapes. Terminal is not safe for concurrent use.
+	scratch struct {
+		args       [6]uintptr
+		u8         uint8
+		u16        uint16
+		u64        uint64
+		i32        int32
+		usize      uintptr
+		b          bool
+		mode       modeConfig
+		scrollbar  Scrollbar
+		cstr       cString
+		colors     TermColors
+		gridRef    GridRef
+		graphics   uintptr
+		mokEncoder *KeyEncoder
+		mokVersion uint64
+		mokCached  bool
+		mokValue   bool
+	}
 }
 
 // ClipboardRead is a program's request to read the clipboard.
@@ -296,8 +318,35 @@ func (t *Terminal) get(data int, out unsafe.Pointer) error {
 	return result(call(fnTerminalGet, t.h, uintptr(data), uintptr(out)))
 }
 
+func (t *Terminal) call2(fn, a0, a1 uintptr) uintptr {
+	t.scratch.args[0] = a0
+	t.scratch.args[1] = a1
+	res := callSlice(fn, t.scratch.args[:2])
+	runtime.KeepAlive(t)
+	return res
+}
+
+func (t *Terminal) call3(fn, a0, a1, a2 uintptr) uintptr {
+	t.scratch.args[0] = a0
+	t.scratch.args[1] = a1
+	t.scratch.args[2] = a2
+	res := callSlice(fn, t.scratch.args[:3])
+	runtime.KeepAlive(t)
+	return res
+}
+
+// getOK reads terminal data into a field of t.scratch without allocating a
+// variadic argument slice or boxing a Result error. out must point inside t.
+func (t *Terminal) getOK(data int, out unsafe.Pointer) bool {
+	return ok(t.call3(fnTerminalGet, t.h, uintptr(data), uintptr(out)))
+}
+
 // Free frees the terminal.
 func (t *Terminal) Free() {
+	if t.scratch.mokEncoder != nil {
+		t.scratch.mokEncoder.Free()
+		t.scratch.mokEncoder = nil
+	}
 	if t.h == 0 {
 		return
 	}
@@ -335,19 +384,23 @@ func (t *Terminal) Resize(cols, rows, cellWidth, cellHeight int) error {
 
 // Size returns the size of the screen in cells.
 func (t *Terminal) Size() (cols, rows int) {
-	var c, r uint16
-	t.get(dataCols, unsafe.Pointer(&c))
-	t.get(dataRows, unsafe.Pointer(&r))
-	return int(c), int(r)
+	t.scratch.u16 = 0
+	t.getOK(dataCols, unsafe.Pointer(&t.scratch.u16))
+	c := int(t.scratch.u16)
+	t.scratch.u16 = 0
+	t.getOK(dataRows, unsafe.Pointer(&t.scratch.u16))
+	return c, int(t.scratch.u16)
 }
 
 // Cursor returns the cursor's column and row in the active screen, the
 // bottom of the scrollback.
 func (t *Terminal) Cursor() (x, y int) {
-	var cx, cy uint16
-	t.get(dataCursorX, unsafe.Pointer(&cx))
-	t.get(dataCursorY, unsafe.Pointer(&cy))
-	return int(cx), int(cy)
+	t.scratch.u16 = 0
+	t.getOK(dataCursorX, unsafe.Pointer(&t.scratch.u16))
+	cx := int(t.scratch.u16)
+	t.scratch.u16 = 0
+	t.getOK(dataCursorY, unsafe.Pointer(&t.scratch.u16))
+	return cx, int(t.scratch.u16)
 }
 
 // Reset resets the terminal fully (RIS).
@@ -407,15 +460,24 @@ func (t *Terminal) SetDefaultCursor(s CursorStyle, blink bool) {
 }
 
 func (t *Terminal) str(data int) string {
-	var s cString
-	if t.get(data, unsafe.Pointer(&s)) != nil {
+	t.scratch.cstr = cString{}
+	if !t.getOK(data, unsafe.Pointer(&t.scratch.cstr)) {
 		return ""
 	}
-	return goString(s.ptr, s.len)
+	return goString(t.scratch.cstr.ptr, t.scratch.cstr.len)
 }
 
 // Title returns the title programs set (OSC 0, OSC 2).
 func (t *Terminal) Title() string { return t.str(dataTitle) }
+
+// AppendTitle appends the title programs set (OSC 0, OSC 2) to dst.
+func (t *Terminal) AppendTitle(dst []byte) []byte {
+	t.scratch.cstr = cString{}
+	if !t.getOK(dataTitle, unsafe.Pointer(&t.scratch.cstr)) || t.scratch.cstr.ptr == 0 || t.scratch.cstr.len == 0 {
+		return dst
+	}
+	return append(dst, foreignBytes(t.scratch.cstr.ptr, t.scratch.cstr.len)...)
+}
 
 // Pwd returns the working directory the shell reported (OSC 7), as it
 // reported it: a file URL, or a path.
@@ -450,15 +512,15 @@ const (
 
 // Mode reports whether a mode is set.
 func (t *Terminal) Mode(m Mode) bool {
-	c := modeConfig{mode: uint16(m)}
-	return t.get(dataMode, unsafe.Pointer(&c)) == nil && c.value
+	t.scratch.mode = modeConfig{mode: uint16(m)}
+	return t.getOK(dataMode, unsafe.Pointer(&t.scratch.mode)) && t.scratch.mode.value
 }
 
 // SetMode sets a mode.
 func (t *Terminal) SetMode(m Mode, v bool) {
 	t.modeVersion++
-	c := modeConfig{mode: uint16(m), value: v}
-	t.set(optMode, unsafe.Pointer(&c))
+	t.scratch.mode = modeConfig{mode: uint16(m), value: v}
+	t.set(optMode, unsafe.Pointer(&t.scratch.mode))
 	if isMouseTrackingParam(int(m)) {
 		t.syncMouseTracking()
 	}
@@ -467,8 +529,8 @@ func (t *Terminal) SetMode(m Mode, v bool) {
 // SetModeDefault sets a mode, and the value a reset restores.
 func (t *Terminal) SetModeDefault(m Mode, v bool) {
 	t.modeVersion++
-	c := modeConfig{mode: uint16(m), value: v}
-	t.set(optModeDefault, unsafe.Pointer(&c))
+	t.scratch.mode = modeConfig{mode: uint16(m), value: v}
+	t.set(optModeDefault, unsafe.Pointer(&t.scratch.mode))
 	if isMouseTrackingParam(int(m)) {
 		t.syncMouseTracking()
 	}
@@ -476,8 +538,8 @@ func (t *Terminal) SetModeDefault(m Mode, v bool) {
 
 // MouseTracking reports whether a program asked for mouse events.
 func (t *Terminal) MouseTracking() bool {
-	var v bool
-	return t.get(dataMouseTracking, unsafe.Pointer(&v)) == nil && v
+	t.scratch.b = false
+	return t.getOK(dataMouseTracking, unsafe.Pointer(&t.scratch.b)) && t.scratch.b
 }
 
 // GhosttyMouseShape values returned by Terminal.MouseShape.
@@ -543,33 +605,34 @@ func (t *Terminal) Colors(defaults bool) TermColors {
 	if defaults {
 		base = dataColorFgDefault
 	}
-	var c TermColors
-	c.HasForeground = t.get(base, unsafe.Pointer(&c.Foreground)) == nil
-	c.HasBackground = t.get(base+1, unsafe.Pointer(&c.Background)) == nil
-	c.HasCursor = t.get(base+2, unsafe.Pointer(&c.Cursor)) == nil
-	t.get(base+3, unsafe.Pointer(&c.Palette))
-	return c
+	c := &t.scratch.colors
+	*c = TermColors{}
+	c.HasForeground = t.getOK(base, unsafe.Pointer(&c.Foreground))
+	c.HasBackground = t.getOK(base+1, unsafe.Pointer(&c.Background))
+	c.HasCursor = t.getOK(base+2, unsafe.Pointer(&c.Cursor))
+	t.getOK(base+3, unsafe.Pointer(&c.Palette))
+	return *c
 }
 
 // AltScreen reports whether the alternate screen shows, as in full-screen
 // programs.
 func (t *Terminal) AltScreen() bool {
-	var v int32
-	return t.get(dataActiveScreen, unsafe.Pointer(&v)) == nil && v == 1
+	t.scratch.i32 = 0
+	return t.getOK(dataActiveScreen, unsafe.Pointer(&t.scratch.i32)) && t.scratch.i32 == 1
 }
 
 // Scrollbar returns where the viewport is in the scrollback.
 func (t *Terminal) Scrollbar() Scrollbar {
-	var s Scrollbar
-	t.get(dataScrollbar, unsafe.Pointer(&s))
-	return s
+	t.scratch.scrollbar = Scrollbar{}
+	t.getOK(dataScrollbar, unsafe.Pointer(&t.scratch.scrollbar))
+	return t.scratch.scrollbar
 }
 
 // AtBottom reports whether the viewport follows the active screen, rather
 // than showing the scrollback.
 func (t *Terminal) AtBottom() bool {
-	var v bool
-	return t.get(dataViewportActive, unsafe.Pointer(&v)) != nil || v
+	t.scratch.b = false
+	return !t.getOK(dataViewportActive, unsafe.Pointer(&t.scratch.b)) || t.scratch.b
 }
 
 // ScrollToTop, ScrollToBottom, ScrollBy and ScrollToRow move the viewport:
@@ -586,9 +649,9 @@ func (t *Terminal) ScrollToRow(row int) {
 
 // CellAt returns the cell at column x of row y of the viewport.
 func (t *Terminal) CellAt(x, y int) (GridRef, bool) {
-	var ref GridRef
+	t.scratch.gridRef = GridRef{}
 	p := point{tag: 1, x: uint16(max(0, min(x, 0xFFFF))), y: uint32(max(y, 0))}
-	return ref, terminalGridRef(t.h, p, &ref) == 0
+	return t.scratch.gridRef, terminalGridRef(t.h, p, &t.scratch.gridRef) == 0
 }
 
 // SetResizePullBack sets whether growing the screen pulls rows back from
@@ -707,8 +770,8 @@ func (t *Terminal) CellIsInput(ref GridRef) bool {
 
 // CursorAtPrompt reports whether OSC 133 places the cursor in the current shell prompt or input. Alternate-screen programs never qualify.
 func (t *Terminal) CursorAtPrompt() bool {
-	var at bool
-	return t.get(dataCursorAtPrompt, unsafe.Pointer(&at)) == nil && at
+	t.scratch.b = false
+	return t.getOK(dataCursorAtPrompt, unsafe.Pointer(&t.scratch.b)) && t.scratch.b
 }
 
 // Hyperlink returns the URI of the hyperlink (OSC 8) of a cell, or "".

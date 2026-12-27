@@ -45,12 +45,19 @@ func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, rs *vt.RenderState
 	if alt {
 		st = &m.imgs[1]
 	}
-	if st.gens == nil {
-		st.gens, st.placed = map[uint32]uint64{}, map[imageKey]uint32{}
+	seen := m.seenImages
+	if len(seen) > 0 {
+		clear(seen)
 	}
-	seen := map[imageKey]bool{}
-	var place []imageKey
+	place := m.placeBuf[:0]
 	for _, pl := range rs.Placements(term) {
+		if seen == nil {
+			seen = map[imageKey]bool{}
+			m.seenImages = seen
+		}
+		if st.gens == nil {
+			st.gens, st.placed = map[uint32]uint64{}, map[imageKey]uint32{}
+		}
 		if pl.Virtual {
 			// Placed by its id, which the placeholder cells name.
 			k := imageKey{img: pl.ImageID, id: pl.ID, cols: pl.ParamCols, rows: pl.ParamRows, z: pl.Z, virtual: true}
@@ -72,6 +79,10 @@ func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, rs *vt.RenderState
 		if _, ok := st.placed[k]; !ok && k.onScreen(top) {
 			place = append(place, k)
 		}
+	}
+	if len(st.gens) == 0 && len(st.placed) == 0 && len(place) == 0 {
+		m.placeBuf = place
+		return
 	}
 	// Images gone, or of new pixels, which the other terminal's placements
 	// of them may not survive: placed again where they show.
@@ -124,6 +135,7 @@ func (m *Mirror) images(out *bytes.Buffer, term *vt.Terminal, rs *vt.RenderState
 			k.row-top+1, k.col+1, k.img, m.placement, k.xoff, k.yoff, k.srcX, k.srcY, k.srcW, k.srcH, k.cols, k.rows, k.z)
 		st.placed[k] = m.placement
 	}
+	m.placeBuf = place[:0]
 }
 
 // deleteImages deletes from the other terminal the images sent of a

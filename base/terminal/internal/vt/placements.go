@@ -80,7 +80,7 @@ func (r *RenderState) images() []Placement {
 		return nil
 	}
 	defer call(fnImageIteratorFree, it)
-	if r.get(rsDataImageIterator, unsafe.Pointer(&it)) != nil {
+	if !r.get(rsDataImageIterator, unsafe.Pointer(&it)) {
 		return nil
 	}
 	get := func(data int) uint32 {

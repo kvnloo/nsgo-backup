@@ -125,6 +125,10 @@ func call(fn uintptr, args ...uintptr) uintptr {
 	return uintptr(uint32(result.Int()))
 }
 
+func callSlice(fn uintptr, args []uintptr) uintptr {
+	return call(fn, args...)
+}
+
 func registerFunc(pointer any, fn uintptr) {
 	switch f := pointer.(type) {
 	case *func(uintptr, scrollViewport):
