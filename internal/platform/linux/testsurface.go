@@ -972,19 +972,25 @@ func (t *testSurface) ChooseMenu(id uint32) error {
 func (t *testSurface) ChooseDockMenu(id uint32) error {
 	var err error
 	t.onLoop(func() {
-		m := t.w.launcherRoot().dockMenu
+		root := t.w.launcherRoot()
+		m := root.dockMenu
 		if m == nil {
 			err = testhost.ErrNoMenu
 			return
 		}
 		for nativeID, item := range m.menu.items {
-			if item.entry.ID == id && m.choose(nativeID) {
+			if item.entry.ID == id && m.choose(root, nativeID) {
 				return
 			}
 		}
 		err = fmt.Errorf("the launcher menu has no item %d", id)
 	})
 	return err
+}
+
+// OpenLinks implements testhost.OpenLinksSurface, delivering links to the app's engine.
+func (t *testSurface) OpenLinks(links []string) {
+	t.w.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: links})
 }
 
 var _ testhost.TraySurface = (*testSurface)(nil)

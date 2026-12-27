@@ -316,6 +316,9 @@ func (p *project) ldflags(extra ...string) string {
 	if p.SingleInstance != "" {
 		flags += fmt.Sprintf(" -X %s/internal/backend.singleInstance=%s", pkg, p.SingleInstance)
 	}
+	if shortcuts := p.encodeStaticShortcuts(); shortcuts != "" {
+		flags += fmt.Sprintf(" -X %s/internal/backend.staticShortcuts=%s", pkg, shortcuts)
+	}
 	if p.devURL != "" {
 		flags += fmt.Sprintf(" -X '%s.devServer=%s'", devPkg, p.devURL)
 	}

@@ -64,23 +64,45 @@ func flatpakKeyfileValue(s string) string {
 	return strings.NewReplacer(`\`, `\\`, " ", `\s`, "\t", `\t`).Replace(s)
 }
 
-// flatpakExportedDesktop points the exported desktop entry's Exec at flatpak run, as flatpak build-finish rewrites it: the host has no command of the app's own, so the entry as written would launch nothing from the desktop's menus. Files and links the entry takes are forwarded into the sandbox.
+// flatpakExportedDesktop points the exported desktop entry's Exec at flatpak run, as flatpak build-finish rewrites it: the host has no command of the app's own, so the entry as written would launch nothing from the desktop's menus. Files, links and [Desktop Action] shortcut arguments the entry takes are forwarded into the sandbox.
 func flatpakExportedDesktop(data []byte, id, arch, command string) []byte {
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	for i, line := range lines {
-		rest, ok := strings.CutPrefix(line, "Exec=")
-		if !ok {
-			continue
+	cmdExec := desktopExec(command)
+	quoted := desktopString(`"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`, `%`, `%%`).Replace("--command="+command) + `"`)
+	inEntry := true
+	insertedXFlatpak := false
+	out := make([]string, 0, len(lines)+1)
+	for _, line := range lines {
+		if strings.HasPrefix(line, "[") && line != "[Desktop Entry]" {
+			if inEntry && !insertedXFlatpak {
+				if len(out) > 0 && out[len(out)-1] == "" {
+					out[len(out)-1] = "X-Flatpak=" + id
+					out = append(out, "")
+				} else {
+					out = append(out, "X-Flatpak="+id)
+				}
+				insertedXFlatpak = true
+			}
+			inEntry = false
 		}
-		args := " " + id
-		switch {
-		case strings.HasSuffix(rest, " %U"):
-			args = " --file-forwarding " + id + " @@u %U @@"
-		case strings.HasSuffix(rest, " %F"):
-			args = " --file-forwarding " + id + " @@ %F @@"
+		if rest, ok := strings.CutPrefix(line, "Exec="); ok {
+			args := " " + id
+			if inEntry {
+				switch {
+				case strings.HasSuffix(rest, " %U"):
+					args = " --file-forwarding " + id + " @@u %U @@"
+				case strings.HasSuffix(rest, " %F"):
+					args = " --file-forwarding " + id + " @@ %F @@"
+				}
+			} else if tail, hasTail := strings.CutPrefix(rest, cmdExec); hasTail {
+				args = " " + id + tail
+			}
+			line = "Exec=/usr/bin/flatpak run --branch=stable --arch=" + arch + " " + quoted + args
 		}
-		quoted := desktopString(`"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`, `%`, `%%`).Replace("--command="+command) + `"`)
-		lines[i] = "Exec=/usr/bin/flatpak run --branch=stable --arch=" + arch + " " + quoted + args
+		out = append(out, line)
 	}
-	return []byte(strings.Join(append(lines, "X-Flatpak="+id), "\n") + "\n")
+	if !insertedXFlatpak {
+		out = append(out, "X-Flatpak="+id)
+	}
+	return []byte(strings.Join(out, "\n") + "\n")
 }

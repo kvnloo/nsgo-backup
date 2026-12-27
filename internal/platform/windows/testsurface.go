@@ -1019,6 +1019,11 @@ func (t *testSurface) ChooseDockMenu(id uint32) error {
 	return err
 }
 
+// OpenLinks implements testhost.OpenLinksSurface, delivering links to the app's engine.
+func (t *testSurface) OpenLinks(links []string) {
+	t.w.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: links})
+}
+
 // ClickTray implements testhost.TraySurface: sends the shell's version-4 tray
 // callback message to the root window owning icon id.
 func (t *testSurface) ClickTray(id uint32, button driver.MouseButton) error {

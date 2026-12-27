@@ -1940,7 +1940,7 @@ func (t *testSurface) ChooseDockMenu(id uint32) error {
 	t.follow()
 	var err error
 	onMainSync(func() {
-		menu := dockMenu.menu
+		menu := currentDockMenu()
 		app := objc.ID(apple.Class("NSApplication")).Send(sel("sharedApplication"))
 		if d, dock := app.Send(sel("delegate")), sel("applicationDockMenu:"); d != 0 && objc.Send[bool](d, sel("respondsToSelector:"), dock) {
 			menu = d.Send(dock, app)
@@ -1953,6 +1953,12 @@ func (t *testSurface) ChooseDockMenu(id uint32) error {
 		in.Send(sel("performActionForItemAtIndex:"), objc.Send[int](in, sel("indexOfItem:"), item))
 	})
 	return err
+}
+
+// OpenLinks implements testhost.OpenLinksSurface, delivering links to the app's engine.
+func (t *testSurface) OpenLinks(links []string) {
+	t.follow()
+	t.s.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: links})
 }
 
 var _ testhost.TraySurface = (*testSurface)(nil)

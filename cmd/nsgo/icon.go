@@ -984,6 +984,11 @@ func (p *project) linuxDesktopEntry(execPath string, mimeTypes []string) ([]byte
 	if err := projectcfg.ValidateLinuxDesktop(p.Linux.Desktop); err != nil {
 		return nil, err
 	}
+	if len(p.Shortcuts) > 0 {
+		if _, ok := p.Linux.Desktop["Actions"]; ok {
+			return nil, fmt.Errorf("shortcuts and linux.desktop.Actions both declare Linux desktop actions")
+		}
+	}
 	n, err := p.appNames()
 	if err != nil {
 		return nil, err
@@ -995,6 +1000,7 @@ func (p *project) linuxDesktopEntry(execPath string, mimeTypes []string) ([]byte
 		MIMETypes:  mimeTypes,
 		URLSchemes: p.URLSchemes,
 		Categories: p.linuxCategories(),
+		Actions:    linuxDesktopActions(p.Shortcuts),
 	}
 	if n != nil {
 		entry.Name = n.names[n.source]
@@ -1019,6 +1025,7 @@ type desktopData struct {
 	MIMETypes      []string
 	URLSchemes     []string
 	Categories     []string
+	Actions        []desktopActionData
 	Extra          [][2]string
 }
 
@@ -1033,12 +1040,16 @@ func desktopExec(s string) string {
 	if strings.Contains(s, "%") {
 		prefix = "env -- "
 	}
+	return prefix + desktopExecArg(s)
+}
+
+func desktopExecArg(s string) string {
 	s = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`, `%`, `%%`).Replace(s)
-	return prefix + desktopString(`"`+s+`"`)
+	return desktopString(`"` + s + `"`)
 }
 
 var desktopEntry = template.Must(template.New("desktop").Funcs(template.FuncMap{
-	"s": desktopString, "exec": desktopExec,
+	"s": desktopString, "exec": desktopExec, "execArg": desktopExecArg,
 }).Parse(`[Desktop Entry]
 Type=Application
 Name={{s .Name}}
@@ -1055,8 +1066,20 @@ StartupWMClass={{.ID}}
 {{- if .Categories}}
 Categories={{range .Categories}}{{.}};{{end}}
 {{- end}}
+{{- if .Actions}}
+Actions={{range .Actions}}{{.ID}};{{end}}
+{{- end}}
 {{- range .Extra}}
 {{index . 0}}={{s (index . 1)}}
+{{- end}}
+{{- range .Actions}}
+
+[Desktop Action {{.ID}}]
+Name={{s .Name}}
+{{- if .Icon}}
+Icon={{s .Icon}}
+{{- end}}
+Exec={{exec $.Exec}} {{execArg (print "--nsgo-shortcut=" .Link)}}
 {{- end}}
 `))
 

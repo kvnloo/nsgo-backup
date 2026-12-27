@@ -83,6 +83,10 @@ type Options struct {
 	HideDock bool
 	// LaunchedAtLogin marks a launch by the macOS 11/12 LaunchAgent.
 	LaunchedAtLogin bool
+	// Shortcuts are static app shortcuts from nsgo.yaml, shown in the Dock menu beside dynamic core.SetShortcuts items.
+	Shortcuts []driver.AppShortcut
+	// ShortcutLinks are app URLs passed via --nsgo-shortcut=<link> at launch.
+	ShortcutLinks []string
 	// InstanceKey scopes the single-instance lock; empty keeps one per app ID (nsgo.InstanceKey).
 	InstanceKey string
 	// LaunchFiles replaces the command-line file scan; nil keeps the default (nsgo.LaunchFiles).
@@ -870,6 +874,7 @@ func loadAppKit() {
 		{Cmd: selMenuChosen, Fn: menuChosen},
 		{Cmd: selMenuRoleChosen, Fn: menuRoleChosen},
 		{Cmd: selDockMenuChosen, Fn: dockMenuChosen},
+		{Cmd: selDockShortcutChosen, Fn: dockShortcutChosen},
 		{Cmd: selMenuFullScreen, Fn: menuFullScreen},
 		{Cmd: sel("validateMenuItem:"), Fn: validateMenu},
 	})
@@ -940,6 +945,7 @@ func Run(app engine.App, opts Options) {
 		engine.FailLaunch(err)
 		return
 	}
+	args.Links = append(args.Links, opts.ShortcutLinks...)
 	// One copy runs per app ID and optional InstanceKey; an app without an ID, or a dev build of an app without single_instance: strict, runs as many as it is started. Direct executable launches (from a terminal, script or symlink) hand their files and links to the running instance here before AppKit or a second engine starts (#3691).
 	var inst *unixinstance.Instance
 	if opts.ID != "" && (opts.StrictSingleInstance || !opts.SkipSingleInstance) {
@@ -989,6 +995,7 @@ func Run(app engine.App, opts Options) {
 		s.close()
 	}
 	own = nil
+	stopDockShortcuts()
 	engine.SyncStorage()
 	replyToForcedQuits()
 	nsApp.Send(sel("setDelegate:"), objc.ID(0))
@@ -1109,7 +1116,8 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 	quitRequestID = 0
 	finished = false
 	launchedAtLogin := opts.LaunchedAtLogin
-	var launchFiles, launchLinks []string
+	var launchFiles []string
+	pendingLaunchLinks = nil
 	apple.RegisterFonts(opts.Fonts)
 	nsApp := objc.ID(apple.Class("NSApplication")).Send(sel("sharedApplication"))
 	// An accessory app set so before the loop runs never shows in the
@@ -1161,10 +1169,10 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 			return false
 		},
 	}, {
-		// The app's items above the system's in its Dock menu, if it set any (core.Scope.SetDockMenu).
+		// The app's items above the system's in its Dock menu, if it set any (core.Scope.SetDockMenu, nsgo.yaml shortcuts and core.SetShortcuts).
 		Cmd: sel("applicationDockMenu:"),
 		Fn: func(objc.ID, objc.SEL, objc.ID) objc.ID {
-			return dockMenu.menu
+			return currentDockMenu()
 		},
 	}, {
 		// Read the Apple event while AppKit still handles the launch, before the engine evaluates the app's first function.
@@ -1180,10 +1188,10 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 			if len(launchFiles) > 0 {
 				own.engine.Dispatch(driver.Event{Kind: driver.EventOpenFiles, Data: launchFiles})
 			}
-			if len(launchLinks) > 0 {
-				own.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: launchLinks})
+			if len(pendingLaunchLinks) > 0 {
+				own.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: pendingLaunchLinks})
 			}
-			launchFiles, launchLinks = nil, nil
+			launchFiles, pendingLaunchLinks = nil, nil
 		},
 	}, {
 		// Files of the types the app declares, opened from the Finder, the Dock or Open With, and links of the URL schemes it declares, which Launch Services hands the running app; at launch, this comes before the app's first frame, and the core keeps them for its handlers (core.Scope.OnOpenFiles, core.Scope.OnOpenLinks). Those that arrive before the engine starts wait for it.
@@ -1202,7 +1210,7 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 			}
 			if own == nil || own.engine == nil {
 				launchFiles = append(launchFiles, paths...)
-				launchLinks = append(launchLinks, links...)
+				pendingLaunchLinks = append(pendingLaunchLinks, links...)
 				return
 			}
 			if len(paths) > 0 {
@@ -1221,7 +1229,7 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 				return false
 			}
 			if own == nil || own.engine == nil {
-				launchLinks = append(launchLinks, link)
+				pendingLaunchLinks = append(pendingLaunchLinks, link)
 				return true
 			}
 			own.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: []string{link}})
@@ -1255,6 +1263,7 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 		},
 	})
 	apple.StartSearchIndex()
+	startDockShortcuts(opts.Shortcuts)
 	setAppearance(opts.Appearance)
 	return nsApp
 }
@@ -1376,7 +1385,7 @@ func (s *surface) close() {
 		clear(s)
 	}
 	if dockMenu.target == s {
-		clearDockMenu()
+		s.clearSurfaceDockMenu()
 	}
 	if mainMenuSurface == s {
 		s.restoreMainMenu()

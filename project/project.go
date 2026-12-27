@@ -113,9 +113,10 @@ type Config struct {
 	// AppLinks are the HTTPS hosts associated with the full app on iOS and
 	// Android; the app's server supplies their association files.
 	AppLinks []string `yaml:"app_links"`
-	// Shortcuts are static home-screen quick actions on iOS
-	// (UIApplicationShortcutItems) and static launcher shortcuts on Android
-	// (res/xml/shortcuts.xml). Choosing one delivers Link to OnOpenLinks.
+	// Shortcuts are static home-screen and desktop launcher shortcuts: iOS
+	// UIApplicationShortcutItems, Android res/xml/shortcuts.xml, macOS Dock
+	// menu items, Windows Jump List tasks and Linux .desktop Actions. Choosing
+	// one delivers Link to OnOpenLinks.
 	Shortcuts []Shortcut `yaml:"shortcuts"`
 	// Commands are command-line programs the app's desktop packages ship beside
 	// its executable.
@@ -600,19 +601,21 @@ func (f FileType) On(platform string) bool {
 	return slices.Contains(f.Platforms, platform)
 }
 
-// Shortcut is one of nsgo.yaml's shortcuts entries: a static home-screen
-// quick action on iOS and a static launcher shortcut on Android.
+// Shortcut is one of nsgo.yaml's shortcuts entries: a static home-screen quick
+// action on iOS, a static launcher shortcut on Android, a Dock menu shortcut on
+// macOS, a Jump List task on Windows, and a .desktop Action on Linux.
 type Shortcut struct {
 	// ID uniquely identifies the shortcut: letters, digits, '.', '_' and '-',
 	// up to 64 characters. When omitted, Load assigns shortcut_1, shortcut_2, ...
 	ID string `yaml:"id"`
 	// Title is the primary label shown by the home screen or launcher.
 	Title string `yaml:"title"`
-	// Subtitle is optional secondary text shown beneath Title on iOS and as the
-	// long label on Android when set.
+	// Subtitle is optional secondary text shown beneath Title on iOS and macOS,
+	// as the long label on Android, and as the Jump List tooltip on Windows.
 	Subtitle string `yaml:"subtitle"`
-	// Icon is an optional icon name: an SF Symbol name on iOS (for example
-	// "plus.circle"), or a drawable resource name on Android when present.
+	// Icon is an optional icon name: an SF Symbol name on iOS and macOS (for
+	// example "plus.circle"), a drawable resource name on Android, or a
+	// freedesktop icon theme name on Linux.
 	Icon string `yaml:"icon"`
 	// Link is the app URL delivered to core.Scope.OnOpenLinks when the user
 	// opens the shortcut.

@@ -918,6 +918,9 @@ func (c *Config) validateShortcuts() error {
 	if _, ok := c.Apple.Info["UIApplicationShortcutItems"]; ok {
 		return errors.New("shortcuts and apple.info.UIApplicationShortcutItems both declare iOS static shortcuts")
 	}
+	if _, ok := c.Linux.Desktop["Actions"]; ok {
+		return errors.New("shortcuts and linux.desktop.Actions both declare Linux desktop actions")
+	}
 	seen := map[string]bool{}
 	for i := range c.Shortcuts {
 		id := c.Shortcuts[i].ID

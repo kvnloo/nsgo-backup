@@ -69,6 +69,8 @@ type Options struct {
 	Name string
 	// InstanceKey scopes the single-instance lock; empty keeps one lock per ID.
 	InstanceKey string
+	// ShortcutLinks are app URLs passed via --nsgo-shortcut=<link> from a .desktop Action.
+	ShortcutLinks []string
 	// LaunchFiles replaces the command-line file scan (nsgo.LaunchFiles).
 	LaunchFiles func(args []string) []string
 	// LaunchData parses app-defined launch payload bytes (nsgo.LaunchData).
@@ -593,6 +595,7 @@ func Run(app engine.App, opts Options) {
 		engine.FailLaunch(err)
 		return
 	}
+	args.Links = append(args.Links, opts.ShortcutLinks...)
 	args.Token = launchToken()
 	// One copy runs per app ID; an app without one, a test's window, or a dev build of an app without single_instance: strict runs as many as it is started.
 	instance, alreadyRunning := claimRunInstance(opts, args)
@@ -702,6 +705,7 @@ func start(app engine.App, opts Options) (*window, error) {
 
 	// Shown once its first batch is applied (presentFirst), as on macOS.
 	w.showFirst.arm(opts.Hidden)
+	w.startAppShortcuts()
 	// Start the engine before setting GTK's color scheme so the engine builds
 	// its first frame in parallel while GTK reloads theme stylesheets.
 	w.startEngine(app, opts, driver.Size{Width: opts.Width, Height: opts.Height})

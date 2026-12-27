@@ -4,7 +4,9 @@ package macos
 
 import (
 	"math"
+	"slices"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/ebitengine/purego/objc"
@@ -86,6 +88,7 @@ var rawHit bool
 var selMenuChosen = sel("nsgoMenuChosen:")
 var selMenuRoleChosen = sel("nsgoMenuRoleChosen:")
 var selDockMenuChosen = sel("nsgoDockMenuChosen:")
+var selDockShortcutChosen = sel("nsgoDockShortcutChosen:")
 
 // The action of the full screen role's item, in place of AppKit's
 // toggleFullScreen:, whose validation titles the item in the language of
@@ -763,29 +766,68 @@ func (s *surface) restoreMainMenu() {
 	mainMenuSurface = nil
 }
 
-// dockMenu is the menu applicationDockMenu: hands AppKit, the one a surface set last (core.Scope.SetDockMenu), and that surface, whose engine hears its items.
+// dockMenu is the menu applicationDockMenu: hands AppKit, combining the surface
+// menu set last via core.Scope.SetDockMenu with static (nsgo.yaml shortcuts)
+// and dynamic (core.SetShortcuts) app shortcuts.
 var dockMenu struct {
-	menu   objc.ID
-	target *surface
+	mu       sync.Mutex
+	active   bool
+	dirty    bool
+	menu     objc.ID
+	target   *surface
+	entries  []driver.MenuEntry
+	static   []driver.AppShortcut
+	dynamic  []driver.AppShortcut
+	shTarget objc.ID
 }
 
-// setDockMenu makes entries the app's Dock menu, nil none. AppKit asks for it as the Dock shows the menu, so it is built here, ahead of time.
+// setDockMenu makes entries the app's Dock menu items (alongside any static or
+// dynamic app shortcuts), nil clearing the surface's items. AppKit asks for it
+// as the Dock shows the menu, so it is built here, ahead of time.
 func (s *surface) setDockMenu(entries []driver.MenuEntry) {
-	clearDockMenu()
+	if entries != nil {
+		s.ensureMenuTarget()
+	}
+	dockMenu.mu.Lock()
 	if entries == nil {
+		dockMenu.entries, dockMenu.target = nil, nil
+	} else {
+		dockMenu.entries, dockMenu.target = slices.Clone(entries), s
+	}
+	dockMenu.dirty = true
+	dockMenu.mu.Unlock()
+	syncDockMenu()
+}
+
+// clearSurfaceDockMenu drops s's SetDockMenu entries when s closes while
+// preserving any static or dynamic app shortcuts in the Dock menu.
+func (s *surface) clearSurfaceDockMenu() {
+	dockMenu.mu.Lock()
+	if dockMenu.target != s {
+		dockMenu.mu.Unlock()
 		return
 	}
-	s.ensureMenuTarget()
-	dockMenu.menu, dockMenu.target = s.dockSubmenu("", entries), s
-	s.directMenu(dockMenu.menu)
+	dockMenu.entries, dockMenu.target = nil, nil
+	dockMenu.dirty = true
+	dockMenu.mu.Unlock()
+	syncDockMenu()
 }
 
-// clearDockMenu leaves the app with the system's Dock items alone.
+// clearDockMenu leaves the app with the system's Dock items alone, resetting
+// both SetDockMenu items and app shortcuts.
 func clearDockMenu() {
-	if dockMenu.menu != 0 {
-		dockMenu.menu.Send(selRelease)
+	dockMenu.mu.Lock()
+	old := dockMenu.menu
+	dockMenu.menu = 0
+	dockMenu.target = nil
+	dockMenu.entries = nil
+	dockMenu.static = nil
+	dockMenu.dynamic = nil
+	dockMenu.dirty = false
+	dockMenu.mu.Unlock()
+	if old != 0 {
+		old.Send(selRelease)
 	}
-	dockMenu.menu, dockMenu.target = 0, nil
 }
 
 // dockSubmenu returns a new menu of Dock items: as submenu builds the application menu's, but its actions report EventDockMenu, and roles and shortcuts, which a Dock menu has none of, are left out.

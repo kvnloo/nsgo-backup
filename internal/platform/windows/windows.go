@@ -111,6 +111,10 @@ type Options struct {
 	UnregisterToast bool
 	// DockTask is the label of the item the Jump List task that started the app chose, from the launch flags.
 	DockTask string
+	// Shortcuts are static app shortcuts from nsgo.yaml, published as Jump List tasks alongside dynamic core.SetShortcuts items.
+	Shortcuts []driver.AppShortcut
+	// ShortcutLinks are app URLs passed via --nsgo-shortcut=<link> by a Jump List shortcut task.
+	ShortcutLinks []string
 	// LaunchedAtLogin says the login item started this process.
 	LaunchedAtLogin bool
 	// OnError hears the failures the app does not catch (nsgo.OnError).
@@ -936,10 +940,12 @@ func startRun(app engine.App, opts Options) (w *window, end func()) {
 	// The installer's and uninstaller's runs come first: handed off to a running copy, they would never stamp the shortcut or remove the registration.
 	if opts.RegisterToast != "" {
 		setToastActivatorShortcut(opts.RegisterToast, opts.ID)
+		seedStaticJumpList(opts.ID, opts.Shortcuts)
 		return nil, end
 	}
 	if opts.UnregisterToast {
 		unregisterToast(opts.ID)
+		deleteJumpList(opts.ID)
 		return nil, end
 	}
 	var args launch
@@ -950,6 +956,7 @@ func startRun(app engine.App, opts Options) (w *window, end func()) {
 			engine.FailLaunch(err)
 			return nil, func() {}
 		}
+		l.Links = append(l.Links, opts.ShortcutLinks...)
 		args = launch{Launch: l, Task: opts.DockTask}
 	}
 	// One copy runs per app ID; an app without one, a test's window, or a dev build of an app without single_instance: strict runs as many as it is started.
@@ -1063,6 +1070,8 @@ func startRun(app engine.App, opts Options) (w *window, end func()) {
 	getClientRect.Call(hwnd, uintptr(unsafe.Pointer(&client)))
 	size := w.point(client.Right, client.Bottom)
 	prepareUpdates(opts.Updates, hwnd)
+	stopShortcuts := startJumpListShortcuts(opts.ID, opts.Shortcuts, opts.test != nil)
+	undo = append(undo, stopShortcuts)
 	w.startEngine(app, opts, driver.Size{Width: size.X, Height: size.Y})
 	// Shown once its first batch is applied (presentFirst), so Windows does not reveal an unpainted window before the app's title bar, menu bar and first views arrive.
 	w.showFirst.arm(opts.Hidden)
