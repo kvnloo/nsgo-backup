@@ -256,7 +256,7 @@ func TestUIAppLinks(t *testing.T) {
 				"golang.org/x/text/number",
 			},
 			unlinkedSyms: []string{
-				"github.com/nsgo-dev/nsgo/core.MustParseSVG",
+				"github.com/nsgo-dev/nsgo/core.ParseSVG",
 				"github.com/nsgo-dev/nsgo/internal/cldr.tables",
 			},
 		},
@@ -278,9 +278,10 @@ func TestUIAppLinks(t *testing.T) {
 			},
 			unlinkedSyms: []string{
 				"github.com/nsgo-dev/nsgo/internal/driver.ParseSVG",
-				"github.com/nsgo-dev/nsgo/core.MustParseSVG",
+				"github.com/nsgo-dev/nsgo/core.ParseSVG",
 				"github.com/nsgo-dev/nsgo/internal/cldr.tables",
 				"github.com/nsgo-dev/nsgo/internal/platform/canvas2d.atlasPlayer",
+				"github.com/nsgo-dev/nsgo/internal/platform/canvas2d.atlasPlayer.func1",
 			},
 		},
 		{
@@ -301,9 +302,10 @@ func TestUIAppLinks(t *testing.T) {
 			},
 			unlinkedSyms: []string{
 				"github.com/nsgo-dev/nsgo/internal/driver.ParseSVG",
-				"github.com/nsgo-dev/nsgo/core.MustParseSVG",
+				"github.com/nsgo-dev/nsgo/core.ParseSVG",
 				"github.com/nsgo-dev/nsgo/internal/cldr.tables",
 				"github.com/nsgo-dev/nsgo/internal/platform/canvas2d.atlasPlayer",
+				"github.com/nsgo-dev/nsgo/internal/platform/canvas2d.atlasPlayer.func1",
 			},
 		},
 	} {
@@ -427,8 +429,15 @@ func TestWebSVGLinksNoXML(t *testing.T) {
 	if syms["github.com/nsgo-dev/nsgo/internal/driver.parseSVGTree"] {
 		t.Error("web app drawing SVG icons links internal/driver.parseSVGTree")
 	}
-	if !syms["github.com/nsgo-dev/nsgo/internal/driver.ParseSVG"] {
-		t.Error("web app drawing SVG icons does not link internal/driver.ParseSVG")
+	// TestUIAppLinks holds an app without these to linking none of them, which a name nothing links would pass for nothing.
+	for _, sym := range []string{
+		"github.com/nsgo-dev/nsgo/core.ParseSVG",
+		"github.com/nsgo-dev/nsgo/internal/driver.ParseSVG",
+		"github.com/nsgo-dev/nsgo/internal/platform/canvas2d.atlasPlayer.func1",
+	} {
+		if !syms[sym] {
+			t.Errorf("web app drawing SVG icons does not link %s", sym)
+		}
 	}
 	if !syms["github.com/nsgo-dev/nsgo/internal/platform/web.(*surface).canvasImageResolver"] {
 		t.Error("web app drawing SVG icons does not enable canvas image playback")
@@ -451,7 +460,6 @@ func TestAutomationAppLinks(t *testing.T) {
 	}
 }
 
-// TestFeatureAppLinks verifies that an app constructing a shader, canvas, video, web view, native component and GPU view links each backend's implementation for all of them.
 // TestServiceAppLinks checks that each backend links a service's handling when an app calls it, and not otherwise: an app showing one text links none, and, built as nsgo build builds an app of the none channel (nsgo_noupdates), nothing that restarts it.
 func TestServiceAppLinks(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
@@ -481,6 +489,7 @@ func TestServiceAppLinks(t *testing.T) {
 	}
 }
 
+// TestFeatureAppLinks verifies that an app constructing a shader, canvas, video, web view, native component and GPU view links each backend's implementation for all of them.
 func TestFeatureAppLinks(t *testing.T) {
 	if _, err := exec.LookPath("go"); err != nil {
 		t.Skip("needs the go command")

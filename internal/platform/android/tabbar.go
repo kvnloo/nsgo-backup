@@ -48,7 +48,7 @@ func (t *tabBar) ViewProps(name string, value any) []driver.AndroidViewProp {
 	}
 	switch name {
 	case "items":
-		data, err := tabBarItemsWith(value, t.canvasTextLanguage != nil && t.canvasTextLanguage.Load())
+		data, err := tabBarItems(value, t.canvasTextLanguage != nil && t.canvasTextLanguage.Load())
 		if err != nil {
 			return nil
 		}

@@ -273,7 +273,7 @@ func TestCanvasSplitAndPathKeyOnJVM(t *testing.T) {
 	input.u32(uint32(len(cases)))
 	for _, tc := range cases {
 		var dw writer
-		writeDrawing(&dw, tc.drawing)
+		writeDrawing(&dw, tc.drawing, true)
 		opsLen := int(binary.BigEndian.Uint32(dw.buf[:4]))
 		ops := dw.buf[4 : 4+opsLen]
 		r := reader{buf: dw.buf[4+opsLen:]}

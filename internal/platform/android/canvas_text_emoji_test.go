@@ -55,7 +55,7 @@ func TestCanvasTextEmojiRunsOnJVM(t *testing.T) {
 		writeDrawing(&w, driver.NewDrawing(nil).
 			SetTextRendering(driver.TextRenderingGeometricPrecision).
 			SetFillColor(driver.RGB(0)).
-			FillText(tc.text, 10, 40, driver.Font{Size: 24, Weight: 400}))
+			FillText(tc.text, 10, 40, driver.Font{Size: 24, Weight: 400}), true)
 		n := binary.BigEndian.Uint32(w.buf[:4])
 		input.Write(w.buf[:4+n])
 	}

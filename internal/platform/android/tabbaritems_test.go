@@ -18,7 +18,7 @@ func TestTabBarItemsEncodeCanvasIcons(t *testing.T) {
 	d := &driver.Drawing{}
 	svg.Draw(d, driver.Size{Width: 24, Height: 24}, driver.Color(0xffffffff))
 	source := map[string]any{"title": "Home", "icon": "fallback", "testID": "tab-home", "drawing": d, "iconColor": float64(driver.RGB(0xff9500))}
-	data, err := tabBarItems([]any{source, map[string]any{"title": "Search", "icon": "android:ic_menu_search"}})
+	data, err := tabBarItems([]any{source, map[string]any{"title": "Search", "icon": "android:ic_menu_search"}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestTabBarItemsEncodeCanvasIcons(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := &writer{}
-	writeDrawing(w, d)
+	writeDrawing(w, d, true)
 	n := binary.BigEndian.Uint32(w.buf)
 	if len(ops) == 0 || !bytes.Equal(ops, w.buf[4:4+n]) {
 		t.Fatal("the native icon did not receive the canvas player's operations")

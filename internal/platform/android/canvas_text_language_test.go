@@ -73,24 +73,24 @@ func TestCanvasTextLanguageCapabilitySync(t *testing.T) {
 	}
 }
 
-func TestWriteDrawingWithLanguageGatesWireBytes(t *testing.T) {
+func TestWriteDrawingLanguageGatesWireBytes(t *testing.T) {
 	d := driver.NewDrawing(nil).
 		FillText("骨直。", 10, 45, driver.Font{Size: 36, Weight: 400, Language: "ja"}).
 		FillText("骨直。", 10, 95, driver.Font{Size: 36, Weight: 400}).
 		StrokeText("骨直。", 10, 145, driver.Font{Size: 36, Weight: 400, Language: "zh-Hans"})
 
 	var legacy, capable, stripped writer
-	writeDrawingWithLanguage(&legacy, d, false)
-	writeDrawingWithLanguage(&capable, d, true)
+	writeDrawing(&legacy, d, false)
+	writeDrawing(&capable, d, true)
 
 	dNoLang := driver.NewDrawing(nil).
 		FillText("骨直。", 10, 45, driver.Font{Size: 36, Weight: 400}).
 		FillText("骨直。", 10, 95, driver.Font{Size: 36, Weight: 400}).
 		StrokeText("骨直。", 10, 145, driver.Font{Size: 36, Weight: 400})
-	writeDrawingWithLanguage(&stripped, dNoLang, false)
+	writeDrawing(&stripped, dNoLang, false)
 
 	if !bytes.Equal(legacy.buf, stripped.buf) {
-		t.Fatal("writeDrawingWithLanguage(..., false) differed from legacy language-free encoding")
+		t.Fatal("writeDrawing(..., false) differed from legacy language-free encoding")
 	}
 	// Capable adds 4+len("ja") + 4+len("zh-Hans") = 6 + 11 = 17 bytes.
 	if len(capable.buf) != len(legacy.buf)+17 {
@@ -103,7 +103,7 @@ func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 	const sample = "骨直。"
 	encodeOps := func(d *driver.Drawing) []byte {
 		var w writer
-		writeDrawing(&w, d)
+		writeDrawing(&w, d, true)
 		n := int(binary.BigEndian.Uint32(w.buf[:4]))
 		return append([]byte(nil), w.buf[4:4+n]...)
 	}
@@ -284,7 +284,7 @@ func TestCanvasTextLanguageDrawsAndResetsOnJVM(t *testing.T) {
 		FillText(sample, 10, 80, driver.Font{Size: 28, Weight: 400, Language: "zh-Hans"}).
 		Bind(driver.ArgX, splitTestNode(1))
 	var splitW writer
-	writeDrawing(&splitW, splitD)
+	writeDrawing(&splitW, splitD, true)
 	splitOpsLen := int(binary.BigEndian.Uint32(splitW.buf[:4]))
 	splitOps := splitW.buf[4 : 4+splitOpsLen]
 	slotR := reader{buf: splitW.buf[4+splitOpsLen:]}

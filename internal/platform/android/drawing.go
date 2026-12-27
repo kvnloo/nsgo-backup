@@ -12,15 +12,10 @@ import (
 // nodes are in those bytes, which Java writes their values into, then
 // the drawing's nodes. DrawTextAlign and DrawTextBaseline, which only
 // the recorder reads, are left out, and DrawShader, as CanvasNode has no
-// GPU path: an image op that shades draws plain.
-func writeDrawing(w *writer, d *driver.Drawing) {
-	writeDrawingWithLanguage(w, d, true)
-}
-
-// writeDrawingWithLanguage writes d as writeDrawing does, appending a text op's
-// Font.Language only when sendLanguage is true (capCanvasTextLanguage) so older
+// GPU path: an image op that shades draws plain. A text op's Font.Language
+// is appended only when sendLanguage is true (capCanvasTextLanguage), so older
 // prebuilt runtimes keep reading the prior op encoding.
-func writeDrawingWithLanguage(w *writer, d *driver.Drawing, sendLanguage bool) {
+func writeDrawing(w *writer, d *driver.Drawing, sendLanguage bool) {
 	type slot struct {
 		at    int
 		color bool

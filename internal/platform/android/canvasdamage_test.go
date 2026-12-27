@@ -24,7 +24,7 @@ func (n damageTestNode) AnimatedNodeID() uint32 { return uint32(n) }
 // encoded operation byte stream that CanvasNode holds and patches.
 func encodedDrawingOps(d *driver.Drawing) []byte {
 	var w writer
-	writeDrawing(&w, d)
+	writeDrawing(&w, d, true)
 	n := int(binary.BigEndian.Uint32(w.buf[:4]))
 	out := make([]byte, n)
 	copy(out, w.buf[4:4+n])

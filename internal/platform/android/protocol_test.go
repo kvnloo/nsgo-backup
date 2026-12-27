@@ -602,7 +602,7 @@ func TestWriteStyleAndDrawingPreserveFontFamilyList(t *testing.T) {
 	var dw writer
 	d := driver.NewDrawing(nil)
 	d.FillText("hello", 0, 0, driver.Font{Family: list, Size: 14, Weight: 400})
-	writeDrawing(&dw, d)
+	writeDrawing(&dw, d, true)
 	dr := reader{dw.buf}
 	_ = dr.u32() // op bytes length
 	if kind := dr.byte(); kind != byte(driver.DrawFillText) {
@@ -1406,7 +1406,7 @@ func TestWriteDrawingMarksGeometricText(t *testing.T) {
 		var w writer
 		d := driver.NewDrawing(nil)
 		d.SetTextRendering(r).FillText("Hg", 0, 0, driver.Font{Size: 18, Weight: 400})
-		writeDrawing(&w, d)
+		writeDrawing(&w, d, true)
 		rd := reader{w.buf}
 		_ = rd.u32() // op bytes length
 		_ = rd.byte()

@@ -97,9 +97,9 @@ func TestMountGatingAndWireEncodingOfCanvasTextLanguage(t *testing.T) {
 			t.Fatalf("capable=%t: item 0 header = (%v, %d), want (ItemCanvas, 5)", capable, gotKind, gotID)
 		}
 		var wantCanvas writer
-		writeDrawingWithLanguage(&wantCanvas, d, capable)
+		writeDrawing(&wantCanvas, d, capable)
 		if !bytes.HasPrefix(r.buf, wantCanvas.buf) {
-			t.Fatalf("capable=%t: ItemCanvas payload did not match writeDrawingWithLanguage(..., %t)", capable, capable)
+			t.Fatalf("capable=%t: ItemCanvas payload did not match writeDrawing(..., %t)", capable, capable)
 		}
 
 		// Parse the 4 encoded text ops directly to verify flag bit 4 and language strings.
@@ -185,7 +185,7 @@ func TestMountGatingAndWireEncodingOfCanvasTextLanguage(t *testing.T) {
 			t.Fatal(err)
 		}
 		var wantIcon writer
-		writeDrawingWithLanguage(&wantIcon, iconDrawing, capable)
+		writeDrawing(&wantIcon, iconDrawing, capable)
 		wantIconLen := binary.BigEndian.Uint32(wantIcon.buf[:4])
 		if !bytes.Equal(gotIconOps, wantIcon.buf[4:4+wantIconLen]) {
 			t.Fatalf("capable=%t: TabBar icon drawing bytes did not match capability gate", capable)

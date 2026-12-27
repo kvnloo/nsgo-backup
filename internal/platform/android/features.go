@@ -102,7 +102,7 @@ func (s *surface) EnableCanvas() {
 	}
 	canvases.Store(&canvasOps{
 		trackPixels: (*treeView).trackCanvasPixels,
-		write:       writeDrawingWithLanguage,
+		write:       writeDrawing,
 	})
 }
 
