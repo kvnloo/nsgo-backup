@@ -60,11 +60,9 @@ func openInputs(t *testing.T, title string, height driver.Points, app func(cx *c
 	if testing.Short() {
 		t.Skip("opens a window")
 	}
-	hwnd := startApp(t, title, func(cx *core.Scope) core.Node {
+	return startApp(t, title, func(cx *core.Scope) core.Node {
 		return core.View{Style: core.Style{FlexGrow: 1, Background: driver.RGB(0xffffff)}, Children: app(cx)}
 	}, 340, height)
-	time.Sleep(500 * time.Millisecond)
-	return hwnd
 }
 
 // The first click in a field puts the caret where it was pressed, not where the text goes once the field scrolls to its old caret.

@@ -86,41 +86,22 @@ func TestWindowRunsAnAppAndTakesNativeInput(t *testing.T) {
 		t.Skip("opens a window")
 	}
 	title := "nsgo-native-" + strings.NewReplacer("/", "-", " ", "-").Replace(t.Name())
-	done := make(chan struct{})
-	go func() {
-		runtime.LockOSThread()
-		defer close(done)
-		Run(nativeApp(title), Options{Title: title + "|0||0", Width: 360, Height: 240})
-	}()
-
-	hwnd := waitForWindow(t, title+"|0||0", done)
-	if hwnd == 0 {
-		return
-	}
-	t.Cleanup(func() {
-		postMessageW.Call(hwnd, wmClose, 0, 0)
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Error("the window did not close")
-		}
-	})
-	waitForText(t, hwnd, title+"|0||0", done)
+	hwnd := startApp(t, title+"|0||0", nativeApp(title), 360, 240)
 
 	// The button at (10, 10) to (110, 90) in the client area.
 	click(t, hwnd, 60, 50)
-	waitForText(t, hwnd, title+"|1||0", done)
+	waitForTitle(t, hwnd, title+"|1||0", 5*time.Second)
 
 	// The auto-focused field takes what is typed and reports its changes.
 	if findChild(hwnd, "EDIT") != 0 {
 		t.Fatal("the input is a child window")
 	}
 	typeText(hwnd, "hi")
-	waitForText(t, hwnd, title+"|1|hi|0", done)
+	waitForTitle(t, hwnd, title+"|1|hi|0", 5*time.Second)
 
 	// Return submits the focused field.
 	postMessageW.Call(hwnd, wmKeyDown, vkReturn, 1)
-	waitForText(t, hwnd, title+"|1|hi|1", done)
+	waitForTitle(t, hwnd, title+"|1|hi|1", 5*time.Second)
 
 	// What Direct2D drew is in the window, not only in the engine's model.
 	if r, g, b, ok := windowPixel(hwnd, 60, 50); ok {
@@ -194,23 +175,9 @@ func TestDrawnFieldEditsSelectsAndIsCovered(t *testing.T) {
 	}
 	title := "nsgo-field"
 	hwnd := startApp(t, title+"||0|0|0|false", fieldApp(title), 320, 200)
-	// A click in the field focuses it, once it is laid out: the title can come first.
+	// A click in the field focuses it.
 	var px, py int32
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var hit bool
-		onMain(t, hwnd, func(w *window) {
-			px, py = w.px(100), w.px(30)
-			for _, v := range w.views {
-				hit = hit || v != nil && v.field != nil && v.frame.Size.Width > 0
-			}
-		})
-		if hit {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the field was not laid out")
-		}
-	}
+	onMain(t, hwnd, func(w *window) { px, py = w.px(100), w.px(30) })
 	click(t, hwnd, px, py)
 	waitForTitle(t, hwnd, title+"||1|0|0|false", 5*time.Second)
 
@@ -228,7 +195,7 @@ func TestDrawnFieldEditsSelectsAndIsCovered(t *testing.T) {
 		ox, oy := in.origin(layout)
 		cx, cy, h := caretAt(layout, uint32(len("hello wo")))
 		c := in.config.Content.Origin
-		gx, gy := in.world.apply(float64(ox+cx)+float64(c.X), float64(oy+cy+h/2)+float64(c.Y))
+		gx, gy := in.toSurface().apply(float64(ox+cx)+float64(c.X), float64(oy+cy+h/2)+float64(c.Y))
 		x, y = int32(gx*w.scale), int32(gy*w.scale)
 	})
 	lParam := uintptr(uint32(y)<<16 | uint32(x)&0xffff)
@@ -1071,7 +1038,6 @@ func TestWheelScrollsThroughAnOverlay(t *testing.T) {
 			Children: []core.Node{page, overlay}}
 	}
 	hwnd := startApp(t, title, app, 300, 200)
-	time.Sleep(300 * time.Millisecond)
 	at := point{px(30), px(30)}
 	clientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&at)))
 	postMessageW.Call(hwnd, wmMouseWheel, uintptr(uint32(uint16(0xff88))<<16), uintptr(uint32(at.Y)<<16|uint32(at.X)&0xffff))
@@ -1099,8 +1065,9 @@ func rootWindow(t *testing.T, hwnd uintptr) uintptr {
 	return hwnd
 }
 
-// startApp runs app in a window titled title and returns it, closed when
-// the test ends.
+// startApp runs app in a window titled title and returns it once its first
+// batch is mounted, with its AutoFocus field focused, closed when the test
+// ends.
 func startApp(t *testing.T, title string, app engine.App, width, height driver.Points) uintptr {
 	t.Helper()
 	return startAppWith(t, app, Options{Title: title, Width: width, Height: height})
@@ -1109,8 +1076,19 @@ func startApp(t *testing.T, title string, app engine.App, width, height driver.P
 // startAppWith is startApp with the window's options.
 func startAppWith(t *testing.T, app engine.App, opts Options) uintptr {
 	t.Helper()
+	hwnd := openApp(t, app, opts)
+	waitForMount(t, hwnd)
+	return hwnd
+}
+
+// openApp is startAppWith without the wait for the first batch, for tests of what comes before it.
+func openApp(t *testing.T, app engine.App, opts Options) uintptr {
+	t.Helper()
 	done := make(chan struct{})
 	started := make(chan struct{}, 1)
+	// The app waits until its window is found by the title, which it can change at once.
+	found := make(chan struct{})
+	defer close(found)
 	go func() {
 		runtime.LockOSThread()
 		defer close(done)
@@ -1119,6 +1097,7 @@ func startAppWith(t *testing.T, app engine.App, opts Options) uintptr {
 			case started <- struct{}{}:
 			default:
 			}
+			<-found
 			return app(cx)
 		}, opts)
 	}()
@@ -1151,6 +1130,21 @@ func startAppWith(t *testing.T, app engine.App, opts Options) uintptr {
 		}
 	})
 	return hwnd
+}
+
+// waitForMount waits until the window has applied its first batch, which mounts the views and gives an AutoFocus field the focus. The window shows only then, so no user's input can come sooner, but what a test posts can, and is lost as nothing has the focus (#6709).
+func waitForMount(t *testing.T, hwnd uintptr) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var mounted bool
+		onMain(t, hwnd, func(w *window) { mounted = w.batch > 0 && !w.applying })
+		if mounted {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the window's first batch was not mounted")
+		}
+	}
 }
 
 // waitForTitle waits for the window's title to start with want.
@@ -1743,28 +1737,14 @@ func TestHoverFollowsThePointer(t *testing.T) {
 		t.Skip("opens a window")
 	}
 	title := "nsgo-native-hover"
-	done := make(chan struct{})
-	go func() {
-		runtime.LockOSThread()
-		defer close(done)
-		Run(hoverApp(title), Options{Title: title + "|0|0", Width: 360, Height: 240})
-	}()
-	hwnd := waitForWindow(t, title+"|0|0", done)
-	if hwnd == 0 {
-		return
-	}
-	t.Cleanup(func() {
-		postMessageW.Call(hwnd, wmClose, 0, 0)
-		<-done
-	})
-	waitForText(t, hwnd, title+"|0|0", done)
+	hwnd := startApp(t, title+"|0|0", hoverApp(title), 360, 240)
 	move := func(x, y int32) { postMessageW.Call(hwnd, wmMouseMove, 0, uintptr(uint32(y)<<16|uint32(x)&0xffff)) }
 	move(60, 50)
 	move(200, 150)
-	waitForText(t, hwnd, title+"|1|1", done)
+	waitForTitle(t, hwnd, title+"|1|1", 5*time.Second)
 	move(60, 50)
 	postMessageW.Call(hwnd, wmMouseLeave, 0, 0)
-	waitForText(t, hwnd, title+"|2|2", done)
+	waitForTitle(t, hwnd, title+"|2|2", 5*time.Second)
 }
 
 // TestHoverFollowsThePointerOverDragAreas moves the mouse onto a view that drags the window, where Windows sends only non-client moves: the view hears the pointer enter and move, and leave once it leaves, while a popup menu's loop keeps the moves from it (#4978). The window first moves off the real cursor and forgets any hover it gave, and the moves are then sent on the window's thread in one go, so the real cursor's own messages cannot come before or between them.
@@ -1785,20 +1765,7 @@ func TestHoverFollowsThePointerOverDragAreas(t *testing.T) {
 				OnMouseLeave: func(core.MouseEvent) { out.Add(1) }},
 		}}
 	}
-	done := make(chan struct{})
-	go func() {
-		runtime.LockOSThread()
-		defer close(done)
-		Run(app, Options{Title: title, Width: 360, Height: 240})
-	}()
-	hwnd := waitForWindow(t, title, done)
-	if hwnd == 0 {
-		return
-	}
-	t.Cleanup(func() {
-		postMessageW.Call(hwnd, wmClose, 0, 0)
-		<-done
-	})
+	hwnd := startApp(t, title, app, 360, 240)
 	onMain(t, hwnd, func(w *window) {
 		var cursor point
 		var frame rect
@@ -1875,7 +1842,6 @@ func TestStickyListRowsStayPinned(t *testing.T) {
 	hwnd := startApp(t, title, app, 360, 240)
 	at := point{px(20), px(20)}
 	clientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&at)))
-	time.Sleep(300 * time.Millisecond)
 	postMessageW.Call(hwnd, wmMouseWheel, uintptr(uint32(uint16(0xff88))<<16), uintptr(uint32(at.Y)<<16|uint32(at.X)&0xffff))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
