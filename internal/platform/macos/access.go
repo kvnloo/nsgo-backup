@@ -38,24 +38,29 @@ import (
 // - An input's editor is its element and answers for the input (editorAccessMethods); one with RoleCombobox is an editable combobox, AXComboBox, where a view with RoleCombobox is a select's pop-up button, and one with RoleSpinButton an editable AXIncrementor with the input's actions, where a view with RoleSpinButton is an incrementor of its own.
 
 const (
-	appKitPath             = "/System/Library/Frameworks/AppKit.framework/AppKit"
-	axAttrInvalid          = "AXInvalid"
-	axAttrARIACurrent      = "AXARIACurrent"
-	axAttrActiveElement    = "AXActiveElement"
-	axAttrLinkedUIElements = "AXLinkedUIElements"
-	axInvalidStatusChanged = "AXInvalidStatusChanged"
-	axCurrentStateChanged  = "AXCurrentStateChanged"
+	appKitPath                      = "/System/Library/Frameworks/AppKit.framework/AppKit"
+	axAttrChildren                  = "AXChildren"
+	axAttrChildrenInNavigationOrder = "AXChildrenInNavigationOrder"
+	axAttrInvalid                   = "AXInvalid"
+	axAttrARIACurrent               = "AXARIACurrent"
+	axAttrActiveElement             = "AXActiveElement"
+	axAttrLinkedUIElements          = "AXLinkedUIElements"
+	axInvalidStatusChanged          = "AXInvalidStatusChanged"
+	axCurrentStateChanged           = "AXCurrentStateChanged"
 )
 
 var (
-	selSetAccessibilityHidden       = sel("setAccessibilityHidden:")
-	selSetAccessibilityHelp         = sel("setAccessibilityHelp:")
-	selSetAccessibilityExpanded     = sel("setAccessibilityExpanded:")
-	selSetAppearance                = sel("setAppearance:")
-	selAccessibilityDisclosureLevel = sel("accessibilityDisclosureLevel")
-	selAccessibilityIndex           = sel("accessibilityIndex")
-	selAccessibilityRowCount        = sel("accessibilityRowCount")
-	selCustomAction                 = sel("nsgoAccessibilityAction:")
+	selAccessibilityAttributeValue            = sel("accessibilityAttributeValue:")
+	selAccessibilityChildren                  = sel("accessibilityChildren")
+	selAccessibilityChildrenInNavigationOrder = sel("accessibilityChildrenInNavigationOrder")
+	selSetAccessibilityHidden                 = sel("setAccessibilityHidden:")
+	selSetAccessibilityHelp                   = sel("setAccessibilityHelp:")
+	selSetAccessibilityExpanded               = sel("setAccessibilityExpanded:")
+	selSetAppearance                          = sel("setAppearance:")
+	selAccessibilityDisclosureLevel           = sel("accessibilityDisclosureLevel")
+	selAccessibilityIndex                     = sel("accessibilityIndex")
+	selAccessibilityRowCount                  = sel("accessibilityRowCount")
+	selCustomAction                           = sel("nsgoAccessibilityAction:")
 
 	axPerform = map[objc.SEL]string{
 		sel("accessibilityPerformIncrement"): driver.ActionIncrement,
@@ -143,7 +148,8 @@ func accessMethods() []objc.MethodDef {
 		{Cmd: sel("isAccessibilitySelectorAllowed:"), Fn: accessibilityAllowed},
 		{Cmd: selCustomAction, Fn: accessibilityCustom},
 		{Cmd: sel("accessibilityLabel"), Fn: accessibilityLabel},
-		{Cmd: sel("accessibilityChildren"), Fn: accessibilityChildren},
+		{Cmd: selAccessibilityChildren, Fn: accessibilityChildren},
+		{Cmd: selAccessibilityChildrenInNavigationOrder, Fn: accessibilityChildren},
 		{Cmd: sel("accessibilityAttributeNames"), Fn: func(self objc.ID, cmd objc.SEL) objc.ID {
 			return accessOnMainID(func() objc.ID {
 				names := apple.SendSuper[objc.ID](self, cmd)
@@ -166,8 +172,13 @@ func accessMethods() []objc.MethodDef {
 		}},
 		{Cmd: sel("accessibilityAttributeValue:"), Fn: func(self objc.ID, cmd objc.SEL, name objc.ID) objc.ID {
 			return accessOnMainID(func() objc.ID {
+				attr := apple.GoString(name)
+				switch attr {
+				case axAttrChildren, axAttrChildrenInNavigationOrder:
+					return viewAccessibilityChildren(self)
+				}
 				if v := views[self]; v != nil && v.axElement {
-					switch apple.GoString(name) {
+					switch attr {
 					case axAttrInvalid:
 						return axInvalidValue(v.viewProps().Invalid)
 					case axAttrARIACurrent:
@@ -585,12 +596,93 @@ func (v *view) spokenLabel() string {
 }
 
 func collectText(native objc.ID, out *[]string) {
-	apple.CollectText(native, out, func(child objc.ID) (string, bool) {
+	apple.CollectTextIn(native, out, orderedNativeChildren, func(child objc.ID) (string, bool) {
 		if v := views[child]; v != nil && v.kind == driver.KindText {
 			return v.label(), true
 		}
 		return "", false
 	})
+}
+
+func orderedNativeChildren(native objc.ID) []objc.ID {
+	if v := views[native]; v != nil && v.native == native && v.surface != nil && len(v.surface.treeOrders[v]) > 0 {
+		return v.inWindowTreeSubviews()
+	}
+	return apple.Subviews(native)
+}
+
+// treeChildren returns v's logical child views in the tree's order (driver.ItemTreeOrder),
+// including any pinned scroll bar lifted to v.native and any overlay panels whose
+// logical parent is v.
+func (v *view) treeChildren() []*view {
+	var kids []*view
+	appendFrom := func(host objc.ID) {
+		if host == 0 {
+			return
+		}
+		subs := host.Send(selSubviews)
+		for i := range objc.Send[uint](subs, sel("count")) {
+			sub := subs.Send(sel("objectAtIndex:"), i)
+			if c := views[sub]; c != nil && c.native == sub && c.up == v {
+				kids = append(kids, c)
+			}
+		}
+	}
+	host := v.childHost()
+	appendFrom(host)
+	if host != v.native {
+		appendFrom(v.native)
+	}
+	if s := v.surface; s != nil {
+		for _, p := range overlayPanels {
+			if p.s == s && p.v != nil && p.v.up == v && !slices.Contains(kids, p.v) {
+				kids = append(kids, p.v)
+			}
+		}
+		if order := s.treeOrders[v]; len(order) > 0 {
+			return driver.InTreeOrder(kids, order, func(c *view) driver.NodeID { return c.id })
+		}
+	}
+	return kids
+}
+
+// inWindowTreeSubviews returns the visible in-window native subviews of v's logical
+// children in tree order, filtering hidden views before NSAccessibilityUnignoredChildren
+// as NSView's accessibilityChildren does.
+func (v *view) inWindowTreeSubviews() []objc.ID {
+	ordered := v.treeChildren()
+	host := v.childHost()
+	out := make([]objc.ID, 0, len(ordered))
+	for _, c := range ordered {
+		if c == nil || c.native == 0 || c.nsHidden || c.axHidden || objc.Send[bool](c.native, sel("isHidden")) {
+			continue
+		}
+		if sup := c.native.Send(selSuperview); sup == host || sup == v.native {
+			out = append(out, c.native)
+		}
+	}
+	return out
+}
+
+// axUnignoredChildren is AppKit's NSAccessibilityUnignoredChildren.
+var (
+	axUnignoredOnce sync.Once
+	axUnignoredVal  func(children objc.ID) objc.ID
+)
+
+func axUnignoredChildren() func(children objc.ID) objc.ID {
+	axUnignoredOnce.Do(func() {
+		axUnignoredVal = func() func(children objc.ID) objc.ID {
+			lib, err := purego.Dlopen(appKitPath, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+			if err != nil {
+				return func(children objc.ID) objc.ID { return children }
+			}
+			var fn func(children objc.ID) objc.ID
+			purego.RegisterLibFunc(&fn, lib, "NSAccessibilityUnignoredChildren")
+			return fn
+		}()
+	})
+	return axUnignoredVal
 }
 
 // accessibilityLabel answers VoiceOver with spokenLabel, read when asked
@@ -604,22 +696,89 @@ func accessibilityLabel(self objc.ID, cmd objc.SEL) objc.ID {
 	})
 }
 
-// accessibilityChildren hides a group's or a hidden view's subtree.
-func accessibilityChildren(self objc.ID, cmd objc.SEL) objc.ID {
+// accessibilityChildren hides a group's or a hidden view's subtree and keeps
+// children in the tree's order when a ZIndex or list recycling stacks subviews
+// in another.
+func accessibilityChildren(self objc.ID, _ objc.SEL) objc.ID {
 	return accessOnMainID(func() objc.ID {
-		if v := views[self]; v != nil && v.axGrouped {
+		return viewAccessibilityChildren(self)
+	})
+}
+
+func viewAccessibilityChildren(self objc.ID) objc.ID {
+	v := views[self]
+	if v == nil {
+		return apple.SendSuper[objc.ID](self, selAccessibilityAttributeValue, apple.NSString(axAttrChildren))
+	}
+	if v.axGrouped {
+		return nsArray(nil)
+	}
+	if len(v.axNodes) > 0 {
+		if self != v.native {
 			return nsArray(nil)
-		} else if v != nil && len(v.axNodes) > 0 {
-			return nsArray(v.axNodes)
-		} else if v != nil && v.sc != nil && v.axElement {
-			// A scroll area's bar goes with its content.
-			kids := apple.SendSuper[objc.ID](self, cmd)
-			if kids == 0 {
-				return nsArray([]objc.ID{v.axScrollBar()})
-			}
-			return kids.Send(sel("arrayByAddingObject:"), v.axScrollBar())
 		}
-		return apple.SendSuper[objc.ID](self, cmd)
+		return nsArray(v.axNodes)
+	}
+	var kids objc.ID
+	if v.surface != nil && len(v.surface.treeOrders[v]) > 0 {
+		if self != v.native && self != v.childHost() {
+			return nsArray(nil)
+		}
+		kids = axUnignoredChildren()(nsArray(v.inWindowTreeSubviews()))
+	} else {
+		kids = apple.SendSuper[objc.ID](self, selAccessibilityAttributeValue, apple.NSString(axAttrChildren))
+	}
+	if v.sc != nil && v.axElement && self == v.native {
+		// A scroll area's bar goes with its content.
+		if kids == 0 {
+			return nsArray([]objc.ID{v.axScrollBar()})
+		}
+		return kids.Send(sel("arrayByAddingObject:"), v.axScrollBar())
+	}
+	return kids
+}
+
+// windowNavigationChildren keeps a window's or panel's chrome where AppKit
+// places it while preserving its contentView's elements in NSGo's tree order
+// rather than AppKit's geometric sort.
+func windowNavigationChildren(self objc.ID, cmd objc.SEL) objc.ID {
+	return accessOnMainID(func() objc.ID {
+		nav := apple.SendSuper[objc.ID](self, cmd)
+		content := self.Send(sel("contentView"))
+		if nav == 0 || content == 0 {
+			return nav
+		}
+		ordered := content.Send(selAccessibilityChildren)
+		m := objc.Send[int](ordered, sel("count"))
+		if m <= 1 {
+			return nav
+		}
+		inContent := make(map[objc.ID]struct{}, m)
+		contentItems := make([]objc.ID, m)
+		for i := range m {
+			el := ordered.Send(sel("objectAtIndex:"), i)
+			contentItems[i] = el
+			inContent[el] = struct{}{}
+		}
+		n := objc.Send[int](nav, sel("count"))
+		out := make([]objc.ID, n)
+		at := 0
+		for i := range n {
+			el := nav.Send(sel("objectAtIndex:"), i)
+			if _, ok := inContent[el]; ok {
+				if at >= m {
+					return nav
+				}
+				out[i] = contentItems[at]
+				at++
+			} else {
+				out[i] = el
+			}
+		}
+		if at != m {
+			return nav
+		}
+		return nsArray(out)
 	})
 }
 
@@ -967,12 +1126,14 @@ func (v *view) shownChildren() []*view {
 func (v *view) updateAccessibility() {
 	native, p := v.native, v.viewProps()
 	if sw := switchViewOf(v.component); sw != 0 {
+		hidden := p.ElementsHidden || v.axCovered
 		if !v.axSet || v.axElement {
 			apple.Msg(native, selSetAccessibilityElement, 0)
 			v.axElement = false
 			v.axSet = true
 		}
-		apple.Msg(sw, selSetAccessibilityHidden, boolArg(p.ElementsHidden || v.axCovered))
+		v.axHidden, v.axGrouped = hidden, hidden
+		apple.Msg(sw, selSetAccessibilityHidden, boolArg(hidden))
 		setSwitchInvalid(v.component, p.Invalid)
 		apple.Msg(sw, sel("setAccessibilityLabel:"), uintptr(nsOrNil(p.Label)))
 		apple.Msg(sw, sel("setAccessibilityTitleUIElement:"), uintptr(v.titleUIElement()))

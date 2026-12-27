@@ -237,12 +237,14 @@ func newPanel(cfg driver.SurfaceConfig, backgroundTest bool) objc.ID {
 		classPanel = register("NsgoPanel", panelSuper, nil, []objc.MethodDef{
 			{Cmd: sel("canBecomeKeyWindow"), Fn: yes},
 			{Cmd: sel("sendEvent:"), Fn: panelSendEvent},
+			{Cmd: selAccessibilityChildrenInNavigationOrder, Fn: windowNavigationChildren},
 			{Cmd: sel("forwardInvocation:"), Fn: unconstrainedFrameForward},
 		})
 		installUnconstrainedFrame(classPanel, panelSuper)
 		classStillPanel = register("NsgoStillPanel", panelSuper, nil, []objc.MethodDef{
 			{Cmd: sel("canBecomeKeyWindow"), Fn: no},
 			{Cmd: sel("canBecomeMainWindow"), Fn: no},
+			{Cmd: selAccessibilityChildrenInNavigationOrder, Fn: windowNavigationChildren},
 			{Cmd: sel("forwardInvocation:"), Fn: unconstrainedFrameForward},
 		})
 		installUnconstrainedFrame(classStillPanel, panelSuper)

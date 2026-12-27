@@ -222,7 +222,7 @@ domains:
     targets:
       macos:
         status: supported
-        notes: AppKit's key view loop is geometric; a FocusScope's Tab follows ItemTreeOrder, VoiceOver the stacking order (#5278).
+        notes: AppKit's key view loop is geometric; a FocusScope's Tab and VoiceOver follow ItemTreeOrder.
       ios:
         status: partial
         notes: Text fields and explicitly focused pressable/Focusable views accept Ref.Focus and hardware-keyboard Return/Space activation; general desktop Tab traversal between arbitrary views is platform-gated.

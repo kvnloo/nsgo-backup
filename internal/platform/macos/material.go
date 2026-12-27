@@ -386,7 +386,7 @@ func (v *view) moveChildren(from, to, after objc.ID) {
 // childHost is the native view v's children go in: the holder of its content, else its glass's content view while that holds them (holdInGlass), else v's own.
 func (v *view) childHost() objc.ID {
 	switch {
-	case v.content != v.native:
+	case v.content != 0 && v.content != v.native:
 		return v.content
 	case v.glassHolds:
 		return v.glassContent

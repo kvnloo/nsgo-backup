@@ -100,6 +100,7 @@ func registerOverlayPanels() {
 			}
 			return apple.SendSuper[bool](self, cmd, responder)
 		}},
+		{Cmd: selAccessibilityChildrenInNavigationOrder, Fn: windowNavigationChildren},
 		{Cmd: sel("forwardInvocation:"), Fn: unconstrainedFrameForward},
 	})
 	installUnconstrainedFrame(classOverlayPanel, panelSuper)

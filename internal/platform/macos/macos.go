@@ -751,6 +751,8 @@ func loadAppKit() {
 			return apple.SendSuper[bool](self, cmd, responder)
 		},
 	}, {
+		Cmd: selAccessibilityChildrenInNavigationOrder, Fn: windowNavigationChildren,
+	}, {
 		Cmd: sel("layoutIfNeeded"),
 		Fn: func(self objc.ID, cmd objc.SEL) {
 			apple.Super(self, cmd)

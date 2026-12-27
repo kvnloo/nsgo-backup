@@ -61,7 +61,7 @@ targets:
         notes: Exposes numeric/range/text values, AXValueDescription, Disabled, Selected, Expanded, tri-state Checked, Busy, AXOrientation, AXARIACurrent with AXCurrentStateChanged notifications, and AXInvalid with AXInvalidStatusChanged notifications.
       focus_and_traversal:
         status: supported
-        notes: Integrates with AppKit key-view loop, modal focus restoration, and ItemAccessibilityFocus.
+        notes: Integrates with AppKit key-view loop, logical tree-ordered VoiceOver traversal under ItemTreeOrder (ZIndex and recycled List rows), modal focus restoration, and ItemAccessibilityFocus.
       actions:
         status: supported
         notes: Maps AXPress, AXIncrement, AXDecrement, AXCancel, and custom NSAccessibilityCustomAction items.
@@ -90,6 +90,7 @@ targets:
         - internal/driver/canvas_node_test.go
         - internal/platform/macos/canvasnode_test.go
         - internal/platform/macos/access_test.go
+        - internal/platform/macos/treeorder_native_test.go
         - internal/platform/macos/active_descendant_test.go
         - internal/platform/macos/accessibility_env_test.go
         - core/canvas_node_accessibility_test.go
