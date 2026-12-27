@@ -633,6 +633,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private final Set<Integer> created = new HashSet<>();
     private final HashSet<String> batchAnnounced = new HashSet<>();
     private final ArrayList<Node> batchActiveChanged = new ArrayList<>();
+    /** The canvases the batch being mounted draws, and the views it shows again to assistive technology (CanvasNode.reportParts). */
+    private final ArrayList<Node> batchCanvases = new ArrayList<>();
+    private final HashSet<View> batchShown = new HashSet<>();
 
     // The input accessory bar: the input with focus, and the accessory
     // node shown above the keyboard.
@@ -5249,6 +5252,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
             batchAnnounced.clear();
             batchActiveChanged.clear();
+            batchCanvases.clear();
+            batchShown.clear();
             batchWasSuppressed = animator.running() && !animatorWantsFrames();
             batchPreStepped = false;
             for (int i = 0, count = in.readInt(); i < count; i++) {
@@ -5307,6 +5312,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (blurredInput || typing != null && nodes.get(typing.id) != typing) hideOrphanedKeyboard();
         checkFocus();
         coverAccessibility();
+        for (Node n : batchCanvases) if (nodes.get(n.id) == n) n.canvas.reportParts(batchShown);
+        batchCanvases.clear();
+        batchShown.clear();
         // Bindings and values change in batches too.
         boolean wasSuppressed = batchWasSuppressed;
         boolean preStepped = batchPreStepped;
@@ -5891,6 +5899,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 n.canvas.setPixels(keys, frames);
                 n.canvas.setResolution(resolution, !nearest);
                 n.canvas.setOps(ops, offsets, colors, parts, Protocol.flag(rasterFlags, 1));
+                batchCanvases.add(n);
                 animator.bindCanvas(n.id, nodes);
                 applyAnimated();
                 break;
@@ -8561,8 +8570,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** Sets whether assistive technology sees the node, and what is in it. */
     private void importance(Node n) {
         // A hidden canvas leaves its importance as set here, rather than make itself important for its parts.
-        if (n.canvas != null) n.canvas.setAccessibilityHidden(n.hidden || n.accessCovered);
-        n.accessible().setImportantForAccessibility(n.hidden || n.accessCovered ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        boolean hidden = n.hidden || n.accessCovered;
+        if (n.canvas != null) n.canvas.setAccessibilityHidden(hidden);
+        View view = n.accessible();
+        if (!hidden && view.getImportantForAccessibility() == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) batchShown.add(view);
+        view.setImportantForAccessibility(hidden ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 : n.accessibleMode == Protocol.ACCESSIBLE_NO ? View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 : n.accessibleMode == Protocol.ACCESSIBLE_YES || n.current != Protocol.CURRENT_NONE ? View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -9579,7 +9591,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (n.image != null) n.image.setTint(Text.argb(tint));
         // Clipping the render node would cut off its own shadows and outline.
         view.setClipToOutline(false);
-        view.setVisibility(Protocol.flag(flags, 1) ? GONE : VISIBLE);
+        // A back gesture may already show a page the core still hides, so the style tells, not the view.
+        boolean gone = Protocol.flag(flags, 1);
+        if (n.gone && !gone) batchShown.add(view);
+        n.gone = gone;
+        view.setVisibility(gone ? GONE : VISIBLE);
         if (n.background == null) {
             n.background = new Box();
             view.setBackground(n.background);
@@ -12570,6 +12586,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         String hint = "", valueText = "";
         boolean expandable, expanded, hidden, range;
         int accessibleMode, liveRegion;
+        /** The core's style hides it (GONE). */
+        boolean gone;
         float min, max, now;
         String[] actionNames = new String[0], actionLabels = new String[0];
         int[] actionIDs = new int[0];

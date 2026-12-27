@@ -50,6 +50,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
 	"github.com/nsgo-dev/nsgo/internal/platform/textselect"
 	"github.com/nsgo-dev/nsgo/internal/platform/updates"
+	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
@@ -1823,6 +1824,7 @@ func (w *window) apply(b *driver.MountBatch) {
 		}
 	}
 	var detached driver.DetachBatch[view]
+	live := viewtree.CanvasLiveChanges(b, w.view)
 	for i := range b.Items {
 		it := &b.Items[i]
 		if it.Kind != driver.ItemRemove && it.Kind != driver.ItemDelete {
@@ -2741,6 +2743,9 @@ func (w *window) apply(b *driver.MountBatch) {
 		}
 		w.checkFocus()
 	}
+	viewtree.AnnounceCanvasLive(live, w.view, func(_ *view, a driver.CanvasLiveAnnouncement) {
+		w.announce(a.Text, a.Live == driver.LiveRegionAssertive)
+	})
 	// Views that moved, appeared or went under a still pointer.
 	if pointerTargetsDirty {
 		w.hoverViews()

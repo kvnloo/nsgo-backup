@@ -449,7 +449,7 @@ func (w *window) updateAccess(v *view) bool {
 	if p.Expandable {
 		n.states[4] = bit(p.Expanded)
 	}
-	n.states[5] = bit(p.ElementsHidden || v.viewStyle().Hidden || v.accessCovered)
+	n.states[5] = bit(v.HidesAccess())
 	n.states[6] = bit(p.Busy)
 	n.states[7] = bit(p.Invalid)
 	if n == old {
@@ -745,6 +745,17 @@ func (w *window) coverAccess() {
 	}
 }
 
+// CanvasDrawing implements viewtree.LiveNode.
+func (v *view) CanvasDrawing() *driver.Drawing { return v.drawing }
+
+// AccessParent implements viewtree.LiveNode.
+func (v *view) AccessParent() *view { return v.parent }
+
+// HidesAccess implements viewtree.LiveNode, and is what GTK's hidden state says.
+func (v *view) HidesAccess() bool {
+	return v.viewProps().ElementsHidden || v.viewStyle().Hidden || v.accessCovered
+}
+
 // accessChanged follows a change of what v tells assistive technology:
 // a changed label or text inside a live region is announced.
 func (w *window) accessChanged(v *view) {
@@ -910,8 +921,8 @@ func (v *view) canvasPartsEqual(nodes []driver.CanvasNode) bool {
 
 // setCanvasParts reconciles a canvas's named parts as its accessible children
 // in place (keeping existing GTK/AT-SPI widgets alive across value, state,
-// bounds, and sibling updates whenever their role is unchanged) and announces
-// live-region updates.
+// bounds, and sibling updates whenever their role is unchanged). The batch
+// announces their live-region changes once applied (viewtree.AnnounceCanvasLive).
 func (w *window) setCanvasParts(v *view, nodes []driver.CanvasNode) {
 	if v.canvasPartsEqual(nodes) {
 		return
@@ -1022,9 +1033,6 @@ func (w *window) setCanvasParts(v *view, nodes []driver.CanvasNode) {
 	}
 	if boundsChanged {
 		w.queueAllocate(v.widget)
-	}
-	for _, a := range driver.CanvasLiveChanges(prev, nodes) {
-		w.announce(a.Text, a.Live == driver.LiveRegionAssertive)
 	}
 }
 

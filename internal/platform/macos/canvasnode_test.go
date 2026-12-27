@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/engine"
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
+	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 )
 
 func TestCanvasNodeAccessibility(t *testing.T) { onMain(func() { testCanvasNodeAccessibility(t) }) }
@@ -274,7 +275,10 @@ func testCanvasNodeAccessibility(t *testing.T) {
 	live1 := slices.Clone(live0)
 	live1[0].ValueText = "25"
 	live1[1].ValueText = "Low battery"
+	v.drawing = &driver.Drawing{Nodes: live0}
+	live := viewtree.CanvasLiveChanges(&driver.MountBatch{Items: []driver.MountItem{{Kind: driver.ItemCanvas, ID: v.id, Drawing: &driver.Drawing{Nodes: live1}}}}, s.viewOf)
 	v.setCanvasNodes(live1)
+	viewtree.AnnounceCanvasLive(live, s.viewOf, announceCanvasLive)
 	var announcements []axNote
 	for _, n := range notes {
 		if n.name == announceName {

@@ -33,6 +33,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/queue"
 	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
 	"github.com/nsgo-dev/nsgo/internal/platform/updates"
+	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
@@ -2026,6 +2027,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 		}
 	}
+	live := viewtree.CanvasLiveChanges(b, s.viewOf)
 	for i := range b.Items {
 		it := &b.Items[i]
 		switch it.Kind {
@@ -2799,6 +2801,9 @@ func (s *surface) apply(b *driver.MountBatch) {
 	s.syncStacks(transitions)
 	s.finish()
 	s.coverAccessibility()
+	viewtree.AnnounceCanvasLive(live, s.viewOf, func(_ *view, a driver.CanvasLiveAnnouncement) {
+		uiAccessibilityPost(announcement, apple.NSString(a.Text))
+	})
 	for _, ac := range activeChanged {
 		if int(ac.v.id) < len(s.views) && s.views[ac.v.id] == ac.v {
 			ac.v.announceActiveDescendant(ac.prev)

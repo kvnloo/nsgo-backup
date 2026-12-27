@@ -12,6 +12,9 @@ public class View {
     public static final int NO_ID = -1;
     public static final int IMPORTANT_FOR_ACCESSIBILITY_AUTO = 0;
     public static final int IMPORTANT_FOR_ACCESSIBILITY_YES = 1;
+    public static final int IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS = 4;
+    public static final int VISIBLE = 0;
+    public static final int GONE = 8;
     public static final int ACCESSIBILITY_LIVE_REGION_POLITE = 1;
     public static final int ACCESSIBILITY_LIVE_REGION_ASSERTIVE = 2;
 
@@ -29,7 +32,10 @@ public class View {
     public int getHeight() { return height; }
     public ViewParent getParent() { return parent; }
     public void invalidate() {}
-    public void setImportantForAccessibility(int mode) {}
+    public int importance, visibility = VISIBLE;
+    public void setImportantForAccessibility(int mode) { importance = mode; }
+    public int getImportantForAccessibility() { return importance; }
+    public int getVisibility() { return visibility; }
     public boolean removeCallbacks(Runnable action) { return true; }
     public boolean postDelayed(Runnable action, long delayMillis) { return true; }
     public void sendAccessibilityEventUnchecked(AccessibilityEvent event) {}

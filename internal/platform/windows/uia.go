@@ -1606,15 +1606,31 @@ func (w *window) focusCanvasNode(v *view, nodeID string) {
 	}
 }
 
-// canvasLiveChanged raises LiveRegionChanged on canvas parts whose live text changed.
-func (w *window) canvasLiveChanged(v *view, prev []driver.CanvasNode) {
+// canvasLiveChanged raises LiveRegionChanged on the canvas part whose live text changed.
+func (w *window) canvasLiveChanged(v *view, a driver.CanvasLiveAnnouncement) {
+	if uiaCanvasLiveHook != nil {
+		uiaCanvasLiveHook(v, a)
+		return
+	}
 	if !uiaListening() {
 		return
 	}
-	for _, a := range driver.CanvasLiveChanges(prev, v.canvasNodes()) {
-		e := w.element(v.id, a.Index+1)
-		uiaRaiseAutomationEvent.Call(uintptr(unsafe.Pointer(&e.simple)), eventLiveRegionChange)
-	}
+	e := w.element(v.id, a.Index+1)
+	uiaRaiseAutomationEvent.Call(uintptr(unsafe.Pointer(&e.simple)), eventLiveRegionChange)
+}
+
+// uiaCanvasLiveHook, when set by tests, intercepts the canvas parts' LiveRegionChanged events.
+var uiaCanvasLiveHook func(v *view, a driver.CanvasLiveAnnouncement)
+
+// CanvasDrawing implements viewtree.LiveNode.
+func (v *view) CanvasDrawing() *driver.Drawing { return v.drawing }
+
+// AccessParent implements viewtree.LiveNode.
+func (v *view) AccessParent() *view { return v.parent }
+
+// HidesAccess implements viewtree.LiveNode.
+func (v *view) HidesAccess() bool {
+	return hidesSubtree(v) || v.window != nil && v.window.modalCovers()[v]
 }
 
 // uiaFocusChanged tells clients field v took the keyboard focus.

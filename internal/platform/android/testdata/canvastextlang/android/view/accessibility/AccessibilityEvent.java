@@ -15,7 +15,8 @@ public class AccessibilityEvent {
     public static final int CONTENT_CHANGE_TYPE_STATE_DESCRIPTION = 64;
 
     public static AccessibilityEvent obtain(int eventType) { return new AccessibilityEvent(); }
-    public void setContentChangeTypes(int changeTypes) {}
+    public int changeTypes;
+    public void setContentChangeTypes(int changeTypes) { this.changeTypes = changeTypes; }
     public void setContentDescription(CharSequence beforeText) {}
     public void setPackageName(CharSequence packageName) {}
     public void setSource(View root, int virtualDescendantId) {}

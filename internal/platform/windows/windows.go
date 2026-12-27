@@ -1911,6 +1911,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			}
 		}
 	}
+	live := viewtree.CanvasLiveChanges(b, w.view)
 	for i := range b.Items {
 		it := &b.Items[i]
 		// An exit animation records the departing view's current sibling index.
@@ -2489,7 +2490,6 @@ func (w *window) apply(b *driver.MountBatch) {
 			w.reconcileCanvasFocus(v, prevNodes)
 			w.forgetParts(v.id, len(v.canvasNodes())+1, had)
 			w.uiaChanged(held)
-			w.canvasLiveChanged(v, prevNodes)
 			was.Release()
 			w.animator.BindCanvas(v.id, it.Drawing.Slots)
 		case driver.ItemShader:
@@ -2651,6 +2651,7 @@ func (w *window) apply(b *driver.MountBatch) {
 	if structure {
 		w.structureChanged()
 	}
+	viewtree.AnnounceCanvasLive(live, w.view, w.canvasLiveChanged)
 	for _, v := range activeChanged {
 		w.uiaAnnounceActiveDescendant(v, batchAnnounced)
 	}

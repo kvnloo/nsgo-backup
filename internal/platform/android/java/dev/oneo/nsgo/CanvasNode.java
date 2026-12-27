@@ -41,6 +41,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
@@ -365,15 +366,28 @@ class CanvasNode extends View {
             setImportantForAccessibility(parts.length > 0 ? IMPORTANT_FOR_ACCESSIBILITY_YES
                     : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         }
-        if (!accessibilityHidden && accessibilityOn()) {
-            if ((parts.length > 0 || prev.length > 0) && CanvasPart.structureChanged(prev, parts)) {
-                AccessibilityEvent e = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
-                e.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
-                sendAccessibilityEventUnchecked(e);
-            }
-            sendPartChanges(CanvasPart.changes(prev, parts));
-        }
+        if (reported == null) reported = prev;
         invalidate();
+    }
+
+    /** The parts before the first setOps of the batch being mounted, null outside one. */
+    private CanvasPart[] reported;
+
+    /** Tells assistive technology what the batch changed in the parts, once the batch is applied and its modals cover what they do. A canvas hidden before the batch or after it, itself or in a view around it, says nothing: Android tells of a view it shows again. shown are the views the batch showed again. */
+    void reportParts(Collection<View> shown) {
+        CanvasPart[] prev = reported;
+        reported = null;
+        if (prev == null || !accessibilityOn()) return;
+        for (View v = this; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            if (v.getVisibility() != VISIBLE || shown.contains(v)
+                    || v.getImportantForAccessibility() == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) return;
+        }
+        if ((parts.length > 0 || prev.length > 0) && CanvasPart.structureChanged(prev, parts)) {
+            AccessibilityEvent e = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+            e.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+            sendAccessibilityEventUnchecked(e);
+        }
+        sendPartChanges(CanvasPart.changes(prev, parts));
     }
 
     /** Tells assistive technology what changed in each node, from its own virtual view, as Android's widgets do: TalkBack speaks a focused node's new state, and a live node's new text once. A node activated through ACTION_CLICK reports the click once its new state arrives, which TalkBack speaks for a plain checkable node in place of the state change. */

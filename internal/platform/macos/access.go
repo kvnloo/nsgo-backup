@@ -1104,6 +1104,17 @@ func (s *surface) coverAccessibility() {
 	}
 }
 
+// CanvasDrawing implements viewtree.LiveNode.
+func (v *view) CanvasDrawing() *driver.Drawing { return v.drawing }
+
+// AccessParent implements viewtree.LiveNode.
+func (v *view) AccessParent() *view { return v.up }
+
+// HidesAccess implements viewtree.LiveNode.
+func (v *view) HidesAccess() bool {
+	return v.viewProps().ElementsHidden || v.viewStyle().Hidden || v.axCovered
+}
+
 // shownChildren are v's children from back to front, those in panels over the window last.
 func (v *view) shownChildren() []*view {
 	var out []*view

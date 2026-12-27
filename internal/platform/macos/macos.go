@@ -28,6 +28,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
 	"github.com/nsgo-dev/nsgo/internal/platform/unixinstance"
 	"github.com/nsgo-dev/nsgo/internal/platform/updates"
+	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
@@ -3476,6 +3477,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 		}
 	}
+	live := viewtree.CanvasLiveChanges(b, s.viewOf)
 	for i := range b.Items {
 		it := &b.Items[i]
 		switch it.Kind {
@@ -4168,6 +4170,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 		s.syncOverlayPanels()
 	}
 	s.coverAccessibility()
+	viewtree.AnnounceCanvasLive(live, s.viewOf, announceCanvasLive)
 	for _, it := range focus {
 		if v := s.views[it.ID]; v != nil {
 			switch it.Kind {
