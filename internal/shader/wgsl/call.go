@@ -155,10 +155,12 @@ func (c *checker) callFn(f *fnInfo, x *callExpr, out *[]shaderir.Stmt, asStmt bo
 	}
 	c.cur.info.calls = append(c.cur.info.calls, f)
 	callExpr := mk(shaderir.Expr{Type: shaderir.Call, Exprs: args}, f.ret)
-	if hasPtrParam && !asStmt && f.ret.k != kNone {
+	if !asStmt && f.ret.k != kNone && (hasPtrParam || c.callsBarrier(f.decl)) {
 		// Hoist calls with pointer arguments so evaluation order is left-to-right
 		// and backends that lower packed fields or matrix columns via copy-in/copy-out
-		// always see a top-level statement.
+		// always see a top-level statement. A call that waits at a barrier is hoisted
+		// as every invocation must make it, where a select's ?: skips the value it
+		// does not choose, and as reads before it must not move past the barrier.
 		tmp := c.newLocal(f.ret)
 		*out = append(*out, assign(local(tmp, f.ret), callExpr))
 		return value{t: f.ret, e: local(tmp, f.ret)}

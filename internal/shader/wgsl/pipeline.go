@@ -692,6 +692,7 @@ func (c *checker) compileVertexEntry(f *fnDecl) *fnInfo {
 	c.emitInitPrivates(&top.Stmts)
 	c.stmts(f.body.stmts, &top.Stmts)
 	checkFragmentOnly(info, "vertex")
+	checkComputeOnly(info, "vertex")
 	if reachWorkgroup(info) {
 		fail(f.pos, "var<workgroup> is only allowed in @compute shaders")
 	}
@@ -942,6 +943,7 @@ func (c *checker) compileFragmentEntry(f *fnDecl) *fnInfo {
 
 	c.emitInitPrivates(&top.Stmts)
 	c.stmts(f.body.stmts, &top.Stmts)
+	checkComputeOnly(info, "fragment")
 	if reachWorkgroup(info) {
 		fail(f.pos, "var<workgroup> is only allowed in @compute shaders")
 	}
@@ -1361,17 +1363,13 @@ func (c *checker) pipelineTextureBuiltin(name string, x *callExpr, out *[]shader
 		if len(x.args) != 0 {
 			fail(x.at(), "workgroupBarrier takes no arguments")
 		}
-		if c.cur == nil || c.cur.stage != "compute" {
-			fail(x.at(), "workgroupBarrier is only allowed in @compute shaders")
-		}
+		c.useComputeOnly(name, x.at())
 		return value{t: tNone, e: builtinCall(shaderir.WorkgroupBarrier, tNone)}, true
 	case "storageBarrier":
 		if len(x.args) != 0 {
 			fail(x.at(), "storageBarrier takes no arguments")
 		}
-		if c.cur == nil || c.cur.stage != "compute" {
-			fail(x.at(), "storageBarrier is only allowed in @compute shaders")
-		}
+		c.useComputeOnly(name, x.at())
 		return value{t: tNone, e: builtinCall(shaderir.StorageBarrier, tNone)}, true
 	}
 	return value{}, false
@@ -1440,30 +1438,84 @@ var fragmentOnlyBuiltins = map[string]bool{
 // useFragmentOnly records that the function being written uses name, for checkFragmentOnly: a helper has no stage of its own, only those of the entry points that reach it.
 func (c *checker) useFragmentOnly(name string, pos int) {
 	if c.cur != nil && c.cur.info.fragmentOnly == nil {
-		c.cur.info.fragmentOnly = &fragmentOnlyUse{name: name, pos: pos}
+		c.cur.info.fragmentOnly = &stageOnlyUse{name: name, pos: pos}
 	}
 }
 
 // checkFragmentOnly fails when entry, a vertex or compute entry point as stage says, or a function it reaches uses what WGSL allows only in a fragment shader (#6053).
 func checkFragmentOnly(entry *fnInfo, stage string) {
+	f, use := reachedUse(entry, func(f *fnInfo) *stageOnlyUse { return f.fragmentOnly })
+	switch {
+	case use == nil:
+	case f == entry:
+		fail(use.pos, "%s is not allowed in a %s shader", use.name, stage)
+	default:
+		fail(use.pos, "%s is not allowed in a %s shader, and @%s %s reaches it through %s", use.name, stage, stage, entry.decl.name, f.decl.name)
+	}
+}
+
+// useComputeOnly records that the function being written calls the barrier name, for checkComputeOnly.
+func (c *checker) useComputeOnly(name string, pos int) {
+	if c.cur == nil {
+		fail(pos, "the call is not a constant")
+	}
+	if c.cur.info.computeOnly == nil {
+		c.cur.info.computeOnly = &stageOnlyUse{name: name, pos: pos}
+	}
+}
+
+// checkComputeOnly fails when entry, a vertex or fragment entry point as stage says, or a function it reaches calls a barrier, which WGSL allows only in a compute shader (#5453).
+func checkComputeOnly(entry *fnInfo, stage string) {
+	f, use := reachedUse(entry, func(f *fnInfo) *stageOnlyUse { return f.computeOnly })
+	switch {
+	case use == nil:
+	case f == entry:
+		fail(use.pos, "%s is only allowed in @compute shaders", use.name)
+	default:
+		fail(use.pos, "%s is only allowed in @compute shaders, and @%s %s reaches it through %s", use.name, stage, entry.decl.name, f.decl.name)
+	}
+}
+
+// reachedUse returns the first function, entry or one it reaches at any depth of calls, for which use has an answer, and that answer.
+func reachedUse(entry *fnInfo, use func(*fnInfo) *stageOnlyUse) (*fnInfo, *stageOnlyUse) {
 	seen := map[*fnInfo]bool{}
-	var walk func(*fnInfo)
-	walk = func(f *fnInfo) {
+	var walk func(*fnInfo) (*fnInfo, *stageOnlyUse)
+	walk = func(f *fnInfo) (*fnInfo, *stageOnlyUse) {
 		if seen[f] {
-			return
+			return nil, nil
 		}
 		seen[f] = true
-		if use := f.fragmentOnly; use != nil {
-			if f == entry {
-				fail(use.pos, "%s is not allowed in a %s shader", use.name, stage)
-			}
-			fail(use.pos, "%s is not allowed in a %s shader, and @%s %s reaches it through %s", use.name, stage, stage, entry.decl.name, f.decl.name)
+		if u := use(f); u != nil {
+			return f, u
 		}
 		for _, g := range f.calls {
-			walk(g)
+			if g, u := walk(g); u != nil {
+				return g, u
+			}
 		}
+		return nil, nil
 	}
-	walk(entry)
+	return walk(entry)
+}
+
+// callsBarrier reports whether f, or a function it reaches, calls a barrier. It reads the names each body calls, as a callee declared later is not compiled yet.
+func (c *checker) callsBarrier(f *fnDecl) bool {
+	seen := map[*fnDecl]bool{}
+	var walk func(*fnDecl) bool
+	walk = func(f *fnDecl) bool {
+		if seen[f] {
+			return false
+		}
+		seen[f] = true
+		return slices.ContainsFunc(f.calls, func(name string) bool {
+			if name == "workgroupBarrier" || name == "storageBarrier" {
+				return true
+			}
+			sym := c.global.names[name]
+			return sym != nil && sym.kind == symFn && walk(sym.fn.decl)
+		})
+	}
+	return c.pipeline && walk(f)
 }
 
 func reachWorkgroup(f *fnInfo) bool {

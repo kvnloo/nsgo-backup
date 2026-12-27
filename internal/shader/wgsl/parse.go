@@ -163,6 +163,7 @@ type (
 		retAttrs []attr
 		body     *block
 		attrs    []attr
+		calls    []string // the names its body calls, types and built-ins included
 		pos      int
 	}
 	member struct {
@@ -203,6 +204,7 @@ type parser struct {
 	toks     []lexeme
 	i        int
 	pipeline bool
+	calls    []string // the names called so far in the function being parsed
 }
 
 func parse(src string) (*module, error) {
@@ -458,7 +460,9 @@ func (p *parser) fn() *fnDecl {
 		f.retAttrs = p.attrs()
 		f.ret = p.typ()
 	}
+	p.calls = nil
 	f.body = p.block()
+	f.calls = p.calls
 	return f
 }
 
@@ -835,6 +839,7 @@ func (p *parser) primary() expr {
 			fn.args = p.template()
 		}
 		if p.is("(") {
+			p.calls = append(p.calls, t.text)
 			return &callExpr{fn: fn, args: p.args()}
 		}
 		if fn.args != nil {
