@@ -54,21 +54,40 @@ func TestStyleClipPathAfterFilter(t *testing.T) {
 
 // While a blur moves, a mask and a clip path still cut what it drew.
 func TestStyleCutsAfterMovingFilter(t *testing.T) {
+	const from, to = 4, 12
 	m := parseGradients(t, "linear-gradient(90deg, black 50%, transparent 50%)")[0]
-	boxes := func(blur core.Points) core.Node {
+	s := drawStyleChange(t, func(changed func() bool) core.Node {
 		box := func(x core.Points, st core.Style) core.Node {
-			st.Position, st.Left, st.Background, st.Transition = core.Absolute, core.Pt(x), styleBlack, core.Transition{Duration: time.Hour}
-			st.Filters = []core.Filter{core.Blur(blur)}
-			return styleBox(st)
+			st.Position, st.Left, st.Width, st.Height, st.Background = core.Absolute, core.Pt(x), core.Pt(90), core.Pt(60), styleBlack
+			// The curve is a fifth of the way after a second and two thirds after a minute, so a capture at any time between sees neither end.
+			st.Transition = core.Transition{Duration: 30 * time.Minute, Easing: core.Curve{X1: 0, Y1: 1, X2: 0, Y2: 1}}
+			return core.View{Style: st, StyleFunc: func() core.Style {
+				if changed() {
+					return core.Style{Filters: []core.Filter{core.Blur(to)}}
+				}
+				return core.Style{Filters: []core.Filter{core.Blur(from)}}
+			}}
 		}
 		return core.View{Children: []core.Node{
 			box(0, core.Style{Mask: &m}),
 			box(100, core.Style{ClipPath: &core.ClipInset{Right: core.Pt(45)}}),
 		}}
+	}, true)
+	for _, b := range []struct {
+		what string
+		x    float64
+	}{{"the masked box", 0}, {"the clipped box", 100}} {
+		s.wantCutBlur(t, b.what, b.x)
+		// Both cuts leave only the box's own side of its blurred left edge, which is 84% black one standard deviation in.
+		sigma := 0.0
+		for sigma < 40 && float64(s.at(b.x+sigma, 30).R) > .159*255 {
+			sigma += 1 / s.scale
+		}
+		// A renderer that cuts its blur's tail short measures up to a tenth less.
+		if sigma <= from+1 || sigma >= to-2 {
+			t.Errorf("%s has a blur of %.1f, want it moving between %d and %d", b.what, sigma, from, to)
+		}
 	}
-	s := drawStyleChange(t, boxes(6), boxes(12))
-	s.wantCutBlur(t, "the masked box", 0)
-	s.wantCutBlur(t, "the clipped box", 100)
 }
 
 func TestStyleShadowOfShapedBoxes(t *testing.T) {

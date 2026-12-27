@@ -36,37 +36,38 @@ type stylePixels struct {
 // drawStyle draws node at 40, 40 on white.
 func drawStyle(t *testing.T, node core.Node) stylePixels {
 	t.Helper()
-	return drawStyleChange(t, node, nil)
+	return drawStyleChange(t, func(func() bool) core.Node { return node }, false)
 }
 
-// drawStyleChange is drawStyle of next, unless nil, drawn after node in its place, so what next changes moves by its Transition.
-func drawStyleChange(t *testing.T, node, next core.Node) stylePixels {
+// drawStyleChange is drawStyle of what build returns. With change, changed turns true once that has shown, so the styles build binds to it, as with StyleFunc, move by their Transition; the test checks from the pixels that they did.
+func drawStyleChange(t *testing.T, build func(changed func() bool) core.Node, change bool) stylePixels {
 	t.Helper()
 	if nsgotest.Target() == "" {
 		t.Skip("needs a target")
 	}
 	var scope *core.Scope
-	var show func(core.Node)
+	var changed *core.Signal[bool]
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		scope = cx
-		shown := core.NewSignalFunc(cx, node, func(a, b core.Node) bool { return false })
-		show = shown.Set
+		changed = core.NewSignal(cx, false)
 		return core.View{Style: core.Style{FlexGrow: 1, Background: core.RGB(0xffffff), Color: styleBlack, FontSize: 14}, Children: []core.Node{
-			core.View{Style: core.Style{Position: core.Absolute, Left: core.Pt(40), Top: core.Pt(40), AlignItems: core.AlignStart}, Children: []core.Node{shown.Get()}},
+			core.View{Style: core.Style{Position: core.Absolute, Left: core.Pt(40), Top: core.Pt(40), AlignItems: core.AlignStart}, Children: []core.Node{build(changed.Get)}},
 		}}
 	}, nsgotest.Size(styleW, styleH))
 	app.Settle()
 	// Pictures decode and the window presents after the app settles.
 	time.Sleep(300 * time.Millisecond)
-	if next != nil {
-		app.Post(func() { show(next) })
-		app.Settle()
-		time.Sleep(300 * time.Millisecond)
-	}
 	// A phone's window is the screen's, whatever size the test asks for.
 	var width core.Points
-	app.Post(func() { width = scope.Env().Window().Width })
+	app.Post(func() {
+		width = scope.Env().Window().Width
+		changed.Set(change)
+	})
 	app.Settle()
+	if change {
+		// Not every target's steps wait for a transition.
+		time.Sleep(time.Second)
+	}
 	img := captureWindow(t, app, scope)
 	return stylePixels{img, float64(img.Bounds().Dx()) / float64(width)}
 }
