@@ -77,9 +77,10 @@ var keyEquivalents = map[string]rune{
 	"enter": '\r', "escape": 0x1b, "tab": '\t', "space": ' ',
 	// AppKit's physical Backspace/Delete key sends NSDeleteCharacter (0x7F), not ASCII BS.
 	"backspace": 0x7f, "delete": 0xF728,
-	"up": 0xF700, "down": 0xF701, "left": 0xF702, "right": 0xF703, "insert": 0xF727,
+	"up": 0xF700, "down": 0xF701, "left": 0xF702, "right": 0xF703,
 	"home": 0xF729, "end": 0xF72B, "pageup": 0xF72C, "pagedown": 0xF72D, "printscreen": 0xF738,
-	"plus": '=', "minus": '-',
+	"insert": 0xF746, // NSHelpFunctionKey, which AppKit reports for a PC keyboard's Insert
+	"plus":   '=', "minus": '-',
 }
 
 // keyEquivalent returns a normalized shortcut's key equivalent and its

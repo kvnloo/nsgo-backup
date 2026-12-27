@@ -1293,15 +1293,18 @@ func testKeyNamed(name, key string) (testKey, error) {
 	}
 	c, ok := keyCodes[name]
 	if !ok {
+		switch name {
+		case "printscreen":
+			return testKey{}, fmt.Errorf("a Mac has no %s key: a PC keyboard's is its f13", name)
+		case "f21", "f22", "f23", "f24":
+			return testKey{}, fmt.Errorf("a Mac has no %s key: its function keys end at f20", name)
+		}
 		return testKey{}, fmt.Errorf("unknown key %q", key)
 	}
-	chars, special := keyChars[name]
-	switch {
-	case !special:
-		chars = name
-	case chars == "":
-		// A key that types nothing carries AppKit's function key character, which a text field reads as the arrow or the Home it is; its name would be typed as text.
-		chars = string(keyEquivalents[name])
+	chars, named := keyChars[name]
+	if !named {
+		// The key's own character, or AppKit's function key character for one that types nothing, whose name would be typed as text.
+		chars, _ = keyEquivalent(name)
 	}
 	return testKey{code: c, chars: chars}, nil
 }

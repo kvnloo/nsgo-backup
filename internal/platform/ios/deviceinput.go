@@ -241,6 +241,7 @@ var deviceKeyAliases = map[string]string{
 	"tab": "tab", "space": "space", "right": "right", "left": "left",
 	"down": "down", "up": "up", "delete": "delete",
 	"home": "home", "end": "end", "pageup": "pageup", "pagedown": "pagedown",
+	"insert": "insert", "printscreen": "printscreen",
 	"f1": "f1", "f2": "f2", "f3": "f3", "f4": "f4", "f5": "f5", "f6": "f6",
 	"f7": "f7", "f8": "f8", "f9": "f9", "f10": "f10", "f11": "f11", "f12": "f12",
 	"f13": "f13", "f14": "f14", "f15": "f15", "f16": "f16", "f17": "f17", "f18": "f18",
@@ -270,7 +271,7 @@ func normalizeDeviceSingleKey(part string) (string, bool) {
 	}
 	if len(part) == 1 {
 		c := part[0]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' {
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || strings.IndexByte("`-=[]\\;',./+", c) >= 0 {
 			return part, true
 		}
 	}

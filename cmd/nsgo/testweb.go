@@ -1087,8 +1087,9 @@ var cdpKeys = map[string]cdpKey{
 	"delete": {"Delete", "Delete", 46, ""}, "left": {"ArrowLeft", "ArrowLeft", 37, ""}, "up": {"ArrowUp", "ArrowUp", 38, ""},
 	"right": {"ArrowRight", "ArrowRight", 39, ""}, "down": {"ArrowDown", "ArrowDown", 40, ""},
 	"home": {"Home", "Home", 36, ""}, "end": {"End", "End", 35, ""}, "pageup": {"PageUp", "PageUp", 33, ""},
-	"pagedown": {"PageDown", "PageDown", 34, ""}, "insert": {"Insert", "Insert", 45, ""}, "shift": {"Shift", "ShiftLeft", 16, ""},
-	"ctrl": {"Control", "ControlLeft", 17, ""}, "control": {"Control", "ControlLeft", 17, ""},
+	"pagedown": {"PageDown", "PageDown", 34, ""}, "insert": {"Insert", "Insert", 45, ""}, "printscreen": {"PrintScreen", "PrintScreen", 44, ""},
+	"shift": {"Shift", "ShiftLeft", 16, ""},
+	"ctrl":  {"Control", "ControlLeft", 17, ""}, "control": {"Control", "ControlLeft", 17, ""},
 	"alt": {"Alt", "AltLeft", 18, ""}, "option": {"Alt", "AltLeft", 18, ""},
 	"meta": {"Meta", "MetaLeft", 91, ""}, "cmd": {"Meta", "MetaLeft", 91, ""}, "command": {"Meta", "MetaLeft", 91, ""},
 }

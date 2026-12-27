@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -311,8 +312,8 @@ func (t *testSurface) Key(key string) error {
 				return err
 			}
 			code, ok := keyCode[norm]
-			if !ok && len(norm) > 0 {
-				code = driver.NodeID(norm[0])
+			if !ok {
+				return errors.New("unknown key " + key)
 			}
 			t.s.m.key(code, 0, mods, norm)
 			t.s.m.key(code, 1, 0, "")
@@ -405,12 +406,14 @@ func (t *testSurface) editFieldKey(name string, mods int) (bool, error) {
 }
 
 // keyCode names the Linux input codes a key goes by, as the emulator's
-// uinput reports them.
+// uinput reports them. A punctuation key has its position's on the US layout,
+// and takes its name from its text as any key off linuxKeys does.
 var keyCode = func() map[string]driver.NodeID {
 	out := make(map[string]driver.NodeID, len(linuxKeys))
 	for code, name := range linuxKeys {
 		out[name] = code
 	}
+	maps.Copy(out, map[string]driver.NodeID{"-": 12, "=": 13, "[": 26, "]": 27, ";": 39, "'": 40, "`": 41, "\\": 43, ",": 51, ".": 52, "/": 53, "+": 78})
 	return out
 }()
 

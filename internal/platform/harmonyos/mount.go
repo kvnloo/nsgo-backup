@@ -1597,6 +1597,10 @@ func keyName(code driver.NodeID, text string) string {
 		return "home"
 	case 2082:
 		return "end"
+	case 2083:
+		return "insert"
+	case 2079:
+		return "printscreen"
 	}
 	if name := linuxKeys[code]; name != "" {
 		return name
@@ -1620,7 +1624,7 @@ var linuxKeys = map[driver.NodeID]string{
 	59: "f1", 60: "f2", 61: "f3", 62: "f4", 63: "f5", 64: "f6", 65: "f7",
 	66: "f8", 67: "f9", 68: "f10", 87: "f11", 88: "f12",
 	102: "home", 103: "up", 104: "pageup", 105: "left", 106: "right",
-	107: "end", 108: "down", 109: "pagedown", 111: "delete",
+	107: "end", 108: "down", 109: "pagedown", 110: "insert", 111: "delete", 99: "printscreen",
 }
 
 // webCookies forwards ItemWebCookies to the host's ArkWeb WebCookieManager and

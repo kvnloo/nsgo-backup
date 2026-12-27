@@ -15,6 +15,7 @@ import (
 var iosHIDKeyNames = map[int]string{
 	40: "enter", 88: "enter", 41: "escape", 43: "tab", 44: "space", 42: "backspace", 76: "delete",
 	82: "up", 81: "down", 80: "left", 79: "right", 74: "home", 77: "end", 75: "pageup", 78: "pagedown",
+	73: "insert", 70: "printscreen",
 	58: "f1", 59: "f2", 60: "f3", 61: "f4", 62: "f5", 63: "f6", 64: "f7", 65: "f8", 66: "f9",
 	67: "f10", 68: "f11", 69: "f12",
 	104: "f13", 105: "f14", 106: "f15", 107: "f16", 108: "f17", 109: "f18",
@@ -32,7 +33,7 @@ var iosModifierUsages = map[int]string{
 // USB HID keyboard usage codes.
 var iosHIDUsageByName = map[string]int{
 	"enter": 40, "escape": 41, "backspace": 42, "tab": 43, "space": 44, "delete": 76,
-	"up": 82, "down": 81, "left": 80, "right": 79, "home": 74, "end": 77, "pageup": 75, "pagedown": 78,
+	"up": 82, "down": 81, "left": 80, "right": 79, "home": 74, "end": 77, "pageup": 75, "pagedown": 78, "insert": 73, "printscreen": 70,
 	"f1": 58, "f2": 59, "f3": 60, "f4": 61, "f5": 62, "f6": 63,
 	"f7": 64, "f8": 65, "f9": 66, "f10": 67, "f11": 68, "f12": 69,
 	"f13": 104, "f14": 105, "f15": 106, "f16": 107, "f17": 108, "f18": 109,

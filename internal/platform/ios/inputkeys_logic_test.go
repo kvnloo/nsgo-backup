@@ -35,9 +35,10 @@ func TestIOSKeyName(t *testing.T) {
 	for code, want := range map[int]string{
 		224: "ctrl", 228: "ctrl", 225: "shift", 229: "shift",
 		226: "alt", 230: "alt", 227: "meta", 231: "meta",
+		73: "insert", 70: "printscreen",
 	} {
 		if got := iosKeyName(code, ""); got != want {
-			t.Fatalf("modifier HID %d = %q, want %q", code, got, want)
+			t.Fatalf("HID %d = %q, want %q", code, got, want)
 		}
 	}
 	if got := iosKeyName(4, "A"); got != "a" {

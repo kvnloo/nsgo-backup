@@ -3035,7 +3035,8 @@ var keyNames = map[uint16]string{
 	36: "enter", 76: "enter", 53: "escape", 48: "tab", 49: "space", 51: "backspace", 117: "delete",
 	126: "up", 125: "down", 123: "left", 124: "right", 115: "home", 119: "end", 116: "pageup", 121: "pagedown",
 	122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6", 98: "f7", 100: "f8", 101: "f9",
-	109: "f10", 103: "f11", 111: "f12",
+	109: "f10", 103: "f11", 111: "f12", 105: "f13", 107: "f14", 113: "f15", 106: "f16", 64: "f17", 79: "f18", 80: "f19", 90: "f20",
+	114: "insert", // kVK_Help: a PC keyboard's Insert, which types a control character there
 }
 
 // keyName names a key event's key as driver.NormalizeKey does, without modifiers: a key of keyNames, else its character without Shift or Option in the current layout, or "" for none.

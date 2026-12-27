@@ -1378,10 +1378,12 @@ func (t *target) press(at driver.Point, hold time.Duration, mods driver.Modifier
 }
 
 // pressWhile holds a press for hold, running during once press-down has been
-// delivered and synced to the engine.
-func (t *target) pressWhile(at driver.Point, hold time.Duration, during func()) {
+// delivered and synced to the engine, with held true; a surface that cannot
+// tell when a view that hears no press-down has it runs during after the
+// release, with held false.
+func (t *target) pressWhile(at driver.Point, hold time.Duration, during func(held bool)) {
 	if s, ok := t.surface.(testhost.PressHoldSurface); ok {
-		t.check(s.PressWhile(at, hold, driver.Modifiers{}, during))
+		t.check(s.PressWhile(at, hold, driver.Modifiers{}, func() { during(true) }))
 		return
 	}
 	down, cancel := t.root().expectPressDown()
@@ -1391,12 +1393,24 @@ func (t *target) pressWhile(at driver.Point, hold time.Duration, during func()) 
 	select {
 	case <-down:
 		t.syncSurface()
-		during()
+		during(true)
 		t.check(<-done)
 	case err := <-done:
 		t.check(err)
-		during()
+		during(false)
 	}
+}
+
+// longPress rests a finger at at for hold, the test's clock going with it, or
+// catching up at once when the finger has already lifted.
+func (t *target) longPress(at driver.Point, hold time.Duration) {
+	t.pressWhile(at, hold, func(held bool) {
+		if held {
+			t.rest(hold)
+		} else {
+			t.advance(hold, true)
+		}
+	})
 }
 
 func (t *target) rightClick(at driver.Point) { t.check(t.surface.RightClick(at)) }

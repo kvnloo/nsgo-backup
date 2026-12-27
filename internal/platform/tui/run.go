@@ -474,6 +474,8 @@ func keyOf(ev *tcell.EventKey) (string, string) {
 		return "pageup", ""
 	case tcell.KeyPgDn:
 		return "pagedown", ""
+	case tcell.KeyPrint:
+		return "printscreen", ""
 	}
 	if ev.Key() >= tcell.KeyCtrlA && ev.Key() <= tcell.KeyCtrlZ {
 		return string(rune('a' + ev.Key() - tcell.KeyCtrlA)), ""

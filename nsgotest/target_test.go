@@ -1194,7 +1194,7 @@ func TestTargetPressWhileSynchronizesOnPressDownWithoutSleeping(t *testing.T) {
 		tg := &target{a: a, surface: surf}
 
 		start := time.Now()
-		tg.pressWhile(driver.Point{X: 10, Y: 10}, 2*time.Second, func() {
+		tg.pressWhile(driver.Point{X: 10, Y: 10}, 2*time.Second, func(bool) {
 			surf.order = append(surf.order, "during")
 		})
 		if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
@@ -1231,7 +1231,7 @@ func TestTargetPressWhileSynchronizesOnPressDownWithoutSleeping(t *testing.T) {
 			sync: func() { record("sync") },
 		}
 
-		tg.pressWhile(driver.Point{X: 10, Y: 10}, 60*time.Millisecond, func() {
+		tg.pressWhile(driver.Point{X: 10, Y: 10}, 60*time.Millisecond, func(bool) {
 			record("during")
 			close(duringRan)
 		})
@@ -1248,7 +1248,7 @@ func TestTargetPressWhileSynchronizesOnPressDownWithoutSleeping(t *testing.T) {
 
 		ran := false
 		start := time.Now()
-		tg.pressWhile(driver.Point{X: 5, Y: 5}, 2*time.Second, func() { ran = true })
+		tg.pressWhile(driver.Point{X: 5, Y: 5}, 2*time.Second, func(bool) { ran = true })
 		if !ran {
 			t.Fatal("during did not run")
 		}
@@ -2174,5 +2174,36 @@ func TestTargetLongPressKeepsTheClockWithTheFinger(t *testing.T) {
 	}
 	if rested := a.Clock.Now().Sub(began); rested < defaultLongPress {
 		t.Errorf("the app's clock moved %v over the whole press, want at least %v", rested, defaultLongPress)
+	}
+}
+
+// quietSurface presses a view that hears no press-down, as a phone does: the target learns of the press as it ends.
+type quietSurface struct{ noSurface }
+
+func (quietSurface) Sync() {}
+
+func (quietSurface) Press(_ driver.Point, hold time.Duration, _ driver.Modifiers) error {
+	time.Sleep(hold)
+	return nil
+}
+
+// TestTargetLongPressHoldsOnce has the app's clock catch up at once with a finger that has already lifted, rather than rest as long again.
+func TestTargetLongPressHoldsOnce(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	a := Start(t, func(*core.Scope) core.Node {
+		return core.View{TestID: "pad", DelayLongPress: 2 * time.Second, OnLongPress: func(core.PressEvent) {},
+			Style: core.Style{Width: core.Pt(100), Height: core.Pt(100)}}
+	})
+	a.target = &target{a: a, surface: quietSurface{}}
+	defer func() { a.target = nil }()
+	began, start := a.Clock.Now(), time.Now()
+	a.LongPress("id:pad")
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("a hold of 2.2s took %v", took)
+	}
+	if moved := a.Clock.Now().Sub(began); moved < 2*time.Second {
+		t.Errorf("the app's clock moved %v over the press, want its whole hold", moved)
 	}
 }

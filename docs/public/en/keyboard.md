@@ -21,6 +21,7 @@ stop := cx.OnKeySequence([]string{"ctrl+k", "ctrl+c"}, commentLine)
   A literal plus is not shorthand for the US layout's `shift+=`.
 - `left`, `right`, `up` and `down` are the arrow keys, which `ArrowLeft`, `ArrowRight`, `ArrowUp` and `ArrowDown` name too, as on the web.
 - `print`, `prtsc` and `printscreen` bind Print Screen (labelled `PrtSc` by `KeyLabel`), including as a desktop global shortcut via `desktop.RegisterHotKey`.
+- `insert` is a PC keyboard's Insert, on a Mac too. A Mac reports that keyboard's Print Screen as `f13`.
 - `cx.OnKeyWith` takes options, such as a `Title` that lists the shortcut in iPad's keyboard menu.
 - `cx.KeyLabel` writes a shortcut the platform's way, such as `⌘K` or `Ctrl+K`, localizing named word keys (such as Space, and Enter, Esc, Tab and Backspace outside Apple glyphs) through `desktop/locales`.
 - `cx.Env().HardwareKeyboard()` reports (tracked) whether a physical keyboard is attached, so apps can show shortcut hints or keyboard-only UI on iPads, tablets and phones without guessing from the idiom: always true on desktops, following connect and disconnect on iOS, iPadOS, tvOS and Android, and true on the web where `navigator.keyboard` is available or after a non-virtual `keydown` has been seen. Set `core.Environment.HardwareKeyboard` in `nsgotest.Environment` to test both states.

@@ -1353,6 +1353,21 @@ final class TestAgent {
             case "down": return KeyEvent.KEYCODE_DPAD_DOWN;
             case "home": return KeyEvent.KEYCODE_MOVE_HOME;
             case "end": return KeyEvent.KEYCODE_MOVE_END;
+            case "insert": return KeyEvent.KEYCODE_INSERT;
+            case "pageup": return KeyEvent.KEYCODE_PAGE_UP;
+            case "pagedown": return KeyEvent.KEYCODE_PAGE_DOWN;
+            case "`": return KeyEvent.KEYCODE_GRAVE;
+            case "-": return KeyEvent.KEYCODE_MINUS;
+            case "=": return KeyEvent.KEYCODE_EQUALS;
+            case "[": return KeyEvent.KEYCODE_LEFT_BRACKET;
+            case "]": return KeyEvent.KEYCODE_RIGHT_BRACKET;
+            case "\\": return KeyEvent.KEYCODE_BACKSLASH;
+            case ";": return KeyEvent.KEYCODE_SEMICOLON;
+            case "'": return KeyEvent.KEYCODE_APOSTROPHE;
+            case ",": return KeyEvent.KEYCODE_COMMA;
+            case ".": return KeyEvent.KEYCODE_PERIOD;
+            case "/": return KeyEvent.KEYCODE_SLASH;
+            case "printscreen": throw new IllegalArgumentException("Android takes the printscreen key for its own screenshot: no app hears it");
             default:
                 if (name.matches("f([1-9]|1\\d|2[0-4])")) {
                     int fn = Integer.parseInt(name.substring(1));
