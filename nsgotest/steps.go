@@ -1239,7 +1239,7 @@ func (a *App) KeyCommands() []KeyCommand {
 	return out
 }
 
-// Key presses a key on a hardware keyboard, as the app's keymap reads it ("mod+s", "Escape", "ArrowLeft" or "left", "a", or a modifier alone, "shift"), and lets it come up: the focused view's OnKeyDown hears it first, and a key it consumes goes no further; else a binding of the keymap fires, unless the focused view uses the key itself as on a device (core.KeyAuto), a field its editing keys, a pressable view Return and Space, a slider or a tab bar its arrows; else, in a desktop or web environment, Tab and Shift+Tab move the keyboard focus between fields and pressable views, and Return or Space press the pressable view it is on with the modifiers held, except with Alt on Windows, where they go to the window menu; then a key that types text moves the focus to the field of core.FocusOnTyping, in a desktop or web environment where nothing has it; the focused field takes a character, Backspace or Enter, mod+a selects all its text, and mod+c, mod+x and mod+v copy, cut and paste with Clipboard when no application-menu item has the key as its shortcut; else, in a macOS, Windows or Linux environment, the enabled application-menu item with the key as its shortcut is chosen, unless it is NotInText and a field or web view has the focus; else Escape goes back, once however long it is held. A key nothing takes does nothing, as on a device. Then the key comes up, which OnKeyUp of the view that heard it go down hears, with the key's modifiers still held. The modifiers KeyDown holds join the key, so KeyDown("shift") then Key("a") presses shift+a.
+// Key presses a key on a hardware keyboard, as the app's keymap reads it ("mod+s", "Escape", "ArrowLeft" or "left", "a", or a modifier alone, "shift"), and lets it come up: the focused view's OnKeyDown hears it first, and a key it consumes goes no further; else a binding of the keymap fires, unless the focused view uses the key itself as on a device (core.KeyAuto), a field its editing keys, a pressable view Return and Space, a slider or a tab bar its arrows; else, in a desktop or web environment, Tab and Shift+Tab move the keyboard focus between fields and pressable views, and Return or Space press the pressable view it is on with the modifiers held, except with Alt on Windows, where they go to the window menu; then a key that types text moves the focus to the field of core.FocusOnTyping, in a desktop or web environment where nothing has it; the focused field takes a character, Backspace or Enter, which Shift or Alt makes a line break in a multiline field, mod+a selects all its text, and mod+c, mod+x and mod+v copy, cut and paste with Clipboard when no application-menu item has the key as its shortcut; else, in a macOS, Windows or Linux environment, the enabled application-menu item with the key as its shortcut is chosen, unless it is NotInText and a field or web view has the focus; else Escape goes back, once however long it is held. A key nothing takes does nothing, as on a device. Then the key comes up, which OnKeyUp of the view that heard it go down hears, with the key's modifiers still held. The modifiers KeyDown holds join the key, so KeyDown("shift") then Key("a") presses shift+a.
 func (a *App) Key(key string) {
 	a.t.Helper()
 	a.step("key(%s)", key)
@@ -1512,6 +1512,17 @@ func (a *App) press(key, code string) {
 				break
 			}
 			a.editField(v, role)
+			return
+		}
+		if keyName == "enter" && len(keyMods) == 1 && (shift || keyMods[0] == "alt") {
+			// Shift or Alt with Return breaks a multiline field's line whatever its Return does, and changes nothing in a single line (field.State.Return); a single line on macOS leaves Option with Return alone, and iOS reads neither.
+			apple := a.appleKeys()
+			switch ios := a.env != nil && a.env.OS == driver.OSIOS; {
+			case v.Input.Multiline && !ios:
+				a.key(v, '\n')
+			case shift || !apple:
+				a.returnKey(v)
+			}
 			return
 		}
 		if len(keyMods) != 0 && !shift {
