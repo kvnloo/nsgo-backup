@@ -1233,16 +1233,19 @@ func (cx *Scope) SetLaunchAtLogin(on bool) {
 	if cx.denied(serviceLaunchAtLogin, "") {
 		return
 	}
-	if cx.rt.windows != nil {
+	if cx.rt.takesLoginItem() {
 		cx.rt.app(driver.MountItem{Kind: driver.ItemSetLaunchAtLogin, On: on})
 	}
 }
+
+// takesLoginItem reports whether the platform starts the app at login: it opens the app's windows or takes its tray icons, so the surface is the app's own and not a view in a host.
+func (rt *runtime) takesLoginItem() bool { return rt.windows != nil || rt.tray }
 
 // LaunchAtLogin is the core's part of desktop.LaunchAtLogin, which apps
 // use: done hears whether the system starts the app at login.
 func (cx *Scope) LaunchAtLogin(done func(on bool)) {
 	t := cx.rt.tree
-	if cx.rt.windows == nil || t == nil {
+	if !cx.rt.takesLoginItem() || t == nil {
 		if done != nil {
 			done(false)
 		}
