@@ -1167,6 +1167,8 @@ type listHooks struct {
 	open     func() bool
 	selected func(value string) bool
 	choose   func(item int)
+	// press takes the place of choose for a row the pointer presses, when set.
+	press func(item int, e core.PressEvent)
 	// queryChanged hears the user typing in the search field.
 	queryChanged func(string)
 	dismiss      func(Reason)
@@ -1306,11 +1308,15 @@ func (lb *listbox) itemRow(cx *core.Scope, row *core.Memo[listRow], p listParts,
 	})
 	desktop := core.Untracked(cx, cx.Env().Desktop)
 	downed := false
-	choose := func() {
+	choose := func(press core.PressEvent) {
 		if !core.Untracked(cx, h.open) {
 			return
 		}
 		if e := item.GetUntracked(); e.Index >= 0 && !e.Disabled {
+			if h.press != nil {
+				h.press(e.Index, press)
+				return
+			}
 			h.choose(e.Index)
 		}
 	}
@@ -1346,15 +1352,15 @@ func (lb *listbox) itemRow(cx *core.Scope, row *core.Memo[listRow], p listParts,
 		},
 		// Desktops choose as the button goes down, so a search field keeps
 		// the keyboard focus; the press that ends it chooses nothing more.
-		OnPressDown: func(core.PressEvent) {
+		OnPressDown: func(e core.PressEvent) {
 			if desktop {
 				downed = true
-				choose()
+				choose(e)
 			}
 		},
-		OnPress: func(core.PressEvent) {
+		OnPress: func(e core.PressEvent) {
 			if !downed {
-				choose()
+				choose(e)
 			}
 			downed = false
 		},

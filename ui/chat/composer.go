@@ -60,6 +60,8 @@ type Composer struct {
 	Suggest func(query string) []Suggestion
 	// SuggestLabel names Suggest's list for screen readers, such as "Mentions", apart from the editor's Label.
 	SuggestLabel string
+	// SuggestSeveral keeps a list open for a row accepted with the platform's command key down, as base.SuggestList's Several, so one query gives several mentions. It has no effect in a token-aware composer.
+	SuggestSeveral bool
 	// Triggers open lists of their own after Suggest's "@", such as commands after "/" at the draft's start, skills after "$" or issues after "#"; their texts are distinct, Suggest's among them. With no rows for a query nothing shows, and Return sends the draft, a command's included.
 	Triggers []Trigger
 	// Accessory holds controls at the start of the card's bottom row, such as
@@ -437,7 +439,7 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 	}
 	if suggest != nil {
 		// With no rows nothing shows, and Return sends. A phone's keyboard sends no arrow keys, so there a row is chosen by tapping it, which leaves the keyboard up and the field focused.
-		body = append(body, ui.SuggestList{Suggest: suggest, Placement: core.PlaceTop, LabelFunc: func() string { return opened().Label }, TestID: suggestionsID,
+		body = append(body, ui.SuggestList{Suggest: suggest, Several: m.SuggestSeveral && !tokenMode, Placement: core.PlaceTop, LabelFunc: func() string { return opened().Label }, TestID: suggestionsID,
 			Items: func(query string) []base.SuggestItem {
 				shown = nil
 				if t := opened(); t.Suggest != nil {
