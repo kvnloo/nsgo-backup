@@ -339,6 +339,8 @@ type listNode struct {
 	reusedInPass   int
 	newCellNodes   uint64
 	reuseWarned    bool
+	// sized is true once the list had its estimated length (updateList).
+	sized bool
 	// followTo is the pending ItemScrollTo placed on view.scroll.to by
 	// anchorEndStep in the current commit, tracked by pointer so clearing or
 	// updating it never clobbers a child ListViewportParent list's outerTo.
@@ -860,6 +862,15 @@ func (t *Tree) updateList(v *node) bool {
 	}
 	if st.rows.tree == nil {
 		st.rebuild()
+	}
+	// A list in its parent's viewport takes its estimated length before it binds rows. Until then what follows it on the page, such as another list, stands too far up and would bind rows that the next pass moves away.
+	if total := st.contentLen() - st.padStart - st.padEnd; st.parent && !ln.sized {
+		ln.sized = true
+		if ln.spacerLen() != total {
+			t.setSpacer(ln, total, ln.crossExtent)
+			t.relayout(ln.spacer)
+			return true
+		}
 	}
 
 	// Rows and extras laid out since the last update correct the estimates

@@ -788,6 +788,32 @@ func TestListFitCross(t *testing.T) {
 	}
 }
 
+// Lists one below the other in a page's viewport bind only the rows near it, also as they open.
+func TestListsInOnePageBindRowsNearItsViewport(t *testing.T) {
+	built := map[string]int{}
+	a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		page := core.Scroll{TestID: "page", Style: core.Style{FlexGrow: 1}}
+		for l := range 20 {
+			page.Children = append(page.Children, core.View{Style: core.Style{Height: core.Pt(30)}}, core.List{
+				Viewport: core.ListViewportParent, EstimatedSize: 40, Count: func() int { return 50 },
+				Row: func(cx *core.Scope, r core.ListRow) core.Node {
+					built[fmt.Sprint("list", l)]++
+					return core.View{TestID: fmt.Sprintf("row-%d-%d", l, core.Untracked(cx, r.Index)), Style: core.Style{Height: core.Pt(40)}}
+				},
+			})
+		}
+		return page
+	}, nsgotest.Size(300, 400))
+	if len(built) != 1 || built["list0"] > 40 {
+		t.Fatalf("rows built as the page opens: %v", built)
+	}
+	a.ScrollTo("id:page", core.Point{Y: 2030})
+	a.Settle()
+	if !a.Exists("id:row-1-0") || len(built) != 2 {
+		t.Fatalf("rows built at the second list: %v", built)
+	}
+}
+
 // Reordering rows while a non-inverted keyed list rests at the top keeps offset
 // at 0 instead of drifting downward, and promoting the first visible row while
 // scrolled down anchors on a visible neighbor that stayed in place (#5468).
