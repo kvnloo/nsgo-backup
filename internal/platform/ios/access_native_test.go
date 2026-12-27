@@ -176,9 +176,9 @@ func TestVoiceOverTreeOrderUnderZIndexAndListRecycling(t *testing.T) {
 			core.Canvas{
 				TestID: "canvas",
 				Style:  core.Style{Width: core.Pt(120), Height: core.Pt(40)},
-				Draw: func(ctx *core.CanvasContext) {
-					ctx.AddNode(core.CanvasNode{ID: "n1", Role: core.RoleButton, Label: "NodeOne", Bounds: core.Bounds{Size: core.Size{Width: 50, Height: 30}}})
-					ctx.AddNode(core.CanvasNode{ID: "n2", Role: core.RoleButton, Label: "NodeTwo", Bounds: core.Bounds{Origin: core.Point{X: 60}, Size: core.Size{Width: 50, Height: 30}}})
+				Draw: func(d *core.Drawing, _ core.Size) {
+					d.Node(core.CanvasNode{ID: "n1", Role: core.RoleButton, Label: "NodeOne", Bounds: core.Bounds{Size: core.Size{Width: 50, Height: 30}}})
+					d.Node(core.CanvasNode{ID: "n2", Role: core.RoleButton, Label: "NodeTwo", Bounds: core.Bounds{Origin: core.Point{X: 60}, Size: core.Size{Width: 50, Height: 30}}})
 				},
 			},
 		}}

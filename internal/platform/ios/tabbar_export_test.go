@@ -65,3 +65,21 @@ func TabTitleWidthsForTest(title string) (widths []float64, need float64) {
 	})
 	return
 }
+
+// NativeTabBarFit returns UIKit's sizeThatFits: height for the one live bottom-edge tab bar at its laid-out width, or 0 when there is none, for the tests in package ios_test.
+func NativeTabBarFit() float64 {
+	var h float64
+	onMainSync(func() {
+		for bar, t := range tabBars {
+			if t.edge != tabBarEdgeBottom {
+				continue
+			}
+			w := objc.Send[apple.CGRect](bar, selBounds).Size.Width
+			if w <= 0 {
+				continue
+			}
+			h = objc.Send[apple.CGSize](bar, sel("sizeThatFits:"), apple.CGSize{Width: w}).Height
+		}
+	})
+	return h
+}
