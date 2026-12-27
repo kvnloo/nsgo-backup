@@ -1318,6 +1318,8 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 					if sp.style.Visibility == VisibilityHidden {
 						// In place: laid out, skipped as the engine draws, no link.
 						span.Hidden, span.Link, span.ContextMenu, span.Background = true, false, false, driver.TextBackground{}
+					} else {
+						driver.SetSpanMenu(&span, sp.menu)
 					}
 					at.Spans = append(at.Spans, span)
 				}
@@ -1357,6 +1359,12 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 				} else if tn.attachments > 0 || !same && !layout.MeasuresAsBefore(n) {
 					t.markLayout(n)
 				}
+			} else if !sameSpanMenusExact(tn.text.Spans, at.Spans) {
+				for i := range tn.text.Spans {
+					driver.SetSpanMenu(&tn.text.Spans[i], driver.SpanMenu(&at.Spans[i]))
+				}
+				tn.resent = true
+				t.mark(n)
 			}
 		}
 	case n.input != nil:
@@ -2013,6 +2021,10 @@ func (t *Tree) emitParts(n *node) bool {
 	if m := n.viewMenu; m != nil && (m.dirty || first && len(m.entries) > 0) {
 		m.dirty = false
 		t.items = append(t.items, driver.NewViewMenuItem(n.id, m.entries))
+	}
+	if m := n.contextMenu; m != nil && (m.dirty || first && len(m.entries) > 0) {
+		m.dirty = false
+		t.items = append(t.items, driver.NewViewContextMenuItem(n.id, m.entries))
 	}
 	switch {
 	case n.pip != nil:

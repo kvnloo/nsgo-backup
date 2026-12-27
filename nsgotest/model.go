@@ -52,11 +52,14 @@ type View struct {
 	// Hovered says the mouse is over the view, as Hover left it.
 	Hovered bool
 	// Menu is the system's menu a tap on the view opens on iOS (core.IOSViewProps.Menu): Press opens it as PopupMenu, and ChoosePopup chooses from it.
-	Menu    []MenuItem
-	menu    []driver.MenuEntry
-	Input   InputConfig
-	Content driver.Size  // a scroll view's content
-	Offset  driver.Point // and its offset
+	Menu []MenuItem
+	menu []driver.MenuEntry
+	// ContextMenu is the system's menu a long press or secondary click on the view opens on iOS (core.IOSViewProps.ContextMenu): LongPress and RightClick open it as PopupMenu, and ChoosePopup chooses from it.
+	ContextMenu []MenuItem
+	contextMenu []driver.MenuEntry
+	Input       InputConfig
+	Content     driver.Size  // a scroll view's content
+	Offset      driver.Point // and its offset
 	// Applied counts the ItemScrollTo and ItemScrollBy items the scroll
 	// view applied, which its reports carry, and Scrolls are those
 	// items, oldest first; Sticky are its sticky cells.
@@ -994,8 +997,13 @@ func (a *App) apply(b *driver.MountBatch) {
 				a.editCommand(v, core.EditAction(it.Count))
 			}
 		case driver.ItemViewMenu:
-			v.menu = it.Menu()
-			v.Menu = menuItems(v.menu)
+			if it.On {
+				v.contextMenu = it.Menu()
+				v.ContextMenu = menuItems(v.contextMenu)
+			} else {
+				v.menu = it.Menu()
+				v.Menu = menuItems(v.menu)
+			}
 		case driver.ItemCommitComposition:
 			a.commitComposition(v)
 		case driver.ItemEditMenu:

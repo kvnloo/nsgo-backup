@@ -1899,9 +1899,75 @@ func (t *testSurface) ReceiveShare(items []driver.SharedItem) {
 // ChooseDockMenu implements testhost.Surface: iOS has no app icon menu.
 func (t *testSurface) ChooseDockMenu(uint32) error { return testhost.ErrNoMenu }
 
-// ChoosePopup implements testhost.Surface: the core shows no native
-// context menus here.
-func (t *testSurface) ChoosePopup(uint32) error { return testhost.ErrNoMenu }
+// ChoosePopup implements testhost.Surface: it chooses item id of the UIMenu a long press or a menu button's tap shows, or dismisses it for 0.
+func (t *testSurface) ChoosePopup(id uint32) error {
+	// UIKit asks for a menu before it shows it.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var pending bool
+		onMainSync(func() {
+			if t.s == nil || t.s.shownContextMenu != nil {
+				return
+			}
+			for _, st := range contextMenuConfigs {
+				if st.view != nil && st.view.surface == t.s {
+					pending = true
+					return
+				}
+			}
+		})
+		if !pending || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var err error
+	onMainSync(func() {
+		if t.s == nil {
+			err = testhost.ErrNoMenu
+			return
+		}
+		shown := t.s.shownContextMenu
+		if shown == nil {
+			if id != 0 {
+				err = testhost.ErrNoMenu
+			}
+			return
+		}
+		t.s.shownContextMenu = nil
+		delete(contextMenuConfigs, shown.config)
+		if id == 0 {
+			if shown.interaction != 0 {
+				shown.interaction.Send(sel("dismissMenu"))
+			}
+			return
+		}
+		var find func([]driver.MenuEntry) (driver.MenuEntry, bool)
+		find = func(items []driver.MenuEntry) (driver.MenuEntry, bool) {
+			for _, e := range items {
+				if e.ID == id && !e.Separator && len(e.Items) == 0 {
+					return e, true
+				}
+				if found, ok := find(e.Items); ok {
+					return found, true
+				}
+			}
+			return driver.MenuEntry{}, false
+		}
+		e, ok := find(shown.entries)
+		if !ok || e.Disabled {
+			err = fmt.Errorf("context menu has no enabled item %d", id)
+			return
+		}
+		if shown.interaction != 0 {
+			shown.interaction.Send(sel("dismissMenu"))
+		}
+		if !t.s.closed {
+			t.s.engine.Dispatch(driver.Event{Kind: driver.EventMenu, Count: id})
+		}
+	})
+	return err
+}
 
 // EndWebProcess ends WebKit's content process showing the page of the web view id, as the system does to reclaim memory.
 func (t *testSurface) EndWebProcess(id driver.NodeID) error {

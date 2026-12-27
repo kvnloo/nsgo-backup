@@ -109,13 +109,12 @@ type TextView struct {
 	// shows in place of a check mark, following checked.
 	TaskCheckbox func(cx *core.Scope, checked func() bool) core.Node
 	// LinkMenu makes the menu a secondary click on a link, or on an image
-	// in one, opens: given the link's URL and the built-in items, Open Link
-	// (when a press on the link does something) and Copy Link, in the
-	// language the app shows, it returns the menu, nil leaving the click to
-	// the platform. Without it the menu is the built-in items. A link to a
-	// blank URL has none. The menu is the platform's own
-	// (core.Scope.PopupMenu), on macOS, Windows, Linux and Android;
-	// elsewhere the click is the platform's.
+	// in one, opens (or a long press on iOS): given the link's URL and the
+	// built-in items, Open Link (when a press on the link does something) and
+	// Copy Link, in the language the app shows, it returns the menu, nil
+	// leaving the click to the platform. Without it the menu is the built-in
+	// items. A link to a blank URL has none. The menu shows on macOS, Windows,
+	// Linux, iOS, Android and the web; elsewhere the click is the platform's.
 	LinkMenu func(url string, items []core.MenuItem) []core.MenuItem
 	// RenderCodeBlock shows a code block in place of the default: the code
 	// in a horizontal scroll view.
@@ -1803,6 +1802,7 @@ type inlineContext struct {
 	class    string
 	link     func(core.PressEvent)
 	menu     func(core.ContextMenuEvent) // the link's menu
+	iosMenu  func() []core.MenuItem      // the link's menu on iOS
 	tip      core.Node                   // the link's hint
 	trail    string
 	spoilers *spoilers
@@ -1986,11 +1986,12 @@ func (k *keeper) node(trail string, inline Inline, build func() core.Node) core.
 
 // spans appends content's spans to out, each styled over c's style and classes, the inline parts around it, and pressing c's link, if any; keep, if set, keeps their attachments.
 func (r *renderer) spans(out []core.Span, content []Inline, c inlineContext, keep *keeper) []core.Span {
-	style, class, link, menu := c.style, c.class, c.link, c.menu
+	style, class, link, menu, iosMenu := c.style, c.class, c.link, c.menu, c.iosMenu
+	iosProps := core.IOSSpanProps{ContextMenu: iosMenu}
 	for _, in := range content {
 		switch in := in.(type) {
 		case Text:
-			out = append(out, core.Span{Content: in.Text, Class: class, StyleFunc: style, OnPress: link, OnContextMenu: menu, Tooltip: c.tip})
+			out = append(out, core.Span{Content: in.Text, Class: class, StyleFunc: style, OnPress: link, OnContextMenu: menu, IOS: iosProps, Tooltip: c.tip})
 		case Strong:
 			out = r.spans(out, in.Content, c.in(r, PartStrong), keep)
 		case Emphasis:
@@ -2038,10 +2039,10 @@ func (r *renderer) spans(out []core.Span, content []Inline, c inlineContext, kee
 			out = r.spans(out, in.Content, c.in(r, PartSmall), keep)
 		case Code:
 			code := c.in(r, PartCode)
-			out = append(out, core.Span{Content: in.Code, Class: code.class, StyleFunc: code.style, OnPress: link, OnContextMenu: menu, Tooltip: c.tip})
+			out = append(out, core.Span{Content: in.Code, Class: code.class, StyleFunc: code.style, OnPress: link, OnContextMenu: menu, IOS: iosProps, Tooltip: c.tip})
 		case Keyboard:
 			kbd := c.in(r, PartKeyboard)
-			out = append(out, core.Span{Content: in.Text, Class: kbd.class, StyleFunc: kbd.style, OnPress: link, OnContextMenu: menu, Tooltip: c.tip})
+			out = append(out, core.Span{Content: in.Text, Class: kbd.class, StyleFunc: kbd.style, OnPress: link, OnContextMenu: menu, IOS: iosProps, Tooltip: c.tip})
 		case Math:
 			if render := r.math(); render != nil {
 				out = append(out, core.Span{Content: "$" + in.TeX + "$", Attachment: keep.node(c.trail, in, func() core.Node {
@@ -2049,17 +2050,17 @@ func (r *renderer) spans(out []core.Span, content []Inline, c inlineContext, kee
 				})})
 			} else {
 				math := c.in(r, PartMath)
-				out = append(out, core.Span{Content: in.TeX, Class: math.class, StyleFunc: math.style, OnPress: link, OnContextMenu: menu, Tooltip: c.tip})
+				out = append(out, core.Span{Content: in.TeX, Class: math.class, StyleFunc: math.style, OnPress: link, OnContextMenu: menu, IOS: iosProps, Tooltip: c.tip})
 			}
 		case Link:
 			linked := c.in(r, PartLink)
 			linked.link = r.press(in.URL)
-			linked.menu = r.linkMenu(in.URL)
+			linked.menu, linked.iosMenu = r.linkMenus(in.URL)
 			linked.tip = r.linkHint(in.URL, in.Title)
 			linked.trail += "\x00" + in.URL + "\x00"
 			out = r.spans(out, in.Content, linked, keep)
 		case Image:
-			out = append(out, core.Span{Attachment: keep.node(c.trail, in, func() core.Node { return r.inlineImage(in, style, link, menu, c.tip) })})
+			out = append(out, core.Span{Attachment: keep.node(c.trail, in, func() core.Node { return r.inlineImage(in, style, link, menu, iosMenu, c.tip) })})
 		case Break:
 			out = append(out, core.Span{Content: "\n", Class: class, StyleFunc: style})
 		case FootnoteReference:
@@ -2091,7 +2092,7 @@ func (r *renderer) spans(out []core.Span, content []Inline, c inlineContext, kee
 				var b strings.Builder
 				in.write(&b)
 				custom := c.in(r, PartCustom)
-				out = append(out, core.Span{Content: b.String(), Class: custom.class, StyleFunc: custom.style, OnPress: link, OnContextMenu: menu, Tooltip: c.tip})
+				out = append(out, core.Span{Content: b.String(), Class: custom.class, StyleFunc: custom.style, OnPress: link, OnContextMenu: menu, IOS: iosProps, Tooltip: c.tip})
 			}
 		}
 	}
@@ -2116,7 +2117,7 @@ func (r *renderer) spoiler(out []core.Span, s Spoiler, c inlineContext, keep *ke
 		reveal = func(core.PressEvent) { sp.reveal(i, key) }
 	}
 	hidden := c.in(r, PartSpoiler)
-	hidden.link, hidden.menu = reveal, nil
+	hidden.link, hidden.menu, hidden.iosMenu = reveal, nil, nil
 	partClass := r.class(PartSpoiler)
 	bar := func() core.Color {
 		if ps := r.style(PartSpoiler); ps.Background != 0 {
@@ -2136,7 +2137,7 @@ func (r *renderer) spoiler(out []core.Span, s Spoiler, c inlineContext, keep *ke
 	// decoration or mark inside the spoiler would otherwise show through.
 	for i := from; i < len(out); i++ {
 		sp := &out[i]
-		sp.OnPress, sp.OnLongPress, sp.OnContextMenu, sp.Tooltip = reveal, nil, nil, tip
+		sp.OnPress, sp.OnLongPress, sp.OnContextMenu, sp.IOS.ContextMenu, sp.Tooltip = reveal, nil, nil, nil, tip
 		if sp.Attachment != nil {
 			att := sp.Attachment
 			slot := i - from
@@ -2202,40 +2203,62 @@ func (r *renderer) press(link string) func(core.PressEvent) {
 	}
 }
 
-// linkMenu returns what a secondary click on a link to url does, if
-// anything: show its menu (LinkMenu), where the platform has one. A blank
-// URL has none.
-func (r *renderer) linkMenu(url string) func(core.ContextMenuEvent) {
-	if strings.TrimSpace(url) == "" || !popupMenus(r.cx) {
-		return nil
+// linkMenus returns what a secondary click (or long press on iOS) on a link to
+// url does, if anything: show its menu (LinkMenu), where the platform has one.
+// A blank URL has none.
+func (r *renderer) linkMenus(url string) (func(core.ContextMenuEvent), func() []core.MenuItem) {
+	if strings.TrimSpace(url) == "" {
+		return nil, nil
 	}
-	m := locales.For(r.cx)
-	var items []core.MenuItem
-	if press := r.press(url); press != nil {
-		items = append(items, core.MenuItem{Label: m.OpenLink(), OnSelect: func() { press(core.PressEvent{}) }})
+	ios := iosLinkMenus(r.cx)
+	if !ios && !popupMenus(r.cx) {
+		return nil, nil
 	}
 	cx := r.cx
-	items = append(items, core.MenuItem{Label: m.CopyLink(), OnSelect: func() { cx.SetClipboard(url) }})
-	if r.tv.LinkMenu != nil {
-		items = r.tv.LinkMenu(url, items)
+	press := r.press(url)
+	linkMenu := r.tv.LinkMenu
+	build := func() []core.MenuItem {
+		m := locales.For(cx)
+		var items []core.MenuItem
+		if press != nil {
+			items = append(items, core.MenuItem{Label: m.OpenLink(), OnSelect: func() { press(core.PressEvent{}) }})
+		}
+		items = append(items, core.MenuItem{Label: m.CopyLink(), OnSelect: func() { cx.SetClipboard(url) }})
+		if linkMenu != nil {
+			items = linkMenu(url, items)
+		}
+		return items
 	}
-	if len(items) == 0 {
-		return nil
+	if len(core.Untracked(cx, build)) == 0 {
+		return nil, nil
 	}
-	return func(e core.ContextMenuEvent) { cx.PopupMenu(items, e.PagePosition, nil) }
+	if ios {
+		return nil, build
+	}
+	return func(e core.ContextMenuEvent) {
+		if items := core.Untracked(cx, build); len(items) > 0 {
+			cx.PopupMenu(items, e.PagePosition, nil)
+		}
+	}, nil
 }
 
 // popupMenus reports whether the platform shows cx.PopupMenu's menus.
 func popupMenus(cx *core.Scope) bool {
 	env := cx.Env()
 	if env.Simulated() {
-		return false
+		return true
 	}
 	switch core.Untracked(cx, env.OS) {
-	case core.OSMacOS, core.OSWindows, core.OSLinux, core.OSAndroid:
+	case core.OSMacOS, core.OSWindows, core.OSLinux, core.OSAndroid, core.OSWeb:
 		return true
 	}
 	return false
+}
+
+// iosLinkMenus reports whether the platform offers UIContextMenuInteraction link menus.
+func iosLinkMenus(cx *core.Scope) bool {
+	env := cx.Env()
+	return !env.Simulated() && core.Untracked(cx, env.OS) == core.OSIOS && core.Untracked(cx, env.Idiom) != core.IdiomTV
 }
 
 // imagePress returns what a press on an image in no link does: report it
@@ -2278,17 +2301,17 @@ func onlyImages(content []Inline) ([]linkedImage, bool) {
 
 // inlineImage shows an image in a line of text styled style: the size it
 // asks for, else three quarters of a line tall at its natural aspect.
-func (r *renderer) inlineImage(im Image, style func() core.Style, link func(core.PressEvent), menu func(core.ContextMenuEvent), tip core.Node) core.Node {
+func (r *renderer) inlineImage(im Image, style func() core.Style, link func(core.PressEvent), menu func(core.ContextMenuEvent), iosMenu func() []core.MenuItem, tip core.Node) core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		press := link
 		if press == nil {
 			press = r.imagePress(im)
 		}
 		if r.tv.RenderImage != nil {
-			return r.renderedImage(cx, im, press, menu, tip, true, link != nil)
+			return r.renderedImage(cx, im, press, menu, iosMenu, tip, true, link != nil || menu != nil || iosMenu != nil)
 		}
 		natural := core.NewSignal(cx, core.Size{})
-		return around(tip, menu, core.Style{}, core.Image{
+		return around(tip, menu, iosMenu, core.Style{}, core.Image{
 			Source:  core.Src(im.Src),
 			Label:   im.Alt,
 			OnLoad:  natural.Set,
@@ -2322,14 +2345,17 @@ func (r *renderer) image(cx *core.Scope, im Image, url, title string) core.Node 
 	press := r.imagePress(im)
 	var tip core.Node
 	var menu func(core.ContextMenuEvent)
+	var iosMenu func() []core.MenuItem
 	if url != "" {
-		press, menu, tip = r.press(url), r.linkMenu(url), r.linkHint(url, title)
+		press = r.press(url)
+		menu, iosMenu = r.linkMenus(url)
+		tip = r.linkHint(url, title)
 	}
 	if r.tv.RenderImage != nil {
-		return r.renderedImage(cx, im, press, menu, tip, false, url != "")
+		return r.renderedImage(cx, im, press, menu, iosMenu, tip, false, url != "")
 	}
 	natural := core.NewSignal(cx, core.Size{})
-	return around(tip, menu, core.Style{AlignSelf: core.AlignStart, MaxWidth: core.Pct(100)}, core.Image{
+	return around(tip, menu, iosMenu, core.Style{AlignSelf: core.AlignStart, MaxWidth: core.Pct(100)}, core.Image{
 		Source: core.Src(im.Src),
 		Label:  im.Alt,
 		OnLoad: natural.Set,
@@ -2360,13 +2386,13 @@ func (r *renderer) linkHint(url, title string) core.Node {
 	return nil
 }
 
-// around is n with tip as its tooltip and menu hearing secondary clicks,
-// in a view styled style, or n alone without either.
-func around(tip core.Node, menu func(core.ContextMenuEvent), style core.Style, n core.Node) core.Node {
-	if tip == nil && menu == nil {
+// around is n with tip as its tooltip and menu / iosMenu hearing secondary clicks,
+// in a view styled style, or n alone without any.
+func around(tip core.Node, menu func(core.ContextMenuEvent), iosMenu func() []core.MenuItem, style core.Style, n core.Node) core.Node {
+	if tip == nil && menu == nil && iosMenu == nil {
 		return n
 	}
-	return core.View{Style: style, Tooltip: tip, OnContextMenu: menu, Children: []core.Node{n}}
+	return core.View{Style: style, Tooltip: tip, OnContextMenu: menu, IOS: core.IOSViewProps{ContextMenu: iosMenu}, Children: []core.Node{n}}
 }
 
 // alertTitle says a's title in the language the app shows under cx.
@@ -2401,10 +2427,10 @@ func (r *renderer) selectable(t core.Text) core.Text {
 // child starts rather than stretches: an attachment is measured in a
 // content-sized space much larger than the line, which is not the image's
 // size. As a block it stretches across the text. Outside a link it gives way to the controls inside it, which its name would hide from screen readers.
-func (r *renderer) renderedImage(cx *core.Scope, im Image, press func(core.PressEvent), menu func(core.ContextMenuEvent), tip core.Node, inline, linked bool) core.Node {
+func (r *renderer) renderedImage(cx *core.Scope, im Image, press func(core.PressEvent), menu func(core.ContextMenuEvent), iosMenu func() []core.MenuItem, tip core.Node, inline, linked bool) core.Node {
 	var style core.Style
 	if inline {
 		style.AlignItems = core.AlignStart
 	}
-	return core.View{Label: im.Alt, Role: core.RoleImage, YieldsToControls: !linked, OnPress: press, OnContextMenu: menu, Tooltip: tip, Style: style, Children: []core.Node{r.tv.RenderImage(cx, im)}}
+	return core.View{Label: im.Alt, Role: core.RoleImage, YieldsToControls: !linked, OnPress: press, OnContextMenu: menu, IOS: core.IOSViewProps{ContextMenu: iosMenu}, Tooltip: tip, Style: style, Children: []core.Node{r.tv.RenderImage(cx, im)}}
 }

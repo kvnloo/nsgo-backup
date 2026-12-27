@@ -473,22 +473,46 @@ func (a *App) half(selector string, kind driver.EventKind) {
 		match = m
 		index = 0
 		t := m.upTo(func(v *View) bool {
-			if !v.Events.Has(kind) {
-				return false
-			}
-			if kind == driver.EventContextMenu && v == m && v.Kind == KindText && len(v.Spans) > 0 {
-				i, _ := a.charsAt(selector, v)
-				if !driver.ContextMenuAt(v.Spans, i) {
-					return false
+			if v.Events.Has(kind) {
+				if kind == driver.EventContextMenu && v == m && v.Kind == KindText && len(v.Spans) > 0 {
+					i, _ := a.charsAt(selector, v)
+					if !driver.ContextMenuAt(v.Spans, i) {
+						return false
+					}
+					index = i
 				}
-				index = i
+				return true
 			}
-			return true
+			if kind == driver.EventContextMenu && !m.disabled(v) {
+				if v == m && v.Kind == KindText && len(v.Spans) > 0 {
+					i, _ := a.charsAt(selector, v)
+					if len(spanContextMenuAt(v, i)) > 0 {
+						index = i
+						return true
+					}
+				}
+				if len(v.contextMenu) > 0 {
+					return true
+				}
+			}
+			return false
 		})
-		return t, t != nil && (kind == driver.EventContextMenu || !m.disabled(t))
+		return t, t != nil && (kind == driver.EventContextMenu && t.Events.Has(kind) || !m.disabled(t))
 	})
 	_, at := v.center()
 	a.inputBy(driver.ModalityPointer)
+	if kind == driver.EventContextMenu && !v.Events.Has(kind) {
+		entries := v.contextMenu
+		if v == match && v.Kind == KindText {
+			if sp := spanContextMenuAt(v, index); len(sp) > 0 {
+				entries = sp
+			}
+		}
+		a.pressOutside(v, at)
+		a.openNativeContextMenu(entries, at)
+		a.done()
+		return
+	}
 	ev := a.pressEvent(v, at)
 	ev.Kind = kind
 	if kind == driver.EventContextMenu {
@@ -519,8 +543,16 @@ func (a *App) LongPress(selector string) {
 	var match *View
 	v := a.pick(selector, "pressable view", func(m *View) (*View, bool) {
 		t := m.upTo(func(v *View) bool {
-			return v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) ||
-				v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
+			if v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) || len(v.contextMenu) > 0 {
+				return true
+			}
+			if v == m && v.Kind == KindText && len(v.Spans) > 0 {
+				i, _ := a.charsAt(selector, v)
+				if len(spanContextMenuAt(v, i)) > 0 {
+					return true
+				}
+			}
+			return v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
 				v.Kind == KindInput && a.target != nil
 		})
 		match = m
@@ -530,6 +562,15 @@ func (a *App) LongPress(selector string) {
 	index := 0
 	if v == match && v.Kind == KindText && len(v.Spans) > 0 {
 		index, _ = a.charsAt(selector, v)
+	}
+	entries := spanContextMenuAt(v, index)
+	if len(entries) == 0 {
+		for p := v; p != nil; p = p.Parent {
+			if len(p.contextMenu) > 0 {
+				entries = p.contextMenu
+				break
+			}
+		}
 	}
 	if a.target != nil {
 		if v == match {
@@ -546,8 +587,14 @@ func (a *App) LongPress(selector string) {
 		// A finger rests as a person's does: past what a scroll view holds
 		// its content's touches back, with the test's clock going for what
 		// times the hold on the engine, as a context menu does.
+		if len(entries) > 0 {
+			hold = max(hold, 900*time.Millisecond)
+		}
 		hold = max(hold, defaultLongPress) + 200*time.Millisecond
 		a.target.pressWhile(at, hold, func() { a.target.advance(hold, true) })
+		if len(entries) > 0 {
+			a.openNativeContextMenu(entries, at)
+		}
 		a.done()
 		return
 	}
@@ -555,7 +602,23 @@ func (a *App) LongPress(selector string) {
 	a.touchAt(driver.GestureBegan, at, 0)
 	a.pressOutside(v, at)
 	ev := a.pressEvent(v, at)
-	ev.Kind, ev.Index = driver.EventPressDown, index
+	ev.Index = index
+	if len(entries) > 0 {
+		if pressable(v) {
+			ev.Kind = driver.EventPressDown
+			a.send(v, ev)
+		}
+		a.elapse(max(hold, defaultLongPress))
+		if pressable(v) {
+			ev.Kind = driver.EventPressUp
+			a.send(v, ev)
+		}
+		a.openNativeContextMenu(entries, at)
+		a.touchAt(driver.GestureEnded, at, max(hold, defaultLongPress))
+		a.done()
+		return
+	}
+	ev.Kind = driver.EventPressDown
 	a.send(v, ev)
 	a.elapse(hold)
 	ev.Kind = driver.EventLongPress
@@ -574,28 +637,49 @@ func (a *App) LongPressAt(selector string, at driver.Point) {
 	a.step("longPressAt(%s, %v, %v)", selector, at.X, at.Y)
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
 	page := m.pagePoint(at)
-	v := a.viewAtFrom(a.hitRoot(m), page, func(v *View) bool {
-		return v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) ||
-			v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
+	hears := func(v *View) bool {
+		if v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) || len(v.contextMenu) > 0 {
+			return true
+		}
+		if v.Kind == KindText && len(v.Spans) > 0 && len(spanContextMenuAt(v, v.textIndexAt(page))) > 0 {
+			return true
+		}
+		return v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
 			v.Kind == KindInput && a.target != nil
-	})
+	}
+	v := a.viewAtFrom(a.hitRoot(m), page, hears)
 	if v == nil {
-		v = m.upTo(func(v *View) bool {
-			return v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) ||
-				v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
-				v.Kind == KindInput && a.target != nil
-		})
+		v = m.upTo(hears)
 	}
 	if v == nil || m.disabled(v) {
 		a.failWithDumpf("nsgotest: nothing pressable at %v in %q", at, selector)
+	}
+	index := 0
+	if v.Kind == KindText && len(v.Spans) > 0 {
+		index = v.textIndexAt(page)
+	}
+	entries := spanContextMenuAt(v, index)
+	if len(entries) == 0 {
+		for p := v; p != nil; p = p.Parent {
+			if len(p.contextMenu) > 0 {
+				entries = p.contextMenu
+				break
+			}
+		}
 	}
 	hold := v.Props.DelayLongPress
 	if hold <= 0 {
 		hold = defaultLongPress
 	}
 	if a.target != nil {
+		if len(entries) > 0 {
+			hold = max(hold, 900*time.Millisecond)
+		}
 		hold = max(hold, defaultLongPress) + 200*time.Millisecond
 		a.target.pressWhile(page, hold, func() { a.target.advance(hold, true) })
+		if len(entries) > 0 {
+			a.openNativeContextMenu(entries, page)
+		}
 		a.done()
 		return
 	}
@@ -603,6 +687,22 @@ func (a *App) LongPressAt(selector string, at driver.Point) {
 	a.touchAt(driver.GestureBegan, page, 0)
 	a.pressOutside(v, page)
 	ev := a.pressEvent(v, page)
+	ev.Index = index
+	if len(entries) > 0 {
+		if pressable(v) {
+			ev.Kind = driver.EventPressDown
+			a.send(v, ev)
+		}
+		a.elapse(max(hold, defaultLongPress))
+		if pressable(v) {
+			ev.Kind = driver.EventPressUp
+			a.send(v, ev)
+		}
+		a.openNativeContextMenu(entries, page)
+		a.touchAt(driver.GestureEnded, page, max(hold, defaultLongPress))
+		a.done()
+		return
+	}
 	ev.Kind = driver.EventPressDown
 	a.send(v, ev)
 	a.elapse(hold)
@@ -649,17 +749,29 @@ func (a *App) RightClickAt(selector string, at driver.Point) {
 	page := m.pagePoint(at)
 	idx := 0
 	hears := func(v *View) bool {
-		if !v.Events.Has(driver.EventContextMenu) {
-			return false
-		}
-		if v.Kind == KindText && len(v.Spans) > 0 {
-			i := v.textIndexAt(page)
-			if !driver.ContextMenuAt(v.Spans, i) {
-				return false
+		if v.Events.Has(driver.EventContextMenu) {
+			if v.Kind == KindText && len(v.Spans) > 0 {
+				i := v.textIndexAt(page)
+				if !driver.ContextMenuAt(v.Spans, i) {
+					return false
+				}
+				idx = i
 			}
-			idx = i
+			return true
 		}
-		return true
+		if a.target == nil && !m.disabled(v) {
+			if v.Kind == KindText && len(v.Spans) > 0 {
+				i := v.textIndexAt(page)
+				if len(spanContextMenuAt(v, i)) > 0 {
+					idx = i
+					return true
+				}
+			}
+			if len(v.contextMenu) > 0 {
+				return true
+			}
+		}
+		return false
 	}
 	v := a.viewAtFrom(a.hitRoot(m), page, hears)
 	if v == nil {
@@ -675,6 +787,15 @@ func (a *App) RightClickAt(selector string, at driver.Point) {
 	}
 	a.inputBy(driver.ModalityPointer)
 	a.pressOutside(v, page)
+	if !v.Events.Has(driver.EventContextMenu) {
+		entries := spanContextMenuAt(v, idx)
+		if len(entries) == 0 {
+			entries = v.contextMenu
+		}
+		a.openNativeContextMenu(entries, page)
+		a.done()
+		return
+	}
 	ev := a.pressEvent(v, page)
 	ev.Kind = driver.EventContextMenu
 	ev.Count = 0

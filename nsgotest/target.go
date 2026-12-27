@@ -391,7 +391,7 @@ func (a *App) startTarget(view func(cx *core.Scope) core.Node, fn func(app *core
 	// Release input before the engine's cleanup. In particular, a native context menu can still be tracking outside the graph even if its close event has not reached the model yet.
 	a.t.Cleanup(func() {
 		t.logFailureSessionDiagnostic()
-		if a.popupID != 0 {
+		if a.popupID != 0 || a.popupMenu != nil {
 			_ = t.popupSurface().ChoosePopup(0)
 		}
 		t.releaseHeld()

@@ -4,7 +4,7 @@
 // absolutely positioned element per view. Text is measured with the
 // browser's own layout in a hidden element styled as the one that draws
 // it, so measuring and drawing agree. The browser loads and draws images
-// from their URIs, and alerts are dialogs drawn over the page.
+// from their URIs, and alerts and context menus are drawn over the page.
 //
 // In WebAssembly the engine goroutine shares the page's only thread, so
 // text is measured and batches are applied right where the engine asks.
@@ -215,6 +215,7 @@ type surface struct {
 	pressing       pressing
 	outside        []*view // views that report presses outside them
 	alerts         []*alert
+	popup          *popup // the context menu that shows, if any
 	scanner        *codeScanner
 	keys           []driver.KeyBinding // the keymap
 	keyMatcher     driver.KeyMatcher
@@ -2155,8 +2156,9 @@ func (s *surface) mount(b *driver.MountBatch) {
 			}
 			continue
 		case driver.ItemPopupMenu:
-			// No toasts; a page neither quits nor shows native menus, and
-			// the core never asks it to.
+			if fn, ok := webPopupMenus.Get(); ok {
+				fn(s, it)
+			}
 			continue
 		case driver.ItemPointerLock:
 			if fn, ok := webPointerLocks.Get(); ok {
@@ -4080,6 +4082,9 @@ func (s *surface) closeResources() {
 	if fn, ok := webAlertsClose.Get(); ok {
 		fn(s)
 	}
+	if fn, ok := webPopupMenuClose.Get(); ok {
+		fn(s)
+	}
 	s.teardownGlass()
 	for i, v := range s.views {
 		if v == nil {
@@ -4542,7 +4547,7 @@ func (s *surface) escape(e js.Value) {
 	if !s.owns() {
 		return
 	}
-	if len(s.alerts) == 0 && s.selectKey(e) {
+	if !s.covered() && s.selectKey(e) {
 		return
 	}
 	if e.Get("key").String() != "Escape" || composingKey(e) || e.Get("defaultPrevented").Bool() {

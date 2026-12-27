@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"maps"
 	"path/filepath"
 	"slices"
 	"time"
@@ -875,14 +876,14 @@ type popupMenu struct {
 	closed  func()
 }
 
-// PopupMenu is the core's part of desktop.PopupMenu and base.MenuButton, which apps use: macOS, Windows, Linux and Android show it. A confined owner shows one only as Scope.Confine allows, else closed runs at once.
+// PopupMenu is the core's part of desktop.PopupMenu and base.MenuButton, which apps use: macOS, Windows, Linux, Android and the web show it. A confined owner shows one only as Scope.Confine allows, else closed runs at once.
 func (cx *Scope) PopupMenu(items []MenuItem, at Point, closed func()) {
 	t := cx.tree()
 	if t == nil {
 		return
 	}
 	owner := cx.current()
-	if os := cx.Env().hostUntracked(); os != OSMacOS && os != OSWindows && os != OSLinux && os != OSAndroid ||
+	if os := cx.Env().hostUntracked(); os != OSMacOS && os != OSWindows && os != OSLinux && os != OSAndroid && os != OSWeb ||
 		!t.confinedMay(owner, refusedPresent, askedToPresent) {
 		if closed != nil {
 			t.within(owner, closed)
@@ -894,6 +895,7 @@ func (cx *Scope) PopupMenu(items []MenuItem, at Point, closed func()) {
 	// The menu before it can no longer report a choice.
 	t.popup = popupMenu{id: t.alertID, actions: map[uint32]menuAction{}, owner: owner, closed: closed}
 	entries := t.menuEntries(items, owner, t.popup.actions)
+	enableService(t, driver.PopupMenuEnabler.EnablePopupMenus)
 	t.commands = append(t.commands, driver.MountItem{Kind: driver.ItemPopupMenu, Payload: entries, Point: at,
 		Count: t.popup.id})
 	t.changed = true
@@ -919,20 +921,33 @@ func (t *Tree) popupClosed(id uint32, user bool) {
 	}
 }
 
-// viewMenu is what IOSViewProps.Menu gives a view: the entries sent and its actions' IDs in Tree.viewMenuActions.
+// viewMenu is what IOSViewProps.Menu or IOSViewProps.ContextMenu gives a view: the entries sent and its actions' IDs in Tree.viewMenuActions.
 type viewMenu struct {
 	entries []driver.MenuEntry
 	ids     []uint32
 	dirty   bool
 }
 
-// bindViewMenu sends the items menu returns as n's own menu (ItemViewMenu) on iOS, the only platform that opens one from a view. A confined owner's view has none, as Scope.Confine keeps a PopupMenu from it.
+// bindViewMenu sends the items menu returns as n's own primary-tap menu (ItemViewMenu) on iOS, the only platform that opens one from a view. A confined owner's view has none, as Scope.Confine keeps a PopupMenu from it.
 func (t *Tree) bindViewMenu(cx *Scope, n *node, menu func() []MenuItem) {
+	t.bindViewMenuSlot(cx, n, false, menu)
+}
+
+// bindViewContextMenu sends the items menu returns as n's own context menu (ItemViewMenu with On == true, UIContextMenuInteraction) on iOS. A confined owner's view has none.
+func (t *Tree) bindViewContextMenu(cx *Scope, n *node, menu func() []MenuItem) {
+	t.bindViewMenuSlot(cx, n, true, menu)
+}
+
+func (t *Tree) bindViewMenuSlot(cx *Scope, n *node, context bool, menu func() []MenuItem) {
 	if cx.Env().hostUntracked() != OSIOS || confinement(n.owner) != nil {
 		return
 	}
 	m := &viewMenu{}
-	n.ownExtra().viewMenu = m
+	if context {
+		n.ownExtra().contextMenu = m
+	} else {
+		n.ownExtra().viewMenu = m
+	}
 	forget := func() {
 		for _, id := range m.ids {
 			delete(t.viewMenuActions, id)
@@ -963,16 +978,92 @@ func (t *Tree) bindViewMenu(cx *Scope, n *node, menu func() []MenuItem) {
 	cx.Cleanup(forget)
 }
 
-// takeViewMenu has n's menu sent to the view it takes from o, whose menu there names items that went with o, or that menu taken away when n has none.
+// takeViewMenu has n's menus sent to the view it takes from o, whose menus there name items that went with o, or taken away when n has none.
 func takeViewMenu(o, n *node) {
-	had := o.viewMenu != nil && (o.viewMenu.dirty || len(o.viewMenu.entries) > 0)
-	if n.viewMenu == nil {
-		if !had {
-			return
+	if had := o.viewMenu != nil && (o.viewMenu.dirty || len(o.viewMenu.entries) > 0); n.viewMenu != nil || had {
+		if n.viewMenu == nil {
+			n.ownExtra().viewMenu = &viewMenu{}
 		}
-		n.ownExtra().viewMenu = &viewMenu{}
+		n.viewMenu.dirty = had || len(n.viewMenu.entries) > 0
 	}
-	n.viewMenu.dirty = had || len(n.viewMenu.entries) > 0
+	if had := o.contextMenu != nil && (o.contextMenu.dirty || len(o.contextMenu.entries) > 0); n.contextMenu != nil || had {
+		if n.contextMenu == nil {
+			n.ownExtra().contextMenu = &viewMenu{}
+		}
+		n.contextMenu.dirty = had || len(n.contextMenu.entries) > 0
+	}
+}
+
+func (t *Tree) forgetSpanMenu(sp *spanNode) {
+	for _, id := range sp.menuIDs {
+		delete(t.viewMenuActions, id)
+	}
+	sp.menuIDs = sp.menuIDs[:0]
+	sp.menu = nil
+}
+
+func (t *Tree) forgetSpanMenus(tn *textNode) {
+	if tn == nil {
+		return
+	}
+	for i := range tn.spans {
+		t.forgetSpanMenu(&tn.spans[i])
+	}
+}
+
+// resolveSpanMenu reads sp's iOS context menu again and returns its entries. A menu that reads as before keeps its items' IDs, so the one on screen still runs what is chosen from it and the text is not sent again.
+func (t *Tree) resolveSpanMenu(cx *Scope, n *node, sp *spanNode) []driver.MenuEntry {
+	if sp.iosMenu == nil || cx.Env().hostUntracked() != OSIOS || confinement(n.owner) != nil {
+		t.forgetSpanMenu(sp)
+		return nil
+	}
+	actions := map[uint32]menuAction{}
+	entries := t.viewMenuEntries(sp.iosMenu(), n.owner, actions)
+	if len(entries) > 0 && sameMenu(sp.menu, entries) {
+		if len(actions) > 0 {
+			moveMenuActions(sp.menu, entries, actions, t.viewMenuActions)
+		}
+		return sp.menu
+	}
+	t.forgetSpanMenu(sp)
+	if len(entries) == 0 {
+		return nil
+	}
+	if t.viewMenuActions == nil && len(actions) > 0 {
+		t.viewMenuActions = map[uint32]menuAction{}
+	}
+	sp.menuIDs = menuActionIDs(entries, sp.menuIDs)
+	maps.Copy(t.viewMenuActions, actions)
+	sp.menu = entries
+	return entries
+}
+
+// menuActionIDs appends the IDs of the actions in entries to ids, in their order.
+func menuActionIDs(entries []driver.MenuEntry, ids []uint32) []uint32 {
+	for i := range entries {
+		if id := entries[i].ID; id != 0 {
+			ids = append(ids, id)
+		}
+		ids = menuActionIDs(entries[i].Items, ids)
+	}
+	return ids
+}
+
+// sameMenuExact reports whether a and b hold the same items under the same IDs.
+func sameMenuExact(a, b []driver.MenuEntry) bool {
+	return sameMenu(a, b) && slices.Equal(menuActionIDs(a, nil), menuActionIDs(b, nil))
+}
+
+func sameSpanMenusExact(a, b []driver.TextSpan) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !sameMenuExact(driver.SpanMenu(&a[i]), driver.SpanMenu(&b[i])) {
+			return false
+		}
+	}
+	return true
 }
 
 // viewMenuEntries is menuEntries for a view's menu, which shows no icons or shortcuts: leaving them out keeps the desktops' menu icons out of apps that never show a menu.

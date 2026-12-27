@@ -71,7 +71,11 @@ type view struct {
 	up   *view
 	kids []*view
 	// menuButton is the button over v's content that opens its menu (ItemViewMenu), 0 when it has none: clear, or the glass that holds the content (backdropMenuGlass).
-	menuButton objc.ID
+	menuButton  objc.ID
+	menuEntries []driver.MenuEntry
+	// contextInteraction is the UIContextMenuInteraction on v.native for ItemViewMenu (On == true) or text span menus.
+	contextInteraction objc.ID
+	contextMenu        []driver.MenuEntry
 	// menuGlass is what menuButton's glass was last made of, and menuHolder the view in it that holds v's container.
 	menuGlass  menuGlass
 	menuHolder objc.ID
@@ -265,7 +269,8 @@ type surface struct {
 	test               *testOpen
 	// alerts are the alerts shown, by ID, kept for a test host or nsgo dev's
 	// automation to answer them.
-	alerts map[uint32]shownAlert
+	alerts           map[uint32]shownAlert
+	shownContextMenu *shownContextMenu
 	// opening is the document interaction showing the apps that open a
 	// file, kept while it shows.
 	opening objc.ID
@@ -517,6 +522,7 @@ func loadUIKit() {
 	registerSelection()
 	registerContent()
 	registerMenuButton()
+	registerContextMenu()
 	// The rule classes carry the views' methods too, as siblings of the
 	// plain classes: a view changes between them with object_setClass, so
 	// neither is a subclass of the other and a send to super reaches UIKit.
@@ -2707,6 +2713,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 				v.textReplaced()
 			}
 			v.spans = it.Text.Spans
+			v.syncContextMenu()
 			v.textChanged(it.Text.Text)
 			v.updateTextBackgrounds()
 			if v.selEnd > v.selStart || v.selectionLayer != 0 {
@@ -2732,7 +2739,11 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 		case driver.ItemViewMenu:
 			if !onTV() {
-				v.setMenu(it.Menu())
+				if it.On {
+					v.setContextMenu(it.Menu())
+				} else {
+					v.setMenu(it.Menu())
+				}
 			}
 		case driver.ItemCommitComposition:
 			if v.input != nil {
@@ -2956,6 +2967,7 @@ func (s *surface) delete(v *view, kept bool) {
 		v.input.dropMirror()
 	}
 	v.forgetMenu()
+	v.forgetContextMenu()
 	if v.tsel != nil {
 		v.resignText()
 		v.tsel = nil
@@ -3172,12 +3184,18 @@ func touchesBegan(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 	}
 	// A secondary click of a pointer opens a context menu.
 	const secondary = 1 << 1
-	if v != nil && v.events.Has(driver.EventContextMenu) && objc.Send[uint](event, sel("buttonMask"))&secondary != 0 {
-		if sl := v.surface.selecting; sl != nil {
-			sl.hideMenu()
+	if v != nil && objc.Send[uint](event, sel("buttonMask"))&secondary != 0 {
+		touch := touches.Send(selAnyObject)
+		if v.events.Has(driver.EventContextMenu) && !v.hasContextMenuAtTouch(touch) {
+			if sl := v.surface.selecting; sl != nil {
+				sl.hideMenu()
+			}
+			v.report(v.pointer(driver.EventContextMenu, touch, event))
+			return
 		}
-		v.report(v.pointer(driver.EventContextMenu, touches.Send(selAnyObject), event))
-		return
+		if menuTakesClick(v, touch) {
+			return // UIKit opens it.
+		}
 	}
 	if v == nil || !v.pressable() {
 		apple.Super(self, cmd, touches, event)

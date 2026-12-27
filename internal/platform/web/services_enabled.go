@@ -52,6 +52,8 @@ var (
 	webAwakeClear         driver.Service[func(*surface)]
 	webAlerts             driver.Service[func(*surface, *driver.AlertConfig)]
 	webAlertsClose        driver.Service[func(*surface)]
+	webPopupMenus         driver.Service[func(*surface, *driver.MountItem)]
+	webPopupMenuClose     driver.Service[func(*surface)]
 )
 
 // EnableImages implements driver.ImageEnabler.
@@ -231,4 +233,10 @@ func (*surface) EnableAwake() {
 func (*surface) EnableAlerts() {
 	webAlerts.Enable((*surface).showAlert)
 	webAlertsClose.Enable((*surface).closeAlerts)
+}
+
+// EnablePopupMenus implements driver.PopupMenuEnabler.
+func (*surface) EnablePopupMenus() {
+	webPopupMenus.Enable((*surface).showPopup)
+	webPopupMenuClose.Enable((*surface).closePopup)
 }

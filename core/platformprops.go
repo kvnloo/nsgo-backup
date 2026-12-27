@@ -12,6 +12,14 @@ type IOSViewProps struct {
 	BackdropMaterial BackdropMaterial
 	// Menu is the core's part of base.MenuButton, which apps use: the items of the system's menu a tap on the view opens, a UIMenu from a button that covers the view and takes its taps, listed top to bottom in their order wherever the menu opens. Read tracked, so the menu follows what it reads; none takes the menu away. Other platforms ignore it.
 	Menu func() []MenuItem
+	// ContextMenu is the core's part of base/textview.TextView's LinkMenu: the items of the system's context menu (UIContextMenuInteraction) a long press or secondary click on the view opens, listed top to bottom in their order wherever the menu opens. Read tracked, so the menu follows what it reads; none takes the menu away. Other platforms ignore it.
+	ContextMenu func() []MenuItem
+}
+
+// IOSSpanProps are a Span's props only iOS has.
+type IOSSpanProps struct {
+	// ContextMenu is the core's part of base/textview.TextView's LinkMenu: the items of the system's context menu (UIContextMenuInteraction) a long press or secondary click on the span's characters opens, listed top to bottom in their order wherever the menu opens. Read tracked, so the menu follows what it reads; none takes the menu away. Other platforms ignore it.
+	ContextMenu func() []MenuItem
 }
 
 // AndroidViewProps are a View's props only Android has.

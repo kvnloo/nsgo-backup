@@ -378,8 +378,8 @@ func (s *surface) pressOutside(e js.Value) {
 }
 
 func (s *surface) pressOutsideAt(target js.Value, x, y float64) {
-	// An alert or a scanner is over the app, as a window of its own.
-	if len(s.outside) == 0 || s.root == nil || len(s.alerts) > 0 || s.scanner != nil {
+	// An alert, a menu or a scanner is over the app, as a window of its own.
+	if len(s.outside) == 0 || s.root == nil || s.covered() || s.scanner != nil {
 		return
 	}
 	r := s.host.Call("getBoundingClientRect")

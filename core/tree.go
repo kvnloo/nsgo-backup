@@ -501,8 +501,9 @@ type nodeExtra struct {
 	yields, yielded bool
 
 	labels *labelRelations
-	// viewMenu is the system's menu a tap on the view opens (IOSViewProps.Menu).
-	viewMenu *viewMenu
+	// viewMenu is the system's menu a tap on the view opens (IOSViewProps.Menu);
+	// contextMenu is the system's context menu a long press or secondary click opens (IOSViewProps.ContextMenu).
+	viewMenu, contextMenu *viewMenu
 	// cellRecycle counts how many times a core.List cell wrapper has been spared or recycled,
 	// so active-descendant references never linger onto a cell reused for another row.
 	cellRecycle uint64
@@ -1426,6 +1427,9 @@ type spanNode struct {
 	press       func(PressEvent)
 	long        func(PressEvent)
 	contextMenu func(ContextMenuEvent)
+	iosMenu     func() []MenuItem
+	menu        []driver.MenuEntry
+	menuIDs     []uint32
 	enter       func(MouseEvent)
 	leave       func(MouseEvent)
 	tip         Node
@@ -3370,6 +3374,9 @@ func (t *Tree) mountView(cx *Scope, parent *node, v *View) {
 	if menu := v.IOS.Menu; menu != nil {
 		t.bindViewMenu(cx, n, menu)
 	}
+	if menu := v.IOS.ContextMenu; menu != nil {
+		t.bindViewContextMenu(cx, n, menu)
+	}
 }
 
 // liveRegion is the live region of a view or text with role and live: a status is a polite one unless it says otherwise, as ARIA's status is.
@@ -3487,6 +3494,7 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 		noScale: v.NoFontScaling, maxScale: v.MaxFontSizeMultiplier,
 		fit: v.AdjustsFontSizeToFit, minScale: max(v.MinimumFontScale, 0.1), lines: v.OnTextLayout, stale: true,
 		selectable: v.Selectable, minWidth: -1}
+	hasSpanMenus := false
 	for i, sp := range v.Spans {
 		if sp.Attachment != nil {
 			w := t.newNode(driver.KindView, n, cx)
@@ -3530,9 +3538,26 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 				}
 			})
 		}
+		if sp.IOS.ContextMenu != nil && sp.Attachment == nil && cx.Env().hostUntracked() == OSIOS && confinement(n.owner) == nil {
+			hasSpanMenus = true
+			cx.renderEffect(func() {
+				prev := n.text.spans[i].menu
+				next := t.resolveSpanMenu(cx, n, &n.text.spans[i])
+				if n.text.resolved && !sameMenuExact(prev, next) {
+					n.text.stale = true
+					t.markResolve(n)
+				}
+			})
+		}
+	}
+	if hasSpanMenus {
+		cx.Cleanup(func() { t.forgetSpanMenus(n.text) })
 	}
 	t.followSpanClasses(n)
 	if spansFn := v.SpansFunc; spansFn != nil {
+		if cx.Env().hostUntracked() == OSIOS && confinement(n.owner) == nil {
+			cx.Cleanup(func() { t.forgetSpanMenus(n.text) })
+		}
 		cx.renderEffect(func() {
 			spans := spansFn()
 			for i, sp := range spans {
@@ -3556,18 +3581,27 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 					(spans[i].OnPress == nil) == (old.press == nil) &&
 					(spans[i].OnLongPress == nil) == (old.long == nil) &&
 					(spans[i].OnContextMenu == nil) == (old.contextMenu == nil) &&
+					(spans[i].IOS.ContextMenu == nil) == (old.iosMenu == nil) &&
 					(spans[i].OnMouseEnter == nil) == (old.enter == nil) &&
 					(spans[i].OnMouseLeave == nil) == (old.leave == nil) &&
 					(spans[i].Tooltip == nil) == (old.tip == nil)
 			}
 			if same {
 				// The handlers and tooltips cannot be compared: the latest take them.
+				menuChanged := false
 				for i, sp := range spans {
 					if sp.Attachment == nil {
 						old := &n.text.spans[i]
-						old.press, old.long, old.contextMenu, old.enter, old.leave, old.tip = sp.OnPress, sp.OnLongPress, sp.OnContextMenu, sp.OnMouseEnter, sp.OnMouseLeave, sp.Tooltip
+						old.press, old.long, old.contextMenu, old.iosMenu, old.enter, old.leave, old.tip = sp.OnPress, sp.OnLongPress, sp.OnContextMenu, sp.IOS.ContextMenu, sp.OnMouseEnter, sp.OnMouseLeave, sp.Tooltip
+						prev := old.menu
+						next := t.resolveSpanMenu(cx, n, old)
+						menuChanged = menuChanged || !sameMenuExact(prev, next)
 						t.listenForSpan(cx, n, old)
 					}
+				}
+				if menuChanged {
+					n.text.stale = true
+					t.markResolve(n)
 				}
 				return
 			}
@@ -3579,6 +3613,7 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 					olds = append(olds, sp)
 				}
 			}
+			t.forgetSpanMenus(n.text)
 			kept := make([]bool, len(olds))
 			moved := false // the attachments' views, or their order, changed
 			k := 0         // the attachments so far
@@ -3588,7 +3623,9 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 				if sp.Attachment == nil {
 					style, cls := t.spanStyle(n, sp.Class, sp.Style)
 					n.text.spans = append(n.text.spans, textSpan(sp, sp.Content, style, cls))
-					t.listenForSpan(cx, n, &n.text.spans[len(n.text.spans)-1])
+					sn := &n.text.spans[len(n.text.spans)-1]
+					t.resolveSpanMenu(cx, n, sn)
+					t.listenForSpan(cx, n, sn)
 					continue
 				}
 				j := keptAttachment(olds, kept, sp)
@@ -4699,7 +4736,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 // styled style.
 func textSpan(sp Span, content string, style Style, cls *spanClasses) spanNode {
 	return spanNode{content: content, testID: sp.TestID, style: style, press: sp.OnPress, long: sp.OnLongPress,
-		contextMenu: sp.OnContextMenu, enter: sp.OnMouseEnter, leave: sp.OnMouseLeave, tip: sp.Tooltip, cls: cls}
+		contextMenu: sp.OnContextMenu, iosMenu: sp.IOS.ContextMenu, enter: sp.OnMouseEnter, leave: sp.OnMouseLeave, tip: sp.Tooltip, cls: cls}
 }
 
 func (tn *textNode) hasSpanContextMenu() bool {

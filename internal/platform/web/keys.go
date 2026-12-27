@@ -133,7 +133,7 @@ func composingKey(e js.Value) bool {
 // focusOnTyping gives the focus to the field that takes typed text (driver.MountItem.Field) as key press e starts some while nothing has it. The browser then types the key there.
 func (s *surface) focusOnTyping(e js.Value) {
 	v := s.view(s.typing)
-	if v == nil || v.kind != driver.KindInput || len(s.alerts) > 0 || e.Get("defaultPrevented").Bool() || e.Get("repeat").Bool() || composingKey(e) {
+	if v == nil || v.kind != driver.KindInput || s.covered() || e.Get("defaultPrevented").Bool() || e.Get("repeat").Bool() || composingKey(e) {
 		return
 	}
 	if el := s.doc.Get("activeElement"); el.Truthy() && !el.Equal(s.doc.Get("body")) && !el.Equal(s.doc.Get("documentElement")) && !el.Equal(s.host) {
@@ -290,7 +290,7 @@ func (s *surface) shortcut(e js.Value) {
 		s.keyMatcher.Reset()
 		return
 	}
-	if len(s.keys) == 0 || len(s.alerts) > 0 {
+	if len(s.keys) == 0 || s.covered() {
 		return
 	}
 	name, modifier := s.keyName(e)

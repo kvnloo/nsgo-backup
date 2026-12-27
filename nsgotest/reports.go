@@ -692,8 +692,8 @@ func (a *App) ClosePopup() {
 	}
 	if a.popupID != 0 {
 		a.postTo(a.popupTree, driver.Event{Kind: driver.EventMenuClosed, Count: a.popupID})
-		a.clearPopupMenu()
 	}
+	a.clearPopupMenu()
 	a.Settle()
 }
 
