@@ -108,6 +108,11 @@ __attribute__((objc_runtime_visible))
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, NSString *> *darkTokens;
 /// Hears each failure the app does not catch.
 @property (nonatomic, copy, nullable) void (^onError)(NSString *message);
+/// Hears once that the app has stopped by itself and this view will not
+/// draw again, with why when that is known: replace the view. A failure the
+/// app outlives calls only onError, and stopping or releasing the view
+/// calls neither.
+@property (nonatomic, copy, nullable) void (^onStopped)(NSString *_Nullable reason);
 /// Sees the URLs the app opens before the system: YES takes one.
 @property (nonatomic, copy, nullable) BOOL (^onOpenURL)(NSURL *url);
 #if !TARGET_OS_TV

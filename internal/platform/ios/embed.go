@@ -70,6 +70,11 @@ func StartEmbedded(resources string) {
 			return engine.OpenFileStorage(data)
 		},
 	})
+	registerEmbedClasses()
+}
+
+// registerEmbedClasses registers the classes the framework's header declares.
+func registerEmbedClasses() {
 	classContext = register("NSGoComponentContext", apple.Class("NSObject"), nil, []objc.MethodDef{
 		{Cmd: sel("emit:data:"), Fn: func(self objc.ID, _ objc.SEL, name, data objc.ID) {
 			if cx := contexts[self]; cx != nil {
@@ -93,6 +98,7 @@ type embedState struct {
 	params, dataDir, locale objc.ID
 	tokens, darkTokens      objc.ID
 	onError, onOpenURL      objc.ID
+	onStopped               objc.ID
 	fontScale               float64
 	// hostStyle is the overrideUserInterfaceStyle the host set, which an
 	// appearance the app forces hides; handlers are the host's blocks,
@@ -227,6 +233,8 @@ func embedMethods() []objc.MethodDef {
 		{Cmd: sel("setDarkTokens:"), Fn: setter(func(e *embedState) *objc.ID { return &e.darkTokens }, (*surface).applyTokens)},
 		{Cmd: sel("onError"), Fn: getter(func(e *embedState) objc.ID { return e.onError })},
 		{Cmd: sel("setOnError:"), Fn: setter(func(e *embedState) *objc.ID { return &e.onError }, nil)},
+		{Cmd: sel("onStopped"), Fn: getter(func(e *embedState) objc.ID { return e.onStopped })},
+		{Cmd: sel("setOnStopped:"), Fn: setter(func(e *embedState) *objc.ID { return &e.onStopped }, nil)},
 		{Cmd: sel("onOpenURL"), Fn: getter(func(e *embedState) objc.ID { return e.onOpenURL })},
 		{Cmd: sel("setOnOpenURL:"), Fn: setter(func(e *embedState) *objc.ID { return &e.onOpenURL }, (*surface).routeURLs)},
 		{Cmd: sel("preferredScreenEdgesDeferringSystemGestures"), Fn: func(self objc.ID, _ objc.SEL) uint {
@@ -307,6 +315,18 @@ func embedInit(self objc.ID, cmd objc.SEL, frame apple.CGRect) objc.ID {
 			if s.embed.onError != 0 {
 				apple.CallBlock(s.embed.onError, uintptr(apple.NSString(err.Error())))
 			}
+		})
+	}
+	s.host.OnStopped = func(err error) {
+		apple.OnMain(func() {
+			block := s.embed.onStopped
+			if s.closed || block == 0 {
+				return
+			}
+			// The host replaces the view here, which releases the block as it runs.
+			block.Send(sel("retain"))
+			defer block.Send(selRelease)
+			apple.CallBlock(block, uintptr(apple.NSString(err.Error())))
 		})
 	}
 	views[self] = &view{surface: s}
@@ -419,7 +439,7 @@ func (s *surface) releaseEmbed() {
 	if e == nil {
 		return
 	}
-	for _, o := range []*objc.ID{&e.params, &e.dataDir, &e.locale, &e.tokens, &e.darkTokens, &e.onError, &e.onOpenURL} {
+	for _, o := range []*objc.ID{&e.params, &e.dataDir, &e.locale, &e.tokens, &e.darkTokens, &e.onError, &e.onStopped, &e.onOpenURL} {
 		if *o != 0 {
 			o.Send(selRelease)
 			*o = 0

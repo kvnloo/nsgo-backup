@@ -49,6 +49,7 @@ view.handle("time") { _, reply in reply(Date().description, nil) }
 view.send("message", ["text": "Hello"])    // cx.OnHostEvent("message", …)
 view.onOpenURL = { url in router.open(url) }
 view.onError = { message in log(message) }
+view.onStopped = { reason in replace(view) } // see "When the app stops"
 view.register(component: "host.badge") { context in Badge(context) }
 ```
 
@@ -82,6 +83,7 @@ app.handle("time", (data, reply) -> reply.resolve(now()));
 app.handle("tapped", (data, reply) -> status.setText("tapped " + ((Map<?, ?>) data).get("count")));
 app.setOpenUrlHandler(url -> router.open(url));
 app.setErrorListener(message -> log(message));
+app.setStoppedListener(reason -> replace(app)); // see "When the app stops"
 app.registerComponent("host.badge", Badge::new);
 ```
 
@@ -206,6 +208,42 @@ core.Native{
 
 Register it with `register(component:)` on iOS, `registerComponent` on Android or `nsgo.Component` on desktop. The web has none.
 
+## When the app stops
+
+On iOS, tvOS and Android a view tells its host of two things on the main thread:
+
+- `onError` / `setErrorListener` hears every failure the app does not catch. The app outlives most of them, such as a panic in an event handler, so keep the view.
+- `onStopped` / `setStoppedListener` hears once that the app has stopped by itself and the view will not draw again: it failed to start, its engine failed, or its Android process ended, as when the system reclaims memory. The reason is null when none is known.
+
+Show a new view in place of the stopped one:
+
+```swift
+func show(in parent: UIView) {
+	let view = NSGoView(frame: parent.bounds)
+	view.onStopped = { [weak self, weak view] _ in
+		view?.removeFromSuperview()
+		self?.show(in: parent)
+	}
+	parent.addSubview(view)
+}
+```
+
+```java
+void show(ViewGroup parent) {
+	NsgoView app = new NsgoView(parent.getContext());
+	app.setStoppedListener(reason -> {
+		app.stop();
+		parent.removeView(app);
+		show(parent);
+	});
+	parent.addView(app);
+}
+```
+
+- An app that cannot start stops again at once, so limit how often you replace it.
+- With an `NsgoEngine` of your own, call `engine.destroy()` and give the new view a new engine. A detached view hears nothing: check `engine.isAlive()` before attaching it again.
+- Stopping or releasing the view, or destroying its engine, calls neither.
+
 ## Settings
 
-`tokens` overrides theme colors by role, such as `accent`. The host also sets the language, text size, appearance and data folder, and hears errors. A panic stops only that view's app; make a new view to restart it. `-embed` builds no windows, menus or tray icons: those are the host's.
+`tokens` overrides theme colors by role, such as `accent`. The host also sets the language, text size, appearance and data folder, and hears errors. A failure in one view's app leaves the others running. `-embed` builds no windows, menus or tray icons: those are the host's.

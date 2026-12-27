@@ -669,6 +669,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         void onError(String message);
     }
 
+    /** Hears once, on the UI thread, that the app has stopped by itself and this view will not draw again; reason is null when it is not known, as when the system ends the process. */
+    public interface StoppedListener {
+        void onStopped(String reason);
+    }
+
     public NsgoView(Context context) {
         this(context, (android.util.AttributeSet) null);
     }
@@ -1328,6 +1333,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         .put((byte) Protocol.SURFACE_RESYNC).putLong(generation).array());
             }
         }
+        String stopped = engine.stopReason();
+        if (stopped != null) onAppStopped(stopped);
     }
 
     /** Sends SURFACE_ATTACH with surface ID, 64-bit generation, current size/folds, and environment. */
@@ -1481,6 +1488,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     public void setErrorListener(ErrorListener listener) {
         host.errors = listener;
+    }
+
+    /**
+     * Hears that the app has stopped for good: its process ended, or its start or its engine failed. Replace the view then. A failure the app outlives calls only the error listener, and stopping the view or its engine calls neither.
+     */
+    public void setStoppedListener(StoppedListener listener) {
+        host.stops = listener;
     }
 
     /**
@@ -2411,6 +2425,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (error != null) Log.i(TAG, "app process ended: " + error);
         // Leave back to the system from now on; the app's components, network callback and decoders go with it. The reader has passed on its last message, so nothing decodes after this.
         ui.post(this::release);
+    }
+
+    @Override
+    public void onAppStopped(String reason) {
+        ui.post(() -> {
+            // The host may have let the view or its engine go since.
+            if (attached && !engine.destroyed()) host.stopped(reason);
+        });
     }
 
     @Override

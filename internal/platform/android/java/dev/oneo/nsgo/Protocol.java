@@ -848,6 +848,7 @@ final class Protocol {
     static final int CALL_CALL = 1;
     static final int CALL_OPEN_URL = 2;
     static final int CALL_ERROR = 3;
+    static final int CALL_STOPPED = 4;
 
     // The parts of an image request an IMAGE message carries.
     static final int IMAGE_PLACEHOLDER = 0;

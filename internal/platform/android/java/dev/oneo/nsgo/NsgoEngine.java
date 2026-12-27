@@ -67,6 +67,9 @@ public final class NsgoEngine {
         /** The process ended, by itself or through destroy; called once, after the last message. */
         void onProcessEnded(IOException error);
 
+        /** The app ended by itself, not through destroy, and draws no more, with why when that is known. Its process may still run; before onProcessEnded once that ends. */
+        default void onAppStopped(String reason) {}
+
         void onLog(String line);
 
         /** A recording's sender has sent its reports. */
@@ -122,6 +125,10 @@ public final class NsgoEngine {
     private final ReentrantReadWriteLock bulkPriority = new ReentrantReadWriteLock(true);
     private boolean readerStarted;
     private boolean closed;
+    /** The host or the runtime ended the process with destroy, rather than the process by itself. */
+    private volatile boolean destroyed;
+    /** Why the app ended by itself while its process runs on, null while it has not. */
+    private String stopReason;
     /** Tells the process of the device's time zone changes while it runs. */
     private BroadcastReceiver zones;
     /** Forwards ComponentCallbacks2 memory warnings while the process runs. */
@@ -683,6 +690,17 @@ public final class NsgoEngine {
      * Stops the process, waits (with a bounded timeout, escalating to destroyForcibly()) for it to exit, and releases the pipe; it is safe to call twice. Attached views hear of it through onProcessEnded once the reader has passed the last message, or at once if no reader runs.
      */
     public void destroy() {
+        destroyed = true;
+        close();
+    }
+
+    /** Whether destroy ended the engine, rather than its process by itself. */
+    boolean destroyed() { return destroyed; }
+
+    /** Why the app ended by itself though its process still runs, null while it has not. */
+    synchronized String stopReason() { return stopReason; }
+
+    private void close() {
         List<Listener> idle = null;
         ProcessHandler handler = null;
         NsgoBillingBridge detachedBridge = null;
@@ -844,6 +862,10 @@ public final class NsgoEngine {
                     VoiceSession.message(application, this, Arrays.copyOfRange(message.payload, 1, message.payload.length));
                     continue;
                 }
+                if (message.kind == Protocol.HOST_CALL && message.payload.length > 0 && (message.payload[0] & 0xff) == Protocol.CALL_STOPPED) {
+                    appStopped(message.payload);
+                    continue;
+                }
                 if (message.kind == Protocol.TEXT_REQUEST) {
                     write(Protocol.TEXT_REPLY, text.request(message.payload));
                     continue;
@@ -906,7 +928,7 @@ public final class NsgoEngine {
             failure = e;
         }
         // A corrupt pipe or rejected handshake cannot be resynchronized; do not leave its writer running.
-        if (failure != null) destroy();
+        if (failure != null) close();
         text.close();
         stateStore.clearAll();
         RecordingService.ownerEnded(this);
@@ -947,8 +969,20 @@ public final class NsgoEngine {
             }
         }
         for (Listener l : attached) {
+            if (!destroyed) l.onAppStopped(failure != null ? failure.getMessage() : null);
             l.onProcessEnded(failure);
         }
+    }
+
+    /** Tells every attached view that the one app they show ended by itself; a view attached later reads stopReason. */
+    private void appStopped(byte[] payload) throws IOException {
+        String reason = Protocol.readString(new DataInputStream(new ByteArrayInputStream(payload, 1, payload.length - 1)));
+        List<Listener> attached;
+        synchronized (this) {
+            stopReason = reason;
+            attached = snapshotListeners();
+        }
+        for (Listener l : attached) l.onAppStopped(reason);
     }
 
     /**

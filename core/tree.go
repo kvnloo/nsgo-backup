@@ -1720,6 +1720,9 @@ func (t *Tree) Mount(app func(cx *Scope) Node) {
 	})
 }
 
+// Empty reports whether nothing is mounted: neither an element nor a region that may show one later.
+func (t *Tree) Empty() bool { return len(t.view.children) == 0 }
+
 func (t *Tree) mountDevOverlay() {
 	if !devtools.Available || t.overlayMounted {
 		return

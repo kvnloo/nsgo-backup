@@ -389,6 +389,8 @@ type HostOptions struct {
 	// OnError hears each failure the app does not catch, after the log,
 	// on the engine goroutine; it must not block.
 	OnError func(error)
+	// OnStopped hears once, after OnError and under its rules, that the app ended by itself and will not draw again, with the failure that ended it: the engine faulted, or starting the app failed and left nothing to show. Close does not call it.
+	OnStopped func(error)
 	// DataDir is the app's data directory, its storage's, instead of the system's for the app's ID; its logs directory goes in DataDir/logs and its configuration directory in DataDir.
 	DataDir string
 }
@@ -745,11 +747,21 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 	var pendingFrames []*stepFrameRequest
 	var taken []message
 	var carry []message
+	var failure error // the last failure reported
 	report := func(err error) {
+		failure = err
 		logging.Errorf("nsgo: the app failed: %v", err)
 		if opts.Host.OnError != nil {
 			opts.Host.OnError(err)
 		}
+	}
+	stopped := false
+	reportStopped := func(err error) {
+		if stopped || opts.Host.OnStopped == nil {
+			return
+		}
+		stopped = true
+		opts.Host.OnStopped(err)
 	}
 	// Always close e.exited and wake commit waiters, even if opts.CheckCommits
 	// re-panics during fault handling below. Remove TestTempDir only after the
@@ -766,6 +778,13 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 		var err error
 		if fault != nil {
 			err = &core.PanicError{Value: fault, Stack: debug.Stack()}
+		}
+		// A fault while the app ends for its host is not an end of the app's own.
+		closing := false
+		select {
+		case <-e.done:
+			closing = true
+		default:
 		}
 		// Stop accepting work before cleanup callbacks can post any more.
 		e.stop()
@@ -792,6 +811,9 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 				faultCleanup(func() { s.p.Mount(destroyed()) })
 			}
 			faultCleanup(func() { report(err) })
+			if !closing {
+				faultCleanup(func() { reportStopped(err) })
+			}
 		}
 		if fault != nil && opts.CheckCommits {
 			panic(fault)
@@ -1154,6 +1176,10 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 		start = time.Now()
 	}
 	tree.Mount(app)
+	if failure != nil && tree.Empty() {
+		// Nothing of the app is left to run again and show something.
+		reportStopped(failure)
+	}
 	initCommitStart := time.Now()
 	if commit(start) {
 		e.recordCommit(time.Since(initCommitStart))
