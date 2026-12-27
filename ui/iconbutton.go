@@ -52,6 +52,18 @@ type IconButton struct {
 	Style core.Style
 }
 
+var (
+	iconButtonGhostHoverStyle     = core.Style{Background: Alpha(core.ColorText, 0.08)}
+	iconButtonGhostActiveStyle    = core.Style{Background: Alpha(core.ColorText, 0.14)}
+	iconButtonSelectedActiveStyle = core.Style{Background: Alpha(core.ColorText, 0.18)}
+
+	iconButtonPrimaryGroupStyle = core.GroupStyle{Hover: &buttonPrimaryHover, Active: &buttonPrimaryPressed}
+	iconButtonInsetHoverStyle   = core.Style{Background: Mix(ColorInset, core.ColorText, 0.08)}
+	iconButtonInsetActiveStyle  = core.Style{Background: Mix(ColorInset, core.ColorText, 0.14)}
+	iconButtonInsetGroupStyle   = core.GroupStyle{Hover: &iconButtonInsetHoverStyle, Active: &iconButtonInsetActiveStyle}
+	iconButtonRaisedGroupStyle  = core.GroupStyle{Hover: &surfaceHoverStyle, Active: &surfacePressedStyle}
+)
+
 // Render implements core.Node.
 func (b IconButton) Render(cx *core.Scope) core.Node {
 	if b.Variant != IconButtonGhost {
@@ -67,29 +79,29 @@ func (b IconButton) Render(cx *core.Scope) core.Node {
 	}
 	style := core.Style{Width: core.Pt(size), Height: core.Pt(size), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 		CornerRadius: 8, Color: core.ColorText, Disabled: Dimmed(), FocusVisible: FocusRing(-2),
-		Selected: &core.Style{Background: Alpha(core.ColorText, 0.1)}}
+		Selected: &listSelectedStyle}
 	styleFunc := func() core.Style { return core.Style{Transition: stateMotion(cx)} }
 	if b.Selected == nil {
-		style.Hover = &core.Style{Background: Alpha(core.ColorText, 0.08)}
-		style.Active = &core.Style{Background: Alpha(core.ColorText, 0.14)}
+		style.Hover = &iconButtonGhostHoverStyle
+		style.Active = &iconButtonGhostActiveStyle
 	} else {
 		styleFunc = func() core.Style {
 			// A selected button's hover and press go a step past its fill, as state styles merge over Selected.
-			var hover, press float32 = 0.08, 0.14
 			if b.Selected() {
-				hover, press = 0.14, 0.18
+				s := core.Style{Transition: stateMotion(cx), Hover: &iconButtonGhostActiveStyle, Active: &iconButtonSelectedActiveStyle}
+				if is(b.Disabled) {
+					// A disabled view leaves its Selected style out.
+					s = s.Merge(*mergeStyle(style, b.Style).Selected)
+				}
+				return s
 			}
-			s := core.Style{Transition: stateMotion(cx), Hover: &core.Style{Background: Alpha(core.ColorText, hover)}, Active: &core.Style{Background: Alpha(core.ColorText, press)}}
-			if b.Selected() && is(b.Disabled) {
-				// A disabled view leaves its Selected style out.
-				s = s.Merge(*style.Merge(b.Style).Selected)
-			}
-			return s
+			return core.Style{Transition: stateMotion(cx), Hover: &iconButtonGhostHoverStyle, Active: &iconButtonGhostActiveStyle}
 		}
 	}
+	glyphSize := b.glyph(size, 0.6)
 	icon := core.Icon{
 		SVGFunc: b.Icon,
-		Style:   core.Style{Width: core.Pt(b.glyph(size, 0.6)), Height: core.Pt(b.glyph(size, 0.6))},
+		Style:   core.Style{Width: core.Pt(glyphSize), Height: core.Pt(glyphSize)},
 	}
 	if b.Tint != nil {
 		icon.StyleFunc = func() core.Style { return core.Style{Color: b.Tint()} }
@@ -112,7 +124,7 @@ func (b IconButton) circle(cx *core.Scope) core.Node {
 	switch {
 	case primary:
 		faceStyle.Background = core.ColorAccent
-		faceStyle.GroupStyle = &core.GroupStyle{Hover: &core.Style{Background: core.ColorAccentHover}, Active: &core.Style{Background: core.ColorAccentPressed}}
+		faceStyle.GroupStyle = &iconButtonPrimaryGroupStyle
 	case filled:
 		if b.Fill != nil {
 			faceStyleFunc = func() core.Style {
@@ -122,20 +134,21 @@ func (b IconButton) circle(cx *core.Scope) core.Node {
 			}
 		} else {
 			faceStyle.Background = ColorInset
-			faceStyle.GroupStyle = &core.GroupStyle{Hover: &core.Style{Background: Mix(ColorInset, core.ColorText, 0.08)}, Active: &core.Style{Background: Mix(ColorInset, core.ColorText, 0.14)}}
+			faceStyle.GroupStyle = &iconButtonInsetGroupStyle
 		}
 	default:
 		faceStyle.Background, faceStyle.BorderWidth, faceStyle.BorderColor = ColorRaised, 1, core.ColorBorder
-		faceStyle.GroupStyle = &core.GroupStyle{Hover: &core.Style{Background: core.ColorSurfaceHover}, Active: &core.Style{Background: core.ColorSurfacePressed}}
+		faceStyle.GroupStyle = &iconButtonRaisedGroupStyle
 		faceStyleFunc = func() core.Style {
-			s := FinOf(cx).Raised().Style()
+			s := raisedShadowStyle(cx)
 			s.Transition = stateMotion(cx)
 			return s
 		}
 	}
+	glyphSize := b.glyph(size, 0.45)
 	icon := core.Icon{
 		SVGFunc: b.Icon,
-		Style:   core.Style{Width: core.Pt(b.glyph(size, 0.45)), Height: core.Pt(b.glyph(size, 0.45))},
+		Style:   core.Style{Width: core.Pt(glyphSize), Height: core.Pt(glyphSize)},
 	}
 	faceStyle.Color = core.ColorText
 	if primary {
@@ -151,6 +164,9 @@ func (b IconButton) circle(cx *core.Scope) core.Node {
 
 // styled is look with Style over it.
 func (b IconButton) styled(look func() core.Style) func() core.Style {
+	if b.Style.IsZero() {
+		return look
+	}
 	return func() core.Style { return look().Merge(b.Style) }
 }
 

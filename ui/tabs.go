@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -31,7 +31,12 @@ const (
 )
 
 // tabsSlide is how the indicator moves to the selected tab.
-var tabsSlide = core.Transition{Duration: 180 * time.Millisecond, Easing: core.EaseOut, Properties: core.TransitionLayout}
+var (
+	tabsSlide           = core.Transition{Duration: 180 * time.Millisecond, Easing: core.EaseOut, Properties: core.TransitionLayout}
+	tabSelectedStyle    = core.Style{Color: core.ColorText}
+	tabsDarkPillShadows = []core.BoxShadow{Shadow(0, 1, 2, 0, Black(0.16))}
+	displayNoneStyle    = core.Style{Display: core.DisplayNone}
+)
 
 // Tabs picks one of Options: a tab list whose content the app shows beside
 // it, or a segmented control. One indicator marks the selected tab and
@@ -73,18 +78,20 @@ func (t Tabs[T]) Render(cx *core.Scope) core.Node {
 		}
 		return t.Options
 	}
-	selected := func() int {
+	selectedMemo := core.NewMemo(cx, func() int {
 		if t.Value == nil {
 			return 0
 		}
 		v := t.Value()
 		return slices.IndexFunc(options(), func(o Option[T]) bool { return o.Value == v })
-	}
+	})
+	selected := selectedMemo.Get
 	list := core.Style{Direction: core.Row, Gap: 4}
 	height, text, pad := t.Size.Height(), t.Size.text(), t.Size.inset()-2
 	tab := core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 6,
 		Padding: core.Symmetric(pad-4, pad), CornerRadius: RadiusControl, FontSize: text.FontSize, LineHeight: text.LineHeight, FontWeight: Regular}
 	if !underline {
+		list.Background = Alpha(core.ColorText, 0.06)
 		list.Padding, list.Gap, list.CornerRadius = core.All(2), 2, RadiusFull
 		tab.Height, tab.Padding, tab.CornerRadius = core.Pt(height), core.Symmetric(0, pad), height/2
 	}
@@ -125,6 +132,7 @@ func (t Tabs[T]) Render(cx *core.Scope) core.Node {
 		}
 	})
 	env := cx.Env()
+	hasIndicatorStyle := !t.IndicatorStyle.IsZero()
 	indicator := core.View{PointerEvents: core.PointerEventsNone, OnTransitionEnd: func() { sliding.Set(false) }, StyleFunc: func() core.Style {
 		var f core.Bounds
 		selectedIndex := selected()
@@ -159,50 +167,89 @@ func (t Tabs[T]) Render(cx *core.Scope) core.Node {
 				color = t.IndicatorColor()
 			}
 			s.CornerRadius, s.Background = height/2, color
-			return s.Merge(t.IndicatorStyle)
+			if hasIndicatorStyle {
+				return s.Merge(t.IndicatorStyle)
+			}
+			return s
 		}
 		s.Left, s.Top, s.Width, s.Height = core.Pt(left), core.Pt(f.Origin.Y), core.Pt(f.Size.Width), core.Pt(f.Size.Height)
 		s.CornerRadius = f.Size.Height / 2
 		if cx.Dark() {
 			s.Background = Alpha(core.ColorText, 0.14)
-			s.Shadows = shadows(Shadow(0, 1, 2, 0, Black(0.16)))
+			s.Shadows = tabsDarkPillShadows
+			if hasIndicatorStyle {
+				return s.Merge(t.IndicatorStyle)
+			}
+			return s
+		}
+		s = FinOf(cx).Pill().Over(s)
+		if hasIndicatorStyle {
 			return s.Merge(t.IndicatorStyle)
 		}
-		return FinOf(cx).Pill().Over(s).Merge(t.IndicatorStyle)
+		return s
 	}}
 	// Selection keeps the weight, so it never moves the labels.
-	tabLook := core.Style{Color: Alpha(core.ColorText, 0.6), Selected: &core.Style{Color: core.ColorText}, FocusVisible: FocusRing(-2), Disabled: Dimmed()}
-	mergedTab := tab.Merge(tabLook).Merge(t.TabStyle)
-	if t.TabStyle.Selected != nil {
-		chosen := tabLook.Selected.Merge(*t.TabStyle.Selected)
-		mergedTab.Selected = &chosen
+	mergedTab := tab
+	mergedTab.Color = Alpha(core.ColorText, 0.6)
+	mergedTab.Selected = &tabSelectedStyle
+	mergedTab.FocusVisible = FocusRing(-2)
+	mergedTab.Disabled = Dimmed()
+	hasTabStyle := !t.TabStyle.IsZero()
+	if hasTabStyle {
+		mergedTab = mergedTab.Merge(t.TabStyle)
+		if t.TabStyle.Selected != nil {
+			chosen := tabSelectedStyle.Merge(*t.TabStyle.Selected)
+			mergedTab.Selected = &chosen
+		}
+	}
+	var contentWrapStyle core.Style
+	if underline && t.IndicatorFit == TabsIndicatorContent {
+		look := tab
+		if hasTabStyle {
+			look = look.Merge(t.TabStyle)
+		}
+		contentWrapStyle = core.Style{Direction: look.Direction, AlignItems: look.AlignItems, Gap: look.Gap}
 	}
 	tabs := []core.Node{indicator, core.Each(options, func(o Option[T]) T { return o.Value }, func(rowCx *core.Scope, item func() Option[T], index func() int) core.Node {
 		o := item()
 		label := func() string { return item().label() }
 		f := frame(o.Value)
-		content := contentFrame(o.Value)
-		children := []core.Node{o.Content}
-		if o.Content == nil {
-			children = nil
+		var content *core.Signal[core.Bounds]
+		if underline && t.IndicatorFit == TabsIndicatorContent {
+			content = contentFrame(o.Value)
+		}
+		var children []core.Node
+		if o.Content != nil {
+			children = []core.Node{o.Content}
+		} else {
+			hasLabel := t.OptionsFunc != nil || o.LabelFunc != nil || o.Label != ""
+			capN := 0
 			if o.Icon != nil {
-				sz := t.Size.mark()
-				children = append(children, core.Icon{SVGFunc: o.Icon, Style: core.Style{Width: core.Pt(sz), Height: core.Pt(sz)}})
+				capN++
 			}
-			if t.OptionsFunc != nil || o.LabelFunc != nil || o.Label != "" {
-				children = append(children, core.Text{ContentFunc: label, MaxLines: 1,
-					StyleFunc: func() core.Style {
-						if label() == "" {
-							return core.Style{Display: core.DisplayNone}
-						}
-						return core.Style{}
-					}})
+			if hasLabel {
+				capN++
+			}
+			if capN > 0 {
+				children = make([]core.Node, 0, capN)
+				if o.Icon != nil {
+					sz := t.Size.mark()
+					children = append(children, core.Icon{SVGFunc: o.Icon, Style: core.Style{Width: core.Pt(sz), Height: core.Pt(sz)}})
+				}
+				if hasLabel {
+					children = append(children, core.Text{ContentFunc: label, MaxLines: 1,
+						StyleFunc: func() core.Style {
+							if label() == "" {
+								return displayNoneStyle
+							}
+							return core.Style{}
+						}})
+				}
 			}
 		}
-		if underline && t.IndicatorFit == TabsIndicatorContent {
+		if content != nil {
 			// The wrapper lays the content out as the tab would, so only the indicator measures it.
-			look := tab.Merge(t.TabStyle)
-			children = []core.Node{core.View{Style: core.Style{Direction: look.Direction, AlignItems: look.AlignItems, Gap: look.Gap}, OnLayout: content.Set, Children: children}}
+			children = []core.Node{core.View{Style: contentWrapStyle, OnLayout: content.Set, Children: children}}
 		}
 		return base.Tab{Selected: func() bool { return selected() == index() }, Disabled: func() bool { return item().Disabled != nil && item().Disabled() },
 			OnPress: func(core.PressEvent) {
@@ -212,15 +259,20 @@ func (t Tabs[T]) Render(cx *core.Scope) core.Node {
 			},
 			OnLayout: f.Set, Style: mergedTab, Children: children, LabelFunc: label, TestID: o.TestID}
 	})}
-	if !underline {
-		list = core.Style{Background: Alpha(core.ColorText, 0.06)}.Merge(list)
-	}
+	hasStyle := !t.Style.IsZero()
 	var listStyleFunc func() core.Style
 	if t.Equal {
 		listStyleFunc = func() core.Style {
-			return core.Style{GridTemplateColumns: core.GridTracks(fmt.Sprintf("repeat(%d, minmax(0, 1fr))", max(1, len(options()))))}.Merge(t.Style)
+			s := core.Style{GridTemplateColumns: core.GridTracks("repeat(" + strconv.Itoa(max(1, len(options()))) + ", minmax(0, 1fr))")}
+			if hasStyle {
+				return s.Merge(t.Style)
+			}
+			return s
 		}
 	}
+	if hasStyle {
+		list = list.Merge(t.Style)
+	}
 	// The tabs always run in a row, so Up and Down stay the page's.
-	return base.Tabs{Axis: new(base.Horizontal), Style: list.Merge(t.Style), StyleFunc: listStyleFunc, OnLayout: func(b core.Bounds) { width.Set(b.Size.Width) }, Children: tabs, Label: t.Label, LabelFunc: t.LabelFunc, TestID: t.TestID}
+	return base.Tabs{Axis: new(base.Horizontal), Style: list, StyleFunc: listStyleFunc, OnLayout: func(b core.Bounds) { width.Set(b.Size.Width) }, Children: tabs, Label: t.Label, LabelFunc: t.LabelFunc, TestID: t.TestID}
 }

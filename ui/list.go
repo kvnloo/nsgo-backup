@@ -53,13 +53,19 @@ type List struct {
 	RowStyleFunc func() core.Style
 }
 
+var (
+	listRowFocusStyle = core.Style{OutlineWidth: 2, OutlineColor: core.ColorFocus, OutlineOffset: -2}
+	listBaseStyle     = core.Style{CornerRadius: RadiusControl, FocusVisible: FocusRing(2)}
+	listPaddingStyle  = core.Style{Padding: core.All(4)}
+)
+
 // rowLook is a row's colors in a List or a Tree: the chosen rows' and the
 // ring of the keyboard's cursor.
 func rowLook(interactive bool) core.Style {
 	s := core.Style{Color: core.ColorText}
 	if interactive {
-		s.Selected = &core.Style{Background: Alpha(core.ColorText, 0.1)}
-		s.Focus = &core.Style{OutlineWidth: 2, OutlineColor: core.ColorFocus, OutlineOffset: -2}
+		s.Selected = &listSelectedStyle
+		s.Focus = &listRowFocusStyle
 	}
 	return s
 }
@@ -68,11 +74,13 @@ func rowLook(interactive bool) core.Style {
 func (l List) Render(cx *core.Scope) core.Node {
 	interactive := l.Selection != nil || l.OnActivate != nil
 	row := core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, MinHeight: core.Pt(RowHeight - 8),
-		Padding: core.Symmetric(4, 10), CornerRadius: RadiusControl, MinWidth: core.Pt(0)}
+		Padding: core.Symmetric(4, 10), CornerRadius: RadiusControl, MinWidth: core.Pt(0), Color: core.ColorText}
 	if interactive {
 		row.Cursor = core.CursorDefault
+		row.Selected = &listSelectedStyle
+		row.Focus = &listRowFocusStyle
 	}
-	row = row.Merge(rowLook(interactive)).Merge(l.RowStyle)
+	row = mergeStyle(row, l.RowStyle)
 	size := l.EstimatedSize
 	if size == 0 {
 		size = RowHeight
@@ -81,8 +89,8 @@ func (l List) Render(cx *core.Scope) core.Node {
 	return base.List{Count: l.Count, Key: l.Key, Row: l.Row, Selection: l.Selection, OnSelectionChange: l.OnSelectionChange, OnActivate: l.OnActivate, TapSelects: l.TapSelects,
 		RowLabel: l.RowLabel, Columns: l.Columns, EstimatedSize: size, Gap: l.Gap, Header: l.Header, Footer: l.Footer, Empty: l.Empty,
 		OnLoadMore: l.OnLoadMore, OnRefresh: l.OnRefresh, Refreshing: l.Refreshing, Label: label, LabelFunc: labelFunc, Ref: l.Ref, TestID: l.TestID,
-		Style:         core.Style{CornerRadius: RadiusControl, FocusVisible: FocusRing(2)}.Merge(l.Style),
-		ListStyle:     core.Style{Padding: core.All(4)}.Merge(l.ListStyle),
+		Style:         mergeStyle(listBaseStyle, l.Style),
+		ListStyle:     mergeStyle(listPaddingStyle, l.ListStyle),
 		ListStyleFunc: l.ListStyleFunc,
 		ItemStyle:     row,
 		ItemStyleFunc: l.RowStyleFunc}

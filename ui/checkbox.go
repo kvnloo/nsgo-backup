@@ -38,17 +38,6 @@ type Checkbox struct {
 
 // Render implements core.Node.
 func (c Checkbox) Render(cx *core.Scope) core.Node {
-	shown := func(on func(*core.GroupStyle, *core.Style)) core.Style {
-		gs := &core.GroupStyle{Name: selectionGroup}
-		on(gs, &core.Style{Display: core.DisplayFlex})
-		return core.Style{Display: core.DisplayNone, GroupStyle: gs}
-	}
-	check := core.View{Style: shown(func(gs *core.GroupStyle, s *core.Style) { gs.Checked = s }),
-		Children: []core.Node{CheckMark{}}}
-	dash := core.View{Style: core.Style{Width: core.Pt(iconSize / 2), Height: core.Pt(2), CornerRadius: 1, Background: core.ColorAccentText}.
-		Merge(shown(func(gs *core.GroupStyle, s *core.Style) { gs.Indeterminate = s }))}
-	box := core.Style{Disabled: &core.Style{Opacity: core.Alpha(0.45)},
-		GroupStyle: &core.GroupStyle{Name: selectionGroup, Hover: checkboxHover}, Checked: checkboxOn, Indeterminate: checkboxOn, AriaInvalid: invalidRim()}
 	face := func() core.Style {
 		s := checkboxFace(cx)
 		if is(c.Checked) || is(c.Indeterminate) {
@@ -58,9 +47,9 @@ func (c Checkbox) Render(cx *core.Scope) core.Node {
 	}
 	label, labelFunc := textBinding(c.Label, c.LabelFunc, c.Text, c.TextFunc)
 	return base.Checkbox{OnFocusIn: c.OnFocusIn, OnFocusOut: c.OnFocusOut, Ref: c.Ref, LabelledBy: c.LabelledBy, Invalid: c.Invalid, Checked: c.Checked, Indeterminate: c.Indeterminate, Disabled: c.Disabled, OnChange: c.OnChange, OnChangeEvent: c.OnChangeEvent,
-		Style:          selectionRow.Merge(core.Style{FocusVisible: FocusRing(2)}).Merge(c.Style),
-		IndicatorStyle: box, IndicatorStyleFunc: face,
-		Indicator: core.View{Children: []core.Node{check, dash}},
+		Style:          mergeStyle(selectionRowFocused, c.Style),
+		IndicatorStyle: checkboxBoxStyle, IndicatorStyleFunc: face,
+		Indicator: checkboxIndicatorView,
 		Children:  selectionLabel(cx, c.Text, c.TextFunc, c.Children), Label: label, LabelFunc: labelFunc, Hint: c.Hint, HintFunc: c.HintFunc, TestID: c.TestID}
 }
 
@@ -69,6 +58,23 @@ var (
 	checkboxOn         = &core.Style{Background: ColorAccentFill, BorderColor: ColorAccentFill}
 	checkboxOnDisabled = &core.Style{Background: ColorAccentFill, BorderColor: ColorAccentFill, Opacity: core.Alpha(0.45)}
 	checkboxHover      = &core.Style{BorderColor: ColorFaint}
+
+	displayFlexStyle      = core.Style{Display: core.DisplayFlex}
+	checkboxDisabledStyle = core.Style{Opacity: core.Alpha(0.45)}
+	checkboxCheckGroup    = core.GroupStyle{Name: selectionGroup, Checked: &displayFlexStyle}
+	checkboxDashGroup     = core.GroupStyle{Name: selectionGroup, Indeterminate: &displayFlexStyle}
+	checkboxBoxGroup      = core.GroupStyle{Name: selectionGroup, Hover: checkboxHover}
+	checkboxBoxStyle      = core.Style{Disabled: &checkboxDisabledStyle, GroupStyle: &checkboxBoxGroup, Checked: checkboxOn, Indeterminate: checkboxOn, AriaInvalid: &invalidRimStyle}
+	checkboxCheckView     = core.View{Style: core.Style{Display: core.DisplayNone, GroupStyle: &checkboxCheckGroup}, Children: []core.Node{CheckMark{}}}
+	checkboxDashView      = core.View{Style: core.Style{Width: core.Pt(iconSize / 2), Height: core.Pt(2), CornerRadius: 1, Background: core.ColorAccentText, Display: core.DisplayNone, GroupStyle: &checkboxDashGroup}}
+	checkboxIndicatorView = core.View{Children: []core.Node{checkboxCheckView, checkboxDashView}}
+
+	checkboxFaceLight = core.Style{Width: core.Pt(iconSize), Height: core.Pt(iconSize), CornerRadius: RadiusSmall, BorderWidth: 1,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Transition: quick,
+		BorderColor: ColorFieldBorder, Background: ColorField, Color: core.ColorAccentText, Shadows: lightFinishes.raised.Shadows}
+	checkboxFaceDark = core.Style{Width: core.Pt(iconSize), Height: core.Pt(iconSize), CornerRadius: RadiusSmall, BorderWidth: 1,
+		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Transition: quick,
+		BorderColor: ColorFieldBorder, Background: ColorField, Color: core.ColorAccentText, Shadows: darkFinishes.raised.Shadows}
 )
 
 // checkboxFace is the unchecked box, its text color the mark's.
@@ -77,13 +83,10 @@ func checkboxFace(cx *core.Scope) core.Style {
 }
 
 func checkboxFaceFor(dark bool) core.Style {
-	fin := &lightFinishes
 	if dark {
-		fin = &darkFinishes
+		return checkboxFaceDark
 	}
-	return core.Style{Width: core.Pt(iconSize), Height: core.Pt(iconSize), CornerRadius: RadiusSmall, BorderWidth: 1,
-		AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Transition: quick,
-		BorderColor: ColorFieldBorder, Background: ColorField, Color: core.ColorAccentText, Shadows: fin.raised.Shadows}
+	return checkboxFaceLight
 }
 
 // CheckboxBox is the look of Checkbox's box where cx is, for a pressable box

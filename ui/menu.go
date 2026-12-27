@@ -134,14 +134,69 @@ type MenuItem struct {
 	TestID          string
 }
 
+var (
+	menuItemTextDefaultStyle = core.Style{
+		FontSize:   TypeBody.FontSize,
+		LineHeight: TypeBody.LineHeight,
+		FlexGrow:   1,
+		FlexShrink: core.Shrink(1),
+		Color:      core.ColorText,
+	}
+	menuItemTextDangerStyle = core.Style{
+		FontSize:   TypeBody.FontSize,
+		LineHeight: TypeBody.LineHeight,
+		FlexGrow:   1,
+		FlexShrink: core.Shrink(1),
+		Color:      core.ColorDanger,
+	}
+	menuShortcutTextStyle = core.Style{
+		FontSize:   TypeCaption.FontSize,
+		LineHeight: TypeCaption.LineHeight,
+		Margin:     core.Edges{Left: 16},
+		Color:      core.ColorTextMuted,
+	}
+	menuRowPopupStyle = core.Style{
+		Direction:    core.Row,
+		AlignItems:   core.AlignCenter,
+		Gap:          6,
+		MinHeight:    core.Pt(menuRowHeight),
+		Padding:      core.Symmetric(0, 8),
+		CornerRadius: RadiusControl - 2,
+		Disabled:     Dimmed(),
+		Hover:        &surfaceHoverStyle,
+		Active:       &surfacePressedStyle,
+	}
+	menuRowSheetStyle = core.Style{
+		Direction:  core.Row,
+		AlignItems: core.AlignCenter,
+		Gap:        12,
+		MinHeight:  core.Pt(sheetRowHeight),
+		Padding:    core.Symmetric(0, 20),
+		Disabled:   Dimmed(),
+		Active:     &surfacePressedStyle,
+	}
+)
+
 // Render implements core.Node.
 func (i MenuItem) Render(cx *core.Scope) core.Node {
-	style := menuRow(base.OnSheet(cx))
-	fg := core.ColorText
+	onSheet := base.OnSheet(cx)
+	style := menuRow(onSheet)
+	textStyle := menuItemTextDefaultStyle
 	if i.Variant == MenuItemDanger {
-		fg = core.ColorDanger
+		textStyle = menuItemTextDangerStyle
 	}
-	children := menuLeading(cx, i.Icon, i.Checked)
+	extraCap := 1
+	if i.Leading != nil {
+		extraCap++
+	}
+	hasShortcut := i.Shortcut != "" && !onSheet
+	if hasShortcut {
+		extraCap++
+	}
+	if i.Trailing != nil {
+		extraCap++
+	}
+	children := menuLeading(cx, i.Icon, i.Checked, extraCap)
 	if i.Leading != nil {
 		children = append(children, i.Leading)
 	}
@@ -149,14 +204,12 @@ func (i MenuItem) Render(cx *core.Scope) core.Node {
 	if i.TextFunc != nil {
 		text = ""
 	}
-	children = append(children, core.Text{Content: text, ContentFunc: i.TextFunc, MaxLines: 1,
-		Style: TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Color: fg})})
-	if i.Shortcut != "" && !base.OnSheet(cx) {
+	children = append(children, core.Text{Content: text, ContentFunc: i.TextFunc, MaxLines: 1, Style: textStyle})
+	if hasShortcut {
 		children = append(children, core.Show{
 			When: func() bool { return showShortcuts(cx) },
 			Then: func(cx *core.Scope) core.Node {
-				return core.Text{ContentFunc: func() string { return cx.KeyLabel(i.Shortcut) }, MaxLines: 1,
-					Style: TypeCaption.Merge(core.Style{Margin: core.Edges{Left: 16}, Color: core.ColorTextMuted})}
+				return core.Text{ContentFunc: func() string { return cx.KeyLabel(i.Shortcut) }, MaxLines: 1, Style: menuShortcutTextStyle}
 			},
 		})
 	}
@@ -194,23 +247,30 @@ func menuIconSize(cx *core.Scope) core.Points {
 // menuRow is an item's row and its look: compact in a popup, a sheet's
 // row across a sheet.
 func menuRow(sheet bool) core.Style {
-	s := core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, Disabled: Dimmed()}
-	if !sheet {
-		s.MinHeight, s.Padding, s.Gap, s.CornerRadius = core.Pt(menuRowHeight), core.Symmetric(0, 8), 6, RadiusControl-2
-		s.Hover = &core.Style{Background: core.ColorSurfaceHover}
-		s.Active = &core.Style{Background: core.ColorSurfacePressed}
-		return s
+	if sheet {
+		return menuRowSheetStyle
 	}
-	s.MinHeight, s.Padding, s.Gap = core.Pt(sheetRowHeight), core.Symmetric(0, 20), 12
-	s.Active = &core.Style{Background: core.ColorSurfacePressed}
-	return s
+	return menuRowPopupStyle
 }
 
 // menuLeading is what goes before an item's text: its check, its icon,
-// or nothing.
-func menuLeading(cx *core.Scope, icon func() *core.SVG, checked func() bool) []core.Node {
-	size := menuIconSize(cx)
-	var out []core.Node
+// or nothing, pre-sized with room for extraCap trailing nodes.
+func menuLeading(cx *core.Scope, icon func() *core.SVG, checked func() bool, extraCap int) []core.Node {
+	n := extraCap
+	if checked != nil {
+		n++
+	}
+	if icon != nil {
+		n++
+	}
+	if n == 0 {
+		return nil
+	}
+	out := make([]core.Node, 0, n)
+	var size core.Points
+	if checked != nil || icon != nil {
+		size = menuIconSize(cx)
+	}
 	if checked != nil {
 		out = append(out, core.View{Style: core.Style{FlexShrink: core.NoShrink}, StyleFunc: func() core.Style {
 			if !checked() {

@@ -334,7 +334,7 @@ func (s Sidebar) Render(cx *core.Scope) core.Node {
 			},
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, MinHeight: core.Pt(height),
 				Padding: pad, CornerRadius: 8, Cursor: core.CursorDefault,
-				Selected: &core.Style{Background: core.ColorText.Faded(0.1)}, FocusVisible: FocusRing(-2)},
+				Selected: &listSelectedStyle, FocusVisible: FocusRing(-2)},
 			PartStates: func() core.PartStates { return core.PartStates{Focused: on() && focused.Get()} },
 			Children:   children}
 		if first.Menu == nil {
@@ -536,6 +536,13 @@ func sidebarFade(delay time.Duration) core.Transition {
 	return core.Transition{Duration: quick.Duration, Delay: delay, Easing: core.EaseOut, Properties: core.TransitionOpacity}
 }
 
+var (
+	sidebarArrowShownStyle    = core.Style{Opacity: core.Alpha(1), Transition: sidebarFade(0)}
+	sidebarArrowGroupStyle    = core.GroupStyle{Name: sidebarTitle, Hover: &sidebarArrowShownStyle, Focus: &sidebarArrowShownStyle}
+	sidebarTrailingHideStyle  = core.Style{Opacity: core.Alpha(0), Transition: sidebarFade(0)}
+	sidebarTrailingGroupStyle = core.GroupStyle{Name: sidebarTitle, Hover: &sidebarTrailingHideStyle, Focus: &sidebarTrailingHideStyle}
+)
+
 // sidebarArrow is a collapsible title's arrow, over the title's end so it
 // takes no room, showing while the pointer or the focus is on the title or
 // it is held when a fine pointer is present, and always otherwise.
@@ -545,8 +552,7 @@ func sidebarArrow(cx *core.Scope, open, held func() bool) core.Node {
 	if finePointer(cx) {
 		s.Opacity = core.Alpha(0)
 		s.Transition = sidebarFade(sidebarLinger)
-		shown := &core.Style{Opacity: core.Alpha(1), Transition: sidebarFade(0)}
-		s.GroupStyle = &core.GroupStyle{Name: sidebarTitle, Hover: shown, Focus: shown}
+		s.GroupStyle = &sidebarArrowGroupStyle
 	}
 	return core.View{Style: s, StyleFunc: heldStyle(held, core.Alpha(1)), Children: []core.Node{disclosureArrow(cx, open)}}
 }
@@ -564,8 +570,7 @@ func sidebarTrailing(cx *core.Scope, node core.Node, held func() bool) core.Node
 			s.Padding.Right = 8 + iconSize + 4
 		} else {
 			s.Transition = sidebarFade(sidebarLinger)
-			hidden := &core.Style{Opacity: core.Alpha(0), Transition: sidebarFade(0)}
-			s.GroupStyle = &core.GroupStyle{Name: sidebarTitle, Hover: hidden, Focus: hidden}
+			s.GroupStyle = &sidebarTrailingGroupStyle
 			style = heldStyle(held, core.Alpha(0))
 		}
 	}

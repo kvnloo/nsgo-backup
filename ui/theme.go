@@ -182,6 +182,8 @@ func (f Fins) Chip() Finish { return f.shown().chip }
 // Glass is a bar floating over content: translucent, blurred, rimmed.
 func (f Fins) Glass() Finish { return f.floating(f.shown().glass) }
 
+var menuBackdrop = []core.Filter{core.Blur(24)}
+
 // Menu is a floating popup panel (menus, popovers, dropdowns): the
 // system's material with a translucent tint where popups draw one
 // (core.Env.PopupMaterials: macOS, Windows 11, Linux compositors with popup blur), and opaque on the theme's
@@ -192,7 +194,7 @@ func (f Fins) Menu() Finish {
 	fin.Border = p.Border
 	if f.cx.Env().PopupMaterials() {
 		fin.Background = Alpha(p.Surface, 0.45)
-		fin.Backdrop = []core.Filter{core.Blur(24)}
+		fin.Backdrop = menuBackdrop
 		fin.BackdropMaterial = core.BackdropRegular
 		return fin
 	}
@@ -257,7 +259,27 @@ func (f Finish) Style() core.Style {
 }
 
 // Over merges the finish into s, keeping what s sets.
-func (f Finish) Over(s core.Style) core.Style { return f.Style().Merge(s) }
+func (f Finish) Over(s core.Style) core.Style {
+	if s.Background == 0 {
+		s.Background = f.Background
+	}
+	if s.Gradients == nil {
+		s.Gradients = f.Gradients
+	}
+	if s.Shadows == nil {
+		s.Shadows = f.Shadows
+	}
+	if s.BorderColor == 0 {
+		s.BorderColor = f.Border
+	}
+	if s.BackdropFilters == nil {
+		s.BackdropFilters = f.Backdrop
+	}
+	if s.BackdropMaterial == 0 {
+		s.BackdropMaterial = f.BackdropMaterial
+	}
+	return s
+}
 
 // finishes are NSGo's: flat surfaces, a hairline shadow under raised
 // controls and the knob, and a soft one under what floats. Fins gives

@@ -143,17 +143,22 @@ func (n NumberInput) Render(cx *core.Scope) core.Node {
 	return n.look(cx, in)
 }
 
+var numberInputTextStyle = core.Style{
+	FontSize: TypeBody.FontSize, LineHeight: TypeBody.LineHeight,
+	FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(32), Padding: core.Symmetric(0, 10),
+	Color: core.ColorText, PlaceholderColor: ColorFaint, SelectionColor: core.ColorSelection, CaretColor: core.ColorAccent,
+}
+
 // look is in in ui's look: what a base form with a number input of its
 // own takes, a scrub handle it brings included.
 func (n NumberInput) look(cx *core.Scope, in base.NumberInput) base.NumberInput {
-	in.InputStyle = TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(32), Padding: core.Symmetric(0, 10),
-		Color: core.ColorText, PlaceholderColor: ColorFaint, SelectionColor: core.ColorSelection, CaretColor: core.ColorAccent})
-	in.Style = core.Style{Direction: core.Row, AlignItems: core.AlignStretch, Height: core.Pt(fieldHeight(cx)), Width: core.Pt(160),
+	in.InputStyle = numberInputTextStyle
+	in.Style = mergeStyle(core.Style{Direction: core.Row, AlignItems: core.AlignStretch, Height: core.Pt(fieldHeight(cx)), Width: core.Pt(160),
 		CornerRadius: RadiusControl, BorderWidth: 1, Overflow: core.Hidden, Transition: quick,
 		BorderColor: ColorFieldBorder, Background: ColorField,
-		Hover: &core.Style{BorderColor: Mix(ColorFieldBorder, core.ColorText, 0.25)},
-		Focus: &core.Style{BorderColor: core.ColorAccent}, AriaInvalid: invalidRim(),
-		Disabled: disabledField(n.Style)}.Merge(n.Style)
+		Hover: &inputHoverStyle,
+		Focus: &pickerFieldOpenBorderStyle, AriaInvalid: invalidRim(),
+		Disabled: disabledField(n.Style)}, n.Style)
 	if n.Leading != nil || n.LeadingText != "" || n.LeadingTextFunc != nil {
 		in.Scrub = n.handle(cx)
 		if n.TestID != "" {

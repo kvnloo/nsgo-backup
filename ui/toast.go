@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base/toast"
@@ -396,7 +395,14 @@ func (ts Toasts) item(cx *core.Scope, e func() toastEntry) core.Node {
 	content := core.NewMemoFunc(cx, func() ToastContent { return e().Value }, func(a, b ToastContent) bool { return a.shown == b.shown })
 	label := func() string {
 		c := content.Get()
-		return strings.Join(slices.DeleteFunc([]string{c.Title, c.Description}, func(s string) bool { return s == "" }), ". ")
+		switch {
+		case c.Title == "":
+			return c.Description
+		case c.Description == "":
+			return c.Title
+		default:
+			return c.Title + ". " + c.Description
+		}
 	}
 	leading := core.Dynamic(func(*core.Scope) core.Node {
 		if lead := toastLeading(content.Get()); lead != nil {

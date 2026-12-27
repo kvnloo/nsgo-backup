@@ -107,7 +107,49 @@ func line(content string, s core.Style, lines int) core.Node {
 	return core.Text{Content: content, MaxLines: lines, Style: s}
 }
 
-var dimmedStyle = core.Style{Opacity: core.Alpha(0.45), Cursor: core.CursorDefault}
+var (
+	dimmedStyle         = core.Style{Opacity: core.Alpha(0.45), Cursor: core.CursorDefault}
+	surfaceHoverStyle   = core.Style{Background: core.ColorSurfaceHover}
+	surfacePressedStyle = core.Style{Background: core.ColorSurfacePressed}
+	listSelectedStyle   = core.Style{Background: Alpha(core.ColorText, 0.1)}
+
+	raisedShadowLightStyle = core.Style{Shadows: lightFinishes.raised.Shadows}
+	raisedShadowDarkStyle  = core.Style{Shadows: darkFinishes.raised.Shadows}
+
+	tooltipLabelStyle = core.Style{
+		FontSize:   TypeCaption.FontSize,
+		LineHeight: TypeCaption.LineHeight,
+		Color:      core.ColorBackground,
+	}
+	tooltipLabelShortcutStyle = core.Style{
+		FontSize:   TypeCaption.FontSize,
+		LineHeight: TypeCaption.LineHeight,
+		FlexShrink: core.Shrink(1),
+		MinWidth:   core.Pt(0),
+		Color:      core.ColorBackground,
+	}
+	tooltipShortcutStyle = core.Style{
+		FontSize:   TypeCaption.FontSize,
+		LineHeight: TypeCaption.LineHeight,
+		FlexShrink: core.NoShrink,
+		Color:      core.ColorBackground.Faded(0.6),
+	}
+)
+
+func raisedShadowStyle(cx *core.Scope) core.Style {
+	if cx.Dark() {
+		return raisedShadowDarkStyle
+	}
+	return raisedShadowLightStyle
+}
+
+// mergeStyle returns base merged with override, skipping Merge when override is zero.
+func mergeStyle(base, override core.Style) core.Style {
+	if override.IsZero() {
+		return base
+	}
+	return base.Merge(override)
+}
 
 // Dimmed is a disabled control: faded, with nothing under the pointer.
 // Treat the returned style as read-only.
@@ -170,22 +212,19 @@ func tooltipBubble(cx *core.Scope, content string, contentFunc func() string) co
 }
 
 func tooltipBubbleShortcut(cx *core.Scope, content string, contentFunc func() string, shortcut string) core.Node {
-	label := core.Text{Content: content, ContentFunc: contentFunc, Style: TypeCaption.Merge(core.Style{Color: core.ColorBackground})}
 	if shortcut == "" {
 		return core.View{Style: core.Style{CornerRadius: RadiusSmall, Padding: core.Symmetric(4, 8), MaxWidth: core.Pt(280), Background: core.ColorText},
-			StyleFunc: func() core.Style {
-				return core.Style{Shadows: FinOf(cx).Raised().Shadows}
-			},
-			Children: []core.Node{label}}
+			StyleFunc: func() core.Style { return raisedShadowStyle(cx) },
+			Children:  []core.Node{core.Text{Content: content, ContentFunc: contentFunc, Style: tooltipLabelStyle}}}
 	}
-	label.Style = TypeCaption.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Color: core.ColorBackground})
+	label := core.Text{Content: content, ContentFunc: contentFunc, Style: tooltipLabelShortcutStyle}
 	key := core.Show{
 		When: func() bool { return showShortcuts(cx) },
 		Then: func(cx *core.Scope) core.Node {
 			return core.Text{
 				ContentFunc: func() string { return cx.KeyLabel(shortcut) },
 				MaxLines:    1,
-				Style:       TypeCaption.Merge(core.Style{FlexShrink: core.NoShrink, Color: core.ColorBackground.Faded(0.6)}),
+				Style:       tooltipShortcutStyle,
 			}
 		},
 	}
@@ -195,10 +234,8 @@ func tooltipBubbleShortcut(cx *core.Scope, content string, contentFunc func() st
 			CornerRadius: RadiusSmall, Padding: core.Symmetric(4, 8), MaxWidth: core.Pt(280),
 			Background: core.ColorText,
 		},
-		StyleFunc: func() core.Style {
-			return core.Style{Shadows: FinOf(cx).Raised().Shadows}
-		},
-		Children: []core.Node{label, key},
+		StyleFunc: func() core.Style { return raisedShadowStyle(cx) },
+		Children:  []core.Node{label, key},
 	}
 }
 

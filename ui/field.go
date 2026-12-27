@@ -12,17 +12,24 @@ import (
 // BorderWidth turn the box off and leave the text alone.
 type Field base.Input
 
+var fieldBaseStyle = core.Style{
+	FontSize: 13, Color: core.ColorText, PlaceholderColor: ColorFaint, SelectionColor: core.ColorAccent,
+	Background: ColorField, BorderWidth: 1, BorderColor: ColorFieldBorder, CornerRadius: RadiusControl, BorderCurve: core.BorderCurveContinuous,
+	AriaInvalid: &invalidRimStyle, Disabled: &disabledFieldWithBg,
+}
+
 // Render implements core.Node.
 func (f Field) Render(_ *core.Scope) core.Node {
 	in := base.Input(f)
 	static, own := in.Style, in.StyleFunc
-	in.Style = core.Style{FontSize: 13, Color: core.ColorText, PlaceholderColor: ColorFaint, SelectionColor: core.ColorAccent,
-		Background: ColorField, BorderWidth: 1, BorderColor: ColorFieldBorder, CornerRadius: RadiusControl, BorderCurve: core.BorderCurveContinuous, AriaInvalid: invalidRim(), Disabled: disabledField(static)}.Merge(static)
+	baseStyle := fieldBaseStyle
+	baseStyle.Disabled = disabledField(static)
+	in.Style = mergeStyle(baseStyle, static)
 	if own != nil {
 		in.StyleFunc = func() core.Style {
 			s := own()
 			if static.Disabled == nil && s.Disabled == nil {
-				s.Disabled = disabledField(static.Merge(s))
+				s.Disabled = disabledField(mergeStyle(static, s))
 			}
 			return s
 		}

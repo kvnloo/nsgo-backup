@@ -69,13 +69,56 @@ type ListRow struct {
 	StyleFunc func() core.Style
 }
 
+var (
+	listRowTitleStyle = core.Style{
+		FontSize:   TypeBody.FontSize,
+		LineHeight: TypeBody.LineHeight,
+		FlexGrow:   1,
+		FlexShrink: core.Shrink(1),
+		MinWidth:   core.Pt(0),
+		Color:      core.ColorText,
+	}
+	listRowSubtitleStyle = core.Style{
+		FontSize:   11.5,
+		FontWeight: Regular,
+		LineHeight: 15,
+		FlexGrow:   1,
+		FlexShrink: core.Shrink(1),
+		MinWidth:   core.Pt(0),
+		Color:      core.ColorTextMuted,
+	}
+	listRowInteractiveBaseStyle = core.Style{
+		Width:        core.Pct(100),
+		Gap:          2,
+		MinWidth:     core.Pt(0),
+		Padding:      core.Symmetric(6, 8),
+		CornerRadius: RadiusControl,
+		Cursor:       core.CursorDefault,
+		Selected:     &listSelectedStyle,
+		FocusVisible: FocusRing(-2),
+	}
+	listRowStaticBaseStyle = core.Style{
+		Width:      core.Pct(100),
+		Gap:        2,
+		FlexShrink: core.Shrink(1),
+		MinWidth:   core.Pt(0),
+	}
+)
+
 // Render implements core.Node.
 func (r ListRow) Render(_ *core.Scope) core.Node {
 	hasLeading := r.Leading != nil || r.Icon != nil
 	hasSubLeading := r.SubtitleLeading != nil || r.SubtitleIcon != nil
 	slotW := cmp.Or(r.LeadingWidth, listRowLeadingWidth)
 
-	line1Children := make([]core.Node, 0, 3)
+	line1Cap := 1
+	if hasLeading {
+		line1Cap++
+	}
+	if r.Trailing != nil {
+		line1Cap++
+	}
+	line1Children := make([]core.Node, 0, line1Cap)
 	if hasLeading {
 		lead := r.Leading
 		if lead == nil {
@@ -101,7 +144,7 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 		Content:     titleText,
 		ContentFunc: titleFunc,
 		MaxLines:    1,
-		Style:       TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Color: core.ColorText}),
+		Style:       listRowTitleStyle,
 	})
 	if r.Trailing != nil {
 		line1Children = append(line1Children, core.View{
@@ -115,7 +158,14 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 	}
 
 	buildLine2 := func() core.Node {
-		line2Children := make([]core.Node, 0, 3)
+		line2Cap := 1
+		if hasLeading || hasSubLeading {
+			line2Cap++
+		}
+		if r.SubtitleTrailing != nil {
+			line2Cap++
+		}
+		line2Children := make([]core.Node, 0, line2Cap)
 		if hasLeading || hasSubLeading {
 			slotStyle := core.Style{
 				FlexShrink:     core.NoShrink,
@@ -152,7 +202,7 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 			Content:     subText,
 			ContentFunc: subFunc,
 			MaxLines:    1,
-			Style:       core.Style{FontSize: 11.5, FontWeight: Regular, LineHeight: 15, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Color: core.ColorTextMuted},
+			Style:       listRowSubtitleStyle,
 		})
 		if r.SubtitleTrailing != nil {
 			line2Children = append(line2Children, core.View{
@@ -166,16 +216,17 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 		}
 	}
 
-	lines := make([]core.Node, 1, 2)
-	lines[0] = line1
+	var lines []core.Node
 	hasSubStatic := r.Subtitle != "" || r.SubtitleIcon != nil || r.SubtitleLeading != nil || r.SubtitleTrailing != nil
 	if hasSubStatic {
-		lines = append(lines, buildLine2())
+		lines = []core.Node{line1, buildLine2()}
 	} else if r.SubtitleFunc != nil {
-		lines = append(lines, core.Show{
+		lines = []core.Node{line1, core.Show{
 			When: func() bool { return r.SubtitleFunc() != "" },
 			Then: func(*core.Scope) core.Node { return buildLine2() },
-		})
+		}}
+	} else {
+		lines = []core.Node{line1}
 	}
 
 	interactive := r.Selected != nil || r.OnPress != nil
@@ -195,7 +246,7 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 		}
 		return core.View{
 			TestID:    r.TestID,
-			Style:     core.Style{Width: core.Pct(100), Gap: 2, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}.Merge(r.Style),
+			Style:     mergeStyle(listRowStaticBaseStyle, r.Style),
 			StyleFunc: styleFunc,
 			Children:  lines,
 		}
@@ -215,16 +266,7 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 		}}
 	}
 
-	rootStyle := core.Style{
-		Width:        core.Pct(100),
-		Gap:          2,
-		MinWidth:     core.Pt(0),
-		Padding:      core.Symmetric(6, 8),
-		CornerRadius: RadiusControl,
-		Cursor:       core.CursorDefault,
-		Selected:     &core.Style{Background: core.ColorText.Faded(0.1)},
-		FocusVisible: FocusRing(-2),
-	}.Merge(r.Style)
+	rootStyle := mergeStyle(listRowInteractiveBaseStyle, r.Style)
 	rootStyleFunc := r.StyleFunc
 	if r.OnPress == nil {
 		return core.View{

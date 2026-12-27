@@ -35,18 +35,28 @@ type Collapsible struct {
 	Style    core.Style
 }
 
+var collapsibleTitleStyle = core.Style{
+	FontSize:   TypeBody.FontSize,
+	LineHeight: TypeBody.LineHeight,
+	FlexShrink: core.Shrink(1),
+}
+
 // Render implements core.Node.
 func (c Collapsible) Render(cx *core.Scope) core.Node {
 	title := c.Trigger
 	if title == nil {
-		title = []core.Node{textLine(c.Text, c.TextFunc, TypeBody.Merge(core.Style{FlexShrink: core.Shrink(1)}), 1)}
+		title = []core.Node{textLine(c.Text, c.TextFunc, collapsibleTitleStyle, 1)}
 	}
 	turn := disclosureArrow(cx, func() bool { return is(c.Open) })
-	children := append(append([]core.Node(nil), title...), turn)
+	children := make([]core.Node, 0, len(title)+1)
 	indent := core.Points(2)
 	if c.Variant == CollapsibleArrowLeft {
-		children = append([]core.Node{turn}, title...)
+		children = append(children, turn)
+		children = append(children, title...)
 		indent = 22
+	} else {
+		children = append(children, title...)
+		children = append(children, turn)
 	}
 	label, labelFunc := textPair(c.Text, c.TextFunc)
 	return base.Collapsible{Open: c.Open, Reveal: func() bool { return true }, Style: c.Style, TestID: c.TestID,

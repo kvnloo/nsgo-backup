@@ -89,12 +89,18 @@ func optionItemsFunc[T comparable](options func() []Option[T]) func() []base.Sel
 
 // optionRow draws an option of a list.
 func optionRow[T comparable](_ *core.Scope, o Option[T], id string) core.Node {
-	var children []core.Node
+	capN := 1
+	if o.Leading != nil {
+		capN++
+	}
+	if o.Trailing != nil {
+		capN++
+	}
+	children := make([]core.Node, 0, capN)
 	if o.Leading != nil {
 		children = append(children, o.Leading)
 	}
-	children = append(children, core.Text{ContentFunc: o.label, MaxLines: 1,
-		Style: TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Color: core.ColorText})})
+	children = append(children, core.Text{ContentFunc: o.label, MaxLines: 1, Style: menuItemTextDefaultStyle})
 	if o.Trailing != nil {
 		children = append(children, o.Trailing)
 	}
@@ -149,7 +155,7 @@ func (s Select[T]) render(cx *core.Scope, compact bool) core.Node {
 	row := listRowStyle(present)
 	group := listGroupStyle()
 	popup, backdrop := pickerSurface(cx, present)
-	if present != base.PresentSheet {
+	if present != base.PresentSheet && !s.PopupStyle.IsZero() {
 		surface := popup
 		popup = func() core.Style { return surface().Merge(s.PopupStyle) }
 	}

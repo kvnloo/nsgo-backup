@@ -55,16 +55,19 @@ func (e Editor) Render(cx *core.Scope) core.Node {
 	} else if out.LineHeight == 0 {
 		out.LineHeight = out.FontSize * ui.TypeCode.LineHeight / ui.TypeCode.FontSize
 	}
+	hasStaticApp := e.StylesFunc == nil && !isZeroEditorStyles(&e.Styles)
 	out.Styles = editor.Styles{}
 	out.StylesFunc = ui.Themed(cx, func() editor.Styles {
-		app := e.Styles
-		if e.StylesFunc != nil {
-			app = e.StylesFunc()
-		}
 		look := Styles(cx)
 		// Inlays are a point smaller than the text, whatever its size.
 		look.Inlay.FontSize = fontSize() - 1
-		return merge(look, app)
+		if e.StylesFunc != nil {
+			return merge(look, e.StylesFunc())
+		}
+		if hasStaticApp {
+			return merge(look, e.Styles)
+		}
+		return look
 	})
 	return out
 }
@@ -119,26 +122,67 @@ func Styles(cx *core.Scope) editor.Styles {
 	}
 }
 
+func mergePart(dst *core.Style, over core.Style) {
+	if !over.IsZero() {
+		*dst = dst.Merge(over)
+	}
+}
+
+func isZeroEditorStyles(o *editor.Styles) bool {
+	return o.Gutter.IsZero() && o.LineNumber.IsZero() && o.ActiveLineNumber.IsZero() && o.FoldMarker.IsZero() &&
+		o.Content.IsZero() && o.Line.IsZero() && o.ActiveLine.IsZero() &&
+		o.Selection.IsZero() && o.Caret.IsZero() && o.Composition.IsZero() &&
+		o.SearchMatch.IsZero() && o.CurrentSearchMatch.IsZero() &&
+		o.MatchingBracket.IsZero() && o.IndentGuide.IsZero() && o.FoldPlaceholder.IsZero() &&
+		o.Placeholder.IsZero() &&
+		o.DiagnosticError.IsZero() && o.DiagnosticWarning.IsZero() &&
+		o.DiagnosticInfo.IsZero() && o.DiagnosticHint.IsZero() &&
+		o.UnnecessaryText.IsZero() && o.DeprecatedText.IsZero() &&
+		o.SelectionHandle.IsZero() &&
+		o.CompletionMenu.IsZero() && o.CompletionItem.IsZero() && o.SelectedCompletionItem.IsZero() &&
+		o.CompletionMatch.IsZero() && o.CompletionDetail.IsZero() && o.CompletionKind.IsZero() &&
+		o.CompletionDocumentation.IsZero() &&
+		o.DefinitionLink.IsZero() && o.InlineCompletion.IsZero() && o.Inlay.IsZero() &&
+		o.Whitespace.IsZero() && o.Ruler.IsZero() && o.OverviewRuler.IsZero()
+}
+
 // merge is s with o over it, part by part.
 func merge(s, o editor.Styles) editor.Styles {
-	for _, p := range []struct{ s, o *core.Style }{
-		{&s.Gutter, &o.Gutter}, {&s.LineNumber, &o.LineNumber}, {&s.ActiveLineNumber, &o.ActiveLineNumber}, {&s.FoldMarker, &o.FoldMarker},
-		{&s.Content, &o.Content}, {&s.Line, &o.Line}, {&s.ActiveLine, &o.ActiveLine},
-		{&s.Selection, &o.Selection}, {&s.Caret, &o.Caret}, {&s.Composition, &o.Composition},
-		{&s.SearchMatch, &o.SearchMatch}, {&s.CurrentSearchMatch, &o.CurrentSearchMatch},
-		{&s.MatchingBracket, &o.MatchingBracket}, {&s.IndentGuide, &o.IndentGuide}, {&s.FoldPlaceholder, &o.FoldPlaceholder},
-		{&s.Placeholder, &o.Placeholder},
-		{&s.DiagnosticError, &o.DiagnosticError}, {&s.DiagnosticWarning, &o.DiagnosticWarning},
-		{&s.DiagnosticInfo, &o.DiagnosticInfo}, {&s.DiagnosticHint, &o.DiagnosticHint},
-		{&s.UnnecessaryText, &o.UnnecessaryText}, {&s.DeprecatedText, &o.DeprecatedText},
-		{&s.SelectionHandle, &o.SelectionHandle},
-		{&s.CompletionMenu, &o.CompletionMenu}, {&s.CompletionItem, &o.CompletionItem}, {&s.SelectedCompletionItem, &o.SelectedCompletionItem},
-		{&s.CompletionMatch, &o.CompletionMatch}, {&s.CompletionDetail, &o.CompletionDetail}, {&s.CompletionKind, &o.CompletionKind},
-		{&s.CompletionDocumentation, &o.CompletionDocumentation},
-		{&s.DefinitionLink, &o.DefinitionLink}, {&s.InlineCompletion, &o.InlineCompletion}, {&s.Inlay, &o.Inlay},
-		{&s.Whitespace, &o.Whitespace}, {&s.Ruler, &o.Ruler}, {&s.OverviewRuler, &o.OverviewRuler},
-	} {
-		*p.s = p.s.Merge(*p.o)
-	}
+	mergePart(&s.Gutter, o.Gutter)
+	mergePart(&s.LineNumber, o.LineNumber)
+	mergePart(&s.ActiveLineNumber, o.ActiveLineNumber)
+	mergePart(&s.FoldMarker, o.FoldMarker)
+	mergePart(&s.Content, o.Content)
+	mergePart(&s.Line, o.Line)
+	mergePart(&s.ActiveLine, o.ActiveLine)
+	mergePart(&s.Selection, o.Selection)
+	mergePart(&s.Caret, o.Caret)
+	mergePart(&s.Composition, o.Composition)
+	mergePart(&s.SearchMatch, o.SearchMatch)
+	mergePart(&s.CurrentSearchMatch, o.CurrentSearchMatch)
+	mergePart(&s.MatchingBracket, o.MatchingBracket)
+	mergePart(&s.IndentGuide, o.IndentGuide)
+	mergePart(&s.FoldPlaceholder, o.FoldPlaceholder)
+	mergePart(&s.Placeholder, o.Placeholder)
+	mergePart(&s.DiagnosticError, o.DiagnosticError)
+	mergePart(&s.DiagnosticWarning, o.DiagnosticWarning)
+	mergePart(&s.DiagnosticInfo, o.DiagnosticInfo)
+	mergePart(&s.DiagnosticHint, o.DiagnosticHint)
+	mergePart(&s.UnnecessaryText, o.UnnecessaryText)
+	mergePart(&s.DeprecatedText, o.DeprecatedText)
+	mergePart(&s.SelectionHandle, o.SelectionHandle)
+	mergePart(&s.CompletionMenu, o.CompletionMenu)
+	mergePart(&s.CompletionItem, o.CompletionItem)
+	mergePart(&s.SelectedCompletionItem, o.SelectedCompletionItem)
+	mergePart(&s.CompletionMatch, o.CompletionMatch)
+	mergePart(&s.CompletionDetail, o.CompletionDetail)
+	mergePart(&s.CompletionKind, o.CompletionKind)
+	mergePart(&s.CompletionDocumentation, o.CompletionDocumentation)
+	mergePart(&s.DefinitionLink, o.DefinitionLink)
+	mergePart(&s.InlineCompletion, o.InlineCompletion)
+	mergePart(&s.Inlay, o.Inlay)
+	mergePart(&s.Whitespace, o.Whitespace)
+	mergePart(&s.Ruler, o.Ruler)
+	mergePart(&s.OverviewRuler, o.OverviewRuler)
 	return s
 }

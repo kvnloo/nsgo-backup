@@ -46,6 +46,8 @@ func avatarSize(size core.Points) core.Points {
 	return 32
 }
 
+var avatarLiftHoverStyle = core.Style{BorderColor: core.ColorAccent, Transform: core.Transform{TranslateY: -2}}
+
 // render draws the avatar with a ring of the surface's color, as wide as
 // ring, which overlapping avatars cut into the one before with; lift
 // raises it in the accent's ring under the pointer.
@@ -59,7 +61,7 @@ func (a Avatar) render(_ *core.Scope, ring core.Points, lift bool) core.Node {
 		s.Transition.Properties |= core.TransitionTransform
 	}
 	if lift {
-		s.Hover = &core.Style{BorderColor: core.ColorAccent, Transform: core.Transform{TranslateY: -2}}
+		s.Hover = &avatarLiftHoverStyle
 	}
 	size := max(8, 6+d*0.16)
 	var children []core.Node
@@ -74,11 +76,11 @@ func (a Avatar) render(_ *core.Scope, ring core.Points, lift bool) core.Node {
 		if a.Status == AvatarOffline {
 			tone = ColorFaint
 		}
-		children = append(children, core.View{Style: core.Style{Position: core.Absolute, Right: core.Pt(inset), Bottom: core.Pt(inset),
+		children = []core.Node{core.View{Style: core.Style{Position: core.Absolute, Right: core.Pt(inset), Bottom: core.Pt(inset),
 			Width: core.Pt(dot), Height: core.Pt(dot), CornerRadius: dot / 2, BorderWidth: edge,
-			Background: tone, BorderColor: core.ColorSurface}})
+			Background: tone, BorderColor: core.ColorSurface}}}
 	}
-	return base.Avatar{TestID: a.TestID, Src: a.Image, Name: a.Name, Label: label, LabelFunc: labelFunc, Style: s.Merge(a.Style), ImageResizeMode: core.Cover,
+	return base.Avatar{TestID: a.TestID, Src: a.Image, Name: a.Name, Label: label, LabelFunc: labelFunc, Style: mergeStyle(s, a.Style), ImageResizeMode: core.Cover,
 		ImageStyle: core.Style{CornerRadius: d/2 - ring},
 		FallbackStyle: core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 			FontSize: size, LineHeight: size + 2, FontWeight: Medium},

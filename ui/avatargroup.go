@@ -88,7 +88,7 @@ func (g AvatarGroup) Render(cx *core.Scope) core.Node {
 			Style: core.Style{FontSize: size - 1, LineHeight: size + 1, FontWeight: Medium}}}}
 	groupLabel, groupLabelFunc := textPair(g.Label, g.LabelFunc)
 	return base.AvatarGroup{Limit: limit, Overflow: chip, OverflowStyle: slot(shown), TestID: g.TestID, Label: groupLabel, LabelFunc: groupLabelFunc,
-		Style: core.Style{Direction: core.Row, AlignSelf: core.AlignStart, FlexShrink: core.NoShrink, Padding: core.Edges{Left: overlap},
-			Group: avatarGroupName}.Merge(g.Style),
+		Style: mergeStyle(core.Style{Direction: core.Row, AlignSelf: core.AlignStart, FlexShrink: core.NoShrink, Padding: core.Edges{Left: overlap},
+			Group: avatarGroupName}, g.Style),
 		Children: children}
 }

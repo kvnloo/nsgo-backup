@@ -22,6 +22,13 @@ type Submenu struct {
 	TestID   string
 }
 
+var submenuBackLabelStyle = core.Style{
+	FontSize:   TypeLabel.FontSize,
+	LineHeight: TypeLabel.LineHeight,
+	FontWeight: TypeLabel.FontWeight,
+	Color:      core.ColorTextMuted,
+}
+
 // Render implements core.Node.
 func (s Submenu) Render(cx *core.Scope) core.Node {
 	style := menuRow(base.OnSheet(cx))
@@ -30,12 +37,12 @@ func (s Submenu) Render(cx *core.Scope) core.Node {
 	if s.TextFunc != nil {
 		text = ""
 	}
-	trigger := append(menuLeading(cx, s.Icon, nil),
-		core.Text{Content: text, ContentFunc: s.TextFunc, MaxLines: 1, Style: TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Color: core.ColorText})},
+	trigger := append(menuLeading(cx, s.Icon, nil, 2),
+		core.Text{Content: text, ContentFunc: s.TextFunc, MaxLines: 1, Style: menuItemTextDefaultStyle},
 		core.Icon{SVGFunc: lucide.ChevronRight, Style: core.Style{Width: core.Pt(chevron), Height: core.Pt(chevron), Color: core.ColorTextMuted}})
 	return base.Submenu{Disabled: s.Disabled, Style: style, Trigger: core.Group(trigger),
 		Back: core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 			Children: []core.Node{core.Icon{SVGFunc: lucide.ChevronLeft, Style: core.Style{Width: core.Pt(chevron), Height: core.Pt(chevron), Color: core.ColorTextMuted}},
-				core.Text{Content: s.Back, MaxLines: 1, Style: TypeLabel.Merge(core.Style{Color: core.ColorTextMuted})}}},
+				core.Text{Content: s.Back, MaxLines: 1, Style: submenuBackLabelStyle}}},
 		BackStyle: style, Children: s.Children, Key: s.Key, Label: text, LabelFunc: s.TextFunc, TestID: s.TestID}
 }
