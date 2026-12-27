@@ -7,6 +7,7 @@ import (
 	"syscall/js"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 )
 
 // Keyboard focus for pressable views, as NSH's web runtime keeps it:
@@ -157,8 +158,7 @@ func (s *surface) tabFocusScope(e js.Value) {
 		return
 	}
 	modal := s.newestModal()
-	// 4 is Node.DOCUMENT_POSITION_FOLLOWING, which what is inside the modal is too.
-	if modal != nil && cur != modal && modal.el.Call("compareDocumentPosition", cur.el).Int()&4 == 0 {
+	if modal != nil && !inModalOrAbove(cur, modal) {
 		return
 	}
 	var scope *view
@@ -249,12 +249,24 @@ func (s *surface) inPage(v *view) bool {
 	return false
 }
 
-// newestModal is the shown modal last in tree order, which every backend confines the focus to, or nil.
+func viewParent(v *view) *view     { return v.parent }
+func viewChildren(v *view) []*view { return v.children }
+
+// inModalOrAbove reports whether v is modal itself, inside modal, or visually above modal in stacking order.
+func inModalOrAbove(v, modal *view) bool {
+	for p := v; p != nil; p = p.parent {
+		if p == modal {
+			return true
+		}
+	}
+	return viewtree.Above(v, modal, viewParent, viewChildren)
+}
+
+// newestModal is the topmost shown modal in stacking order, which every backend confines the focus to, or nil.
 func (s *surface) newestModal() *view {
 	var newest *view
 	for _, v := range s.covers.modals {
-		// 4 is Node.DOCUMENT_POSITION_FOLLOWING, which a modal inside another is too.
-		if s.inPage(v) && (newest == nil || newest.el.Call("compareDocumentPosition", v.el).Int()&4 != 0) {
+		if s.inPage(v) && (newest == nil || inModalOrAbove(v, newest)) {
 			newest = v
 		}
 	}
@@ -278,16 +290,18 @@ func (s *surface) coverViews() {
 		return slices.ContainsFunc(els, func(e js.Value) bool { return e.Equal(el) })
 	}
 	if modal != nil {
-		for el := modal.outer(); el.Truthy() && !el.Equal(s.host); el = el.Get("parentElement") {
-			for sib := el.Get("previousElementSibling"); sib.Truthy(); sib = sib.Get("previousElementSibling") {
-				if has(was, sib) {
-					c.inert = append(c.inert, sib)
-				} else if !sib.Get("inert").Bool() {
-					sib.Set("inert", true)
-					c.inert = append(c.inert, sib)
-				}
+		viewtree.Covered(modal, viewParent, viewChildren, func(v *view) {
+			sib := v.outer()
+			if !sib.Truthy() {
+				return
 			}
-		}
+			if has(was, sib) {
+				c.inert = append(c.inert, sib)
+			} else if !sib.Get("inert").Bool() {
+				sib.Set("inert", true)
+				c.inert = append(c.inert, sib)
+			}
+		})
 	}
 	for _, el := range was {
 		if !has(c.inert, el) {

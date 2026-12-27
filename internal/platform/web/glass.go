@@ -645,7 +645,7 @@ func (s *surface) syncGlass() {
 	}
 	for gv := range eligible {
 		for cur := gv.el; cur.Truthy() && !cur.Equal(s.root.el); cur = cur.Get("parentElement") {
-			for sib := cur.Get("nextElementSibling"); sib.Truthy(); sib = sib.Get("nextElementSibling") {
+			for _, sib := range s.followingPaintSiblings(cur) {
 				if hasLayer(sib) || containsGlass(sib) {
 					continue
 				}
@@ -654,19 +654,9 @@ func (s *surface) syncGlass() {
 		}
 	}
 
-	// Sort layers in DOM document order (exact paint order).
+	// Sort layers in visual paint order.
 	slices.SortFunc(layerMap, func(a, b glassLayer) int {
-		if a.el.Equal(b.el) {
-			return 0
-		}
-		pos := a.el.Call("compareDocumentPosition", b.el).Int()
-		if pos&4 != 0 { // DOCUMENT_POSITION_FOLLOWING: b follows a
-			return -1
-		}
-		if pos&2 != 0 { // DOCUMENT_POSITION_PRECEDING: b precedes a
-			return 1
-		}
-		return 0
+		return s.comparePaintOrder(a.el, b.el)
 	})
 
 	// Update drawable attributes cleanly without touching unchanged ones.
@@ -954,10 +944,16 @@ func (s *surface) compositeLayerCanvases(ctx, layerEl, sr js.Value, dpr float64)
 	if n == 0 {
 		return
 	}
+	list := make([]js.Value, n)
+	for i := range n {
+		list[i] = canvases.Index(i)
+	}
+	if n > 1 && s.stackedCount > 0 {
+		slices.SortFunc(list, s.comparePaintOrder)
+	}
 	stage := s.glass.stage
 	stageLeft, stageTop := sr.Get("left").Float(), sr.Get("top").Float()
-	for i := range n {
-		c := canvases.Index(i)
+	for _, c := range list {
 		if !c.Truthy() || c.Equal(stage) || c.Get("width").Int() <= 0 || c.Get("height").Int() <= 0 {
 			continue
 		}

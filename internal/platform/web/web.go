@@ -179,15 +179,20 @@ type surface struct {
 	audioGesture     bool
 	audioAllowedSent bool
 	views            []*view // index is NodeID
-	pointerLock      webPointerLock
-	press            press
-	touch            fingers
-	covers           covers  // the modals and what they cover (focus.go)
-	refocus          refocus // what gets the focus back in an embedded page (focus.go)
-	retab            bool    // a batch disabled or enabled a view, or moved one into or out of a disabled one
-	history          history
-	pageHead         pageHeadState
-	screen           browserScreen
+	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
+	treeOrders   map[*view][]driver.NodeID
+	dirtyOrder   []*view
+	stackedCount int
+	stackCSS     bool
+	pointerLock  webPointerLock
+	press        press
+	touch        fingers
+	covers       covers  // the modals and what they cover (focus.go)
+	refocus      refocus // what gets the focus back in an embedded page (focus.go)
+	retab        bool    // a batch disabled or enabled a view, or moved one into or out of a disabled one
+	history      history
+	pageHead     pageHeadState
+	screen       browserScreen
 	// whole is set when the app fills the page; an app in an element of
 	// it takes the page's keys only after a press in it, pressedIn, or
 	// while the focus is in it, as another app on the page has them
@@ -318,6 +323,10 @@ type view struct {
 	accessPrefix string
 	id           driver.NodeID
 	parent       *view
+	children     []*view
+	stackZ       int
+	stacked      bool
+	stackDirty   bool
 	kind         driver.ViewKind
 	el           js.Value // framed and styled by the view's items
 	content      js.Value // where children go: el, or a scroll view's content
@@ -1848,10 +1857,17 @@ func (s *surface) mount(b *driver.MountBatch) {
 		}
 	}
 	var scrolls []scrollTo
+	var detached driver.DetachBatch[view]
+	compact := func(p *view) {
+		p.children = slices.DeleteFunc(p.children, func(c *view) bool { return c.parent != p })
+	}
 	for i := range b.Items {
 		it := &b.Items[i]
 		if it.Kind != driver.ItemFrame && it.Kind != driver.ItemText {
 			s.dom.flush()
+		}
+		if it.Kind != driver.ItemRemove && it.Kind != driver.ItemDelete {
+			detached.Flush(compact)
 		}
 		switch it.Kind {
 		case driver.ItemAnimation:
@@ -2096,17 +2112,41 @@ func (s *surface) mount(b *driver.MountBatch) {
 			if parent == nil {
 				continue
 			}
+			if old := v.parent; old != nil {
+				old.children = slices.DeleteFunc(old.children, func(c *view) bool { return c == v })
+				if old != parent {
+					v.setStackZ(0)
+					if old.stacked || len(s.treeOrders[old]) > 0 {
+						s.markOrder(old)
+					}
+				}
+			}
 			v.parent = parent
+			at := len(parent.children)
+			for j, c := range parent.children {
+				if c.id == it.Before {
+					at = j
+					break
+				}
+			}
+			parent.children = slices.Insert(parent.children, at, v)
 			s.slopsMoved = s.slopsMoved || len(s.slops) > 0
 			if v.tabOff || v.inDisabledView() {
 				s.retab = true
 			}
-			ref := js.Null()
-			if before := s.view(it.Before); before != nil && before.outer().Get("parentNode").Equal(parent.content) {
-				ref = before.outer()
-			}
-			if el := v.outer(); el.Truthy() {
-				s.placeChild(parent.content, el, ref)
+			if el := v.outer(); el.Truthy() && !v.pinnedTrack {
+				if el.Get("parentNode").Equal(parent.content) {
+					s.markOrder(parent)
+				} else if parent.stackDirty || parent.stacked || len(s.treeOrders[parent]) > 0 {
+					s.placeChild(parent.content, el, js.Null())
+					s.markOrder(parent)
+				} else {
+					ref := js.Null()
+					if before := s.view(it.Before); before != nil && !before.pinnedTrack && before.outer().Get("parentNode").Equal(parent.content) {
+						ref = before.outer()
+					}
+					s.placeChild(parent.content, el, ref)
+				}
 			}
 			b := driver.Edges{}
 			if parent.kind != driver.KindScroll {
@@ -2133,9 +2173,25 @@ func (s *surface) mount(b *driver.MountBatch) {
 				}
 			}
 			s.markGlassDirty()
+		case driver.ItemTreeOrder:
+			if order := it.TreeOrder(); len(order) > 0 {
+				if s.treeOrders == nil {
+					s.treeOrders = map[*view][]driver.NodeID{}
+				}
+				s.treeOrders[v] = order
+			} else {
+				delete(s.treeOrders, v)
+			}
+			s.markOrder(v)
+			s.covers.stale = true
+			s.markGlassDirty()
 		case driver.ItemRemove:
 			s.covers.stale = true
-			v.parent = nil
+			if old := v.parent; old != nil && (old.stacked || len(s.treeOrders[old]) > 0) {
+				s.markOrder(old)
+			}
+			detached.Detach(&v.parent)
+			v.setStackZ(0)
 			if el := v.outer(); canMove() && el.Get("isConnected").Bool() {
 				// Parked, not taken out of the page, so its scroll offsets and
 				// an iframe's page are there when it is inserted again.
@@ -2147,7 +2203,16 @@ func (s *surface) mount(b *driver.MountBatch) {
 		case driver.ItemDelete:
 			// Forgotten first, so events its removal fires are not sent.
 			s.covers.stale = true
-			v.parent = nil
+			if old := v.parent; old != nil && (old.stacked || len(s.treeOrders[old]) > 0) {
+				s.markOrder(old)
+			}
+			detached.Detach(&v.parent)
+			delete(s.treeOrders, v)
+			if v.stacked {
+				v.stacked = false
+				s.stackedCount--
+			}
+			v.children = nil
 			s.views[it.ID] = nil
 			s.removeGlassView(v)
 			if v.sc != nil {
@@ -2458,6 +2523,8 @@ func (s *surface) mount(b *driver.MountBatch) {
 				s.placeTrack(c)
 			}
 		case driver.ItemFocus:
+			detached.Flush(compact)
+			s.flushOrder()
 			s.dom.flush()
 			s.coverViews()
 			if v.kind == driver.KindInput {
@@ -2466,6 +2533,8 @@ func (s *surface) mount(b *driver.MountBatch) {
 				s.focus(v.el)
 			}
 		case driver.ItemBlur:
+			detached.Flush(compact)
+			s.flushOrder()
 			s.coverViews()
 			el := v.el
 			if v.kind == driver.KindInput {
@@ -2477,6 +2546,8 @@ func (s *surface) mount(b *driver.MountBatch) {
 			el.Call("blur")
 		}
 	}
+	detached.Flush(compact)
+	s.flushOrder()
 	s.dom.flush()
 	s.placeSlops()
 	if s.selectedArea != nil {
@@ -3890,6 +3961,9 @@ func (s *surface) closeResources() {
 		s.releaseView(v)
 	}
 	s.views = nil
+	s.treeOrders = nil
+	s.dirtyOrder = nil
+	s.stackedCount = 0
 	s.root = nil
 	s.outside = nil
 	s.drag = nil
@@ -3958,6 +4032,8 @@ func (s *surface) closeResources() {
 }
 
 func (s *surface) releaseView(v *view) {
+	v.children = nil
+	v.stacked = false
 	s.removeGlassView(v)
 	if v.sc != nil {
 		v.sc.stopRaster()
