@@ -1,4 +1,4 @@
-package nsgotest
+package press_test
 
 import (
 	"math"
@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestNestedScrollDragOwnership(t *testing.T) {
-	if Target() != "ios_simulator" {
+	if nsgotest.Target() != "ios_simulator" {
 		t.Skip("requires UIKit with simulator touch input")
 	}
 	const width, height = 240, 180
@@ -33,7 +34,7 @@ func TestNestedScrollDragOwnership(t *testing.T) {
 			var pager, child core.Ref
 			var pagerStarts, childStarts atomic.Int32
 			page := core.Style{Width: core.Pt(width), Height: core.Pt(height), FlexShrink: core.NoShrink}
-			app := Start(t, func(*core.Scope) core.Node {
+			app := nsgotest.Start(t, func(*core.Scope) core.Node {
 				inner := core.Scroll{
 					Ref: &child, TestID: "child", Style: page,
 					OnScrollDragStart: func(core.ScrollEvent) { childStarts.Add(1) },
@@ -57,7 +58,7 @@ func TestNestedScrollDragOwnership(t *testing.T) {
 					OnScrollDragStart: func(core.ScrollEvent) { pagerStarts.Add(1) },
 					Children:          []core.Node{core.View{Style: page}, inner, core.View{Style: page}},
 				}
-			}, Size(width, height))
+			}, nsgotest.Size(width, height))
 			if tc.zoom > 1 {
 				app.Post(func() { child.ZoomTo(tc.zoom, nil, false) })
 				app.WaitUntil(time.Second, func() bool { return app.FindMounted("id:child").ZoomScale == tc.zoom })
