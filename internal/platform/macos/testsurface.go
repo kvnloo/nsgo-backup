@@ -106,14 +106,17 @@ func (t *testSurface) follow() {
 	}
 }
 
-// catchUp begins a step that gives input: like follow, and it applies the updates that wait for a display frame while something animates. The test has seen them in the model already, so its input must not meet the views of before.
+// catchUp begins a step that gives input: like follow, and it applies the updates that wait for a display frame while something animates. The test has seen them in the model already, so its input must not meet the views of before. It also flushes any event-grouped NSUndoManager group left open by an asynchronous mount batch before the step edits.
 func (t *testSurface) catchUp() {
 	t.follow()
+	var undoID int64
 	onMainSync(func() {
 		if !t.s.closed {
 			t.s.applyBatches(0, true)
+			undoID = t.markUndoTurn()
 		}
 	})
+	waitUndoTurn(undoID)
 }
 
 func (t *testSurface) WindowSurface(id uint32) testhost.Surface {
@@ -326,6 +329,109 @@ func (t *testSurface) markPress() {
 	event := nsEvent.Send(sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
 		uint(applicationDefined), apple.CGPoint{}, uint(0), uptime(), 0, objc.ID(0), pressMarker, t.pressID, 0)
 	nsApp().Send(sel("postEvent:atStart:"), event, false)
+}
+
+const undoMarker int16 = 0x4e55
+
+var (
+	undoPosted   int
+	undoHandled  atomic.Int64
+	undoSignalMu sync.Mutex
+	undoSignalCh = make(chan struct{})
+)
+
+// hasOpenUndoGroup reports whether the surface's first responder, window, or
+// any extra responder currently holds an open event-grouped NSUndoManager group.
+// Must run on the main thread.
+func (t *testSurface) hasOpenUndoGroup(extra ...objc.ID) bool {
+	check := func(r objc.ID) bool {
+		if r == 0 || !objc.Send[bool](r, sel("respondsToSelector:"), selUndoManager) {
+			return false
+		}
+		um := r.Send(selUndoManager)
+		return um != 0 && objc.Send[bool](um, sel("groupsByEvent")) && objc.Send[int](um, sel("groupingLevel")) > 0
+	}
+	if t.s != nil && !t.s.closed && t.s.window != 0 {
+		if check(t.s.firstResponder()) || check(t.s.window) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(extra, check)
+}
+
+// markUndoTurn posts an application-defined event when a scripted edit or mount
+// batch opened an event-grouped NSUndoManager group outside AppKit's event
+// loop, so [NSApplication run] cycles one NSEvent turn and closes the group
+// before the next edit. Must run on the main thread.
+func (t *testSurface) markUndoTurn(extra ...objc.ID) int64 {
+	if t.s == nil || t.s.closed || t.s.window == 0 || t.s.tracking || !t.hasOpenUndoGroup(extra...) {
+		return 0
+	}
+	app := nsApp()
+	if !objc.Send[bool](app, sel("isRunning")) {
+		const foundationPath = "/System/Library/Frameworks/Foundation.framework/Foundation"
+		rl := objc.ID(apple.Class("NSRunLoop")).Send(sel("currentRunLoop"))
+		rl.Send(sel("runMode:beforeDate:"), apple.Global(foundationPath, "NSDefaultRunLoopMode"),
+			objc.ID(apple.Class("NSDate")).Send(sel("distantPast")))
+		return 0
+	}
+	const applicationDefined = 15 // NSEventTypeApplicationDefined
+	nsEvent := objc.ID(apple.Class("NSEvent"))
+	if undoPosted == 0 {
+		handler := objcblock.New(func(_ objc.Block, event objc.ID) objc.ID {
+			if objc.Send[int16](event, sel("subtype")) != undoMarker {
+				return event
+			}
+			id := int64(objc.Send[int](event, sel("data1")))
+			advanced := false
+			for cur := undoHandled.Load(); id > cur; cur = undoHandled.Load() {
+				if undoHandled.CompareAndSwap(cur, id) {
+					advanced = true
+					break
+				}
+			}
+			if advanced {
+				undoSignalMu.Lock()
+				ch := undoSignalCh
+				undoSignalCh = make(chan struct{})
+				undoSignalMu.Unlock()
+				close(ch)
+			}
+			// Return event so nextEventMatchingMask: hands it to [NSApplication run]
+			// and finishes the per-event undo-grouping pass.
+			return event
+		})
+		nsEvent.Send(sel("addLocalMonitorForEventsMatchingMask:handler:"), uint64(1<<applicationDefined), handler)
+		handler.Release()
+	}
+	undoPosted++
+	id := undoPosted
+	event := nsEvent.Send(
+		sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+		uint(applicationDefined), apple.CGPoint{}, uint(0), uptime(), 0, objc.ID(0), undoMarker, id, 0)
+	app.Send(sel("postEvent:atStart:"), event, false)
+	return int64(id)
+}
+
+func waitUndoTurn(id int64) {
+	if id == 0 || undoHandled.Load() >= id {
+		return
+	}
+	timer := time.NewTimer(500 * time.Millisecond)
+	defer timer.Stop()
+	for undoHandled.Load() < id {
+		undoSignalMu.Lock()
+		ch := undoSignalCh
+		undoSignalMu.Unlock()
+		if undoHandled.Load() >= id {
+			return
+		}
+		select {
+		case <-ch:
+		case <-timer.C:
+			return
+		}
+	}
 }
 
 func (t *testSurface) RightClick(at driver.Point) error {
@@ -749,10 +855,6 @@ func (t *testSurface) Hover(at driver.Point) error {
 	return nil
 }
 
-// editActions are the Edit menu's items by their key, which Command
-// presses.
-var editActions = map[string]string{"a": "selectAll:", "c": "copy:", "v": "paste:", "x": "cut:", "z": "undo:"}
-
 // testModifiers are the left modifier keys' codes and the flags each sets, its device-dependent one included, by the names tests press them alone with.
 var testModifiers = map[string]struct {
 	code  uint16
@@ -786,9 +888,8 @@ func (t *testSurface) modifier(code uint16, flags uint) {
 
 // key sends a key event of kind, evKeyDown or evKeyUp, with chars, ignoring is what it types without modifiers, and repeat set for a down that is the auto-repeat of a key held. A background window receives its keys directly: the filter reports its down or up, and the responder then hears it.
 func (t *testSurface) key(kind uint, code uint16, flags uint, chars, ignoring string, repeat bool) {
-	if code == 48 && flags&flagShift != 0 {
-		chars, ignoring = "\x19", "\x19" // Shift+Tab types a back-tab, by which AppKit's key bindings tell it from Tab
-	}
+	chars, ignoring = testEventChars(code, flags, chars, ignoring)
+	var undoID int64
 	onMainSync(func() {
 		if t.s.closed {
 			// What it did closed the window, as a key or a press on Close does: its next event has nowhere to go.
@@ -811,8 +912,10 @@ func (t *testSurface) key(kind uint, code uint16, flags uint, chars, ignoring st
 			default:
 				r.Send(sel("keyDown:"), ev)
 			}
+			undoID = t.markUndoTurn(r)
 		}
 	})
+	waitUndoTurn(undoID)
 	time.Sleep(10 * time.Millisecond)
 }
 
@@ -834,7 +937,6 @@ func keyItem(menu objc.ID, key string, flags uint) objc.ID {
 	if menu == 0 || key == "" {
 		return 0
 	}
-	const modifiers = flagCommand | flagControl | flagOption | flagShift
 	for i := range objc.Send[int](menu, sel("numberOfItems")) {
 		it := menu.Send(sel("itemAtIndex:"), i)
 		if sub := it.Send(sel("submenu")); sub != 0 {
@@ -843,7 +945,7 @@ func keyItem(menu objc.ID, key string, flags uint) objc.ID {
 			}
 			continue
 		}
-		if strings.EqualFold(apple.GoString(it.Send(sel("keyEquivalent"))), key) && objc.Send[uint](it, sel("keyEquivalentModifierMask"))&modifiers == flags&modifiers {
+		if matchMenuItemKey(apple.GoString(it.Send(sel("keyEquivalent"))), objc.Send[uint](it, sel("keyEquivalentModifierMask")), key, flags) {
 			return it
 		}
 	}
@@ -981,6 +1083,7 @@ func (t *testSurface) Commit(text string) error {
 		return err
 	}
 	var err error
+	var undoID int64
 	onMainSync(func() {
 		r := t.s.firstResponder()
 		if r == 0 || !objc.Send[bool](r, sel("respondsToSelector:"), sel("insertText:replacementRange:")) {
@@ -988,7 +1091,9 @@ func (t *testSurface) Commit(text string) error {
 			return
 		}
 		r.Send(sel("insertText:replacementRange:"), apple.NSString(text), apple.NSRange{Location: nsNotFound})
+		undoID = t.markUndoTurn(r)
 	})
+	waitUndoTurn(undoID)
 	time.Sleep(10 * time.Millisecond)
 	return err
 }
@@ -1024,29 +1129,41 @@ func (t *testSurface) Key(key string) error {
 		t.modifier(k.code, flags)
 		return nil
 	}
-	if action := editActions[name]; flags&(flagCommand|flagControl|flagOption|flagShift) == flagCommand && action != "" {
+	if action := editAction(name, flags); action != "" {
 		// The menu's key equivalents need the app active, which a test
 		// leaves to the app the user works in: the field does the edit the
 		// menu item would ask of it.
-		onMainSync(func() {
-			ev := apple.KeyEvent(evKeyDown, flags, uptime(), objc.Send[int](t.s.window, sel("windowNumber")), name, name, false, k.code)
-			rememberTestInput(ev)
-			if t.s.filter(ev) == 0 {
-				return
-			}
-			if r := t.s.firstResponder(); r != 0 {
-				r.Send(sel("tryToPerform:with:"), sel(action), objc.ID(0))
-			}
-		})
-		// Its up still comes, so a down the surface reported comes up.
+		chars, ignoring := testEventChars(k.code, flags, k.chars, k.chars)
+		var edited objc.ID
 		onMainSync(func() {
 			if t.s.closed {
 				return
 			}
-			ev := apple.KeyEvent(evKeyUp, flags, uptime(), objc.Send[int](t.s.window, sel("windowNumber")), name, name, false, k.code)
+			ev := apple.KeyEvent(evKeyDown, flags, uptime(), objc.Send[int](t.s.window, sel("windowNumber")), chars, ignoring, false, k.code)
+			rememberTestInput(ev)
+			if t.s.filter(ev) == 0 {
+				return
+			}
+			if !t.s.edits(sel(action)) && t.keyEquivalent(ev) {
+				return
+			}
+			if r := t.s.firstResponder(); r != 0 {
+				edited = r
+				r.Send(sel("tryToPerform:with:"), sel(action), objc.ID(0))
+			}
+		})
+		// Its up still comes, so a down the surface reported comes up.
+		var undoID int64
+		onMainSync(func() {
+			if t.s.closed {
+				return
+			}
+			ev := apple.KeyEvent(evKeyUp, flags, uptime(), objc.Send[int](t.s.window, sel("windowNumber")), chars, ignoring, false, k.code)
 			rememberTestInput(ev)
 			t.s.filter(ev)
+			undoID = t.markUndoTurn(edited)
 		})
+		waitUndoTurn(undoID)
 		return nil
 	}
 	t.key(evKeyDown, k.code, flags, k.chars, k.chars, false)
@@ -1713,7 +1830,15 @@ func (t *testSurface) Sync() { t.s.engine.Sync() }
 
 func (t *testSurface) WaitApplied(ctx context.Context) error {
 	t.follow()
-	return t.s.surfaceEngine().WaitApplied(ctx, t.s.id)
+	if err := t.s.surfaceEngine().WaitApplied(ctx, t.s.id); err != nil {
+		return err
+	}
+	if pendingUndoBoundary.Swap(false) {
+		var undoID int64
+		onMainSync(func() { undoID = t.markUndoTurn() })
+		waitUndoTurn(undoID)
+	}
+	return nil
 }
 
 func (t *testSurface) WaitPresented(ctx context.Context) error {
@@ -1791,6 +1916,7 @@ func (t *testSurface) ChooseMenu(id uint32) error {
 	}
 	t.follow()
 	var err error
+	var undoID int64
 	onMainSync(func() {
 		main := objc.ID(apple.Class("NSApplication")).Send(sel("sharedApplication")).Send(sel("mainMenu"))
 		if t.s.menu != 0 && main != t.s.menu {
@@ -1803,7 +1929,9 @@ func (t *testSurface) ChooseMenu(id uint32) error {
 			return
 		}
 		menu.Send(sel("performActionForItemAtIndex:"), objc.Send[int](menu, sel("indexOfItem:"), item))
+		undoID = t.markUndoTurn()
 	})
+	waitUndoTurn(undoID)
 	return err
 }
 
@@ -1902,6 +2030,7 @@ func (t *testSurface) ChoosePopup(id uint32) error {
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		shown := false
+		var undoID int64
 		onMainSync(func() {
 			s := t.s
 			if !(s.popup != 0 && s.tracking) && t.own != nil && t.own != s && t.own.popup != 0 && t.own.tracking {
@@ -1918,7 +2047,9 @@ func (t *testSurface) ChoosePopup(id uint32) error {
 				}
 			}
 			s.closePopup()
+			undoID = t.markUndoTurn()
 		})
+		waitUndoTurn(undoID)
 		if shown || time.Now().After(deadline) {
 			if !shown {
 				return fmt.Errorf("no context menu shows")

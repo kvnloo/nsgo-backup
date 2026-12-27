@@ -183,6 +183,9 @@ func (in *input) editCommand(act driver.EditAction) {
 		} else {
 			um.Send(sel("redo"))
 		}
+		if !in.applying && in.text() != in.fs.Known() {
+			in.changed()
+		}
 	default:
 		if s, ok := editSelectors[act]; ok {
 			e.Send(s, 0)

@@ -563,11 +563,19 @@ func surfaceRedo(self objc.ID, cmd objc.SEL, sender objc.ID) {
 }
 
 func historyMenuCommand(self objc.ID, role driver.MenuRole, action objc.SEL, sender objc.ID) {
-	if s := surfaceOfView(self); s != nil && s.menuBinding(role, true) {
+	s := surfaceOfView(self)
+	if s != nil && s.menuBinding(role, true) {
 		return
 	}
 	if next := self.Send(sel("nextResponder")); next != 0 {
 		next.Send(sel("tryToPerform:with:"), action, sender)
+	}
+	// TextKit 2 NSTextView undo/redo updates text storage without posting
+	// textDidChange:; report the edit if the active editor's text changed.
+	if s != nil {
+		if in := pasteInput(s.firstResponder()); in != nil && !in.applying && in.text() != in.fs.Known() {
+			in.changed()
+		}
 	}
 }
 

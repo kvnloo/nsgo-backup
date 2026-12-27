@@ -353,3 +353,74 @@ func TestDecideInputWheel(t *testing.T) {
 		t.Fatalf("wheelState after momentum end = %d, want idle", st)
 	}
 }
+
+func TestEditAction(t *testing.T) {
+	const (
+		shift     = 1 << 17
+		control   = 1 << 18
+		option    = 1 << 19
+		command   = 1 << 20
+		leftShift = 0x02
+		leftCmd   = 0x08
+	)
+	cases := []struct {
+		name  string
+		flags uint
+		want  string
+	}{
+		{"a", command, "selectAll:"},
+		{"c", command, "copy:"},
+		{"v", command, "paste:"},
+		{"x", command, "cut:"},
+		{"z", command, "undo:"},
+		{"z", command | shift, "redo:"},
+		{"z", command | leftCmd | shift | leftShift, "redo:"},
+		{"v", command | option | shift, "pasteAsPlainText:"},
+		{"a", command | shift, ""},
+		{"c", command | shift, ""},
+		{"v", command | shift, ""},
+		{"x", command | shift, ""},
+		{"z", control, ""},
+		{"z", command | control, ""},
+		{"z", command | option, ""},
+		{"z", command | option | shift, ""},
+		{"z", shift, ""},
+		{"y", command, ""},
+	}
+	for _, tc := range cases {
+		if got := editAction(tc.name, tc.flags); got != tc.want {
+			t.Errorf("editAction(%q, %#x) = %q, want %q", tc.name, tc.flags, got, tc.want)
+		}
+	}
+}
+
+func TestTestEventChars(t *testing.T) {
+	const (
+		shift   = 1 << 17
+		command = 1 << 20
+	)
+	cases := []struct {
+		desc                 string
+		code                 uint16
+		flags                uint
+		chars, ignoring      string
+		wantChars, wantIgnor string
+	}{
+		{"unshifted letter", 6, 0, "z", "z", "z", "z"},
+		{"command letter", 6, command, "z", "z", "z", "z"},
+		{"shifted letter", 0, shift, "a", "a", "A", "A"},
+		{"command+shift letter", 6, command | shift, "z", "z", "Z", "Z"},
+		{"Type uppercase letter", 0, shift, "A", "a", "A", "A"},
+		{"unshifted Tab", 48, 0, "\t", "\t", "\t", "\t"},
+		{"Shift+Tab back-tab", 48, shift, "\t", "\t", "\x19", "\x19"},
+		{"shifted digit unchanged", 18, shift, "1", "1", "1", "1"},
+		{"shifted arrow unchanged", 123, shift, "\uf702", "\uf702", "\uf702", "\uf702"},
+	}
+	for _, tc := range cases {
+		gotChars, gotIgnor := testEventChars(tc.code, tc.flags, tc.chars, tc.ignoring)
+		if gotChars != tc.wantChars || gotIgnor != tc.wantIgnor {
+			t.Errorf("%s: testEventChars(%d, %#x, %q, %q) = (%q, %q), want (%q, %q)",
+				tc.desc, tc.code, tc.flags, tc.chars, tc.ignoring, gotChars, gotIgnor, tc.wantChars, tc.wantIgnor)
+		}
+	}
+}

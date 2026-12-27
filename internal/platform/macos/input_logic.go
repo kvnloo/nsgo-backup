@@ -123,6 +123,52 @@ func keyEquivalent(shortcut string) (string, uint) {
 	return key, mods
 }
 
+// editActions are the Edit menu's unshifted Command actions by their key.
+var editActions = map[string]string{
+	"a": "selectAll:", "c": "copy:", "v": "paste:", "x": "cut:", "z": "undo:",
+}
+
+// editAction returns the Edit menu selector that Command shortcut name with
+// modifier flags sends down the responder chain, or "" for none.
+func editAction(name string, flags uint) string {
+	const shift, control, option, command = 1 << 17, 1 << 18, 1 << 19, 1 << 20
+	switch flags & (command | control | option | shift) {
+	case command:
+		return editActions[name]
+	case command | shift:
+		if name == "z" {
+			return "redo:"
+		}
+	case command | option | shift:
+		if name == "v" {
+			return "pasteAsPlainText:"
+		}
+	}
+	return ""
+}
+
+// testEventChars adjusts a scripted key event's characters and
+// charactersIgnoringModifiers for Shift, matching real AppKit NSEvents:
+// Shift+Tab sends a back-tab (0x19), and Shift on an ASCII letter uppercases
+// both fields so NSMenu key equivalents distinguish Undo ("z") from Redo ("Z")
+// and editors receive uppercase text.
+func testEventChars(code uint16, flags uint, chars, ignoring string) (string, string) {
+	const shift = 1 << 17
+	if flags&shift == 0 {
+		return chars, ignoring
+	}
+	if code == 48 {
+		return "\x19", "\x19"
+	}
+	upperASCII := func(s string) string {
+		if len(s) == 1 && s[0] >= 'a' && s[0] <= 'z' {
+			return string(s[0] - 'a' + 'A')
+		}
+		return s
+	}
+	return upperASCII(chars), upperASCII(ignoring)
+}
+
 // editRoleBindingNames returns the normalized key-binding spellings on macOS
 // corresponding to an Edit menu role.
 func editRoleBindingNames(role driver.MenuRole) []string {
