@@ -6941,6 +6941,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         int left = px(f[0]), top = px(f[1]);
         int width = px(f[0] + f[2]) - left, height = px(f[1] + f[3]) - top;
+        if (n.web != null) fitUnshown(n.web.view, width, height);
         ViewGroup.LayoutParams existing = n.view.getLayoutParams();
         if (existing instanceof LayoutParams) {
             LayoutParams lp = (LayoutParams) existing;
@@ -6961,6 +6962,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         lp.leftMargin = left;
         lp.topMargin = top;
         n.view.setLayoutParams(lp);
+    }
+
+    /** Gives a page that does not show its size: a layout skips what is GONE, so a page loading in a hidden view would be laid out at 0 by 0. */
+    private static void fitUnshown(View page, int width, int height) {
+        if (page.isShown() || width <= 0 || height <= 0) return;
+        page.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        page.layout(0, 0, width, height);
     }
 
     /** A deleted view fading or shrinking out in its parent's overlay, its node gone. */
@@ -8974,10 +8982,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
                     @Override public void draw(Canvas canvas) {
                         Box.decorate(canvas, this, super::draw);
-                    }
-                    @Override public void addChildrenForAccessibility(ArrayList<View> outChildren) {
-                        orderAccessibilityChildren(this, byView.get(this), outChildren,
-                                super::addChildrenForAccessibility);
                     }
                     @Override public boolean dispatchTouchEvent(MotionEvent e) {
                         if (!allowLeafDispatch(this, e)) return false;

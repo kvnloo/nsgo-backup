@@ -120,11 +120,11 @@ func TestWebViewLoadsInAHiddenLayer(t *testing.T) {
 			t.Fatalf("the hidden page %s answered %s, %v", title, got.json, got.err)
 		}
 	}
-	// red reports whether the middle of the page is on screen in its color, over the window's blue.
+	// red reports whether the page is on screen in its color, over the window's blue. It looks near the corner, as a phone captures its whole screen, most of it beside the page.
 	red := func() bool {
 		img := a.Capture()
 		b := img.Bounds()
-		r, _, blue, _ := img.At(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/3).RGBA()
+		r, _, blue, _ := img.At(b.Min.X+b.Dx()/10, b.Min.Y+b.Dx()/10).RGBA()
 		return r > 0xd000 && blue < 0x3000
 	}
 	loaded("First")
