@@ -243,16 +243,9 @@ func (r *drawingRenderer) offscreen(off *driver.OffscreenCanvas) *offscreenEntry
 		return nil
 	}
 	fscale := float32(scale)
-	props := bitmapProperties1{
-		format:    dxgiFormatBGRA,
-		alphaMode: d2dAlphaPremultiplied,
-		dpiX:      96 * fscale,
-		dpiY:      96 * fscale,
-		options:   d2dBitmapTarget,
-	}
-	var bmp *comObject
-	if hr := r.g.dc.callSize(dcCreateBitmap, uint32(pw), uint32(ph), 0, 0, uintptr(unsafe.Pointer(&props)), uintptr(unsafe.Pointer(&bmp))); failed(hr) || bmp == nil {
-		r.err = hresultError("windows: cannot create nested offscreen bitmap", hr)
+	e := &offscreenEntry{version: off.Version, points: off.Size}
+	if !e.make(r.g, fscale, uint32(pw), uint32(ph)) {
+		r.err = errors.New("windows: cannot create nested offscreen bitmap")
 		return nil
 	}
 	r.visiting[off] = true
@@ -262,7 +255,7 @@ func (r *drawingRenderer) offscreen(off *driver.OffscreenCanvas) *offscreenEntry
 	p.flatten(func() {
 		var prevTarget *comObject
 		p.dc.call(dcGetTarget, uintptr(unsafe.Pointer(&prevTarget)))
-		p.dc.call(dcSetTarget, bmp.ptr())
+		p.dc.call(dcSetTarget, e.bitmap.ptr())
 		p.dc.callF(rtSetDpi, 0b11, f32(96*fscale), f32(96*fscale))
 		setTextRenderingParams(p.dc, 0, fscale)
 		pushed, split := p.pushed, p.split
@@ -272,7 +265,7 @@ func (r *drawingRenderer) offscreen(off *driver.OffscreenCanvas) *offscreenEntry
 		clearCol := colorF{}
 		p.dc.call(rtClear, uintptr(unsafe.Pointer(&clearCol)))
 		c := p.newCanvasPlayer(nil, off.Drawing, identity, float32(off.Size.Width), float32(off.Size.Height))
-		c.off, c.pixelScale = bmp, fscale
+		c.off, c.pixelScale = e.bitmap, fscale
 		c.playAll(off.Drawing.Ops)
 		for len(p.pushed) > 0 {
 			p.pop()
@@ -287,17 +280,8 @@ func (r *drawingRenderer) offscreen(off *driver.OffscreenCanvas) *offscreenEntry
 	delete(r.visiting, off)
 	p.setTransform(world)
 	if r.err != nil {
-		bmp.release()
+		e.release()
 		return nil
-	}
-	e := &offscreenEntry{
-		version:    off.Version,
-		generation: gfxGeneration,
-		bitmap:     bmp,
-		scale:      fscale,
-		points:     off.Size,
-		width:      uint32(pw),
-		height:     uint32(ph),
 	}
 	r.offscreens[off] = e
 	return e

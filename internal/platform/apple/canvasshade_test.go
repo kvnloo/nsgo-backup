@@ -72,6 +72,17 @@ func TestCanvasShading(t *testing.T) {
 	}
 }
 
+// TestCanvasShadingOffscreen shades offscreen images (#5759).
+func TestCanvasShadingOffscreen(t *testing.T) {
+	progs := compilePrograms(t, false, canvastest.TurnShader, canvastest.MaskShader)
+	s := canvastest.ShadingOffscreen(TextEngine{}, progs[0], progs[1])
+	for _, flipped := range []bool{false, true} {
+		for _, f := range s.Check(play(t, s.Name, s.Drawing, s.Width, s.Height, flipped)) {
+			t.Errorf("flipped %v: %s", flipped, f)
+		}
+	}
+}
+
 // glyphRun draws 500 glyphs of the SDF disc in rows, through DrawAtlas,
 // shaded by paint unless it is the zero paint.
 func glyphRun(paint driver.ShaderPaint) *driver.Drawing {

@@ -89,7 +89,7 @@ The callback runs lazily on first `Source()` call inside `Untracked`, and runs a
 | Target | Offscreen cache |
 | --- | --- |
 | macOS, iOS, watchOS | Process-wide mutex-guarded `CGImage` rendered through `CGBitmapContextCreate` with `Play`, keyed by `(ID, Version)` |
-| Windows | Per-window GPU `ID2D1Bitmap1` (`d2dBitmapTarget` at `96 * scale` DPI) rendered through `canvasPlayer`, keyed by `(ID, Version, gfxGeneration)` |
+| Windows | Per-window GPU `ID2D1Bitmap1` (`d2dBitmapTarget` at `96 * scale` DPI) over a Direct3D 11 texture shader passes read without a copy, rendered through `canvasPlayer`, keyed by `(ID, Version, gfxGeneration)` |
 | Linux | Per-window Cairo `CAIRO_FORMAT_ARGB32` image surface rendered through `playCanvasOps`, keyed by `(ID, Version)` |
 | Web | Per-surface offscreen `<canvas>` rendered through `canvas2d.Player`, keyed by `(ID, Version)`, drawn directly with `drawImage` |
 | Android, mini programs | `ItemReleaseOffscreen` filtered cleanly; offscreen rasterization in the Java/mini-program runtimes is not yet implemented |
