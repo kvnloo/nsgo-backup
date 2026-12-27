@@ -29,11 +29,13 @@ type Carousel struct {
 	Looping bool
 	// Label names the carousel, and SlideLabel slide i of count and its
 	// indicator, "i+1 / count" when nil.
-	Label                    string
-	SlideLabel               func(i, count int) string
-	PreviousLabel, NextLabel string
-	TestID                   string
-	Style                    core.Style
+	Label                            string
+	LabelFunc                        func() string
+	SlideLabel                       func(i, count int) string
+	PreviousLabel, NextLabel         string
+	PreviousLabelFunc, NextLabelFunc func() string
+	TestID                           string
+	Style                            core.Style
 }
 
 // Render implements core.Node.
@@ -65,7 +67,7 @@ func (c Carousel) Render(cx *core.Scope) core.Node {
 	}
 	slides := make([]core.Node, 0, n)
 	for i := range n {
-		slides = append(slides, base.CarouselItem{Label: label(i, n), Children: []core.Node{c.Slide(cx, i)}, StyleFunc: func() core.Style {
+		slides = append(slides, base.CarouselItem{LabelFunc: func() string { return label(i, n) }, Children: []core.Node{c.Slide(cx, i)}, StyleFunc: func() core.Style {
 			w := width.Get()
 			s := core.Style{Width: core.Pt(slideWidth(w)), FlexShrink: core.NoShrink}
 			if w == 0 {
@@ -108,7 +110,7 @@ func (c Carousel) Render(cx *core.Scope) core.Node {
 		if animate {
 			dot.Transition = quick
 		}
-		dots = append(dots, base.CarouselPaginationItem{Index: i, Label: label(i, n), HitSlop: core.All(4), Style: dot})
+		dots = append(dots, base.CarouselPaginationItem{Index: i, LabelFunc: func() string { return label(i, n) }, HitSlop: core.All(4), Style: dot})
 	}
 	// The arrows point the way their slides are.
 	arrow := func(next bool) core.Node {
@@ -123,12 +125,15 @@ func (c Carousel) Render(cx *core.Scope) core.Node {
 		CornerRadius: RadiusControl, Transition: quick, Color: core.ColorText,
 		Hover: &core.Style{Background: core.ColorSurfaceHover}, Active: &core.Style{Background: core.ColorSurfacePressed},
 		FocusVisible: FocusRing(2), Disabled: Dimmed()}
+	prevLabel, prevLabelFunc := textPair(c.PreviousLabel, c.PreviousLabelFunc)
+	nextLabel, nextLabelFunc := textPair(c.NextLabel, c.NextLabelFunc)
+	carouselLabel, carouselLabelFunc := textPair(c.Label, c.LabelFunc)
 	controls := core.View{Ref: row, Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Gap: 12},
 		Children: []core.Node{
-			base.CarouselPrevious{Label: c.PreviousLabel, Style: face, Children: []core.Node{arrow(false)}},
+			base.CarouselPrevious{Label: prevLabel, LabelFunc: prevLabelFunc, Style: face, Children: []core.Node{arrow(false)}},
 			base.CarouselPagination{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8}, Children: dots},
-			base.CarouselNext{Label: c.NextLabel, Style: face, Children: []core.Node{arrow(true)}},
+			base.CarouselNext{Label: nextLabel, LabelFunc: nextLabelFunc, Style: face, Children: []core.Node{arrow(true)}},
 		}}
-	return base.Carousel{Index: func() int { return index() }, Looping: c.Looping, OnChange: c.OnChange, Label: c.Label, Style: core.Style{Gap: 12}.Merge(c.Style),
+	return base.Carousel{Index: func() int { return index() }, Looping: c.Looping, OnChange: c.OnChange, Label: carouselLabel, LabelFunc: carouselLabelFunc, Style: core.Style{Gap: 12}.Merge(c.Style),
 		Children: []core.Node{track, controls}}
 }

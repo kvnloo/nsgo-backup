@@ -62,6 +62,7 @@ type ToggleGroup struct {
 	Disabled func() bool
 	// Label names it for assistive technology.
 	Label     string
+	LabelFunc func() string
 	Class     string
 	Style     core.Style
 	StyleFunc func() core.Style
@@ -84,6 +85,6 @@ func (t ToggleGroup) Render(cx *core.Scope) core.Node {
 		barKey.Provide(cx, &bar{roving: group, disabled: t.Disabled})
 		children = append(slices.Clip(children), group.keys())
 	}
-	return core.View{Class: t.Class, Style: t.Style, StyleFunc: t.StyleFunc, Role: role, Label: t.Label, Invalid: t.Invalid, TestID: t.TestID, OnLayout: t.OnLayout, OnFocusIn: t.OnFocusIn, OnFocusOut: t.OnFocusOut, Tooltip: t.Tooltip,
+	return core.View{Class: t.Class, Style: t.Style, StyleFunc: t.StyleFunc, Role: role, Label: t.Label, LabelFunc: t.LabelFunc, Invalid: t.Invalid, TestID: t.TestID, OnLayout: t.OnLayout, OnFocusIn: t.OnFocusIn, OnFocusOut: t.OnFocusOut, Tooltip: t.Tooltip,
 		Children: children}
 }

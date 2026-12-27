@@ -36,10 +36,11 @@ type List struct {
 	// OnLoadMore runs as the end of the rows comes near, for the next page.
 	OnLoadMore func()
 	// Label names the list for assistive technology.
-	Label  string
-	Ref    *core.Ref
-	TestID string
-	Style  core.Style
+	Label     string
+	LabelFunc func() string
+	Ref       *core.Ref
+	TestID    string
+	Style     core.Style
 	// ListStyle merges over the scrolled list of rows', whose padding is the content's: give padding here, so the scroll bar keeps to the list's edge. ListStyleFunc merges over that whenever what it reads changes, without remounting the list.
 	ListStyle     core.Style
 	ListStyleFunc func() core.Style
@@ -73,9 +74,10 @@ func (l List) Render(cx *core.Scope) core.Node {
 	if size == 0 {
 		size = RowHeight
 	}
+	label, labelFunc := textPair(l.Label, l.LabelFunc)
 	return base.List{Count: l.Count, Key: l.Key, Row: l.Row, Selection: l.Selection, OnSelectionChange: l.OnSelectionChange, OnActivate: l.OnActivate, TapSelects: l.TapSelects,
 		RowLabel: l.RowLabel, Columns: l.Columns, EstimatedSize: size, Gap: l.Gap, Header: l.Header, Footer: l.Footer, Empty: l.Empty,
-		OnLoadMore: l.OnLoadMore, Label: l.Label, Ref: l.Ref, TestID: l.TestID,
+		OnLoadMore: l.OnLoadMore, Label: label, LabelFunc: labelFunc, Ref: l.Ref, TestID: l.TestID,
 		Style:         core.Style{CornerRadius: RadiusControl, FocusVisible: FocusRing(2)}.Merge(l.Style),
 		ListStyle:     core.Style{Padding: core.All(4)}.Merge(l.ListStyle),
 		ListStyleFunc: l.ListStyleFunc,

@@ -13,7 +13,8 @@ type AvatarGroupMember struct {
 	Image  core.ImageSource
 	Status AvatarStatus
 	// Label is what assistive technology reads, Name when empty.
-	Label string
+	Label     string
+	LabelFunc func() string
 }
 
 // AvatarGroup is an overlapping row of avatars, the first Max shown and
@@ -28,7 +29,8 @@ type AvatarGroup struct {
 	// Size is each avatar's diameter, Avatar's standard when 0.
 	Size core.Points
 	// Label names the group for assistive technology.
-	Label string
+	Label     string
+	LabelFunc func() string
 	// MoreLabel names the chip of n more members; "+n" when nil.
 	MoreLabel func(n int) string
 	TestID    string
@@ -66,7 +68,7 @@ func (g AvatarGroup) Render(cx *core.Scope) core.Node {
 	}
 	children := make([]core.Node, 0, len(g.Members))
 	for i, m := range g.Members {
-		node := Avatar{Name: m.Name, Image: m.Image, Status: m.Status, Size: d, Label: m.Label}.render(cx, 2, fan)
+		node := Avatar{Name: m.Name, Image: m.Image, Status: m.Status, Size: d, Label: m.Label, LabelFunc: m.LabelFunc}.render(cx, 2, fan)
 		if hasPointer {
 			node = core.View{Tooltip: tooltipBubble(cx, m.Name, nil), Children: []core.Node{node}}
 		}
@@ -84,7 +86,8 @@ func (g AvatarGroup) Render(cx *core.Scope) core.Node {
 			Background: core.ColorSurfaceHover, Color: core.ColorTextMuted, BorderColor: core.ColorSurface},
 		Children: []core.Node{core.Text{Content: count, MaxLines: 1,
 			Style: core.Style{FontSize: size - 1, LineHeight: size + 1, FontWeight: Medium}}}}
-	return base.AvatarGroup{Limit: limit, Overflow: chip, OverflowStyle: slot(shown), TestID: g.TestID, Label: g.Label,
+	groupLabel, groupLabelFunc := textPair(g.Label, g.LabelFunc)
+	return base.AvatarGroup{Limit: limit, Overflow: chip, OverflowStyle: slot(shown), TestID: g.TestID, Label: groupLabel, LabelFunc: groupLabelFunc,
 		Style: core.Style{Direction: core.Row, AlignSelf: core.AlignStart, FlexShrink: core.NoShrink, Padding: core.Edges{Left: overlap},
 			Group: avatarGroupName}.Merge(g.Style),
 		Children: children}

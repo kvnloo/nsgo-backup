@@ -279,3 +279,92 @@ func TestSearchSettingsTitleFunc(t *testing.T) {
 		t.Fatalf("updated dynamic title = %v, want [{0 0 0}]", got)
 	}
 }
+
+func TestSettingsSurfaceAndItemTextFuncsUpdateInPlace(t *testing.T) {
+	each(t, func(t *testing.T, e core.Environment) {
+		narrow := e.Idiom != core.IdiomDesktop
+		var title, searchLabel, searchPlaceholder, resultsTitle, emptyText, closeLabel *core.Signal[string]
+		var catDesc, itemTitle, itemDesc *core.Signal[string]
+		app, _ := start(t, e, func(cx *core.Scope) core.Node {
+			title = core.NewSignal(cx, "Settings")
+			searchLabel = core.NewSignal(cx, "Search settings")
+			searchPlaceholder = core.NewSignal(cx, "Filter…")
+			resultsTitle = core.NewSignal(cx, "Results")
+			emptyText = core.NewSignal(cx, "Nothing matched")
+			closeLabel = core.NewSignal(cx, "Close settings")
+			catDesc = core.NewSignal(cx, "Configure model endpoints")
+			itemTitle = core.NewSignal(cx, "API endpoint")
+			itemDesc = core.NewSignal(cx, "Used for requests")
+			return core.View{Style: core.Style{Height: core.Pt(600)}, Children: []core.Node{
+				Settings{
+					Categories: []SettingsCategory{{
+						ID:              "general",
+						Title:           "General",
+						DescriptionFunc: catDesc.Get,
+						Groups: []SettingsGroup{{
+							ID: "net",
+							Items: []SettingsItem{{
+								ID:              "endpoint",
+								TitleFunc:       itemTitle.Get,
+								DescriptionFunc: itemDesc.Get,
+								Control:         Input{TestID: "endpoint-input", Placeholder: "https://"},
+							}},
+						}},
+					}},
+					Narrow:                func() bool { return narrow },
+					TitleFunc:             title.Get,
+					SearchLabelFunc:       searchLabel.Get,
+					SearchPlaceholderFunc: searchPlaceholder.Get,
+					ResultsTitleFunc:      resultsTitle.Get,
+					EmptyTextFunc:         emptyText.Get,
+					OnClose:               func() {},
+					CloseLabelFunc:        closeLabel.Get,
+				},
+			}}
+		})
+
+		app.Focus("endpoint-input")
+		inputBefore := app.Find("endpoint-input")
+		closeBefore := app.Find("settings-close")
+		searchBefore := app.Find("settings-search")
+
+		app.Post(func() {
+			title.Set("Paramètres")
+			searchLabel.Set("Rechercher")
+			searchPlaceholder.Set("Filtrer…")
+			resultsTitle.Set("Résultats")
+			emptyText.Set("Aucun résultat")
+			closeLabel.Set("Fermer")
+			catDesc.Set("Configurer les points d'accès")
+			itemTitle.Set("Point d'accès API")
+			itemDesc.Set("Utilisé pour les requêtes")
+		})
+		app.Settle()
+
+		inputAfter := app.Find("endpoint-input")
+		if inputAfter.ID != inputBefore.ID || !inputAfter.Focused {
+			t.Fatalf("updating Settings text funcs lost input identity or focus: id=%v->%v focused=%v", inputBefore.ID, inputAfter.ID, inputAfter.Focused)
+		}
+		if closeAfter := app.Find("settings-close"); closeAfter.ID != closeBefore.ID || closeAfter.Props.Label != "Fermer" {
+			t.Fatalf("close button = %+v id=%v->%v", closeAfter.Props, closeBefore.ID, closeAfter.ID)
+		}
+		if searchAfter := app.Find("settings-search"); searchAfter.ID != searchBefore.ID || searchAfter.Props.Label != "Rechercher" || searchAfter.Input.Placeholder != "Filtrer…" {
+			t.Fatalf("search input = %+v placeholder=%q id=%v->%v", searchAfter.Props, searchAfter.Input.Placeholder, searchBefore.ID, searchAfter.ID)
+		}
+		app.Find("text:Paramètres")
+		app.Find("text:Configurer les points d'accès")
+		app.Find("text:Point d'accès API")
+		app.Find("text:Utilisé pour les requêtes")
+
+		app.Type("settings-search", "requêtes")
+		app.Find("text:Résultats")
+		app.Find("settings-general-endpoint")
+
+		app.Clear("settings-search")
+		app.Type("settings-search", "zzznomatch")
+		app.Find("text:Aucun résultat")
+		app.Post(func() { emptyText.Set("Rien trouvé") })
+		app.Settle()
+		app.Find("text:Rien trouvé")
+	})
+}

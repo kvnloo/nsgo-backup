@@ -21,8 +21,9 @@ const (
 // items: an Icon and Text, with the Shortcut's keys at its end. It is a
 // stop of Tab of its own.
 type SidebarButton struct {
-	Text string
-	Icon func() *core.SVG
+	Text     string
+	TextFunc func() string
+	Icon     func() *core.SVG
 	// Shortcut is the keys that press it, such as "mod+k", shown at its
 	// end when a hardware keyboard is connected. The app binds them.
 	Shortcut string
@@ -42,10 +43,12 @@ func (b SidebarButton) Render(cx *core.Scope) core.Node {
 	if b.Variant == SidebarButtonField {
 		ink = core.ColorTextMuted
 	}
+	txt, txtFunc := textPair(b.Text, b.TextFunc)
 	label := core.Text{
-		Content:  b.Text,
-		MaxLines: 1,
-		Style:    core.Style{FontSize: 13, FlexGrow: 1, FlexShrink: core.Shrink(1), Color: ink},
+		Content:     txt,
+		ContentFunc: txtFunc,
+		MaxLines:    1,
+		Style:       core.Style{FontSize: 13, FlexGrow: 1, FlexShrink: core.Shrink(1), Color: ink},
 	}
 	var children []core.Node
 	if b.Icon != nil {
@@ -67,7 +70,7 @@ func (b SidebarButton) Render(cx *core.Scope) core.Node {
 	if b.Variant == SidebarButtonField {
 		style.Background, style.Hover = core.ColorText.Faded(0.06), &core.Style{Background: core.ColorText.Faded(0.1)}
 	}
-	return base.Button{OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, Label: b.Text, Selected: b.Selected, TestID: b.TestID,
+	return base.Button{OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, Label: txt, LabelFunc: txtFunc, Selected: b.Selected, TestID: b.TestID,
 		OnPress: func(core.PressEvent) {
 			if b.OnPress != nil {
 				b.OnPress()

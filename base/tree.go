@@ -298,7 +298,8 @@ type Tree struct {
 	// and collapses, as Collapsible's Reveal does.
 	Reveal bool
 	// Label is what assistive technology calls the tree.
-	Label string
+	Label     string
+	LabelFunc func() string
 	// ListClass and ListStyle are the scrolled rows', whose padding is the content's. ListStyleFunc merges over ListStyle whenever what it reads changes, restyling the rows in place: their scroll offset, the keyboard focus and keys stay.
 	ListClass     string
 	ListStyle     core.Style
@@ -742,7 +743,7 @@ func (t Tree) Render(cx *core.Scope) core.Node {
 			}
 		}}
 	listStyle := core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)}.Merge(t.ListStyle)
-	return core.View{Ref: root, Class: t.Class, Style: t.Style, StyleFunc: t.StyleFunc, Role: core.RoleTree, Label: t.Label, TestID: t.TestID, OnLayout: t.OnLayout, OnFocusIn: t.OnFocusIn, OnFocusOut: t.OnFocusOut, Tooltip: t.Tooltip,
+	return core.View{Ref: root, Class: t.Class, Style: t.Style, StyleFunc: t.StyleFunc, Role: core.RoleTree, Label: t.Label, LabelFunc: t.LabelFunc, TestID: t.TestID, OnLayout: t.OnLayout, OnFocusIn: t.OnFocusIn, OnFocusOut: t.OnFocusOut, Tooltip: t.Tooltip,
 		Disabled: t.Disabled, Invalid: t.Invalid,
 		Focusable: func() bool { return !is(t.Disabled) },
 		OnFocus: func() {

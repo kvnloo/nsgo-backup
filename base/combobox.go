@@ -47,9 +47,10 @@ type Combobox struct {
 	Loading func() bool
 	// Query makes the typed text the app's, nil for the field's own, which
 	// each opening starts at DefaultQuery.
-	Query        func() *string
-	DefaultQuery string
-	Placeholder  string
+	Query           func() *string
+	DefaultQuery    string
+	Placeholder     string
+	PlaceholderFunc func() string
 	// Cleanable shows a button while a value is chosen, which clears it.
 	Cleanable bool
 
@@ -90,10 +91,11 @@ type Combobox struct {
 	FooterClass    string
 	FooterStyle    core.Style
 
-	ClearButtonClass string
-	ClearButtonStyle core.Style
-	ClearButton      core.Node
-	ClearButtonLabel string
+	ClearButtonClass     string
+	ClearButtonStyle     core.Style
+	ClearButton          core.Node
+	ClearButtonLabel     string
+	ClearButtonLabelFunc func() string
 
 	// Prefix and Suffix go before the input and after its buttons.
 	Prefix, Suffix core.Node
@@ -113,6 +115,7 @@ type Combobox struct {
 	OnClose       func()
 	OnCancel      func()
 	Label         string
+	LabelFunc     func() string
 	TestID        string
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
 	OnLayout              func(core.Bounds)
@@ -348,8 +351,8 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 		}
 		return ""
 	}
-	text := core.Input{Ref: field, Placeholder: c.Placeholder, AutoFocus: c.AutoFocus, NoAutoCorrect: true, ReadonlyFunc: disabled, Disabled: c.Disabled,
-		Role: core.RoleCombobox, Invalid: c.Invalid, Label: c.Label, Expanded: shown, Class: c.InputClass, Style: c.InputStyle,
+	text := core.Input{Ref: field, Placeholder: c.Placeholder, PlaceholderFunc: c.PlaceholderFunc, AutoFocus: c.AutoFocus, NoAutoCorrect: true, ReadonlyFunc: disabled, Disabled: c.Disabled,
+		Role: core.RoleCombobox, Invalid: c.Invalid, Label: c.Label, LabelFunc: c.LabelFunc, Expanded: shown, Class: c.InputClass, Style: c.InputStyle,
 		ActiveDescendantFunc: lb.activeDescendant, Controls: []*core.Ref{lb.listboxRef},
 		Value: func() string {
 			if typed.Get() || c.Multiple {
@@ -426,7 +429,7 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 		children = append(children, withDisabled(c.Prefix, c.Disabled))
 	}
 	children = append(children, drawnField(c.Field, text), core.Show{When: func() bool { return c.Cleanable && len(current.Get()) > 0 }, Then: func(*core.Scope) core.Node {
-		return core.View{Role: core.RoleButton, Label: c.ClearButtonLabel, NoFocus: true, Disabled: c.Disabled,
+		return core.View{Role: core.RoleButton, Label: c.ClearButtonLabel, LabelFunc: c.ClearButtonLabelFunc, NoFocus: true, Disabled: c.Disabled,
 			Class: c.ClearButtonClass, Style: c.ClearButtonStyle,
 			OnPress: func(core.PressEvent) {
 				if core.Untracked(cx, disabled) {

@@ -210,7 +210,7 @@ func (s Select[T]) render(cx *core.Scope, compact bool) core.Node {
 		b.Empty = empty
 	}
 	if s.OnClear != nil {
-		b.Cleanable, b.ClearButton, b.ClearButtonStyle, b.ClearButtonLabel = true, clearMark(cx), clearStyle, locales.ListClear(cx)
+		b.Cleanable, b.ClearButton, b.ClearButtonStyle, b.ClearButtonLabelFunc = true, clearMark(cx), clearStyle, func() string { return locales.ListClear(cx) }
 	}
 	return b
 }

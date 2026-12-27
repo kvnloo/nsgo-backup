@@ -33,14 +33,16 @@ type Tree struct {
 	RowLabel func(key any) string
 	// ToggleLabel names the chevron for assistive technology, such as
 	// "Expand".
-	ToggleLabel   string
-	EstimatedSize core.Points
-	Empty         core.Node
-	Label         string
-	Ref           *core.Ref
-	TestID        string
-	Style         core.Style
-	RowStyle      core.Style
+	ToggleLabel     string
+	ToggleLabelFunc func() string
+	EstimatedSize   core.Points
+	Empty           core.Node
+	Label           string
+	LabelFunc       func() string
+	Ref             *core.Ref
+	TestID          string
+	Style           core.Style
+	RowStyle        core.Style
 	// RowStyleFunc is List's.
 	RowStyleFunc func() core.Style
 }
@@ -152,7 +154,8 @@ func (tr Tree) Render(cx *core.Scope) core.Node {
 		turn := !ReduceMotion(cx)
 		var shown string
 		var wasExpanded bool
-		chevron := base.Button{Label: tr.ToggleLabel, NoFocus: true, Expanded: item.Expanded,
+		toggleLabel, toggleLabelFunc := textPair(tr.ToggleLabel, tr.ToggleLabelFunc)
+		chevron := base.Button{Label: toggleLabel, LabelFunc: toggleLabelFunc, NoFocus: true, Expanded: item.Expanded,
 			AccessibilityElementsHidden: func() bool { return !item.Branch() },
 			OnPress:                     func(core.PressEvent) { r.Toggle() },
 			Style: core.Style{Width: core.Pt(iconSize), Height: core.Pt(iconSize), FlexShrink: core.NoShrink, CornerRadius: RadiusSmall,
@@ -210,6 +213,7 @@ func (tr Tree) Render(cx *core.Scope) core.Node {
 	if size == 0 {
 		size = RowHeight
 	}
+	label, labelFunc := textPair(tr.Label, tr.LabelFunc)
 	return base.Tree{Items: walked.Get,
 		Expanded: func() []string {
 			walked.Get()
@@ -226,7 +230,7 @@ func (tr Tree) Render(cx *core.Scope) core.Node {
 		OnCollapse:       func(id string) { onExpand(id, false) },
 		OnAction:         action,
 		Row:              row,
-		EstimatedSize:    size, Empty: tr.Empty, Label: tr.Label, ListRef: tr.Ref, TestID: tr.TestID,
+		EstimatedSize:    size, Empty: tr.Empty, Label: label, LabelFunc: labelFunc, ListRef: tr.Ref, TestID: tr.TestID,
 		Style:     core.Style{MinHeight: core.Pt(0), CornerRadius: RadiusControl, FocusVisible: FocusRing(2)}.Merge(tr.Style),
 		ListStyle: core.Style{Padding: core.All(4)},
 		ItemStyle: core.Style{CornerRadius: RadiusControl, MinWidth: core.Pt(0), FocusVisible: FocusRing(-2)}}

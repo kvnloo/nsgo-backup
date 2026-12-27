@@ -28,10 +28,11 @@ type Avatar struct {
 	Status AvatarStatus
 	// Size is the diameter, 32 points when 0. The initials and the dot
 	// follow it.
-	Size   core.Points
-	Label  string
-	TestID string
-	Style  core.Style
+	Size      core.Points
+	Label     string
+	LabelFunc func() string
+	TestID    string
+	Style     core.Style
 }
 
 // Render implements core.Node.
@@ -50,10 +51,7 @@ func avatarSize(size core.Points) core.Points {
 // raises it in the accent's ring under the pointer.
 func (a Avatar) render(_ *core.Scope, ring core.Points, lift bool) core.Node {
 	d := avatarSize(a.Size)
-	label := a.Label
-	if label == "" {
-		label = a.Name
-	}
+	label, labelFunc := textBinding(a.Label, a.LabelFunc, a.Name, nil)
 	s := core.Style{Width: core.Pt(d), Height: core.Pt(d), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 		CornerRadius: d / 2, BorderWidth: ring, Background: core.ColorSurfaceHover, BorderColor: core.ColorSurface, Color: core.ColorText}
 	if ring > 0 {
@@ -80,7 +78,7 @@ func (a Avatar) render(_ *core.Scope, ring core.Points, lift bool) core.Node {
 			Width: core.Pt(dot), Height: core.Pt(dot), CornerRadius: dot / 2, BorderWidth: edge,
 			Background: tone, BorderColor: core.ColorSurface}})
 	}
-	return base.Avatar{TestID: a.TestID, Src: a.Image, Name: a.Name, Label: label, Style: s.Merge(a.Style), ImageResizeMode: core.Cover,
+	return base.Avatar{TestID: a.TestID, Src: a.Image, Name: a.Name, Label: label, LabelFunc: labelFunc, Style: s.Merge(a.Style), ImageResizeMode: core.Cover,
 		ImageStyle: core.Style{CornerRadius: d/2 - ring},
 		FallbackStyle: core.Style{AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 			FontSize: size, LineHeight: size + 2, FontWeight: Medium},

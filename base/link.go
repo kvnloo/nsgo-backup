@@ -48,7 +48,9 @@ type Link struct {
 	StyleFunc func() core.Style
 	Children  []core.Node
 	Label     string
+	LabelFunc func() string
 	Hint      string
+	HintFunc  func() string
 	TestID    string
 	// HitSlop and HitSlopFunc are how far outside it presses count.
 	HitSlop     core.Edges
@@ -90,7 +92,7 @@ func (l Link) Render(cx *core.Scope) core.Node {
 			return core.AccessibilityCurrentNone
 		}
 	}
-	v := core.View{Class: l.Class, Style: l.Style, StyleFunc: l.StyleFunc, Role: core.RoleLink, Label: l.Label, Hint: l.Hint, TestID: l.TestID, OnLayout: l.OnLayout, OnFocusIn: l.OnFocusIn, OnFocusOut: l.OnFocusOut, Tooltip: tip,
+	v := core.View{Class: l.Class, Style: l.Style, StyleFunc: l.StyleFunc, Role: core.RoleLink, Label: l.Label, LabelFunc: l.LabelFunc, Hint: l.Hint, HintFunc: l.HintFunc, TestID: l.TestID, OnLayout: l.OnLayout, OnFocusIn: l.OnFocusIn, OnFocusOut: l.OnFocusOut, Tooltip: tip,
 		Web:                  core.WebViewProps{Href: l.Href, HrefFunc: l.HrefFunc},
 		AccessibilityCurrent: current,
 		HitSlop:              l.HitSlop, HitSlopFunc: l.HitSlopFunc, Disabled: l.Disabled, Invalid: l.Invalid, Children: l.Children,

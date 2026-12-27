@@ -225,7 +225,8 @@ type CalendarConfig struct {
 	// zero.
 	YearRange [2]int
 	// PreviousLabel and NextLabel name the buttons that turn the months.
-	PreviousLabel, NextLabel string
+	PreviousLabel, NextLabel         string
+	PreviousLabelFunc, NextLabelFunc func() string
 
 	HeaderClass string
 	HeaderStyle core.Style
@@ -605,14 +606,18 @@ func (g *calendarGrid) nav(kind CalendarItemKind) core.Node {
 		}
 		return false
 	})
-	label := g.config.NextLabel
-	fallback := "›"
+	label, labelFunc, fallback := g.config.NextLabel, g.config.NextLabelFunc, "›"
 	if previous {
-		label, fallback = g.config.PreviousLabel, "‹"
+		label, labelFunc, fallback = g.config.PreviousLabel, g.config.PreviousLabelFunc, "‹"
 	}
-	label = cmp.Or(label, fallback)
+	readLabel := func() string {
+		if labelFunc != nil {
+			return cmp.Or(labelFunc(), fallback)
+		}
+		return cmp.Or(label, fallback)
+	}
 	return g.item(calendarItem{entry: func() CalendarEntry { return CalendarEntry{Kind: kind} }, disabled: disabled.Get,
-		label: func() string { return label },
+		label: readLabel,
 		press: func() {
 			if disabled.GetUntracked() {
 				return

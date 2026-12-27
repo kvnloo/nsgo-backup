@@ -20,16 +20,18 @@ type TagInput struct {
 	// Accept, when set, keeps out the tags it rejects, which stay typed.
 	Accept func(tag string) bool
 	// OnDraftChange hears the text in the field that is not a tag yet, typed or kept out by Accept and trimmed as tags are, each time it changes, after OnChange when some of it became tags. A form that saves while it is not empty leaves that text out.
-	OnDraftChange func(text string)
-	Placeholder   string
-	Disabled      func() bool
+	OnDraftChange   func(text string)
+	Placeholder     string
+	PlaceholderFunc func() string
+	Disabled        func() bool
 	// RemoveLabel names a tag's remove button for assistive technology,
 	// such as "Remove design".
 	RemoveLabel func(tag string) string
 	// Label names the field for assistive technology.
-	Label  string
-	TestID string
-	Style  core.Style
+	Label     string
+	LabelFunc func() string
+	TestID    string
+	Style     core.Style
 }
 
 // Render implements core.Node.
@@ -75,11 +77,11 @@ func (in TagInput) Render(cx *core.Scope) core.Node {
 		return strings.Join(kept, ", ")
 	}
 	chip := func(cx *core.Scope, tag func() string, _ func() int) core.Node {
-		label := ""
+		var removeLabelFunc func() string
 		if in.RemoveLabel != nil {
-			label = in.RemoveLabel(core.Untracked(cx, tag))
+			removeLabelFunc = func() string { return in.RemoveLabel(tag()) }
 		}
-		remove := base.Button{Label: label, Disabled: in.Disabled,
+		remove := base.Button{LabelFunc: removeLabelFunc, Disabled: in.Disabled,
 			Style: core.Style{Width: core.Pt(chipSize - 6), Height: core.Pt(chipSize - 6), CornerRadius: RadiusFull,
 				AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, Transition: quick,
 				Color: core.ColorTextMuted, Hover: &core.Style{Background: core.ColorSurfacePressed, Color: core.ColorText}, FocusVisible: FocusRing(0)},
@@ -92,7 +94,9 @@ func (in TagInput) Render(cx *core.Scope) core.Node {
 			BorderColor: core.ColorBorder, Background: ColorRaised, Color: core.ColorText}),
 			Children: []core.Node{core.Text{ContentFunc: tag, MaxLines: 1, Style: core.Style{FlexShrink: core.Shrink(1)}}, remove}}
 	}
-	field := base.Input{Value: draft.Get, Placeholder: in.Placeholder, Disabled: in.Disabled, Label: in.Label,
+	placeholder, placeholderFunc := textPair(in.Placeholder, in.PlaceholderFunc)
+	label, labelFunc := textPair(in.Label, in.LabelFunc)
+	field := base.Input{Value: draft.Get, Placeholder: placeholder, PlaceholderFunc: placeholderFunc, Disabled: in.Disabled, Label: label, LabelFunc: labelFunc,
 		Style: TypeBody.Merge(core.Style{FlexGrow: 1, FlexBasis: core.Pt(80), MinWidth: core.Pt(80), Height: core.Pt(chipSize),
 			Padding: core.Symmetric(0, 4),
 			Color:   core.ColorText, PlaceholderColor: ColorFaint, SelectionColor: core.ColorSelection, CaretColor: core.ColorAccent}),

@@ -11,6 +11,7 @@ import (
 // its Title, if any.
 type Link struct {
 	Text      string
+	TextFunc  func() string
 	Href      string
 	Title     string
 	TitleFunc func() string
@@ -28,21 +29,20 @@ type Link struct {
 	// OnFocusIn and OnFocusOut are base.Link's.
 	OnFocusIn, OnFocusOut func()
 	// Label is what assistive technology reads, Text when empty.
-	Label  string
-	TestID string
+	Label     string
+	LabelFunc func() string
+	TestID    string
 	// Style styles the link, including its text color; unset Color takes the accent.
 	Style core.Style
 }
 
 // Render implements core.Node.
 func (l Link) Render(cx *core.Scope) core.Node {
-	label := l.Text
-	if l.Label != "" {
-		label = l.Label
-	}
-	return base.Link{Href: l.Href, Title: l.Title, TitleFunc: l.TitleFunc, LinkHint: linkHint, OpenWith: l.OpenWith, LinkSchemes: l.LinkSchemes, Current: l.Current, Disabled: l.Disabled, OnOpen: l.OnOpen, OnPress: l.OnPress, OnFocusIn: l.OnFocusIn, OnFocusOut: l.OnFocusOut, Label: label, TestID: l.TestID,
+	label, labelFunc := textBinding(l.Label, l.LabelFunc, l.Text, l.TextFunc)
+	txt, txtFunc := textPair(l.Text, l.TextFunc)
+	return base.Link{Href: l.Href, Title: l.Title, TitleFunc: l.TitleFunc, LinkHint: linkHint, OpenWith: l.OpenWith, LinkSchemes: l.LinkSchemes, Current: l.Current, Disabled: l.Disabled, OnOpen: l.OnOpen, OnPress: l.OnPress, OnFocusIn: l.OnFocusIn, OnFocusOut: l.OnFocusOut, Label: label, LabelFunc: labelFunc, TestID: l.TestID,
 		Style: core.Style{Group: "link", AlignSelf: core.AlignStart, CornerRadius: RadiusSmall, Color: core.ColorAccent, FocusVisible: FocusRing(2), Disabled: Dimmed()}.Merge(l.Style),
-		Children: []core.Node{core.Text{Content: l.Text, Style: TypeBody.Merge(core.Style{
+		Children: []core.Node{core.Text{Content: txt, ContentFunc: txtFunc, Style: TypeBody.Merge(core.Style{
 			GroupStyle: &core.GroupStyle{Name: "link", Hover: &core.Style{TextDecoration: core.TextDecorationUnderline}},
 		})}}}
 }

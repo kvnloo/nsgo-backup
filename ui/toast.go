@@ -306,12 +306,13 @@ func (s ToastSwipe) direction(p ToastPlacement, rtl bool) toast.SwipeDirection {
 // a shell's header. CloseLabel names each toast's close button for
 // assistive technology.
 type Toasts struct {
-	Toaster    *Toaster
-	Placement  ToastPlacement
-	Reverse    bool
-	Swipe      ToastSwipe
-	Inset      core.Points
-	CloseLabel string
+	Toaster        *Toaster
+	Placement      ToastPlacement
+	Reverse        bool
+	Swipe          ToastSwipe
+	Inset          core.Points
+	CloseLabel     string
+	CloseLabelFunc func() string
 	// Style and StyleFunc style every toast's surface. StyleFunc merges
 	// over Style, and each ToastContent's styles merge over both.
 	Style     core.Style
@@ -462,7 +463,8 @@ func (ts Toasts) item(cx *core.Scope, e func() toastEntry) core.Node {
 		children = append(children, content.Get().Trailing)
 	}
 	if !content.Get().NoClose && !ts.NoClose {
-		children = append(children, IconButton{Icon: lucide.X, Label: ts.CloseLabel, Size: 24, TestID: id + "-close", OnPress: func() { t.Dismiss(id) }})
+		closeLabel, closeLabelFunc := textPair(ts.CloseLabel, ts.CloseLabelFunc)
+		children = append(children, IconButton{Icon: lucide.X, Label: closeLabel, LabelFunc: closeLabelFunc, Size: 24, TestID: id + "-close", OnPress: func() { t.Dismiss(id) }})
 	}
 	swipe := ts.Swipe.direction(ts.Placement, core.Untracked(cx, cx.Env().RTL))
 	var enter core.Transform

@@ -174,6 +174,7 @@ type Command struct {
 	OnQueryChange     func(query string)
 	OnCancel          func()
 	Label             string
+	LabelFunc         func() string
 	TestID            string
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
 	OnLayout              func(core.Bounds)
@@ -1031,14 +1032,21 @@ func (c Command) Render(cx *core.Scope) core.Node {
 			bar = append(bar, c.SearchPrefix)
 		}
 		label, labelFunc := c.SearchLabel, c.SearchLabelFunc
-		if labelFunc != nil {
+		switch {
+		case labelFunc != nil:
 			read := labelFunc
 			label = ""
 			labelFunc = func() string {
-				return cmp.Or(read(), c.Label)
+				if s := read(); s != "" {
+					return s
+				}
+				if c.LabelFunc != nil {
+					return c.LabelFunc()
+				}
+				return c.Label
 			}
-		} else if label == "" {
-			label = c.Label
+		case label == "":
+			label, labelFunc = c.Label, c.LabelFunc
 		}
 		bar = append(bar, drawnField(c.SearchField, core.Input{Ref: field, Value: query, Placeholder: c.Placeholder, PlaceholderFunc: c.PlaceholderFunc, AutoFocus: c.AutoFocus, Label: label, LabelFunc: labelFunc,
 			ActiveDescendantFunc: p.activeDescendant, Controls: []*core.Ref{p.listboxRef},
@@ -1070,7 +1078,7 @@ func (c Command) Render(cx *core.Scope) core.Node {
 		Row:                   p.row,
 		ViewabilityConfig:     core.ViewabilityConfig{ItemVisiblePercentThreshold: listInView},
 		OnViewableItemsChange: p.viewable}
-	children = append(children, core.Scroll{Ref: p.listboxRef, Role: core.RoleListbox, Label: c.Label, Busy: c.Loading, Class: c.ListClass,
+	children = append(children, core.Scroll{Ref: p.listboxRef, Role: core.RoleListbox, Label: c.Label, LabelFunc: c.LabelFunc, Busy: c.Loading, Class: c.ListClass,
 		Style: core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)}.Merge(c.ListStyle),
 		StyleFunc: func() core.Style {
 			if len(p.shown.Get().rows) == 0 {

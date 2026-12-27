@@ -103,8 +103,9 @@ type ResizablePanelGroup struct {
 	// again when the handle's state changes, never as a drag moves.
 	RenderHandle func(cx *core.Scope, h ResizeHandleContext) core.Node
 	// HandleLabel names the handles for assistive technology, by default with base's own word for resizing.
-	HandleLabel string
-	TestID      string
+	HandleLabel     string
+	HandleLabelFunc func() string
+	TestID          string
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
 	OnLayout              func(core.Bounds)
 	OnFocusIn, OnFocusOut func()
@@ -601,7 +602,7 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 			})
 		}
 		spec := handleBandSpec{horizontal: horizontal, thickness: parts.HandleBand, line: parts.Of(g.HandleClass, g.HandleStyle, lineFn),
-			thumb: parts.Of(g.HandleThumbClass, g.HandleThumbStyle, thumbFn), label: g.HandleLabel, testID: testID,
+			thumb: parts.Of(g.HandleThumbClass, g.HandleThumbStyle, thumbFn), label: g.HandleLabel, labelFunc: g.HandleLabelFunc, testID: testID,
 			disabled: g.Disabled, onPan: pan, onStep: step, onDisableDrag: cancel, value: value, touch: !core.Untracked(cx, cx.Env().Desktop),
 			onDoublePress: func() { reset(at()) }, state: state, content: content}
 		if !desktopKeys {

@@ -57,7 +57,8 @@ type List struct {
 	// and as the keys reach the last row.
 	OnLoadMore func()
 	// Label names the list for assistive technology.
-	Label string
+	Label     string
+	LabelFunc func() string
 	// Ref is the list of rows', for the app's scrolls.
 	Ref       *core.Ref
 	TestID    string
@@ -414,7 +415,7 @@ func (l List) Render(cx *core.Scope) core.Node {
 			}
 		},
 		Class: l.ListClass, Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)}.Merge(l.ListStyle), StyleFunc: l.ListStyleFunc}
-	outer := core.View{Class: l.Class, TestID: l.TestID, Label: l.Label, Style: core.Style{MinHeight: core.Pt(0)}.Merge(l.Style),
+	outer := core.View{Class: l.Class, TestID: l.TestID, Label: l.Label, LabelFunc: l.LabelFunc, Style: core.Style{MinHeight: core.Pt(0)}.Merge(l.Style),
 		StyleFunc: l.StyleFunc, Invalid: l.Invalid, Children: []core.Node{list}}
 	if !selectable {
 		return outer

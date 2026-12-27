@@ -226,12 +226,17 @@ func menuLeading(cx *core.Scope, icon func() *core.SVG, checked func() bool) []c
 }
 
 // MenuLabel heads a group of a menu's items.
-type MenuLabel struct{ Text string }
+type MenuLabel struct {
+	Text     string
+	TextFunc func() string
+}
 
 // Render implements core.Node.
 func (l MenuLabel) Render(*core.Scope) core.Node {
+	txt, fn := textPair(l.Text, l.TextFunc)
 	return core.Text{
-		Content: l.Text,
-		Style:   core.Style{FontSize: 11.5, FontWeight: Medium, Padding: core.Edges{Top: 6, Right: 8, Bottom: 3, Left: 8}, Color: core.ColorTextMuted},
+		Content:     txt,
+		ContentFunc: fn,
+		Style:       core.Style{FontSize: 11.5, FontWeight: Medium, Padding: core.Edges{Top: 6, Right: 8, Bottom: 3, Left: 8}, Color: core.ColorTextMuted},
 	}
 }

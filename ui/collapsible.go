@@ -26,6 +26,7 @@ type Collapsible struct {
 	OnOpenChange func(open bool)
 	Variant      CollapsibleVariant
 	Text         string
+	TextFunc     func() string
 	// Trigger replaces Text in the trigger, beside its arrow.
 	Trigger  []core.Node
 	Content  core.Node
@@ -38,7 +39,7 @@ type Collapsible struct {
 func (c Collapsible) Render(cx *core.Scope) core.Node {
 	title := c.Trigger
 	if title == nil {
-		title = []core.Node{line(c.Text, TypeBody.Merge(core.Style{FlexShrink: core.Shrink(1)}), 1)}
+		title = []core.Node{textLine(c.Text, c.TextFunc, TypeBody.Merge(core.Style{FlexShrink: core.Shrink(1)}), 1)}
 	}
 	turn := disclosureArrow(cx, func() bool { return is(c.Open) })
 	children := append(append([]core.Node(nil), title...), turn)
@@ -47,9 +48,10 @@ func (c Collapsible) Render(cx *core.Scope) core.Node {
 		children = append([]core.Node{turn}, title...)
 		indent = 22
 	}
+	label, labelFunc := textPair(c.Text, c.TextFunc)
 	return base.Collapsible{Open: c.Open, Reveal: func() bool { return true }, Style: c.Style, TestID: c.TestID,
 		Content: core.View{Style: core.Style{Padding: core.Edges{Top: 4, Bottom: 4, Left: indent}, Gap: 8}, Children: []core.Node{c.Content}},
-		Children: []core.Node{base.Button{Expanded: func() bool { return is(c.Open) }, Disabled: c.Disabled, Label: c.Text,
+		Children: []core.Node{base.Button{Expanded: func() bool { return is(c.Open) }, Disabled: c.Disabled, Label: label, LabelFunc: labelFunc,
 			OnPress: func(core.PressEvent) {
 				if c.OnOpenChange != nil {
 					c.OnOpenChange(!core.Untracked(cx, func() bool { return is(c.Open) }))

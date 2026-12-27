@@ -35,6 +35,7 @@ type ColorSlider struct {
 	Class             string
 	Style             core.Style
 	Label             string
+	LabelFunc         func() string
 	TestID            string
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
 	OnLayout              func(core.Bounds)
@@ -242,7 +243,7 @@ func (c ColorSlider) Render(cx *core.Scope) core.Node {
 			return s
 		},
 		PartStates: func() core.PartStates { return dragStates(dragging.Get()) },
-		Disabled:   disabled, Invalid: invalid, Accessible: true, Role: core.RoleAdjustable, Label: c.Label, AccessibilityOrientation: orientation,
+		Disabled:   disabled, Invalid: invalid, Accessible: true, Role: core.RoleAdjustable, Label: c.Label, LabelFunc: c.LabelFunc, AccessibilityOrientation: orientation,
 		AccessibilityValue: func() core.AccessibilityValue {
 			now := value()
 			return core.AccessibilityValue{Max: float32(spec.max), Now: float32(now), Text: spec.format(now)}

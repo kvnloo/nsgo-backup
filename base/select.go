@@ -82,10 +82,11 @@ type Select struct {
 	// SearchField draws the search field, as a styled form does.
 	SearchField func(core.Input) core.Node
 
-	ClearButtonClass string
-	ClearButtonStyle core.Style
-	ClearButton      core.Node
-	ClearButtonLabel string
+	ClearButtonClass     string
+	ClearButtonStyle     core.Style
+	ClearButton          core.Node
+	ClearButtonLabel     string
+	ClearButtonLabelFunc func() string
 
 	Trigger core.Node
 	// Empty shows in the list's place while no item matches.
@@ -342,7 +343,7 @@ func (s Select) Render(cx *core.Scope) core.Node {
 		Children: []core.Node{s.Trigger}}
 	// A sibling of the trigger, so a press on it never opens the list.
 	clear := core.Show{When: func() bool { return s.Cleanable && current.Get() != nil }, Then: func(*core.Scope) core.Node {
-		return core.View{Role: core.RoleButton, Label: s.ClearButtonLabel, NoFocus: true, Disabled: s.Disabled,
+		return core.View{Role: core.RoleButton, Label: s.ClearButtonLabel, LabelFunc: s.ClearButtonLabelFunc, NoFocus: true, Disabled: s.Disabled,
 			Class: s.ClearButtonClass, Style: s.ClearButtonStyle,
 			OnPress: func(core.PressEvent) {
 				if core.Untracked(cx, disabled) {

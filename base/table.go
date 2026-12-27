@@ -10,6 +10,7 @@ import "github.com/nsgo-dev/nsgo/core"
 // sorting, selection and resizing, DataTable is the table.
 type Table struct {
 	Label     string
+	LabelFunc func() string
 	Class     string
 	Style     core.Style
 	StyleFunc func() core.Style
@@ -23,7 +24,7 @@ type Table struct {
 
 // Render implements core.Node.
 func (t Table) Render(*core.Scope) core.Node {
-	return core.View{Role: core.RoleTable, Label: t.Label, Class: t.Class, Style: t.Style, StyleFunc: t.StyleFunc, Children: t.Children, TestID: t.TestID,
+	return core.View{Role: core.RoleTable, Label: t.Label, LabelFunc: t.LabelFunc, Class: t.Class, Style: t.Style, StyleFunc: t.StyleFunc, Children: t.Children, TestID: t.TestID,
 		OnLayout: t.OnLayout, OnFocusIn: t.OnFocusIn, OnFocusOut: t.OnFocusOut, Tooltip: t.Tooltip}
 }
 

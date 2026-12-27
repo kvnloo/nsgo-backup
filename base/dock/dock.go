@@ -93,7 +93,8 @@ type Area struct {
 	DockStyleFunc, DrawerStyleFunc, SheetStyleFunc, BackdropStyleFunc          func() core.Style
 	// HandleLabel says what dragging a handle resizes, for assistive
 	// technology.
-	HandleLabel string
+	HandleLabel     string
+	HandleLabelFunc func() string
 
 	// OnPanelActiveChange follows a panel becoming, or stopping being,
 	// its group's displayed tab; a closed dock displays none, and a panel
@@ -1076,7 +1077,7 @@ func (a *dockArea) split(region Placement, id uint64, s dockShape) core.Node {
 		HandleStyleOf:    handleStyleOf,
 		HandleThumbClass: a.p.HandleThumbClass, HandleThumbStyle: a.p.HandleThumbStyle,
 		HandleThumbStyleFunc: a.p.HandleThumbStyleFunc, HandleThumbStyleOf: thumbStyleOf,
-		RenderHandle: renderHandle, HandleLabel: a.p.HandleLabel,
+		RenderHandle: renderHandle, HandleLabel: a.p.HandleLabel, HandleLabelFunc: a.p.HandleLabelFunc,
 		OnDrag: onDrag, OnHandleStateChange: onStateChange,
 		OnResize: func(sizes []core.Points) {
 			a.edit(func(l *Layout) bool {
@@ -1706,7 +1707,7 @@ func (a *dockArea) dock(p Placement) core.Node {
 		handle := base.ResizeHandle{Axis: dir, Edge: edge, Class: a.p.HandleClass, Style: a.p.HandleStyle, StyleFunc: a.p.HandleStyleFunc,
 			StyleOf: handleStyleOf, ThumbClass: a.p.HandleThumbClass, ThumbStyle: a.p.HandleThumbStyle, ThumbStyleFunc: a.p.HandleThumbStyleFunc,
 			ThumbStyleOf: thumbStyleOf, RenderHandle: renderHandle, OnStateChange: onStateChange,
-			Label: a.p.HandleLabel,
+			Label: a.p.HandleLabel, LabelFunc: a.p.HandleLabelFunc,
 			OnDragStart: func() {
 				start = core.Untracked(cx, func() core.Points { return a.dockSize(p) })
 				lastSize = start
