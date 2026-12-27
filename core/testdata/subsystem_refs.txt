@@ -2266,6 +2266,7 @@ node.layoutRounds node.lstate
 node.layoutStyle accessoryNode.width
 node.layoutStyle hoistNode.fixed
 node.layoutStyle hoistNode.held
+node.layoutStyle hoistNode.heldWidth
 node.layoutStyle node
 node.layoutStyle node.covered
 node.layoutStyle node.headerView
