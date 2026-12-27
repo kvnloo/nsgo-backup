@@ -133,9 +133,25 @@ public class WebView extends ViewGroup {
         reloadCalls++;
     }
 
-    public void goBack() {}
+    /** The history copyBackForwardList names, and the steps taken in it: goBack and goForward as "back" and "forward", goBackOrForward as its number. */
+    public WebBackForwardList history = new WebBackForwardList(1);
+    public final java.util.List<String> steps = new java.util.ArrayList<>();
 
-    public void goForward() {}
+    public WebBackForwardList copyBackForwardList() {
+        return history;
+    }
+
+    public void goBack() {
+        steps.add("back");
+    }
+
+    public void goForward() {
+        steps.add("forward");
+    }
+
+    public void goBackOrForward(int by) {
+        steps.add(String.valueOf(by));
+    }
 
     public void stopLoading() {
         stopLoadingCalled = true;

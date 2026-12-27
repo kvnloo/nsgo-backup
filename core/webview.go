@@ -217,7 +217,7 @@ func (wn *webNode) navigationHosts(a Access) string {
 	return strings.Join(hosts, " ")
 }
 
-// narrowedOut reports whether AllowNavigation keeps wn from starting the app's own load of rawURL under c, its config narrowed: one SourceNavigable refuses, which a URL that does not parse and a file: one are. Core asks it itself, as Android does not hold the app's own loads to the config.
+// narrowedOut reports whether AllowNavigation keeps wn from starting the app's own load of rawURL under c, its config narrowed: one SourceNavigable refuses, which a URL that does not parse and a file: one are. Core asks it itself, so the app hears AccessDenied; the backends ask again.
 func (wn *webNode) narrowedOut(c *driver.WebConfig, rawURL string) bool {
 	return wn.hosts != nil && rawURL != "" && !c.SourceNavigable(rawURL)
 }

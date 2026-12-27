@@ -2164,6 +2164,10 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 	b = s.withoutUpdateChecks(v.id, withoutDesktopItems(b))
 	if wh := webViews.Load(); wh != nil {
 		b = wh.withoutCookies(s, v.id, b)
+		if v.webs == nil {
+			v.webs = map[driver.NodeID]*driver.WebConfig{}
+		}
+		b = filterWebHosts(v.webs, b, func(ev driver.Event) { s.dispatchTo(v.id, ev) })
 	}
 	if fn, ok := andCameras.Get(); ok {
 		b = fn(s, v.id, b)
@@ -2417,6 +2421,8 @@ type treeView struct {
 	shaderPixels map[driver.NodeID][]*image.RGBA
 	// shaders are the programs the shader views draw.
 	shaders map[driver.NodeID]*glProgram
+	// webs are the web views' configs, which filterWebHosts holds their loads to.
+	webs map[driver.NodeID]*driver.WebConfig
 }
 
 // target is the Engine of surface id, for the reader goroutine: the first's, else an attached overlay's that has not ended, else nil.

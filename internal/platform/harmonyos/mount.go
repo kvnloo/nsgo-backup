@@ -824,6 +824,12 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 					Navigation: &driver.WebNavigation{URL: refusedURL},
 				})
 			}
+			if url := c.RefusedSource(c.Source); url != "" {
+				held := *c
+				held.Source = driver.WebSource{Src: "about:blank"}
+				c = &held
+				m.refuseWebLoad(it.ID, url)
+			}
 			if v := m.views[it.ID]; v != nil {
 				v.web = cloneWebConfig(c)
 			}
@@ -839,6 +845,12 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 			m.o.op("wcmd", it.ID).num(float64(it.WebCommand)).str(driver.WebMessageScript(it.Value))
 		case driver.WebLoad:
 			src, _ := it.Data().(*driver.WebSource)
+			if v := m.views[it.ID]; src != nil && v != nil && v.web != nil {
+				if url := v.web.RefusedSource(*src); url != "" {
+					m.refuseWebLoad(it.ID, url)
+					break
+				}
+			}
 			if data, err := encodeWebLoad(src); err == nil {
 				m.o.op("wcmd", it.ID).num(float64(it.WebCommand)).str(data)
 			}
@@ -1625,6 +1637,12 @@ var linuxKeys = map[driver.NodeID]string{
 	66: "f8", 67: "f9", 68: "f10", 87: "f11", 88: "f12",
 	102: "home", 103: "up", 104: "pageup", 105: "left", 106: "right",
 	107: "end", 108: "down", 109: "pagedown", 110: "insert", 111: "delete", 99: "printscreen",
+}
+
+// refuseWebLoad reports the app's own load of url, which the hosts of the web view id refuse. The host's onLoadIntercept also asks, but of a load of HTML it sees a data: URL, not the base URL.
+func (m *mounter) refuseWebLoad(id driver.NodeID, url string) {
+	m.s.dispatch(driver.Event{Kind: driver.EventError, ID: id, Text: driver.RefusedNavigation(url),
+		Navigation: &driver.WebNavigation{URL: url}})
 }
 
 // webCookies forwards ItemWebCookies to the host's ArkWeb WebCookieManager and

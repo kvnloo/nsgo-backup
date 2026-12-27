@@ -247,7 +247,7 @@ func (s *surface) resetTreeView(v *treeView, id uint32, generation uint64) {
 		img.stop()
 		delete(v.images, nodeID)
 	}
-	v.canvasPixels, v.shaderPixels = nil, nil
+	v.canvasPixels, v.shaderPixels, v.webs = nil, nil, nil
 	v.defaultsSent = false
 	v.detached.Store(false)
 	if id == 0 {

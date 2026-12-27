@@ -223,8 +223,7 @@ func (s *surface) loadFrameWithOriginCheck(v *view, src driver.WebSource, fromBr
 		reportUnsupported(refusedURL, msg)
 		return
 	}
-	if c.Restricted && src.HTML == "" && src.Src != "" && !c.SourceNavigable(src.Src) {
-		refusedURL := src.Src
+	if refusedURL := c.RefusedSource(src); refusedURL != "" {
 		var report js.Func
 		report = js.FuncOf(func(js.Value, []js.Value) any {
 			report.Release()
