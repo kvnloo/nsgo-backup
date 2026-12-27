@@ -2,7 +2,6 @@ package textview
 
 import (
 	"cmp"
-	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -1331,7 +1330,7 @@ func sameHighlightStyle(a, b *core.Style) bool {
 }
 
 func codeRangeSpans(code string, start, end int, highlights []Highlight) []core.Span {
-	var out []core.Span
+	out := make([]core.Span, 0, len(highlights)*2+1)
 	at := start
 	boundary := func(i int) bool { return i == len(code) || utf8.RuneStart(code[i]) }
 	for _, h := range highlights {
@@ -1398,6 +1397,9 @@ func columnShareEm(content, floorEm float64) float64 {
 // shrink drops each column's floor to 0px for NoTableScroll tables.
 func formatTableTracks(content []float64, em core.Points) tableTracks {
 	var tracks, shrink strings.Builder
+	tracks.Grow(len(content) * 28)
+	shrink.Grow(len(content) * 22)
+	var numBuf [32]byte
 	var total float64
 	for i, c := range content {
 		floorEm := columnFloorEm(c)
@@ -1408,8 +1410,15 @@ func formatTableTracks(content []float64, em core.Points) tableTracks {
 			tracks.WriteByte(' ')
 			shrink.WriteByte(' ')
 		}
-		fmt.Fprintf(&tracks, "minmax(%.2fpx, %.2ffr)", floorPx, share)
-		fmt.Fprintf(&shrink, "minmax(0px, %.2ffr)", share)
+		tracks.WriteString("minmax(")
+		tracks.Write(strconv.AppendFloat(numBuf[:0], floorPx, 'f', 2, 64))
+		tracks.WriteString("px, ")
+		shareBytes := strconv.AppendFloat(numBuf[:0], share, 'f', 2, 64)
+		tracks.Write(shareBytes)
+		tracks.WriteString("fr)")
+		shrink.WriteString("minmax(0px, ")
+		shrink.Write(shareBytes)
+		shrink.WriteString("fr)")
 	}
 	return tableTracks{tracks: tracks.String(), shrink: shrink.String(), total: core.Points(total)}
 }
@@ -1741,23 +1750,34 @@ func (r *renderer) staticTable(cx *core.Scope, t Table, em core.Points, caret fu
 // Asian) characters an em, spaces a third, the rest a little over half.
 func textWidth(text string) float64 {
 	var widest float64
-	for line := range strings.SplitSeq(text, "\n") {
-		var w float64
-		for _, c := range line {
-			switch {
-			case c == ' ':
+	var w float64
+	for i := 0; i < len(text); {
+		b := text[i]
+		if b < utf8.RuneSelf {
+			switch b {
+			case '\n':
+				widest = max(widest, w)
+				w = 0
+			case ' ':
 				w += 0.3
-			case c >= 0x1100 && c <= 0x115f, c >= 0x2e80 && c <= 0xa4cf, c >= 0xac00 && c <= 0xd7a3,
-				c >= 0xf900 && c <= 0xfaff, c >= 0xfe30 && c <= 0xfe4f, c >= 0xff00 && c <= 0xff60,
-				c >= 0xffe0 && c <= 0xffe6, c >= 0x1f300 && c <= 0x1faff, c >= 0x20000 && c <= 0x3fffd:
-				w++
 			default:
 				w += 0.6
 			}
+			i++
+			continue
 		}
-		widest = max(widest, w)
+		c, sz := utf8.DecodeRuneInString(text[i:])
+		switch {
+		case c >= 0x1100 && c <= 0x115f, c >= 0x2e80 && c <= 0xa4cf, c >= 0xac00 && c <= 0xd7a3,
+			c >= 0xf900 && c <= 0xfaff, c >= 0xfe30 && c <= 0xfe4f, c >= 0xff00 && c <= 0xff60,
+			c >= 0xffe0 && c <= 0xffe6, c >= 0x1f300 && c <= 0x1faff, c >= 0x20000 && c <= 0x3fffd:
+			w++
+		default:
+			w += 0.6
+		}
+		i += sz
 	}
-	return widest
+	return max(widest, w)
 }
 
 func (r *renderer) footnotes(cx *core.Scope, notes []Footnote) core.Node {

@@ -1322,6 +1322,40 @@ func (e *ed) rowSpans(row int) []core.Span { return e.rowSpansRuns(row, nil) }
 // rowRun is a part of a row's line, bytes a to b, that its text shows as UTF-16 units from to to.
 type rowRun struct{ a, b, from, to int }
 
+// tabSpaces provides zero-allocation space slices for tab expansion up to 32 columns.
+const tabSpaces = "                                "
+
+func spaces(n int) string {
+	if n <= len(tabSpaces) {
+		return tabSpaces[:n]
+	}
+	return strings.Repeat(" ", n)
+}
+
+func expandTabs(seg string, col, tab int) (string, int) {
+	var text strings.Builder
+	text.Grow(len(seg) + tab)
+	for i := 0; i < len(seg); {
+		if b := seg[i]; b < utf8.RuneSelf {
+			if b == '\t' {
+				n := tab - col%tab
+				text.WriteString(spaces(n))
+				col += n
+			} else {
+				text.WriteByte(b)
+				col++
+			}
+			i++
+			continue
+		}
+		c, sz := utf8.DecodeRuneInString(seg[i:])
+		text.WriteString(seg[i : i+sz])
+		col += runeCols(c, col, tab)
+		i += sz
+	}
+	return text.String(), col
+}
+
 // rowSpansRuns is rowSpans, appending to runs, when not nil, which bytes of the line each span shows.
 func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 	e.textRev.Get()
@@ -1340,12 +1374,8 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 	if d.end > len(l) {
 		d.end = len(l)
 	}
-	// The cuts: token bounds, line spans, marks' bounds and shapes' bounds
-	// within the row.
 	allShapes := e.shapesIn(d.line)
 	shapes := allShapes
-	var cutsBuf [32]int
-	cuts := append(cutsBuf[:0], d.start, d.end)
 	toks := e.hl.line(d.line)
 	if e.p.NoHighlighting {
 		toks = nil
@@ -1355,9 +1385,91 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 		lo := sort.Search(len(toks), func(i int) bool { return toks[i].End > d.start })
 		hi := lo + sort.Search(len(toks)-lo, func(i int) bool { return toks[lo+i].Start >= d.end })
 		toks = toks[lo:hi]
+	}
+	inlays := e.inlaysIn(d.line)
+
+	// Fast path: syntax-highlighted (or plain) row with no LineSpans, marks,
+	// shapes, inlays, or run tracking. Emits spans directly from sorted
+	// disjoint tokens with exact capacity and no cuts sorting.
+	if runs == nil && e.p.LineSpans == nil && len(e.marks) == 0 && len(shapes) == 0 && len(inlays) == 0 {
+		folded := len(e.st.folded) > 0 && d.end == len(l) &&
+			slices.ContainsFunc(e.st.folded, func(f foldRange) bool { return f.start == d.line && f.end > f.start })
+		spanCount := 0
+		cur := d.start
 		for _, t := range toks {
-			cuts = append(cuts, max(t.Start, d.start), min(t.End, d.end))
+			ts, te := max(t.Start, cur), min(t.End, d.end)
+			if te <= ts {
+				continue
+			}
+			if ts > cur {
+				spanCount++
+			}
+			spanCount++
+			cur = te
 		}
+		if cur < d.end {
+			spanCount++
+		}
+		if folded {
+			spanCount++
+		}
+		if spanCount == 0 {
+			return []core.Span{{Content: ""}}
+		}
+		out := make([]core.Span, 0, spanCount)
+		hasTabs := strings.IndexByte(l[d.start:d.end], '\t') >= 0
+		col := 0
+		if hasTabs && d.start > 0 {
+			col = colAt(l, d.start, e.st.tab)
+		}
+		emitFast := func(seg string, style core.Style) {
+			if !hasTabs || strings.IndexByte(seg, '\t') < 0 {
+				if hasTabs {
+					for i := 0; i < len(seg); {
+						if b := seg[i]; b < utf8.RuneSelf {
+							col++
+							i++
+							continue
+						}
+						c, sz := utf8.DecodeRuneInString(seg[i:])
+						col += runeCols(c, col, e.st.tab)
+						i += sz
+					}
+				}
+				out = append(out, core.Span{Content: seg, Style: style})
+				return
+			}
+			txt, nextCol := expandTabs(seg, col, e.st.tab)
+			col = nextCol
+			out = append(out, core.Span{Content: txt, Style: style})
+		}
+		cur = d.start
+		for _, t := range toks {
+			ts, te := max(t.Start, cur), min(t.End, d.end)
+			if te <= ts {
+				continue
+			}
+			if ts > cur {
+				emitFast(l[cur:ts], core.Style{})
+			}
+			emitFast(l[ts:te], palette[t.Kind])
+			cur = te
+		}
+		if cur < d.end {
+			emitFast(l[cur:d.end], core.Style{})
+		}
+		if folded {
+			out = append(out, core.Span{Content: " ⋯ ", Class: e.p.Classes.FoldPlaceholder, Style: e.styles().FoldPlaceholder})
+		}
+		return out
+	}
+
+	// The cuts: token bounds, line spans, marks' bounds and shapes' bounds
+	// within the row.
+	var cutsBuf [32]int
+	cuts := append(cutsBuf[:0], d.start, d.end)
+	for _, t := range toks {
+		cuts = append(cuts, max(t.Start, d.start), min(t.End, d.end))
 	}
 	type clampedSpan struct {
 		start, end, order int
@@ -1420,7 +1532,6 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 			cuts = append(cuts, max(s.from, d.start), min(s.to, d.end))
 		}
 	}
-	inlays := e.inlaysIn(d.line)
 	for _, in := range inlays {
 		if in.at >= d.start && in.at <= d.end {
 			cuts = append(cuts, in.at)
@@ -1428,18 +1539,21 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 	}
 	slices.Sort(cuts)
 	cuts = slices.Compact(cuts)
-	var out []core.Span
+	out := make([]core.Span, 0, max(len(cuts)-1, 1))
 	units := 0
 	emit := func(sp core.Span, a, b int) {
 		out = append(out, sp)
-		n := utf16Len(sp.Content)
-		if runs != nil && a < b {
-			*runs = append(*runs, rowRun{a, b, units, units + n})
+		if runs != nil {
+			n := utf16Len(sp.Content)
+			if a < b {
+				*runs = append(*runs, rowRun{a, b, units, units + n})
+			}
+			units += n
 		}
-		units += n
 	}
+	rowHasTabs := strings.IndexByte(l[d.start:d.end], '\t') >= 0
 	col := 0
-	if d.start > 0 {
+	if d.start > 0 && (rowHasTabs || len(shapes) > 0) {
 		col = colOf(l, allShapes, inlays, e.st.tab, d.start, edgeStart)
 	}
 	// Each inlay's columns, as spaces its view draws over.
@@ -1453,7 +1567,7 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 			w += inlays[ii].cols
 		}
 		if w > 0 {
-			emit(core.Span{Content: strings.Repeat(" ", w)}, 0, 0)
+			emit(core.Span{Content: spaces(w)}, 0, 0)
 			col += w
 		}
 	}
@@ -1563,9 +1677,18 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 			}
 		}
 		seg := l[a:b]
-		if strings.IndexByte(seg, '\t') < 0 {
-			for _, c := range seg {
-				col += runeCols(c, col, e.st.tab)
+		if !rowHasTabs || strings.IndexByte(seg, '\t') < 0 {
+			if rowHasTabs || len(shapes) > 0 {
+				for i := 0; i < len(seg); {
+					if ch := seg[i]; ch < utf8.RuneSelf {
+						col++
+						i++
+						continue
+					}
+					c, sz := utf8.DecodeRuneInString(seg[i:])
+					col += runeCols(c, col, e.st.tab)
+					i += sz
+				}
 			}
 			emit(core.Span{Content: seg, Class: class, Style: style}, a, b)
 			continue
@@ -1578,7 +1701,9 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 			if c != '\t' {
 				text.WriteRune(c)
 				col += runeCols(c, col, e.st.tab)
-				textUnits += utf16RuneLen(c)
+				if runs != nil {
+					textUnits += utf16RuneLen(c)
+				}
 				continue
 			}
 			n := e.st.tab - col%e.st.tab
@@ -1590,9 +1715,11 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 				*runs = append(*runs, rowRun{a + i, a + i + 1, at, at + n})
 				plain, shown = a+i+1, at+n
 			}
-			text.WriteString(strings.Repeat(" ", n))
+			text.WriteString(spaces(n))
 			col += n
-			textUnits += n
+			if runs != nil {
+				textUnits += n
+			}
 		}
 		if runs != nil && plain < b {
 			*runs = append(*runs, rowRun{plain, b, shown, units + textUnits})

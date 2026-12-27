@@ -1,9 +1,9 @@
 package datatable
 
 import (
-	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -102,9 +102,18 @@ func px[T float32 | float64 | int](v T) core.Length { return core.Pt(core.Points
 func merge(styles ...core.Style) core.Style {
 	var out core.Style
 	for _, s := range styles {
-		out = out.Merge(s)
+		if !s.IsZero() {
+			out = out.Merge(s)
+		}
 	}
 	return out
+}
+
+func mergeNonZero(base, over core.Style) core.Style {
+	if over.IsZero() {
+		return base
+	}
+	return base.Merge(over)
 }
 
 // contentWidth is the scaled horizontal scroll bar's width, whole columns included.
@@ -346,24 +355,33 @@ func (t *dataTable) windows(cx *core.Scope) tableWindows {
 	rowOrigin, colOrigin := core.NewSignal(cx, 0), core.NewSignal(cx, 0)
 	w.shownCols = core.NewSignal(cx, [2]int{})
 	cx.Effect(func() {
-		vs, ve := t.visibleRows()
+		g := t.geo()
+		rowTotal := t.rowCount()
+		rh := float64(g.rowHeight)
+		vs := min(int(math.Max(math.Floor(g.cy/rh), 0)), rowTotal)
+		ve := max(min(int(math.Max(math.Ceil((g.cy+g.y.viewport)/rh), 0)), rowTotal), vs)
 		// As many rows as the viewport can show at any offset, so the
 		// window keeps its length as a scroll moves a row in and out at
 		// each edge and no slot is hidden and shown again.
-		if g := t.geo(); g.rowHeight > 0 {
-			ve = max(ve, min(vs+int(math.Ceil(g.y.viewport/float64(g.rowHeight)))+1, t.rowCount()))
+		if g.rowHeight > 0 {
+			ve = max(ve, min(vs+int(math.Ceil(g.y.viewport/rh))+1, rowTotal))
 		}
-		rows.Set(rowWindow(vs, ve, t.rowCount()))
+		rows.Set(rowWindow(vs, ve, rowTotal))
 		rowOrigin.Set(vs / rowChunk * rowChunk)
-		cvs, cve := t.visibleCols()
 		c := t.st.columns
+		fromX := c.fixedWidth() + g.cx
+		cvs, cve := c.visible(fromX, fromX+g.x.viewport)
 		colOrigin.Set(max(cvs/columnChunk*columnChunk, c.fixed))
 		w.shownCols.Set([2]int{max(cvs-1, c.fixed), min(cve+1, c.scrollEnd())})
 		var defs []int
 		if cvs < cve {
 			cs, ce := t.colsWin.Span(cvs, cve, c.scrollEnd())
-			for d := max(cs, c.fixed); d < min(ce, c.scrollEnd()); d++ {
-				defs = append(defs, c.def(d))
+			lo, hi := max(cs, c.fixed), min(ce, c.scrollEnd())
+			if lo < hi {
+				defs = make([]int, 0, hi-lo)
+				for d := lo; d < hi; d++ {
+					defs = append(defs, c.def(d))
+				}
 			}
 		}
 		cols.Set(defs)
@@ -865,7 +883,7 @@ func (t *dataTable) rowNumber(row *core.Memo[int]) core.Node {
 		StyleFunc: func() core.Style { return t.styles().RowHeader },
 		Children: []core.Node{core.Text{MaxLines: 1, ContentFunc: func() string {
 			if r := row.Get(); r >= 0 {
-				return fmt.Sprint(r + 1)
+				return strconv.Itoa(r + 1)
 			}
 			return ""
 		}}},
@@ -1030,22 +1048,22 @@ func (t *dataTable) cell(cx *core.Scope, row, def *core.Memo[int], which tableRe
 			st.JustifyContent = justify(col.Align)
 			f := marks.Get()
 			ts := t.styles()
-			st = merge(st, ts.Cell)
+			st = mergeNonZero(st, ts.Cell)
 			if f.columnSelected {
-				st = merge(st, ts.CellColumnSelected)
+				st = mergeNonZero(st, ts.CellColumnSelected)
 			}
 			if f.selected {
-				st = merge(st, ts.CellSelected)
+				st = mergeNonZero(st, ts.CellSelected)
 			}
 			if f.active {
-				st = merge(st, ts.CellActive)
+				st = mergeNonZero(st, ts.CellActive)
 			}
-			st = merge(st, col.CellStyle)
+			st = mergeNonZero(st, col.CellStyle)
 			switch sign.Get() {
 			case 1:
-				st = merge(st, col.PositiveStyle)
+				st = mergeNonZero(st, col.PositiveStyle)
 			case -1:
-				st = merge(st, col.NegativeStyle)
+				st = mergeNonZero(st, col.NegativeStyle)
 			}
 			return st
 		},

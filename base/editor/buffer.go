@@ -252,9 +252,18 @@ func (b *buffer) apply(edits []edit) []change {
 
 // replace replaces from to to with text.
 func (b *buffer) replace(from, to pos, text string) change {
-	old := b.r.slice(from, to)
-	first, last := b.r.line(from.line), b.r.line(to.line)
+	first := b.r.line(from.line)
 	fromCol16 := utf16Col(first, from.col)
+	if from.line == to.line && strings.IndexByte(text, '\n') < 0 {
+		old := first[min(from.col, len(first)):min(to.col, len(first))]
+		newLine := first[:from.col] + text + first[to.col:]
+		var single [1]string
+		single[0] = newLine
+		b.r.splice(from.line, from.line+1, single[:])
+		return change{from: from, oldEnd: to, newEnd: pos{from.line, from.col + len(text)}, fromCol16: fromCol16, old: old, text: text}
+	}
+	old := b.r.slice(from, to)
+	last := b.r.line(to.line)
 	parts := strings.Split(text, "\n")
 	lines := make([]string, len(parts))
 	copy(lines, parts)
@@ -513,28 +522,45 @@ func (b *buffer) invert(changes []change) []change {
 
 // utf16Col is byte column col of line as UTF-16 units.
 func utf16Col(line string, col int) int {
-	n := 0
-	for _, r := range line[:min(col, len(line))] {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
+	s := line[:min(col, len(line))]
+	for i := range len(s) {
+		if s[i] >= utf8.RuneSelf {
+			n := i
+			for _, r := range s[i:] {
+				if r >= 0x10000 {
+					n += 2
+				} else {
+					n++
+				}
+			}
+			return n
 		}
 	}
-	return n
+	return len(s)
 }
 
 // byteCol is UTF-16 column u of line as bytes, clamped to the line.
 func byteCol(line string, u int) int {
-	n := 0
-	for i, r := range line {
-		if n >= u {
+	if u <= 0 {
+		return 0
+	}
+	for i := 0; i < len(line); i++ {
+		if i == u {
 			return i
 		}
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
+		if line[i] >= utf8.RuneSelf {
+			n := i
+			for j, r := range line[i:] {
+				if n >= u {
+					return i + j
+				}
+				if r >= 0x10000 {
+					n += 2
+				} else {
+					n++
+				}
+			}
+			return len(line)
 		}
 	}
 	return len(line)

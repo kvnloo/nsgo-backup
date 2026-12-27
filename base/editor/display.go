@@ -3,6 +3,7 @@ package editor
 import (
 	"slices"
 	"sort"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -145,6 +146,13 @@ func layoutChunk(r *rope, spans []hideSpan, blocks []blockSpec, wrap, tab int, l
 
 	var wrapBuf [8][2]int
 	line := startLine
+	rChunk := r.chunkOf(min(startLine, max(r.lines()-1, 0)))
+	rLine := func(ln int) string {
+		for rChunk+1 < len(r.chunks) && r.starts[rChunk+1] <= ln {
+			rChunk++
+		}
+		return r.chunks[rChunk][ln-r.starts[rChunk]]
+	}
 
 	// Handle a fold or replacing/hidden block that started in an earlier chunk.
 	if si < len(spans) && spans[si].start < startLine {
@@ -174,7 +182,7 @@ func layoutChunk(r *rope, spans []hideSpan, blocks []blockSpec, wrap, tab int, l
 			stop := min(sp.end, endLine-1)
 			row := len(ch.rows)
 			if sp.fold {
-				text := r.line(line)
+				text := rLine(line)
 				ch.rows = append(ch.rows, chunkRow{relLine: line - startLine, start: 0, end: len(text), blockIdx: -1})
 			} else if !sp.hidden {
 				ch.rows = append(ch.rows, chunkRow{relLine: line - startLine, blockIdx: sp.blockIdx})
@@ -192,7 +200,7 @@ func layoutChunk(r *rope, spans []hideSpan, blocks []blockSpec, wrap, tab int, l
 
 		row := len(ch.rows)
 		ch.first[line-startLine] = row
-		text := r.line(line)
+		text := rLine(line)
 		wcols := wrap
 		if wrap > 0 && lineWrap != nil {
 			wcols = lineWrap(line)
@@ -533,6 +541,38 @@ func wrapLineAppendWith(out [][2]int, text string, wrap, tab int, inlays []inlay
 		wideCols = 2
 	}
 	if isASCII(text) {
+		if len(inlays) == 0 {
+			if len(text) <= wrap && strings.IndexByte(text, '\t') < 0 {
+				return append(out, [2]int{0, len(text)})
+			}
+			start, col, lastSpace := 0, 0, -1
+			for i := range len(text) {
+				b := text[i]
+				w := 1
+				if b == '\t' {
+					w = tab - col%tab
+				}
+				if col+w > wrap && i > start {
+					cut := i
+					if lastSpace > start {
+						cut = lastSpace
+					}
+					out = append(out, [2]int{start, cut})
+					start, lastSpace = cut, -1
+					col = rowColsASCII(text, start, i, tab)
+					if b == '\t' {
+						w = tab - col%tab
+					} else {
+						w = 1
+					}
+				}
+				col += w
+				if b == ' ' || b == '\t' {
+					lastSpace = i + 1
+				}
+			}
+			return append(out, [2]int{start, len(text)})
+		}
 		start, col, lastSpace, ii := 0, 0, -1, 0
 		group := func(i int) int {
 			for ii < len(inlays) && inlays[ii].at < i {
@@ -798,10 +838,34 @@ func (d *display) visibleLine(line int) bool {
 
 // colAt is the display column at byte b of text: tabs to the next stop,
 // wide characters two columns.
-func colAt(text string, b, tab int) int {
+func rowColsASCII(text string, start, end, tab int) int {
 	col := 0
-	for _, r := range text[:min(b, len(text))] {
+	for i := start; i < end; i++ {
+		if text[i] == '\t' {
+			col += tab - col%tab
+		} else {
+			col++
+		}
+	}
+	return col
+}
+
+func colAt(text string, b, tab int) int {
+	s := text[:min(b, len(text))]
+	col := 0
+	for i := 0; i < len(s); {
+		if c := s[i]; c < utf8.RuneSelf {
+			if c == '\t' {
+				col += tab - col%tab
+			} else {
+				col++
+			}
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(s[i:])
 		col += runeCols(r, col, tab)
+		i += sz
 	}
 	return col
 }
