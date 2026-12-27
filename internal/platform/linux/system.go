@@ -813,13 +813,19 @@ func popoverClosedCallback(popover, data uintptr) {
 		}
 	}
 	if !w.post(func() {
-		gtkWidgetUnparent(popover)
+		dropPopover(popover)
 		if !w.closing.Load() && id != 0 {
 			w.engine.Dispatch(driver.Event{Kind: driver.EventMenuClosed, Count: id})
 		}
 	}) {
-		gtkWidgetUnparent(popover)
+		dropPopover(popover)
 	}
+}
+
+// dropPopover takes a closed popover off its parent. A pointer event on its way when the popover closed makes GTK take it for what is under the pointer again, and at the window's next layout GTK before 4.16.13 reads the surface of that widget without checking that it still has one (GTK issue 6817). A widget that turns insensitive makes GTK look again, which finds the window.
+func dropPopover(popover uintptr) {
+	gtkWidgetSetSensitive(popover, 0)
+	gtkWidgetUnparent(popover)
 }
 
 // colorScheme reports whether GTK has gtk-interface-color-scheme, 4.20
