@@ -1419,7 +1419,11 @@ func (w *window) windowFocus(focused bool) {
 		}
 	}
 	if focused {
-		w.updateIME()
+		if !w.updateIME() && w.imeState.enabled {
+			w.awaitIME() // attached before the window had the keyboard
+		}
+	} else {
+		w.imeSettled()
 	}
 	if in := w.focusedField(); in != nil {
 		in.active = focused
@@ -1502,6 +1506,11 @@ func (w *window) updateIME() bool {
 	// A null context without flags detaches the IME; IACE_DEFAULT
 	// restores the window's own.
 	immAssociateContextEx.Call(w.hwnd, 0, flags)
+	if want {
+		w.awaitIME()
+	} else {
+		w.imeSettled()
+	}
 	return true
 }
 
