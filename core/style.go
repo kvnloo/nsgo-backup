@@ -1227,6 +1227,9 @@ func (s *Style) inherit(parent textFields) textFields {
 }
 
 func (s *Style) inheritWithPalette(parent textFields, pal driver.ColorLookup) textFields {
+	if s == &zeroStyle && parent.LineHeightEm == 0 && parent.LetterSpacingEm == 0 {
+		return parent
+	}
 	t := parent
 	if s.Color.IsDeferred() {
 		if s.Color != CurrentColor {
@@ -1428,43 +1431,103 @@ func (s *Style) viewStyle(size Size, color Color, rtl bool) driver.ViewStyle {
 	return s.viewStyleWithPalette(size, color, rtl, nil)
 }
 
-func (s *Style) viewStyleWithPalette(size Size, color Color, rtl bool, pal driver.ColorLookup) driver.ViewStyle {
-	border := func(c Color, width Points) Color {
-		if c.IsDeferred() {
-			return driver.ResolveColor(c, color, pal)
-		}
-		if c == 0 && width > 0 {
-			return color
-		}
+func resolveColor(c, current Color, pal driver.ColorLookup) Color {
+	if !c.IsDeferred() {
 		return c
 	}
-	borderWidth := validEdge(s.BorderWidth, false)
-	v := driver.ViewStyle{
-		Background:        driver.ResolveColor(s.Background, color, pal),
-		CornerRadius:      s.CornerRadius,
-		ContinuousCorners: s.BorderCurve == BorderCurveContinuous,
-		BorderWidth:       borderWidth,
-		BorderColor:       border(s.BorderColor, borderWidth),
-		Opacity:           s.Opacity.Value(),
-		Clip:              s.clips(),
-		ShadowColor:       driver.ResolveColor(s.ShadowColor, color, pal),
-		ShadowOffset:      s.ShadowOffset,
-		ShadowRadius:      s.ShadowRadius,
-		TintColor:         driver.ResolveColor(s.TintColor, color, pal),
-		Cursor:            s.Cursor,
-		BackfaceHidden:    s.BackfaceHidden,
-		ChildPerspective:  max(s.Perspective, 0),
-		BlendMode:         s.BlendMode,
-		Material:          s.BackdropMaterial,
-		Glass:             s.GlassEffect,
-		GlassInteractive:  s.GlassInteractive,
-		Transition:        s.Transition,
-		Animation:         s.Animation,
-		Hidden:            s.Visibility == VisibilityHidden,
+	return driver.ResolveColor(c, current, pal)
+}
+
+func resolveBorderColor(c Color, width Points, current Color, pal driver.ColorLookup) Color {
+	if c.IsDeferred() {
+		return driver.ResolveColor(c, current, pal)
 	}
+	if c == 0 && width > 0 {
+		return current
+	}
+	return c
+}
+
+func (s *Style) viewStyleWithPalette(size Size, color Color, rtl bool, pal driver.ColorLookup) driver.ViewStyle {
+	var v driver.ViewStyle
+	s.fillViewStyleWithPalette(&v, size, color, rtl, pal)
+	return v
+}
+
+// isDefaultViewStyle reports whether s produces driver.DefaultViewStyle
+// regardless of size, text color, rtl, and palette, with no local interaction look.
+func (s *Style) isDefaultViewStyle() bool {
+	if s == &zeroStyle {
+		return true
+	}
+	return s.Background == 0 && s.CornerRadius == 0 && s.BorderCurve != BorderCurveContinuous &&
+		s.BorderWidth == 0 && s.BorderColor == 0 && s.Opacity == (Opacity{}) &&
+		s.Overflow == 0 && s.OverflowX == 0 && s.OverflowY == 0 &&
+		s.ShadowColor == 0 && s.ShadowOffset == (Point{}) && s.ShadowRadius == 0 &&
+		s.TintColor == 0 && s.Cursor == 0 && !s.BackfaceHidden && s.Perspective == 0 &&
+		s.BlendMode == 0 && s.BackdropMaterial == 0 && s.GlassEffect == 0 && !s.GlassInteractive &&
+		s.Transition == (driver.Transition{}) && s.Animation == (driver.KeyframeAnimation{}) &&
+		s.Visibility != VisibilityHidden && s.Display != DisplayNone &&
+		len(s.Transforms) == 0 && s.Transform == (Transform{}) &&
+		s.CursorImage == nil && s.CornerRadii == (Corners{}) &&
+		s.Borders == (Edges{}) && s.BorderColors == (EdgeColors{}) &&
+		s.BorderStyle == 0 && s.OutlineWidth == 0 &&
+		s.TransformOrigin == (ObjectPosition{}) && s.TransformOriginZ == 0 &&
+		len(s.Shadows) == 0 && len(s.Gradients) == 0 && s.BackgroundClip != BackgroundClipText &&
+		len(s.Filters) == 0 && len(s.BackdropFilters) == 0 && s.Mask == nil && s.ClipPath == nil &&
+		s.Hover == nil && s.Active == nil
+}
+
+// fillViewStyleWithPalette populates a zero-initialized v with the ViewStyle
+// resolved from s.
+func (s *Style) fillViewStyleWithPalette(v *driver.ViewStyle, size Size, color Color, rtl bool, pal driver.ColorLookup) {
+	v.Opacity = 1
+	if s == &zeroStyle {
+		return
+	}
+	if s.Background != 0 {
+		v.Background = resolveColor(s.Background, color, pal)
+	}
+	v.CornerRadius = s.CornerRadius
+	v.ContinuousCorners = s.BorderCurve == BorderCurveContinuous
+	if s.BorderWidth != 0 || s.BorderColor != 0 {
+		borderWidth := validEdge(s.BorderWidth, false)
+		v.BorderWidth = borderWidth
+		v.BorderColor = resolveBorderColor(s.BorderColor, borderWidth, color, pal)
+	}
+	if s.Opacity != (Opacity{}) {
+		v.Opacity = s.Opacity.Value()
+	}
+	if s.Overflow != 0 || s.OverflowX != 0 || s.OverflowY != 0 {
+		v.Clip = s.clips()
+	}
+	if s.ShadowColor != 0 {
+		v.ShadowColor = resolveColor(s.ShadowColor, color, pal)
+	}
+	v.ShadowOffset = s.ShadowOffset
+	v.ShadowRadius = s.ShadowRadius
+	if s.TintColor != 0 {
+		v.TintColor = resolveColor(s.TintColor, color, pal)
+	}
+	v.Cursor = s.Cursor
+	v.BackfaceHidden = s.BackfaceHidden
+	if s.Perspective != 0 {
+		v.ChildPerspective = max(s.Perspective, 0)
+	}
+	v.BlendMode = s.BlendMode
+	v.Material = s.BackdropMaterial
+	v.Glass = s.GlassEffect
+	v.GlassInteractive = s.GlassInteractive
+	if s.Transition != (driver.Transition{}) {
+		v.Transition = s.Transition
+	}
+	if s.Animation != (driver.KeyframeAnimation{}) {
+		v.Animation = s.Animation
+	}
+	v.Hidden = s.Visibility == VisibilityHidden
 	if len(s.Transforms) != 0 || s.Transform.TranslateXPercent != 0 || s.Transform.TranslateYPercent != 0 {
 		v.Transform = s.frameTransform(size)
-	} else {
+	} else if s.Transform != (Transform{}) {
 		v.Transform = s.Transform
 	}
 	if s.CursorImage != nil {
@@ -1495,7 +1558,7 @@ func (s *Style) viewStyleWithPalette(size Size, color Color, rtl bool, pal drive
 			if side != 0 {
 				return side
 			}
-			return border(s.BorderColor, width)
+			return resolveBorderColor(s.BorderColor, width, color, pal)
 		}
 		c := EdgeColors{
 			Top:    sideColor(s.BorderColors.Top, w.Top),
@@ -1543,7 +1606,6 @@ func (s *Style) viewStyleWithPalette(size Size, color Color, rtl bool, pal drive
 		len(s.Filters) != 0 || len(s.BackdropFilters) != 0 || s.Mask != nil || s.ClipPath != nil {
 		v.Effects = s.effectsWithPalette(size, color, pal)
 	}
-	return v
 }
 
 // mirrored places a left and a right value right to left: each goes to
