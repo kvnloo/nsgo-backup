@@ -1308,3 +1308,35 @@ func TestScreenHeaderBackgroundOnScrollReachesDriver(t *testing.T) {
 		t.Fatalf("ScreenConfig.Equal failed to detect HeaderBackgroundOnScroll change: %+v vs %+v", cfg1, cfg2)
 	}
 }
+
+func TestBackPressDoesNotPopScreenClosedByHandler(t *testing.T) {
+	var open *Signal[bool]
+	dismissed := 0
+	h := newPhone(t, phone, func(cx *Scope) Node {
+		open = NewSignal(cx, true)
+		return Stack{Style: Style{FlexGrow: 1}, Children: []Node{
+			Screen{TestID: "home", Children: []Node{Text{Content: "root"}}},
+			Screen{
+				TestID:          "page",
+				OnBackPress:     func() { open.Set(false) },
+				NoPopOnBackFunc: open.Get,
+				OnDismiss:       func() { dismissed++ },
+				Children:        []Node{Text{Content: "page"}},
+			},
+		}}
+	})
+	h.commit()
+	h.tree.Dispatch(driver.Event{Kind: driver.EventBack})
+	h.commit()
+	if open.Get() {
+		t.Fatal("OnBackPress did not close the inner level")
+	}
+	if dismissed != 0 {
+		t.Fatalf("one back press closed the inner level and dismissed the screen (dismissed=%d)", dismissed)
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventBack})
+	h.commit()
+	if dismissed != 1 {
+		t.Fatalf("next back press dismissed the screen %d times, want 1", dismissed)
+	}
+}
