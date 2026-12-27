@@ -145,6 +145,14 @@ type richEditHost struct {
 	// suppressNotify silences re-entrant TxNotify callbacks while NSGo applies programmatic text/selection/config updates to RichEdit.
 	suppressNotify int
 
+	// probingCursor suppresses SetCursor side effects while isMarginPoint
+	// queries OnTxSetCursor; marginCursor records whether RichEdit chose its
+	// selection-bar reverse-arrow cursor, and cursorApplied records whether
+	// OnTxSetCursor applied a cursor.
+	probingCursor bool
+	marginCursor  bool
+	cursorApplied bool
+
 	caret richEditCaretState
 	// dropCaret is where dragged text would drop, in RichEdit's client pixels, while a drag shows it (dropCaretShown).
 	dropCaret      rect
@@ -892,13 +900,55 @@ func (h *richEditHost) setVScroll(y float32) bool {
 	return after.Y != cur.Y
 }
 
-// packLocalPoint maps a client point (in window DIPs) into a packed WM_MOUSE* lParam in RichEdit's local physical pixel coordinates.
-func (h *richEditHost) packLocalPoint(at driver.Point) uintptr {
+func (h *richEditHost) localPixelPoint(at driver.Point) (px, py int32) {
 	lx, ly := h.in.local(at)
 	s := h.scale()
-	px := int32(math.Round(float64(lx) * s))
-	py := int32(math.Round(float64(ly-h.yOffset) * s))
+	px = int32(math.Round(float64(lx) * s))
+	py = int32(math.Round(float64(ly-h.yOffset) * s))
+	return px, py
+}
+
+func packPointLParam(px, py int32) uintptr {
 	return uintptr(uint16(int16(px))) | uintptr(uint16(int16(py)))<<16
+}
+
+// packLocalPoint maps a client point (in window DIPs) into a packed WM_MOUSE* lParam in RichEdit's local physical pixel coordinates.
+func (h *richEditHost) packLocalPoint(at driver.Point) uintptr {
+	px, py := h.localPixelPoint(at)
+	return packPointLParam(px, py)
+}
+
+// isMarginPoint reports whether RichEdit treats local pixel (px, py) as its
+// selection-bar margin (where it shows a reverse arrow and selects whole lines).
+func (h *richEditHost) isMarginPoint(px, py int32) bool {
+	if h == nil || h.ts2 == nil {
+		return false
+	}
+	rc := h.clientRect()
+	if px < rc.Left || px >= rc.Right || rc.Bottom <= rc.Top {
+		return false
+	}
+	qy := min(max(py, rc.Top), rc.Bottom-1)
+	h.probingCursor = true
+	h.marginCursor = false
+	hr := h.ts2.call(tsOnTxSetCursor,
+		dvAspectContent, 0, 0, 0, 0, 0,
+		uintptr(unsafe.Pointer(&rc)), uintptr(px), uintptr(qy))
+	h.probingCursor = false
+	return !failed(hr) && h.marginCursor
+}
+
+// pressLocalPoint maps a press point into RichEdit's local physical pixels,
+// clamping points in RichEdit's leading selection-bar margin onto the line's
+// leading edge so clicks and drags act on characters instead of whole lines (#5063).
+func (h *richEditHost) pressLocalPoint(at driver.Point) (px, py int32, inMargin bool) {
+	px, py = h.localPixelPoint(at)
+	rc := h.clientRect()
+	rtl := h.pf.effects&pfeRTLPara != 0
+	clamped, inMargin := clampRichEditPressX(px, rc.Right, rtl, func(x int32) bool {
+		return h.isMarginPoint(x, py)
+	})
+	return clamped, py, inMargin
 }
 
 // localToScreen converts a RichEdit local physical pixel point to screen pixels.
@@ -946,15 +996,34 @@ func (h *richEditHost) onSetCursor(at driver.Point) bool {
 	if h == nil || h.ts2 == nil || h.in == nil {
 		return false
 	}
-	lx, ly := h.in.local(at)
-	s := h.scale()
-	px := int32(math.Round(float64(lx) * s))
-	py := int32(math.Round(float64(ly-h.yOffset) * s))
+	px, py := h.localPixelPoint(at)
 	rc := h.clientRect()
+	if px < rc.Left || px >= rc.Right || py < rc.Top || py >= rc.Bottom {
+		return false
+	}
+	h.cursorApplied = false
 	hr := h.ts2.call(tsOnTxSetCursor,
 		dvAspectContent, 0, 0, 0, 0, 0,
 		uintptr(unsafe.Pointer(&rc)), uintptr(px), uintptr(py))
-	return !failed(hr)
+	return !failed(hr) && h.cursorApplied
+}
+
+func (h *richEditHost) applyCursor(hcur uintptr, isText bool) uintptr {
+	arrow := systemCursor(driver.CursorDefault)
+	ibeam := systemCursor(driver.CursorText)
+	if h != nil && h.probingCursor {
+		h.marginCursor = richEditMarginCursor(hcur, isText, arrow, ibeam)
+		return 0
+	}
+	resolved := richEditCursorHandle(hcur, isText, arrow, ibeam)
+	if resolved != 0 {
+		if h != nil {
+			h.cursorApplied = true
+		}
+		prev, _, _ := setCursor.Call(resolved)
+		return prev
+	}
+	return 0
 }
 
 // drawD2D draws the RichEdit control into p.dc at the content box's origin (shifted by yOffset for single-line centering).
@@ -1231,12 +1300,7 @@ func reHostTxSetFocus(h *richEditHost) uintptr {
 }
 
 func reHostTxSetCursor(h *richEditHost, hcur, fText uintptr) uintptr {
-	if hcur == 0 && fText != 0 {
-		hcur, _, _ = loadCursorW.Call(0, idcIBeam)
-	}
-	if hcur != 0 {
-		setCursor.Call(hcur)
-	}
+	h.applyCursor(hcur, fText != 0)
 	return 0
 }
 
@@ -1511,14 +1575,7 @@ func reHostTxGetEastAsianFlags(h *richEditHost, pFlags *int32) uintptr {
 }
 
 func reHostTxSetCursor2(h *richEditHost, hcur, bText uintptr) uintptr {
-	if hcur == 0 && bText != 0 {
-		hcur, _, _ = loadCursorW.Call(0, idcIBeam)
-	}
-	if hcur != 0 {
-		prev, _, _ := setCursor.Call(hcur)
-		return prev
-	}
-	return 0
+	return h.applyCursor(hcur, bText != 0)
 }
 
 func reHostTxFreeTextServicesNotification(h *richEditHost) uintptr {

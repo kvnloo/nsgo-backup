@@ -2242,10 +2242,24 @@ func (w *window) fieldDown(at driver.Point, clicks int, shift bool) bool {
 		if shift {
 			wp |= mkShift
 		}
-		lp := re.packLocalPoint(at)
 		re.suppressNotify++
 		// RichEdit scrolled to its old caret as it took the focus.
 		re.sendMessage(emSetScrollPos, 0, uintptr(unsafe.Pointer(&scroll)))
+		px, py, inMargin := re.pressLocalPoint(at)
+		lp := packPointLParam(px, py)
+		if inMargin && !shift && clicks <= 2 {
+			if s, e := re.getSel(); s != e {
+				// Collapse any active selection on the target line before forwarding
+				// the clamped press so RichEdit does not mistake a click in leading
+				// blank space for a drag-grab on an adjacent selected glyph.
+				rc := re.clientRect()
+				pt := point{X: px, Y: min(max(py, rc.Top), max(rc.Bottom-1, rc.Top))}
+				cp, _ := re.sendMessage(emCharFromPos, 0, uintptr(unsafe.Pointer(&pt)))
+				pos := max(int(int32(cp)), 0)
+				re.setSel(pos, pos)
+				re.sendMessage(emSetScrollPos, 0, uintptr(unsafe.Pointer(&scroll)))
+			}
+		}
 		switch {
 		case clicks <= 1:
 			re.sendMessage(wmLButtonDown, wp, lp)
@@ -2352,7 +2366,10 @@ func (w *window) fieldCursor() bool {
 	var at point
 	getCursorPos.Call(uintptr(unsafe.Pointer(&at)))
 	screenToClient.Call(w.hwnd, uintptr(unsafe.Pointer(&at)))
-	pt := w.point(at.X, at.Y)
+	return w.fieldCursorAt(w.point(at.X, at.Y))
+}
+
+func (w *window) fieldCursorAt(pt driver.Point) bool {
 	in := w.selecting
 	if in == nil {
 		in = w.fieldAt(pt)
@@ -2363,8 +2380,7 @@ func (w *window) fieldCursor() bool {
 	if in.re != nil && in.re.onSetCursor(pt) {
 		return true
 	}
-	ibeam, _, _ := loadCursorW.Call(0, idcIBeam)
-	setCursor.Call(ibeam)
+	setCursor.Call(systemCursor(driver.CursorText))
 	return true
 }
 
