@@ -4859,11 +4859,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
             Node n = byView.get(u);
             if (n == null) continue;
-            // A link gives the entire TextNode a press handler. A tap still
-            // reaches it, while selectTouch cancels it once selection starts.
+            // A link gives the entire TextNode a press handler (and a press-down
+            // handler when the link also has a tooltip or active style). A tap
+            // still reaches it, while selectTouch cancels it once selection starts.
             boolean textCanSelect = u instanceof TextNode text && text.selectable != Protocol.SELECTABLE_OFF;
-            boolean keeps = n.embedded != null || n.touchResponder || n.has(Protocol.EVENT_LONG_PRESS) || n.has(Protocol.EVENT_PRESS_DOWN)
-                    || n.has(Protocol.EVENT_PAN) || (!textCanSelect && n.has(Protocol.EVENT_PRESS));
+            boolean keeps = n.embedded != null || n.touchResponder || n.has(Protocol.EVENT_LONG_PRESS)
+                    || n.has(Protocol.EVENT_PAN)
+                    || (!textCanSelect && (n.has(Protocol.EVENT_PRESS) || n.has(Protocol.EVENT_PRESS_DOWN)));
             if (keeps) {
                 if (area == null) taken = true;
             } else if (n.selectionArea) {
