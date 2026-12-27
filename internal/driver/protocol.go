@@ -780,6 +780,11 @@ func validateWebCommandPayload(m *MountItem) error {
 			return payloadMismatch(m.Kind, "*driver.WebDownloadDecision", p)
 		}
 		return nil
+	case WebTrustCertificate:
+		if v, ok := p.(*WebTrust); !ok || v == nil {
+			return payloadMismatch(m.Kind, "*driver.WebTrust", p)
+		}
+		return nil
 	default:
 		return fmt.Errorf("%s: unknown WebCommand(%d)", m.Kind, m.WebCommand)
 	}

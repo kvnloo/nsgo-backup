@@ -3,8 +3,10 @@
 package linux
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/hex"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"maps"
@@ -59,6 +61,10 @@ var (
 	webkitNetworkSessionNewEphemeral               func() uintptr
 	webkitNetworkSessionGetCookieManager           func(uintptr) uintptr
 	webkitNetworkSessionSetProxySettings           func(uintptr, int32, uintptr)
+	webkitNetworkSessionAllowTLSCertificate        func(uintptr, uintptr, *byte)
+	webkitWebViewGetNetworkSession                 func(uintptr) uintptr
+	gTLSCertificateNewFromPEM                      func(*byte, int, *uintptr) uintptr
+	gByteArrayUnref                                func(uintptr)
 	webkitNetworkProxySettingsNew                  func(*byte, uintptr) uintptr
 	webkitNetworkProxySettingsFree                 func(uintptr)
 	webkitDownloadGetWebView                       func(uintptr) uintptr
@@ -200,6 +206,10 @@ func bindWebKit(webkit, jsc, soup uintptr) {
 	reg(&webkitNetworkSessionNewEphemeral, "webkit_network_session_new_ephemeral")
 	reg(&webkitNetworkSessionGetCookieManager, "webkit_network_session_get_cookie_manager")
 	reg(&webkitNetworkSessionSetProxySettings, "webkit_network_session_set_proxy_settings")
+	reg(&webkitNetworkSessionAllowTLSCertificate, "webkit_network_session_allow_tls_certificate_for_host")
+	reg(&webkitWebViewGetNetworkSession, "webkit_web_view_get_network_session")
+	purego.RegisterLibFunc(&gTLSCertificateNewFromPEM, gioLib, "g_tls_certificate_new_from_pem")
+	purego.RegisterLibFunc(&gByteArrayUnref, glibLib, "g_byte_array_unref")
 	reg(&webkitNetworkProxySettingsNew, "webkit_network_proxy_settings_new")
 	reg(&webkitNetworkProxySettingsFree, "webkit_network_proxy_settings_free")
 	reg(&webkitDownloadGetWebView, "webkit_download_get_web_view")
@@ -351,6 +361,7 @@ type web struct {
 	pointer       driver.Point                 // where the pointer is in the page
 	scroll        uintptr                      // capture scroll controller for NoScroll pages
 	ruling        bool                         // WebKit compiles WebConfig.Subresources' filter, which loads wait for
+	refusedCert   []byte                       // the certificate WebKit refused, until load-failed reports it
 	proxyErr      error                        // non-nil when WebConfig.Proxy is invalid; loadWeb reports OnError instead of connecting directly
 	recovery      driver.WebRecovery           // whether the page loads again when the web process ends
 	terminated    bool                         // the web process ended; drop stale callbacks until a new load starts
@@ -577,6 +588,7 @@ func (w *window) makeWeb(v *view) {
 	w.host(v, &wv.hosted, wv.widget, true)
 	w.connect(v, wv.widget, "load-changed", cbWebLoadChanged)
 	w.connect(v, wv.widget, "load-failed", cbWebLoadFailed)
+	w.connect(v, wv.widget, "load-failed-with-tls-errors", cbWebCertificateRefused)
 	w.connect(v, wv.widget, "web-process-terminated", cbWebProcessTerminated)
 	w.connect(v, wv.widget, "notify::uri", cbWebNavigationChanged)
 	w.connect(v, wv.widget, "notify::title", cbWebNavigationChanged)
@@ -1170,6 +1182,10 @@ func (w *window) webCommand(v *view, c driver.WebCommand, value string, data any
 			v.web.source = *src
 			w.loadWeb(v)
 		}
+	case driver.WebTrustCertificate:
+		if trust, ok := data.(*driver.WebTrust); ok && trust != nil {
+			trustCertificate(page, *trust)
+		}
 	}
 }
 
@@ -1572,11 +1588,54 @@ type gError struct {
 	message uintptr
 }
 
+// webCertificateRefusedCallback keeps the certificate WebKit refused for load-failed, which WebKit emits next as this one leaves the failure unhandled.
+func webCertificateRefusedCallback(page, _, certificate uintptr, _ uint32, data uintptr) int32 {
+	if _, v := webOf(data, page); v != nil {
+		v.web.refusedCert = tlsCertificateDER(certificate)
+	}
+	return 0
+}
+
+// gByteArray is GLib's GByteArray.
+type gByteArray struct {
+	data uintptr
+	len  uint32
+}
+
+// tlsCertificateDER returns the DER form of a GTlsCertificate.
+func tlsCertificateDER(certificate uintptr) []byte {
+	var p uintptr
+	gObjectGet(certificate, cstr("certificate"), &p, uintptr(0))
+	if p == 0 {
+		return nil
+	}
+	defer gByteArrayUnref(p)
+	array := (*gByteArray)(cPointer(p))
+	return bytes.Clone(unsafe.Slice((*byte)(cPointer(array.data)), array.len))
+}
+
+// trustCertificate has the network session of page accept t's certificate from its host.
+func trustCertificate(page uintptr, t driver.WebTrust) {
+	text := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: t.Certificate})
+	certificate := gTLSCertificateNewFromPEM(cstr(string(text)), len(text), nil)
+	if certificate == 0 {
+		return
+	}
+	defer gObjectUnref(certificate)
+	host := t.Host
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]" // as WebKit writes the host of a URL
+	}
+	webkitNetworkSessionAllowTLSCertificate(webkitWebViewGetNetworkSession(page), certificate, cstr(host))
+}
+
 func webLoadFailedCallback(page uintptr, event uint32, uri, gerr uintptr, data uintptr) int32 {
 	w, v := webOf(data, page)
 	if v == nil {
 		return 0
 	}
+	certificate := v.web.refusedCert
+	v.web.refusedCert = nil
 	if v.web.terminated {
 		return 1
 	}
@@ -1601,7 +1660,7 @@ func webLoadFailedCallback(page uintptr, event uint32, uri, gerr uintptr, data u
 				domain = goString(name)
 			}
 			w.report(v, driver.Event{Kind: driver.EventError, ID: v.id, Text: goString(e.message),
-				Data: &driver.WebFailure{Domain: domain, Code: int(e.code)}, Navigation: &driver.WebNavigation{URL: goString(uri)}})
+				Data: &driver.WebFailure{Domain: domain, Code: int(e.code), Certificate: certificate}, Navigation: &driver.WebNavigation{URL: goString(uri)}})
 		}
 	}
 	return 1 // the app shows failures itself, without WebKit's error page

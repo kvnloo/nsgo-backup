@@ -57,6 +57,7 @@ var (
 
 	cbWebLoadChanged         uintptr
 	cbWebLoadFailed          uintptr
+	cbWebCertificateRefused  uintptr
 	cbWebProcessTerminated   uintptr
 	cbWebNavigationChanged   uintptr
 	cbWebHistoryChanged      uintptr
