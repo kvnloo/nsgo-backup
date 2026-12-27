@@ -217,21 +217,34 @@ func (s *svgScanner) next() byte {
 	return b
 }
 
+// pow10f32 holds the powers of ten that are exact in IEEE 754 binary32
+// (5^10 = 9,765,625 < 2^24). Dividing an exact float32 mantissa (< 2^24) by
+// pow10f32[k] produces a single correctly-rounded float32 matching
+// strconv.ParseFloat(s, 32) bit-for-bit.
+var pow10f32 = [...]float32{
+	1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
+}
+
 func (s *svgScanner) skip() {
-	for !s.eof() {
-		switch s.s[s.i] {
+	str := s.s
+	i := s.i
+	n := len(str)
+	for i < n {
+		switch str[i] {
 		case ' ', '\t', '\n', '\r', '\f', ',':
-			s.i++
+			i++
 		default:
+			s.i = i
 			return
 		}
 	}
+	s.i = i
 }
 
 // numberStart reports whether a number starts here, after separators.
 func (s *svgScanner) numberStart() bool {
 	s.skip()
-	if s.eof() {
+	if s.i >= len(s.s) {
 		return false
 	}
 	b := s.s[s.i]
@@ -239,42 +252,94 @@ func (s *svgScanner) numberStart() bool {
 }
 
 func (s *svgScanner) number() (float32, bool) {
-	s.skip()
-	start := s.i
-	if s.numberStart() {
-		if b := s.s[s.i]; b == '+' || b == '-' {
-			s.i++
+	str := s.s
+	i := s.i
+	n := len(str)
+	for i < n {
+		switch str[i] {
+		case ' ', '\t', '\n', '\r', '\f', ',':
+			i++
+		default:
+			goto doneSkip
 		}
 	}
-	digits := false
-	for !s.eof() && s.s[s.i] >= '0' && s.s[s.i] <= '9' {
-		s.i++
-		digits = true
+doneSkip:
+	start := i
+	if i >= n {
+		s.i = i
+		return 0, false
 	}
-	if !s.eof() && s.s[s.i] == '.' {
-		s.i++
-		for !s.eof() && s.s[s.i] >= '0' && s.s[s.i] <= '9' {
-			s.i++
+	neg := false
+	if str[i] == '-' {
+		neg = true
+		i++
+	} else if str[i] == '+' {
+		i++
+	}
+	var mant uint64
+	digits := false
+	exact := true
+	for i < n {
+		c := str[i] - '0'
+		if c > 9 {
+			break
+		}
+		digits = true
+		if mant < 1<<24 {
+			mant = mant*10 + uint64(c)
+		} else {
+			exact = false
+		}
+		i++
+	}
+	frac := 0
+	if i < n && str[i] == '.' {
+		i++
+		for i < n {
+			c := str[i] - '0'
+			if c > 9 {
+				break
+			}
 			digits = true
+			if mant < 1<<24 && frac < 10 {
+				mant = mant*10 + uint64(c)
+				frac++
+			} else {
+				exact = false
+			}
+			i++
 		}
 	}
 	if !digits {
 		s.i = start
 		return 0, false
 	}
-	if !s.eof() && (s.s[s.i] == 'e' || s.s[s.i] == 'E') {
-		j := s.i + 1
-		if j < len(s.s) && (s.s[j] == '+' || s.s[j] == '-') {
+	hasExp := false
+	if i < n && (str[i] == 'e' || str[i] == 'E') {
+		j := i + 1
+		if j < n && (str[j] == '+' || str[j] == '-') {
 			j++
 		}
-		if j < len(s.s) && s.s[j] >= '0' && s.s[j] <= '9' {
-			for j < len(s.s) && s.s[j] >= '0' && s.s[j] <= '9' {
+		if j < n && str[j] >= '0' && str[j] <= '9' {
+			for j < n && str[j] >= '0' && str[j] <= '9' {
 				j++
 			}
-			s.i = j
+			i = j
+			hasExp = true
 		}
 	}
-	f, err := strconv.ParseFloat(s.s[start:s.i], 32)
+	s.i = i
+	if !hasExp && exact && mant < 1<<24 {
+		f := float32(mant)
+		if frac > 0 {
+			f /= pow10f32[frac]
+		}
+		if neg {
+			f = -f
+		}
+		return f, true
+	}
+	f, err := strconv.ParseFloat(str[start:i], 32)
 	if err != nil {
 		s.i = start
 		return 0, false

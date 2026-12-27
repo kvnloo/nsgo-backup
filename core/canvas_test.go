@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -548,5 +549,31 @@ func TestCanvasSemanticColorsFollowThemeAndInkWithoutRedraw(t *testing.T) {
 	b = h.commit()
 	if emitted(b, "root-canvas") != nil {
 		t.Fatal("literal-only canvas re-emitted on appearance switch")
+	}
+}
+
+func TestPathGrowAndReset(t *testing.T) {
+	p := (&Path{}).Grow(8).MoveTo(0, 0).LineTo(30, 0).LineTo(30, 40)
+	if got := p.Length(); got != 70 {
+		t.Fatalf("Length = %v, want 70", got)
+	}
+	if x, y := p.PointAt(30); x != 30 || y != 0 {
+		t.Fatalf("PointAt(30) = (%v, %v), want (30, 0)", x, y)
+	}
+	if segs := slices.Collect(p.Segments()); len(segs) != 3 {
+		t.Fatalf("len(Segments) = %d, want 3", len(segs))
+	}
+
+	p.Reset().MoveTo(0, 0).LineTo(0, 12).LineTo(5, 12)
+	if got := p.Length(); got != 17 {
+		t.Fatalf("Length after Reset = %v, want 17", got)
+	}
+	if x, y := p.PointAt(12); x != 0 || y != 12 {
+		t.Fatalf("PointAt(12) after Reset = (%v, %v), want (0, 12)", x, y)
+	}
+	d := NewDrawing(nil)
+	d.FillPath(p, NonZero)
+	if !d.PathContains(p, 1, 11, NonZero) {
+		t.Fatal("expected point inside reset+rebuilt core.Path")
 	}
 }
