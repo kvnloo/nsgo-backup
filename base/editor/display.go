@@ -525,7 +525,9 @@ func blocksShiftedCleanly(oldBlocks, newBlocks []blockSpec, c change) bool {
 }
 
 // wrapLine breaks text into rows of at most wrap columns: after white
-// space where a row would overflow, else between characters. Inlays take
+// space where a row would overflow, else between characters. The line's
+// indentation is no place to break: a first word too long to stand beside it
+// breaks there rather than leaving it a row of its own. Inlays take
 // their columns, and those at a break start the next row; those at the
 // end take a row of their own when they overflow.
 func wrapLine(text string, wrap, tab int, inlays []inlay) [][2]int {
@@ -540,6 +542,7 @@ func wrapLineAppendWith(out [][2]int, text string, wrap, tab int, inlays []inlay
 	if wideCols <= 0 {
 		wideCols = 2
 	}
+	indent := len(text) - len(strings.TrimLeft(text, " \t"))
 	if isASCII(text) {
 		if len(inlays) == 0 {
 			if len(text) <= wrap && strings.IndexByte(text, '\t') < 0 {
@@ -567,7 +570,7 @@ func wrapLineAppendWith(out [][2]int, text string, wrap, tab int, inlays []inlay
 					}
 				}
 				col += w
-				if b == ' ' || b == '\t' {
+				if i >= indent && (b == ' ' || b == '\t') {
 					lastSpace = i + 1
 				}
 			}
@@ -599,7 +602,7 @@ func wrapLineAppendWith(out [][2]int, text string, wrap, tab int, inlays []inlay
 				w = runeCols(r, col+g, tab)
 			}
 			col += g + w
-			if r == ' ' || r == '\t' {
+			if i >= indent && (r == ' ' || r == '\t') {
 				lastSpace = i + 1
 			}
 		}
@@ -648,7 +651,7 @@ func wrapLineAppendWith(out [][2]int, text string, wrap, tab int, inlays []inlay
 		}
 		col += g + w
 		width += float32(g) + rw
-		if r == ' ' || r == '\t' {
+		if i >= indent && (r == ' ' || r == '\t') {
 			lastSpace = i + 1
 		}
 	}
