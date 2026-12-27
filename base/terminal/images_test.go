@@ -9,6 +9,8 @@ import (
 	stdcolor "image/color"
 	"image/png"
 	"math"
+	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -656,5 +658,88 @@ func TestTerminalConnKittyProbeDirectOnly(t *testing.T) {
 		if strings.Contains(got, ";OK\x1b\\") || !strings.Contains(got, "EINVAL") {
 			t.Errorf("local medium t=%s over Conn = %q, want EINVAL", medium, got)
 		}
+	}
+
+	// Feature queries over Conn report direct transmission, PNG and Unicode
+	// placeholders, while omitting local-only mediums.
+	clearPipe()
+	term.Feed([]byte("\x1b_Ga=q,i=33,e=T,t=d,f=100,U=1\x1b\\"))
+	if got := waitReply("i=33,e=T,f=100,t=d,U=1;OK\x1b\\"); !strings.Contains(got, "\x1b_Gi=33,e=T,f=100,t=d,U=1;OK\x1b\\") {
+		t.Fatalf("feature query over Conn = %q", got)
+	}
+	for _, medium := range []string{"f", "t", "s"} {
+		clearPipe()
+		term.Feed([]byte("\x1b_Ga=q,i=34,e=t,t=" + medium + "\x1b\\"))
+		if got := waitReply("i=34,e=t;OK\x1b\\"); !strings.Contains(got, "\x1b_Gi=34,e=t;OK\x1b\\") {
+			t.Errorf("feature query t=%s over Conn = %q, want t= omitted", medium, got)
+		}
+	}
+}
+
+func TestTerminalLocalAndDisabledFeatureQueries(t *testing.T) {
+	// Disabled graphics (ImageLimit < 0) ignores feature queries before DA1.
+	dp := newPipe()
+	disabled := protocolTerminal(t, Options{Conn: dp, ImageLimit: -1})
+	disabled.Feed([]byte("\x1b_Ga=q,i=31,e=T,U=1\x1b\\\x1b[c"))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		dp.mu.Lock()
+		got := string(dp.sent)
+		dp.mu.Unlock()
+		if strings.Contains(got, "\x1b[?") {
+			if strings.Contains(got, "\x1b_G") {
+				t.Fatalf("disabled graphics answered feature query: %q", got)
+			}
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" || runtime.GOOS == "js" {
+		return
+	}
+	// A local session enables local file and temp-file mediums (and shared
+	// memory on macOS and Linux) before its program even launches.
+	local, err := New(Options{Command: []string{os.Args[0]}})
+	if err != nil {
+		if !vt.Supported {
+			t.Skip(err)
+		}
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { local.Close() })
+	local.mu.Lock()
+	if local.timer != nil {
+		local.timer.Stop()
+	}
+	local.launch = nil
+	local.mu.Unlock()
+
+	local.Feed([]byte(
+		"\x1b_Ga=q,i=1,e=t,t=f\x1b\\" +
+			"\x1b_Ga=q,i=2,e=t,t=t\x1b\\" +
+			"\x1b_Ga=q,i=3,e=t,t=s\x1b\\"))
+	var queued bytes.Buffer
+	local.in.mu.Lock()
+	for i := range local.in.count {
+		c := local.in.buf[(local.in.head+i)%len(local.in.buf)]
+		queued.Write(c.data)
+	}
+	local.in.mu.Unlock()
+	got := queued.String()
+	for _, want := range []string{
+		"\x1b_Gi=1,e=t,t=f;OK\x1b\\",
+		"\x1b_Gi=2,e=t,t=t;OK\x1b\\",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("local session replies %q missing %q", got, want)
+		}
+	}
+	wantShm := "\x1b_Gi=3,e=t;OK\x1b\\"
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		wantShm = "\x1b_Gi=3,e=t,t=s;OK\x1b\\"
+	}
+	if !strings.Contains(got, wantShm) {
+		t.Errorf("local session shm reply in %q, want %q", got, wantShm)
 	}
 }

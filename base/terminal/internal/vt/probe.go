@@ -2,27 +2,36 @@ package vt
 
 import (
 	"bytes"
+	"fmt"
 	"strconv"
 	"unsafe"
 )
 
-// Kitty graphics a=q probes: the library validates a probe by loading
-// its image whole, then discarding it, so a probe with a dummy payload --
-// the form programs use to ask whether graphics work at all -- always
-// fails, though the image it declares could be stored and a real
-// transmission would succeed. The terminal therefore observes probes
-// itself and answers for the declared image: OK when it could be stored
-// (its payload aside), a failure when it could not. The library's own
-// reply is rewritten only while feeding the byte that ends that probe;
-// everything else, such as a feature query (e=), a suppressed reply
-// (q=1, q=2), a chunked probe (m=) and non-probe commands, stays the
-// library's.
+// Kitty graphics a=q queries:
+//
+//   - Storeability probes (a=q without e=): the library validates a probe by
+//     loading its image whole, then discarding it, so a probe with a dummy
+//     payload -- the form programs use to ask whether graphics work at all --
+//     always fails, though the image it declares could be stored and a real
+//     transmission would succeed. The terminal therefore answers for the
+//     declared image: OK when it could be stored (its payload aside), a
+//     failure when it could not. The library's own reply is rewritten only
+//     while feeding the byte that ends that probe; suppressed replies (q=1,
+//     q=2), chunked probes (m=), image numbers (I=) and non-probe commands
+//     stay the library's.
+//   - Feature queries (a=q with e=): the pinned library predates e= and would
+//     execute one as a storeability probe. At the sequence's terminator the
+//     observer cancels the APC in the library -- leaving images, temp files,
+//     shared memory and any chunked upload untouched -- and replies with the
+//     queried action and non-default keys this terminal supports.
 
-// probeDecision is what the observer promises for one a=q probe.
+// probeDecision is what the observer promises for one a=q probe or feature
+// query.
 type probeDecision struct {
 	id     uint32
 	ok     bool
 	reason probeReason
+	reply  []byte
 }
 
 type probeReason int
@@ -82,6 +91,7 @@ type scanEvent uint8
 const (
 	scanNone scanEvent = iota
 	scanProbeEnd
+	scanFeatureQuery
 	scanMouseMode
 	scanReset
 	scanOSC22
@@ -124,6 +134,22 @@ func (t *Terminal) writeVT(p []byte) {
 				}
 				t.writeProbeEnd(p[i:i+1], d)
 				flushed = i + 1
+			}
+		case scanFeatureQuery:
+			if i > flushed {
+				t.vtWrite(p[flushed:i])
+			}
+			// Cancel the partial APC in libghostty-vt so it neither runs a
+			// storeability load nor disturbs a chunked upload in progress,
+			// then leave its parser in the state the terminator enters.
+			if p[i] == 0x1b {
+				t.vtWrite([]byte{0x18, 0x1b})
+			} else {
+				t.vtWrite([]byte{0x18})
+			}
+			flushed = i + 1
+			if t.effects.WritePTY != nil && len(d.reply) > 0 {
+				t.effects.WritePTY(d.reply)
 			}
 		case scanMouseMode:
 			t.vtWrite(p[flushed : i+1])
@@ -269,6 +295,10 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 		switch {
 		case abort, b == 0x9c:
 			t.scan = scanGround
+		case b >= 0x80 && b <= 0x9f:
+			t.enterC1(b)
+		case b >= 0xa0:
+			// Ignored inside an APC string by the VT parser.
 		case b == 'G':
 			t.scan, t.scanCtrl, t.scanAbandoned = scanCtrl, t.scanCtrl[:0], false
 		case b == 0x1b:
@@ -288,11 +318,11 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 			} else {
 				t.scan = scanGround
 			}
-			if !t.scanAbandoned {
-				if d, ok := t.decideProbe(t.scanCtrl); ok {
-					return scanProbeEnd, d
-				}
-			}
+			return t.endKittyAPC()
+		case b >= 0x80 && b <= 0x9f:
+			t.enterC1(b)
+		case b >= 0xa0:
+			// Ignored inside an APC string by the VT parser.
 		case t.scanAbandoned:
 			// Beyond the cap: tracked no further, but the sequence
 			// still has to be consumed to its ST.
@@ -311,12 +341,46 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 			} else {
 				t.scan = scanGround
 			}
-			if !t.scanAbandoned {
-				if d, ok := t.decideProbe(t.scanCtrl); ok {
-					return scanProbeEnd, d
-				}
-			}
+			return t.endKittyAPC()
+		case b >= 0x80 && b <= 0x9f:
+			t.enterC1(b)
 		}
+	}
+	return scanNone, probeDecision{}
+}
+
+// enterC1 updates the scanner when a C1 control byte (0x80..0x9f other than
+// 0x9c ST) aborts an APC string in libghostty-vt's VT parser.
+func (t *Terminal) enterC1(b byte) {
+	switch b {
+	case 0x90:
+		t.scan = scanString
+		t.beginPicture(pictureHeader)
+	case 0x98, 0x9e:
+		t.scan = scanString
+	case 0x9b:
+		t.scan = scanCSI
+		t.csiState, t.csiParam, t.csiHasParam, t.csiMouseMode = csiStart, 0, false, false
+		t.csiParams, t.csiCount, t.csiSixel = [3]int{}, 0, 0
+	case 0x9d:
+		t.scan = scanOSC
+		t.oscState, t.oscLen = oscStart, 0
+	case 0x9f:
+		t.scan = scanAPC
+	default:
+		t.scan = scanGround
+	}
+}
+
+func (t *Terminal) endKittyAPC() (scanEvent, probeDecision) {
+	if t.scanAbandoned {
+		return scanNone, probeDecision{}
+	}
+	if reply, ok := t.decideFeatureQuery(t.scanCtrl); ok {
+		return scanFeatureQuery, probeDecision{reply: reply}
+	}
+	if d, ok := t.decideProbe(t.scanCtrl); ok {
+		return scanProbeEnd, d
 	}
 	return scanNone, probeDecision{}
 }
@@ -593,4 +657,347 @@ func concatReply(prefix []byte, msg string) []byte {
 	out = append(out, prefix...)
 	out = append(out, msg...)
 	return append(out, "\x1b\\"...)
+}
+
+type kittyVal struct {
+	u      uint32
+	s      int32
+	ch     byte
+	isChar bool
+}
+
+type kittyKV struct {
+	vals    [52]kittyVal
+	present uint64
+}
+
+func kittyKeyIndex(b byte) (uint, bool) {
+	switch {
+	case b >= 'a' && b <= 'z':
+		return uint(b - 'a'), true
+	case b >= 'A' && b <= 'Z':
+		return uint(26 + b - 'A'), true
+	default:
+		return 0, false
+	}
+}
+
+func (kv *kittyKV) has(key byte) bool {
+	idx, ok := kittyKeyIndex(key)
+	return ok && kv.present&(1<<idx) != 0
+}
+
+func (kv *kittyKV) get(key byte) kittyVal {
+	idx, _ := kittyKeyIndex(key)
+	return kv.vals[idx]
+}
+
+func (kv *kittyKV) char(key byte) (byte, bool) {
+	idx, ok := kittyKeyIndex(key)
+	if !ok || kv.present&(1<<idx) == 0 || !kv.vals[idx].isChar {
+		return 0, false
+	}
+	return kv.vals[idx].ch, true
+}
+
+func (kv *kittyKV) uint(key byte) (uint32, bool) {
+	idx, ok := kittyKeyIndex(key)
+	if !ok || kv.present&(1<<idx) == 0 || kv.vals[idx].isChar {
+		return 0, false
+	}
+	return kv.vals[idx].u, true
+}
+
+func (kv *kittyKV) sint(key byte) (int32, bool) {
+	idx, ok := kittyKeyIndex(key)
+	if !ok || kv.present&(1<<idx) == 0 || kv.vals[idx].isChar {
+		return 0, false
+	}
+	return kv.vals[idx].s, true
+}
+
+func (kv *kittyKV) setChar(key, ch byte) {
+	if idx, ok := kittyKeyIndex(key); ok {
+		kv.vals[idx] = kittyVal{ch: ch, isChar: true}
+		kv.present |= 1 << idx
+	}
+}
+
+func (kv *kittyKV) setUint(key byte, v uint32) {
+	if idx, ok := kittyKeyIndex(key); ok {
+		kv.vals[idx] = kittyVal{u: v, s: int32(v)}
+		kv.present |= 1 << idx
+	}
+}
+
+func (kv *kittyKV) setSint(key byte, v int32) {
+	if idx, ok := kittyKeyIndex(key); ok {
+		kv.vals[idx] = kittyVal{s: v, u: uint32(v)}
+		kv.present |= 1 << idx
+	}
+}
+
+func isASCIILetter(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
+
+func parseKittyVal(key byte, v []byte) (kittyVal, bool) {
+	if len(v) == 1 && isASCIILetter(v[0]) {
+		return kittyVal{ch: v[0], isChar: true}, true
+	}
+	switch key {
+	case 'z', 'H', 'V':
+		n, ok := parseDecimalInt32(v)
+		if !ok {
+			return kittyVal{}, false
+		}
+		return kittyVal{s: n, u: uint32(n)}, true
+	default:
+		n, ok := parseDecimalUint32(v)
+		if !ok {
+			return kittyVal{}, false
+		}
+		return kittyVal{u: n, s: int32(n)}, true
+	}
+}
+
+func parseDecimalUint32(v []byte) (uint32, bool) {
+	if len(v) == 0 {
+		return 0, false
+	}
+	for _, b := range v {
+		if b < '0' || b > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseUint(string(v), 10, 32)
+	return uint32(n), err == nil
+}
+
+func parseDecimalInt32(v []byte) (int32, bool) {
+	digits := v
+	if len(digits) > 0 && digits[0] == '-' {
+		digits = digits[1:]
+	}
+	if len(digits) == 0 {
+		return 0, false
+	}
+	for _, b := range digits {
+		if b < '0' || b > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.ParseInt(string(v), 10, 32)
+	return int32(n), err == nil
+}
+
+func isDeleteAction(b byte) bool {
+	switch b {
+	case 'a', 'A', 'i', 'I', 'n', 'N', 'c', 'C', 'f', 'F', 'p', 'P', 'q', 'Q', 'r', 'R', 'x', 'X', 'y', 'Y', 'z', 'Z':
+		return true
+	default:
+		return false
+	}
+}
+
+// decideFeatureQuery handles Kitty graphics feature queries (a=q with e=),
+// returning ok=true whenever ctrl is an a=q command carrying an e= key so
+// libghostty-vt never runs it as a storeability probe. A nil reply means the
+// query produces no output (storage disabled, malformed control block, missing
+// image ID, or suppressed by q=).
+func (t *Terminal) decideFeatureQuery(ctrl []byte) (reply []byte, ok bool) {
+	if len(ctrl) == 0 {
+		return nil, false
+	}
+	var kv kittyKV
+	var lastA []byte
+	hasA, hasE, malformed := false, false, false
+	for pair := range bytes.SplitSeq(ctrl, []byte(",")) {
+		k, v, found := bytes.Cut(pair, []byte("="))
+		if !found || len(k) == 0 {
+			malformed = true
+			continue
+		}
+		if len(k) == 1 {
+			switch k[0] {
+			case 'a':
+				hasA, lastA = true, v
+			case 'e':
+				hasE = true
+			}
+		}
+		if len(v) == 0 {
+			malformed = true
+			continue
+		}
+		if len(k) != 1 {
+			continue
+		}
+		idx, isLetter := kittyKeyIndex(k[0])
+		if !isLetter {
+			continue
+		}
+		parsed, valid := parseKittyVal(k[0], v)
+		if !valid {
+			malformed = true
+			continue
+		}
+		kv.vals[idx] = parsed
+		kv.present |= 1 << idx
+	}
+	if !hasA || string(lastA) != "q" || !hasE {
+		return nil, false
+	}
+	if malformed || t.imageLimit == 0 {
+		return nil, true
+	}
+	action, validAction := kv.char('e')
+	if !validAction {
+		return nil, true
+	}
+	var id, num, quiet uint32
+	for _, hdr := range []struct {
+		key byte
+		dst *uint32
+	}{
+		{'i', &id},
+		{'I', &num},
+		{'q', &quiet},
+		{'m', nil},
+	} {
+		if kv.has(hdr.key) {
+			v, valid := kv.uint(hdr.key)
+			if !valid {
+				return nil, true
+			}
+			if hdr.dst != nil {
+				*hdr.dst = v
+			}
+		}
+	}
+	if id > 0 && num > 0 {
+		if quiet >= 2 {
+			return nil, true
+		}
+		return fmt.Appendf(nil, "\x1b_Gi=%d,I=%d;EINVAL: image ID and number are mutually exclusive\x1b\\", id, num), true
+	}
+	if id == 0 || quiet >= 1 {
+		return nil, true
+	}
+
+	var out kittyKV
+	addNonZeroUint := func(keys string) {
+		for i := range len(keys) {
+			k := keys[i]
+			if v, ok := kv.uint(k); ok && v != 0 {
+				out.setUint(k, v)
+			}
+		}
+	}
+	addNonZeroSint := func(keys string) {
+		for i := range len(keys) {
+			k := keys[i]
+			if v, ok := kv.sint(k); ok && v != 0 {
+				out.setSint(k, v)
+			}
+		}
+	}
+	addExactUint := func(key byte, want uint32) {
+		if v, ok := kv.uint(key); ok && v == want {
+			out.setUint(key, v)
+		}
+	}
+	addDisplay := func() {
+		addNonZeroUint("pxywhXYcrPQ")
+		addNonZeroSint("zHV")
+		addExactUint('C', 1)
+		addExactUint('U', 1)
+	}
+
+	switch action {
+	case 't', 'T', 'q', 'f':
+		if m, ok := kv.char('t'); ok {
+			enabled := false
+			switch m {
+			case 'd':
+				enabled = true
+			case 'f':
+				enabled = t.mediumFile
+			case 't':
+				enabled = t.mediumTemp
+			case 's':
+				enabled = t.mediumShared
+			}
+			if enabled {
+				out.setChar('t', m)
+			}
+		}
+		if o, ok := kv.char('o'); ok && o == 'z' {
+			out.setChar('o', o)
+		}
+		if f, ok := kv.uint('f'); ok && (f == 24 || f == 32 || f == 100) {
+			out.setUint('f', f)
+		}
+		for _, k := range []byte{'s', 'v'} {
+			if v, ok := kv.uint(k); ok && v > 0 && v <= maxImageSide {
+				out.setUint(k, v)
+			}
+		}
+		addNonZeroUint("SO")
+		addExactUint('N', 1)
+		switch action {
+		case 'f':
+			addNonZeroUint("xycrY")
+			addNonZeroSint("z")
+			addExactUint('X', 1)
+		case 'T':
+			addDisplay()
+		}
+	case 'p':
+		addDisplay()
+	case 'd':
+		dChar, hasD := kv.char('d')
+		if kv.has('d') && (!hasD || !isDeleteAction(dChar)) {
+			break
+		}
+		if hasD {
+			out.setChar('d', dChar)
+		}
+		addNonZeroUint("pxy")
+		addNonZeroSint("z")
+		if hasD && (dChar == 'f' || dChar == 'F') {
+			addNonZeroUint("r")
+		}
+	case 'a':
+		if s, ok := kv.uint('s'); ok && s >= 1 && s <= 3 {
+			out.setUint('s', s)
+		}
+		addNonZeroUint("vrc")
+		addNonZeroSint("z")
+	case 'c':
+		addNonZeroUint("rcxywhXY")
+		addExactUint('C', 1)
+	default:
+		return fmt.Appendf(nil, "\x1b_Gi=%d;OK\x1b\\", id), true
+	}
+
+	buf := fmt.Appendf(nil, "\x1b_Gi=%d,e=%c", id, action)
+	const keyOrder = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	for i := range len(keyOrder) {
+		k := keyOrder[i]
+		if !out.has(k) {
+			continue
+		}
+		v := out.get(k)
+		buf = append(buf, ',', k, '=')
+		switch {
+		case v.isChar:
+			buf = append(buf, v.ch)
+		case k == 'z' || k == 'H' || k == 'V':
+			buf = strconv.AppendInt(buf, int64(v.s), 10)
+		default:
+			buf = strconv.AppendUint(buf, uint64(v.u), 10)
+		}
+	}
+	return append(buf, ";OK\x1b\\"...), true
 }
