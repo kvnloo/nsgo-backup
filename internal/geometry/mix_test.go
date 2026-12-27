@@ -142,6 +142,39 @@ func TestMixColorsParity(t *testing.T) {
 		}
 	}
 
+	for _, sp := range spaces {
+		for _, a := range palette {
+			for _, b := range palette {
+				mixer := NewColorMixer(a, b, sp)
+				for _, f := range ts {
+					got := mixer.Mix(f)
+					want := MixColors(a, b, f, sp)
+					if got != want {
+						t.Fatalf("ColorMixer(%08x, %08x, %d).Mix(%v) = %08x, want %08x",
+							uint32(a), uint32(b), sp, f, uint32(got), uint32(want))
+					}
+				}
+			}
+		}
+	}
+
+	// Deferred colors fall back cleanly and match MixColors.
+	for _, sp := range spaces[:5] {
+		for _, pair := range [][2]Color{
+			{ColorAccent, RGB(0xf97316)},
+			{RGB(0x2563eb), CurrentColor},
+			{ColorAccent, CurrentColor},
+		} {
+			mixer := NewColorMixer(pair[0], pair[1], sp)
+			for _, f := range []float32{0, 0.25, 0.5, 1} {
+				if got, want := mixer.Mix(f), MixColors(pair[0], pair[1], f, sp); got != want {
+					t.Fatalf("deferred ColorMixer(%#x, %#x, %d).Mix(%v) = %#x, want %#x",
+						pair[0], pair[1], sp, f, got, want)
+				}
+			}
+		}
+	}
+
 	// Verify grid of RGB triples across all edge fast-paths and general mixing.
 	other := RGB(0x2563eb)
 	for r := 0; r < 256; r += 17 {

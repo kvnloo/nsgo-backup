@@ -253,6 +253,7 @@ func (e *Element) Remove(child *Element) {
 		return
 	}
 	if child.n.parent == e.n {
+		e.t.leaves(child.n)
 		e.t.detach(child.n)
 	}
 }
@@ -265,6 +266,7 @@ func (e *Element) Release() {
 	}
 	e.released = true
 	e.n.flags &^= flagElement
+	e.t.leaves(e.n)
 	e.t.detach(e.n)
 	e.t.discard(e.n)
 }
@@ -651,6 +653,7 @@ func (t *Tree) setInput(n *node, v Input) {
 	in.noScale, in.maxScale = v.NoFontScaling, v.MaxFontSizeMultiplier
 	in.selection, in.keyPress, in.composition = v.OnSelectionChange, v.OnKeyPress, v.OnCompositionChange
 	in.contentSize, in.caret, in.paste, in.editAction, in.textCommand, in.caretDrag = v.OnContentSizeChange, v.OnCaretMove, v.OnPaste, v.OnEditAction, v.OnTextCommand, v.OnCaretDrag
+	in.setContinueLists(v.ContinueLists)
 	if in.suggest != nil {
 		if in.selection == nil {
 			in.selection = func(TextRange) {}

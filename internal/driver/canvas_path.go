@@ -1,6 +1,9 @@
 package driver
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // Path is a path to fill, stroke or clip with, as the web's Path2D: it
 // records MoveTo, LineTo and the shapes in its own coordinates, which
@@ -30,6 +33,27 @@ func MustParsePath(data string) *Path {
 	if err != nil {
 		panic(err)
 	}
+	return p
+}
+
+// Grow ensures p has capacity for at least n additional operations without
+// reallocating. Non-positive values are a no-op.
+func (p *Path) Grow(n int) *Path {
+	if n > 0 {
+		p.ops = slices.Grow(p.ops, n)
+	}
+	return p
+}
+
+// Reset clears p's recorded operations while retaining its backing slice
+// capacity so p can be rebuilt without reallocating.
+func (p *Path) Reset() *Path {
+	// Path ops never hold heap pointers (Shader/Color side tables live on Drawing).
+	p.ops = p.ops[:0]
+	if p.track != nil {
+		p.track.reset()
+	}
+	p.measure = nil
 	return p
 }
 
@@ -65,6 +89,9 @@ func (p *Path) ArcTo(x1, y1, x2, y2, r float32) *Path {
 	if r < 0 {
 		return p
 	}
+	if len(p.ops) == 0 {
+		return p.MoveTo(x1, y1)
+	}
 	t := p.tracked()
 	if !t.has {
 		return p.MoveTo(x1, y1)
@@ -78,7 +105,8 @@ func (p *Path) EllipseArc(x, y, rx, ry, rotation, a0, a1 float32, ccw bool) *Pat
 	if rx < 0 || ry < 0 {
 		return p
 	}
-	p.ops = appendEllipseArc(p.ops, p.tracked().has, x, y, rx, ry, rotation, a0, a1, ccw)
+	has := len(p.ops) > 0 && p.tracked().has
+	p.ops = appendEllipseArc(p.ops, has, x, y, rx, ry, rotation, a0, a1, ccw)
 	return p
 }
 
@@ -235,33 +263,38 @@ func appendEllipseArc(ops []DrawOp, has bool, x, y, rx, ry, rotation, a0, a1 flo
 		dx, dy = tx*cosR-ty*sinR, tx*sinR+ty*cosR
 		return
 	}
-	sx, sy, _, _ := at(float64(a0))
+	x0, y0, d0x, d0y := at(float64(a0))
 	kind := DrawLineTo
 	if !has {
 		kind = DrawMoveTo
 	}
-	ops = append(ops, DrawOp{Kind: kind, X: float32(sx), Y: float32(sy)})
 	if sweep == 0 {
-		return ops
+		return append(ops, DrawOp{Kind: kind, X: float32(x0), Y: float32(y0)})
 	}
 	n := max(int(math.Ceil(math.Abs(sweep)/(math.Pi/2)-1e-6)), 1)
+	ops = slices.Grow(ops, n+1)
+	ops = append(ops, DrawOp{Kind: kind, X: float32(x0), Y: float32(y0)})
 	step := sweep / float64(n)
 	k := 4.0 / 3 * math.Tan(step/4)
 	t := float64(a0)
 	for range n {
-		x0, y0, d0x, d0y := at(t)
-		x1, y1, d1x, d1y := at(t + step)
+		t += step
+		x1, y1, d1x, d1y := at(t)
 		ops = append(ops, DrawOp{Kind: DrawCubicTo,
 			X1: float32(x0 + k*d0x), Y1: float32(y0 + k*d0y),
 			X2: float32(x1 - k*d1x), Y2: float32(y1 - k*d1y),
 			X: float32(x1), Y: float32(y1)})
-		t += step
+		x0, y0, d0x, d0y = x1, y1, d1x, d1y
 	}
 	return ops
 }
 
 // appendEllipse adds a separate, closed subpath unless a radius is negative.
 func appendEllipse(ops []DrawOp, x, y, rx, ry float32) []DrawOp {
+	if rx < 0 || ry < 0 {
+		return ops
+	}
+	ops = slices.Grow(ops, 6)
 	start := len(ops)
 	ops = appendEllipseArc(ops, false, x, y, rx, ry, 0, 0, 2*math.Pi, false)
 	if len(ops) > start {
@@ -296,6 +329,7 @@ func appendRoundRect(ops []DrawOp, x, y, w, h float32, r [4]float32) []DrawOp {
 	for i := range r {
 		r[i] *= scale
 	}
+	ops = slices.Grow(ops, 11)
 	ops = append(ops, DrawOp{Kind: DrawMoveTo, X: x + r[0], Y: y},
 		DrawOp{Kind: DrawLineTo, X: x + w - r[1], Y: y})
 	ops = appendCorner(ops, x+w-r[1], y+r[1], r[1], r[1], -90, 0)

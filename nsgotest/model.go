@@ -963,6 +963,11 @@ func (a *App) apply(b *driver.MountBatch) {
 			n := driver.UTF16Len(v.Text)
 			r := it.Selection
 			v.Selection = driver.TextRange{Start: min(max(r.Start, 0), n), End: min(max(r.End, 0), n)}
+		case driver.ItemFocusStart:
+			a.focusStart, a.focusStartIn = it.ID, it.Parent
+			if it.ID != 0 {
+				a.modality = 0 // the next press ends it, even after another
+			}
 		case driver.ItemTreeOrder:
 			v.order = it.TreeOrder()
 		case driver.ItemInsertText:

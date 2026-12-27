@@ -1408,6 +1408,46 @@ func TestLinuxAudioTrackDecoderDrainsItsBus(t *testing.T) {
 	}
 }
 
+// TestLinuxAudioMixerMonoFromTheStart switches mixers to one channel while they start, as openMixer does for a user who hears everything in mono, and hears a sound that is on the left alone from both sides.
+func TestLinuxAudioMixerMonoFromTheStart(t *testing.T) {
+	w, _ := audioTestWindow(t)
+	pcm := make([]byte, soundRate*soundFrameBytes)
+	for at := 0; at < len(pcm); at += soundFrameBytes {
+		binary.LittleEndian.PutUint32(pcm[at:], math.Float32bits(0.5))
+	}
+	for i := range 25 {
+		var mixer *soundMixer
+		var sink uintptr
+		w.onLoop(t, func() {
+			if mixer = soundMixerTo("appsink name=output max-buffers=4 drop=true"); mixer != nil {
+				mixer.setMono(true)
+				sink = gstBinGetByName(mixer.pipeline, cstr("output"))
+				mixer.play(soundPlayback{id: 1, playback: 1, pcm: pcm, volume: 1, rate: 1})
+			}
+		})
+		if mixer == nil || sink == 0 {
+			t.Fatal("the native mixer did not open its test output")
+		}
+		var left, right float32
+		for deadline := time.Now().Add(3 * time.Second); left < 0.1 && mixer.checkOutput() == "" && time.Now().Before(deadline); {
+			mixer.startPending()
+			sample := gstAppSinkTryPullSample(sink, uint64(20*time.Millisecond))
+			if sample == 0 {
+				continue
+			}
+			var data [8]byte
+			gstBufferExtract(gstSampleGetBuffer(sample), 0, unsafe.Pointer(&data[0]), 8)
+			gstMiniObjectUnref(sample)
+			left, right = math.Float32frombits(binary.LittleEndian.Uint32(data[:4])), math.Float32frombits(binary.LittleEndian.Uint32(data[4:]))
+		}
+		failure := mixer.checkOutput()
+		w.onLoop(t, func() { gstObjectUnref(sink); mixer.close() })
+		if failure != "" || left < 0.1 || math.Abs(float64(left-right)) > 0.01 {
+			t.Fatalf("mixer %d plays %v on the left and %v on the right, and failed with %q", i, left, right, failure)
+		}
+	}
+}
+
 func TestLinuxAudioMixerPauseResumeAndMono(t *testing.T) {
 	w, _ := audioTestWindow(t)
 	var mixer *soundMixer

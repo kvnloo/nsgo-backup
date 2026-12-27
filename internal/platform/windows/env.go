@@ -246,6 +246,7 @@ func (w *window) buildEnvironment(lazy bool) driver.Environment {
 	return driver.Environment{
 		LaunchedAtLogin:         w.opts.LaunchedAtLogin,
 		TreeOrder:               true,
+		FocusStart:              true,
 		DeviceName:              deviceName,
 		DeviceModel:             deviceModel,
 		HardwareConcurrency:     hardwareConcurrency,

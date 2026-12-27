@@ -312,6 +312,7 @@ type buildFlags struct {
 	release        bool
 	panel          bool
 	dynamic        bool
+	slices         string
 	device         string
 	team           string
 	sign           signFlags
@@ -331,6 +332,7 @@ func bindBuildFlags(fs *flag.FlagSet) *buildFlags {
 	fs.BoolVar(&f.release, "release", false, "add nsgo.yaml's build.release_tags (also added for store and steam builds)")
 	fs.BoolVar(&f.panel, "panel", false, "embed the in-app DevTools debug panel in the built package (adds the nsgodevtools build tag)")
 	fs.BoolVar(&f.dynamic, "dynamic", false, "with -embed, make the XCFramework of dynamic frameworks, which the host embeds, in place of static libraries")
+	fs.StringVar(&f.slices, "slices", "", "with -embed, the XCFramework `slices` to build, comma-separated: device, simulator or catalyst, each optionally with an architecture such as simulator/arm64 (default: all)")
 	f.sign.bind(fs)
 	return f
 }
@@ -359,6 +361,12 @@ func (f *buildFlags) apply(p *project) error {
 	}
 	p.Build.LDFlags = append(p.Build.LDFlags, (*f.ldflags)...)
 	p.buildRun, p.buildEmbed, p.buildDynamic = f.run, f.embed, f.dynamic
+	p.buildSlices = nil
+	for name := range strings.SplitSeq(f.slices, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			p.buildSlices = append(p.buildSlices, name)
+		}
+	}
 	p.buildReleaseTags = f.release
 	p.buildPanel = f.panel
 	p.buildDevice, p.buildTeam = f.device, f.team

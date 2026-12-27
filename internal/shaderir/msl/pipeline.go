@@ -43,7 +43,7 @@ func CompilePipeline(p *shaderir.Program) (PipelineSource, error) {
 		needStructCtor:  map[string]bool{},
 		bindingSlot:     make([]uint32, len(p.Bindings)),
 		bufferSizeIndex: map[int]int{},
-		wgHelpers:       computeWorkgroupHelpers(p),
+		wgHelpers:       p.ComputeOnlyHelpers(),
 		discardHelpers:  computeDiscardHelpers(p),
 	}
 	var bufSlot, texSlot, sampSlot uint32
@@ -246,60 +246,6 @@ func (w *pipeWriter) collectArrayLengthBindings(bufSlot *uint32) {
 		w.bufferSizesSlot = *bufSlot
 		*bufSlot++
 	}
-}
-
-func computeWorkgroupHelpers(p *shaderir.Program) map[int]bool {
-	if len(p.Workgroups) == 0 || len(p.Funcs) == 0 {
-		return nil
-	}
-	usesWG := map[int]bool{}
-	callees := map[int][]int{}
-	var walkExpr func(fnIdx int, e shaderir.Expr)
-	walkExpr = func(fnIdx int, e shaderir.Expr) {
-		switch e.Type {
-		case shaderir.WorkgroupVariable:
-			usesWG[fnIdx] = true
-		case shaderir.FunctionExpr:
-			callees[fnIdx] = append(callees[fnIdx], e.Index)
-		}
-		for _, sub := range e.Exprs {
-			walkExpr(fnIdx, sub)
-		}
-	}
-	var walkBlock func(fnIdx int, b *shaderir.Block)
-	walkBlock = func(fnIdx int, b *shaderir.Block) {
-		if b == nil {
-			return
-		}
-		for _, s := range b.Stmts {
-			for _, e := range s.Exprs {
-				walkExpr(fnIdx, e)
-			}
-			for _, sub := range s.Blocks {
-				walkBlock(fnIdx, sub)
-			}
-		}
-	}
-	for _, f := range p.Funcs {
-		walkBlock(f.Index, f.Block)
-	}
-	changed := true
-	for changed {
-		changed = false
-		for fnIdx, list := range callees {
-			if usesWG[fnIdx] {
-				continue
-			}
-			for _, c := range list {
-				if usesWG[c] {
-					usesWG[fnIdx] = true
-					changed = true
-					break
-				}
-			}
-		}
-	}
-	return usesWG
 }
 
 func (w *pipeWriter) markBufferStructs(t shaderir.Type) {

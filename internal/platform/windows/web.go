@@ -124,6 +124,7 @@ type webView struct {
 	starting              string // the URL of the navigation started last, which a failure reports
 	started               uint64 // the NavigationId of the navigation started last
 	cut                   uint64 // the NavigationId of a navigation the view cut short (StopLoading, or a load that replaced it), whose failure is no error
+	stopped               uint64 // the NavigationId of the navigation StopLoading ended
 	aborted               uint64 // the NavigationId of a navigation that ended aborted, whose failure waits for webAbortWait
 	lastNavigation        driver.WebNavigation
 	loading, navQueued    bool             // full load in progress and queued state snapshot
@@ -398,6 +399,7 @@ func (wv *webView) downloadStarted(args *comObject) {
 		return
 	}
 	wv.aborted = 0 // the navigation that ended aborted became this download
+	wv.navigationChanged()
 	if !wv.config.DownloadStart && wv.config.DownloadDir == "" {
 		args.call(downloadArgsPutCancel, 1)
 		return
@@ -723,7 +725,13 @@ func (wv *webView) listen() {
 			return
 		}
 		wv.loading = false
-		if why := webError(status); why != "" && id != wv.cut {
+		why := webError(status)
+		if id == wv.stopped || why == "" && id != wv.cut {
+			// No error ends a stopped load, so the page still shown is reported instead.
+			wv.navigationChanged()
+			return
+		}
+		if why != "" && id != wv.cut {
 			// The view still shows the page before the one that failed, which never committed.
 			nav := wv.navigation(false)
 			nav.URL = cmp.Or(wv.starting, nav.URL)
@@ -1019,7 +1027,7 @@ func (wv *webView) remake(overrideSource *driver.WebSource) {
 	wv.scripts, wv.scrollScript, wv.adding, wv.navigatePending = nil, "", 0, false
 	wv.serving, wv.schemeServing, wv.html, wv.base = false, false, "", ""
 	wv.ownNavigation, wv.ownEntries, wv.historySource = false, nil, nil
-	wv.started, wv.ownStarted, wv.cut, wv.aborted, wv.loading, wv.speech = 0, 0, 0, 0, false, 0
+	wv.started, wv.ownStarted, wv.cut, wv.stopped, wv.aborted, wv.loading, wv.speech = 0, 0, 0, 0, 0, false, 0
 	wv.shown, wv.raster, wv.inPrivate = false, 0, inPrivate
 	withWebEnvironment(wv.w, folder, slices.Sorted(maps.Keys(wv.config.SchemeHandlers)), args, wv.environmentReady)
 	startWebEnvironments()
@@ -1615,7 +1623,7 @@ func (wv *webView) command(c driver.WebCommand, value string, data any) {
 	case driver.WebGoBack, driver.WebGoForward:
 		wv.historyCommand(c)
 	case driver.WebStopLoading:
-		wv.cut = wv.started
+		wv.cut, wv.stopped = wv.started, wv.started
 		wv.web.call(webStop)
 	case driver.WebPostMessage:
 		wv.execute(driver.WebMessageScript(value))

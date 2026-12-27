@@ -1,6 +1,9 @@
 package core
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // indexedFullLimit is how many rows a keyed list diffs in full: up to it
 // the core reads every row's key and diffs them (listSplice and listKept),
@@ -303,7 +306,11 @@ func (ln *listNode) moveCells(d *indexedDiff, newN int, key func(int) any) {
 			c.key, c.hasKey = Untracked(ln.owner, func() any { return key(to) }), true
 		}
 	}
+	if s := &ln.owner.tree().focusStart; s.list == ln {
+		s.row = placeAfter(s.row, min(s.row, newN), maps.Keys(cells), d.newIndex)
+	}
 	ln.byIndex = next
+	ln.reordered = true
 	ln.loadAt = -1
 }
 

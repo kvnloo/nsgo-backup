@@ -19,7 +19,7 @@ func sameWebConfig(a, b driver.WebConfig) bool {
 		a.UserAgent == b.UserAgent && a.UserAgentSuffix == b.UserAgentSuffix && maps.Equal(a.Headers, b.Headers) && a.Incognito == b.Incognito &&
 		a.DataStore == b.DataStore && a.Proxy.Equal(b.Proxy) &&
 		a.NoScroll == b.NoScroll && a.NoJavaScript == b.NoJavaScript && a.PinchZoom == b.PinchZoom &&
-		a.BackForwardGestures == b.BackForwardGestures && a.Mobile == b.Mobile && a.DownloadDir == b.DownloadDir && a.DownloadStart == b.DownloadStart &&
+		a.BackForwardGestures == b.BackForwardGestures && a.Mobile == b.Mobile && a.RunInBackground == b.RunInBackground && a.DownloadDir == b.DownloadDir && a.DownloadStart == b.DownloadStart &&
 		a.Restricted == b.Restricted && a.Hosts == b.Hosts && a.Schemes == b.Schemes && a.Media == b.Media && a.Muted == b.Muted &&
 		a.Subresources.Equal(b.Subresources) && a.PreserveState == b.PreserveState
 }
@@ -52,9 +52,9 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		t.rt.committing = prevCommitting
 		t.instantBack = false
 	}()
-	prevLayoutStats := t.rt.activeLayoutStats
-	t.rt.activeLayoutStats = &t.layoutStats
-	defer func() { t.rt.activeLayoutStats = prevLayoutStats }()
+	prevLayoutStats := t.rt.layoutStyles.activeStats
+	t.rt.layoutStyles.activeStats = &t.layoutStats
+	defer func() { t.rt.layoutStyles.activeStats = prevLayoutStats }()
 	var workBefore driver.WorkCounts
 	if driver.TraceCauses {
 		workBefore = t.WorkCounts()
@@ -159,6 +159,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		t.settlePageFocus()
 	}
 	t.giveModalFocusBack()
+	t.sendFocusStart()
 	t.emitOrientation()
 	t.lap(phaseCommands)
 	t.markShaderInputs()
@@ -404,15 +405,15 @@ func (t *Tree) shrinkItems(n int) {
 func (t *Tree) checkCommit(needLayout bool) {
 	t.checking = true
 	defer func() { t.checking = false }()
-	prevLayoutStats := t.rt.activeLayoutStats
-	t.rt.activeLayoutStats = nil
+	prevLayoutStats := t.rt.layoutStyles.activeStats
+	t.rt.layoutStyles.activeStats = nil
 	savedWork := t.work
 	savedMeasures, savedHits := t.measures.Measures, t.measures.Hits
 	savedPrepares, savedPreparedHits, savedLaidShared := t.measures.Prepares, t.measures.PreparedHits, t.measures.LaidShared
 	savedTiming, savedTypeset := t.measures.Timing, t.measures.Typeset
 	t.measures.Timing = false
 	defer func() {
-		t.rt.activeLayoutStats = prevLayoutStats
+		t.rt.layoutStyles.activeStats = prevLayoutStats
 		t.work = savedWork
 		t.measures.Measures, t.measures.Hits = savedMeasures, savedHits
 		t.measures.Prepares, t.measures.PreparedHits, t.measures.LaidShared = savedPrepares, savedPreparedHits, savedLaidShared
@@ -519,6 +520,7 @@ func (t *Tree) commitRound(last bool) {
 			}
 			if n.text != nil {
 				n.text.releaseLaid()
+				n.text.setFlag(tfHasStyleHash, false)
 				if n.text.attachments > 0 {
 					n.text.resent = true
 				}
@@ -719,6 +721,7 @@ func (t *Tree) commitRound(last bool) {
 	t.lap(phaseMount)
 	t.cull.reflow = false
 	t.syncCulled()
+	t.syncRowOrders()
 	for _, id := range t.released {
 		if n := t.nodes[id]; n != nil {
 			t.queueParentOverflow(n)
@@ -821,57 +824,119 @@ func (t *Tree) commitFastTexts() bool {
 	if t.rt.workObserved {
 		return false
 	}
-	var fastChanged []prepPending
+	fastChanged := t.fastChanged[:0]
 	for _, n := range t.fastTexts {
 		if n.deleted || !n.created || n.hasFlag(flagPartsDirty) || n.text == nil || n.passed == nil {
+			clear(fastChanged)
+			t.fastChanged = fastChanged[:0]
 			return false
 		}
 		tn := n.text
 		if tn.attachments > 0 || len(tn.spans) > 0 || tn.lines != nil || tn.fit {
+			clear(fastChanged)
+			t.fastChanged = fastChanged[:0]
 			return false
 		}
-		inherited := *n.passed
-		if tn.ratio != t.ratio {
+		ratioChanged := tn.ratio != t.ratio
+		if ratioChanged {
 			tn.ratio, tn.minWidth = t.ratio, -1
 		}
-		tn.engine, tn.measures, tn.colorAtDraw = t.text, &t.measures, t.textColorAtDraw
-		scale := tn.fontMultiplier(t.fontScale)
-		pal := n.palette()
-		ts := scaleText(inherited.textStyleWithPalette(pal), scale)
-		ts.RTL = n.textRTL(inherited, tn.content)
-		ts.Align = sidedAlign(ts.Align, ts.RTL)
-		shadow := inherited.textShadowWithPalette(pal)
+		tn.engine, tn.measures = t.text, &t.measures
+		tn.setFlag(tfColorAtDraw, t.textColorAtDraw)
 		fontChanged := tn.fonts != t.fonts || tn.fontStale
-		if tn.stale || !tn.resolved || fontChanged || !ts.Equal(tn.text.Style) || shadow != tn.text.Shadow {
-			lines, ellipsize := n.textLimits()
-			at := driver.AttributedText{Text: inherited.TextTransform.Apply(tn.content), Style: ts, MaxLines: lines,
-				Ellipsize: ellipsize, Shadow: shadow}
-			if at.Ellipsize == 0 {
-				at.Ellipsize = EllipsizeTail
+		var ts driver.TextStyle
+		var shadow driver.TextShadow
+		styleChanged := false
+		if tn.resolved && !fontChanged && !ratioChanged {
+			ts = tn.text.Style
+			shadow = tn.text.Shadow
+			if !n.passed.Color.IsDeferred() && n.passed.Color != ts.Color {
+				if ts.Decoration != 0 {
+					styleChanged = true
+				} else {
+					ts.Color = n.passed.Color
+					n.color = n.passed.Color
+				}
 			}
+			if !styleChanged && n.passed.WritingDirection == WritingAuto {
+				if rtl := rtlText(tn.content); rtl != ts.RTL {
+					ts.RTL = rtl
+					ts.Align = sidedAlign(n.passed.TextAlign, rtl)
+					tn.setFlag(tfHasStyleHash, false)
+				}
+			}
+		} else {
+			styleChanged = true
+		}
+		if styleChanged {
+			inherited := *n.passed
+			scale := tn.fontMultiplier(t.fontScale)
+			pal := n.palette()
+			ts = scaleText(inherited.textStyleWithPalette(pal), scale)
+			ts.RTL = n.textRTL(inherited, tn.content)
+			ts.Align = sidedAlign(ts.Align, ts.RTL)
+			shadow = inherited.textShadowWithPalette(pal)
+			if !tn.resolved || !ts.Equal(tn.text.Style) {
+				tn.setFlag(tfHasStyleHash, false)
+			} else if shadow == tn.text.Shadow && !fontChanged {
+				styleChanged = false
+			}
+		}
+		if tn.stale || !tn.resolved || fontChanged || styleChanged {
+			lines, ellipsize := n.textLimits()
+			if ellipsize == 0 {
+				ellipsize = EllipsizeTail
+			}
+			textStr := tn.content
+			if n.passed.TextTransform != 0 {
+				textStr = n.passed.TextTransform.Apply(textStr)
+			}
+			at := driver.AttributedText{Text: textStr, Style: ts, MaxLines: lines,
+				Ellipsize: ellipsize, Shadow: shadow}
 			driver.UprightEmoji(&at)
 			tn.stale = false
-			if !tn.resolved || !at.Equal(&tn.text) || fontChanged {
+			changed := !tn.resolved || fontChanged
+			if !changed {
+				if !styleChanged && len(at.Spans) == 0 && len(tn.text.Spans) == 0 {
+					changed = at.Text != tn.text.Text || at.Style.Color != tn.text.Style.Color ||
+						at.Style.RTL != tn.text.Style.RTL || at.Style.Align != tn.text.Style.Align ||
+						at.MaxLines != tn.text.MaxLines || at.Ellipsize != tn.text.Ellipsize
+				} else {
+					changed = !at.Equal(&tn.text)
+				}
+			}
+			if changed {
 				tn.dropTextLayout()
-				if tn.laid != nil && !fontChanged {
-					t.measures.PutLaid(tn.laid.hash, tn.laid.box, &tn.laid.text, tn.laid.layout)
+				if tn.laid != nil && tn.laid.layout != nil && !fontChanged {
+					t.measures.PutLaidIfAbsent(tn.hash, tn.laid.box, &tn.text, tn.laid.layout)
 				}
 				tn.releaseLaid()
 				hadPrev := tn.resolved
 				oldHash := tn.hash
 				tn.releasePrepared()
 				tn.text = at
-				h := t.measures.Hash(&tn.text)
+				if !tn.hasCacheFlag(tfHasStyleHash) || fontChanged {
+					tn.styleHash = t.measures.StyleHash(tn.text.Style)
+					tn.setFlag(tfHasStyleHash, true)
+				}
+				h := t.measures.HashWithStyle(&tn.text, tn.styleHash)
 				same := hadPrev && h == oldHash && !fontChanged
 				tn.hash, tn.fonts, tn.fontStale, tn.resolved = h, t.fonts, false, true
-				t.setTextFontDeps(n)
+				if !hadPrev || fontChanged || styleChanged {
+					t.setTextFontDeps(n)
+				}
 				tn.minWidth = -1
 				tn.resent = true
 				fastChanged = append(fastChanged, prepPending{n: n, same: same})
 			}
 		}
 	}
-	if t.textPreparer != nil && len(fastChanged) >= prepareMinBatch {
+	t.fastChanged = fastChanged
+	singleFast := len(fastChanged) == 1
+	if singleFast {
+		fastChanged[0].n.text.setFlag(tfSingleFast, true)
+	}
+	if !singleFast && t.textPreparer != nil && len(fastChanged) >= prepareMinBatch {
 		t.prepQueue = append(t.prepQueue, fastChanged...)
 		t.flushPrepareQueue()
 	}
@@ -883,8 +948,17 @@ func (t *Tree) commitFastTexts() bool {
 		}
 	}
 	if needsLayout {
+		if singleFast {
+			fastChanged[0].n.text.setFlag(tfSingleFast, false)
+		}
+		clear(t.fastChanged)
+		t.fastChanged = t.fastChanged[:0]
 		for _, n := range t.fastTexts {
+			n.unresolved = false
 			n.flags &^= flagFastText
+			for p := n.parent; p != nil && p.resolveKids; p = p.parent {
+				p.resolveKids = false
+			}
 		}
 		return false
 	}
@@ -909,6 +983,11 @@ func (t *Tree) commitFastTexts() bool {
 			t.emitText(n)
 		}
 	}
+	if singleFast {
+		fastChanged[0].n.text.setFlag(tfSingleFast, false)
+	}
+	clear(t.fastChanged)
+	t.fastChanged = t.fastChanged[:0]
 	t.lap(phaseMount)
 	t.emitStatusBar()
 	t.emitPageHead()
@@ -1098,7 +1177,8 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 		if tn.ratio != t.ratio {
 			tn.ratio, tn.minWidth = t.ratio, -1
 		}
-		tn.engine, tn.measures, tn.colorAtDraw = t.text, &t.measures, t.textColorAtDraw
+		tn.engine, tn.measures = t.text, &t.measures
+		tn.setFlag(tfColorAtDraw, t.textColorAtDraw)
 		if inherited.TextAlignVertical != tn.alignV {
 			tn.alignV = inherited.TextAlignVertical
 			tn.dropTextLayout()
@@ -1111,7 +1191,8 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 		sized := tn.attachments > 0 && t.sizeAttachments(n, inherited, scale, kids)
 		shadow := inherited.textShadowWithPalette(pal)
 		fontChanged := tn.fonts != t.fonts || tn.fontStale
-		if tn.stale || sized || !tn.resolved || fontChanged || !ts.Equal(tn.text.Style) || shadow != tn.text.Shadow {
+		styleEq := tn.resolved && !fontChanged && ts.Equal(tn.text.Style)
+		if tn.stale || sized || !styleEq || shadow != tn.text.Shadow {
 			lines, ellipsize := n.textLimits()
 			at := driver.AttributedText{Text: inherited.TextTransform.Apply(tn.content), Style: ts, MaxLines: lines,
 				Ellipsize: ellipsize, Shadow: shadow}
@@ -1185,22 +1266,29 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 			tn.stale = false
 			if !tn.resolved || !at.Equal(&tn.text) || fontChanged {
 				tn.dropTextLayout()
-				if tn.laid != nil && !fontChanged {
-					t.measures.PutLaid(tn.laid.hash, tn.laid.box, &tn.laid.text, tn.laid.layout)
+				if tn.laid != nil && tn.laid.layout != nil && !fontChanged {
+					t.measures.PutLaidIfAbsent(tn.hash, tn.laid.box, &tn.text, tn.laid.layout)
 				}
 				tn.releaseLaid()
 				hadPrev := tn.resolved
 				oldHash := tn.hash
+				oldHadSpans := len(tn.text.Spans) > 0
 				tn.releasePrepared()
 				// A text that lays out as before, its colors aside, or
 				// that measures as before, lays nothing out: only its own
 				// lines change. Attachments are placed by them.
 				// Prepared from tn.text, at stays on the stack.
 				tn.text = at
-				h := t.measures.Hash(&tn.text)
+				if !styleEq || !tn.hasCacheFlag(tfHasStyleHash) {
+					tn.styleHash = t.measures.StyleHash(tn.text.Style)
+					tn.setFlag(tfHasStyleHash, true)
+				}
+				h := t.measures.HashWithStyle(&tn.text, tn.styleHash)
 				same := hadPrev && h == oldHash && !fontChanged
 				tn.hash, tn.fonts, tn.fontStale, tn.resolved = h, t.fonts, false, true
-				t.setTextFontDeps(n)
+				if !styleEq || len(at.Spans) > 0 || oldHadSpans {
+					t.setTextFontDeps(n)
+				}
 				tn.minWidth = -1
 				tn.resent = true
 				if t.textPreparer != nil && tn.attachments == 0 {
@@ -1307,14 +1395,15 @@ func (t *Tree) fitAttachments() bool {
 			continue
 		}
 		width := tn.box.Size.Width
+		as := tn.ensureAttachState()
 		if _, fitted := t.attachFitted[n]; fitted {
-			tn.settledWidth = width
+			as.settledWidth = width
 			continue
 		}
-		if tn.attachLaid && (tn.attachWidth == width || tn.settledWidth == width) {
+		if as.attachLaid && (as.attachWidth == width || as.settledWidth == width) {
 			continue
 		}
-		tn.attachWidth, tn.settledWidth, tn.attachLaid = width, -1, true
+		as.attachWidth, as.settledWidth, as.attachLaid = width, -1, true
 		if t.attachFitted == nil {
 			t.attachFitted = make(map[*node]struct{})
 		}
@@ -1451,13 +1540,14 @@ func (t *Tree) firstTextBaseline(n *node) (Points, bool) {
 		return 0, false
 	}
 	if tn := n.text; tn != nil && tn.resolved && tn.text.Text != "" {
-		if tn.baseline == nil {
+		as := tn.ensureAttachState()
+		if !as.baselineSet {
 			tn.pending = t.layoutText(n)
 			t.mark(n)
 			y, ok := firstLineBaseline(tn.pending.Layout)
-			tn.baseline = &textBaseline{y: tn.pending.Content.Origin.Y + y, ok: ok}
+			as.baselineY, as.baselineOK, as.baselineSet = tn.pending.Content.Origin.Y+y, ok, true
 		}
-		return tn.baseline.y, tn.baseline.ok
+		return as.baselineY, as.baselineOK
 	}
 	for _, child := range n.flatChildren() {
 		if child.style.Position == Absolute {
@@ -1611,7 +1701,7 @@ func (t *Tree) emit(n *node) bool {
 		} else {
 			t.syncChildren(n, kids)
 		}
-		if t.hasStacked && t.reported.TreeOrder {
+		if (t.hasStacked || n.list != nil) && t.reported.TreeOrder {
 			t.syncTreeOrder(n)
 		}
 		n.childrenDirty = false
@@ -1652,16 +1742,20 @@ func (t *Tree) emit(n *node) bool {
 // emitParts sends what changed of n's own parts, creating its view the
 // first time, and reports whether its view style changed.
 func (t *Tree) emitParts(n *node) bool {
-	if n.created && !t.fullRound && !n.hasFlag(flagPartsDirty) && n.text != nil &&
-		n.text.attachments == 0 && !n.text.text.HasHidden() &&
+	if n.created && !t.fullRound && !n.hasFlag(flagPartsDirty) &&
 		n.style.Animated == nil && n.nodeExtra == &zeroExtra {
-		tn := n.text
-		if tn.resolved && (tn.pending != nil || tn.resent || tn.box != tn.sentBox) {
-			tn.resent = false
-			tn.sentBox = tn.box
-			t.emitText(n)
+		if tn := n.text; tn != nil {
+			if tn.attachments == 0 && !tn.text.HasHidden() {
+				if tn.resolved && (tn.pending != nil || tn.resent || tn.box != tn.sentBox) {
+					tn.resent = false
+					tn.sentBox = tn.box
+					t.emitText(n)
+				}
+				return false
+			}
+		} else if n.kind == driver.KindView {
+			return false
 		}
-		return false
 	}
 	n.flags &^= flagPartsDirty
 	add := func(it driver.MountItem) { t.items = append(t.items, it) }
@@ -1982,7 +2076,8 @@ func (t *Tree) layoutText(n *node) *driver.TextContent {
 	shareable := t.canShareLayout(tn)
 	if shareable {
 		if shared := t.measures.LaidOut(tn.hash, box.Size, text, t.textColorAtDraw); shared != nil {
-			tn.setLaid(tn.hash, box.Size, text, shared)
+			tn.noteLaidHit()
+			tn.setLaid(box.Size, shared)
 			return &driver.TextContent{
 				Text: text.Text, Layout: shared, Content: box, Style: text.Style, Spans: text.Spans, Shadow: text.Shadow,
 				MaxLines: text.MaxLines, Ellipsize: text.Ellipsize,
@@ -1993,8 +2088,13 @@ func (t *Tree) layoutText(n *node) *driver.TextContent {
 	content := t.makeTimedTextContent(text, prepared, box)
 	if shareable {
 		if sl, ok := content.Layout.(driver.SharedTextLayout); ok {
-			t.measures.PutLaid(tn.hash, box.Size, text, sl)
-			tn.setLaid(tn.hash, box.Size, text, sl)
+			singleFast := tn.hasCacheFlag(tfSingleFast)
+			if !tn.noteLaidMiss(singleFast) {
+				if !singleFast {
+					t.measures.PutLaid(tn.hash, box.Size, text, sl)
+				}
+				tn.setLaid(box.Size, sl)
+			}
 		}
 	}
 	return content
@@ -2336,12 +2436,14 @@ func (t *Tree) emitDeletes() {
 	}
 }
 
-// syncTreeOrder tells the platform the tree's order of n's native
-// children when a ZIndex has them stack in another (ItemTreeOrder), and
-// that they no longer do.
+// syncTreeOrder tells the platform the tree's order of n's native children when they stack in another (ItemTreeOrder), by a ZIndex or as the cells of a list that show other rows than they were made for, and that they no longer do.
 func (t *Tree) syncTreeOrder(n *node) {
 	sent := n.sent.children
-	order := n.nativeChildrenWith(false)
+	order := madeChildren(n.treeChildren())
+	ln := n.list
+	if ln != nil {
+		ln.reordered = false
+	}
 	if slices.Equal(order, sent) || len(order) != len(sent) {
 		if n.sent.treeOrder {
 			n.sent.treeOrder = false
@@ -2349,9 +2451,15 @@ func (t *Tree) syncTreeOrder(n *node) {
 		}
 		return
 	}
+	if ln != nil && n.sent.treeOrder && slices.EqualFunc(ln.order, order, func(id NodeID, c *node) bool { return id == c.id }) {
+		return
+	}
 	ids := make([]NodeID, len(order))
 	for i, c := range order {
 		ids[i] = c.id
+	}
+	if ln != nil {
+		ln.order = ids
 	}
 	n.sent.treeOrder = true
 	t.items = append(t.items, driver.MountItem{Kind: driver.ItemTreeOrder, ID: n.id, Payload: ids})
@@ -2746,7 +2854,7 @@ func (t *Tree) flushPrepareQueue() {
 	t.measures.Prepares += uint64(len(prepared))
 	leases := make([]*coretext.PreparedLease, len(prepared))
 	for i, p := range prepared {
-		l := coretext.NewPreparedLease(p)
+		l := t.measures.NewLease(p)
 		leases[i] = l
 		t.measures.PutSharedPrepared(distinct[i].hash, distinct[i].text, l)
 	}

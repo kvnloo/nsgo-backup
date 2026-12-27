@@ -7,8 +7,8 @@ func computeLeafLayout(in layoutInput, style *Style, n Node) layoutOutput {
 
 	// Both horizontal and vertical percentage padding and borders resolve
 	// against the containing block's inline size (width), as CSS specifies.
-	padding := rectResolveOrZero(style.padding(), parentSize.Width)
-	border := rectResolveOrZero(style.border(), parentSize.Width)
+	padding := rectResolveOrZero(style.Padding, parentSize.Width)
+	border := rectResolveOrZero(style.Border, parentSize.Width)
 	paddingBorder := rectAdd(padding, border)
 	pbSum := rectSumAxes(paddingBorder)
 	var boxSizingAdjustment Size[float32]

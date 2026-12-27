@@ -129,18 +129,18 @@ func (e *measureEntry) key() cacheKey {
 }
 
 func (e *measureEntry) matches(key cacheKey) bool {
-	if !e.valid ||
-		e.kdAvailableSpace != key.kdAvailableSpace ||
+	if e.kdAvailableSpace != key.kdAvailableSpace ||
+		!e.valid ||
 		e.knownDimensionsAreDefinite != key.knownDimensionsAreDefinite ||
 		e.ignoreSizeConstraints != key.ignoreSizeConstraints {
 		return false
 	}
-	ek := e.key()
-	if !ek.sizeIsValidFor(key) {
+	axis := e.parentSize & bothSignBitsMask
+	if axis != bothSignBitsMask && axis != key.parentSize&bothSignBitsMask {
 		return false
 	}
-	return ek.parentSizeBits() == key.parentSizeBits() ||
-		e.ignoresParentHeight && ek.xAxisParentSize() == key.xAxisParentSize()
+	return e.parentSize&nonSignBitsMask == key.parentSize&nonSignBitsMask ||
+		e.ignoresParentHeight && e.parentSize&(xAxisValueMask&nonSignBitsMask) == key.parentSize&(xAxisValueMask&nonSignBitsMask)
 }
 
 func (e *measureEntry) matchesStoreKey(key cacheKey, ignoresParentHeight bool) bool {
@@ -195,11 +195,14 @@ func (c *cache) matchesFinal(key cacheKey) bool {
 }
 
 func (c *cache) get(in *layoutInput) (layoutOutput, bool) {
-	if c.mode != cacheModeOf(in) {
+	return c.getKey(in.runMode, cacheModeOf(in), newCacheKey(in))
+}
+
+func (c *cache) getKey(mode runMode, cacheMode uint8, key cacheKey) (layoutOutput, bool) {
+	if c.mode != cacheMode {
 		return layoutOutput{}, false
 	}
-	key := newCacheKey(in)
-	switch in.runMode {
+	switch mode {
 	case performLayout:
 		if c.matchesFinal(key) {
 			return c.final.clone(), true
@@ -220,12 +223,18 @@ func (c *cache) store(in *layoutInput, out *layoutOutput, ignoresParentHeight bo
 	if in.runMode == performHiddenLayout {
 		return
 	}
-	if mode := cacheModeOf(in); c.mode != mode {
-		c.clear()
-		c.mode = mode
+	c.storeKey(in.runMode, cacheModeOf(in), newCacheKey(in), out, ignoresParentHeight)
+}
+
+func (c *cache) storeKey(mode runMode, cacheMode uint8, key cacheKey, out *layoutOutput, ignoresParentHeight bool) {
+	if mode == performHiddenLayout {
+		return
 	}
-	key := newCacheKey(in)
-	switch in.runMode {
+	if c.mode != cacheMode {
+		c.clear()
+		c.mode = cacheMode
+	}
+	switch mode {
 	case performLayout:
 		c.filled = true
 		c.setFinalKey(key)
@@ -264,6 +273,16 @@ func (c *cache) store(in *layoutInput, out *layoutOutput, ignoresParentHeight bo
 		if len(c.measure) < cacheSize {
 			if c.measure == nil {
 				c.measure = c.measureBuf[:0]
+			} else if len(c.measure) == cap(c.measure) {
+				// Grow 1 -> 4 -> cacheSize (9) instead of Go's 1 -> 2 -> 4 -> 8 -> 16,
+				// cutting heap allocations and avoiding over-allocating past cacheSize.
+				newCap := 4
+				if len(c.measure) >= 4 {
+					newCap = cacheSize
+				}
+				grown := make([]measureEntry, len(c.measure), newCap)
+				copy(grown, c.measure)
+				c.measure = grown
 			}
 			i := len(c.measure)
 			c.measure = append(c.measure, entry)

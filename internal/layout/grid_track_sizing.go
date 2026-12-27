@@ -40,7 +40,8 @@ func (b *gridItemBatcher) next(items []*gridItem) ([]*gridItem, bool, bool) {
 
 	next := len(items)
 	if !b.currentIsFlex {
-		for i, it := range items {
+		for i := b.indexOffset + 1; i < len(items); i++ {
+			it := items[i]
 			if it.crossesFlexibleTrack(b.axis) || it.span(b.axis) > b.currentSpan {
 				next = i
 				break
@@ -295,25 +296,37 @@ func resolveItemBaselines(axis AbstractAxis, items []gridItem, innerNodeSize Siz
 	// Sort the items by their start in the other axis (row) so that items in
 	// the same row can be visited together.
 	other := axis.other()
-	sorted := make([]*gridItem, len(items))
+	ptrBuf := gridItemPtrBuffers.Get().(*[]*gridItem)
+	sorted := (*ptrBuf)[:0]
+	if cap(sorted) < len(items) {
+		sorted = make([]*gridItem, len(items))
+	} else {
+		sorted = sorted[:len(items)]
+	}
+	defer func() {
+		clear(sorted)
+		*ptrBuf = sorted[:0]
+		gridItemPtrBuffers.Put(ptrBuf)
+	}()
 	for i := range items {
 		sorted[i] = &items[i]
 	}
 	slices.SortStableFunc(sorted, func(a, b *gridItem) int {
 		return cmp.Compare(a.placement(other).Start, b.placement(other).Start)
 	})
+	rem := sorted
 
-	for len(sorted) > 0 {
-		currentRow := sorted[0].placement(other).Start
-		n := len(sorted)
-		for i, it := range sorted {
+	for len(rem) > 0 {
+		currentRow := rem[0].placement(other).Start
+		n := len(rem)
+		for i, it := range rem {
 			if it.placement(other).Start != currentRow {
 				n = i
 				break
 			}
 		}
-		rowItems := sorted[:n]
-		sorted = sorted[n:]
+		rowItems := rem[:n]
+		rem = rem[n:]
 
 		// With one or no baseline-aligned item in the row, baseline alignment
 		// does nothing.
@@ -389,7 +402,18 @@ func resolveIntrinsicTrackSizes(axis AbstractAxis, axisTracks, otherAxisTracks [
 	// (whatever their span), so they only move to the end of the list; and
 	// the order within a batch does not change the result, so the others are
 	// sorted only if any of them spans several tracks.
-	sorted := make([]*gridItem, len(items))
+	ptrBuf := gridItemPtrBuffers.Get().(*[]*gridItem)
+	sorted := (*ptrBuf)[:0]
+	if cap(sorted) < len(items) {
+		sorted = make([]*gridItem, len(items))
+	} else {
+		sorted = sorted[:len(items)]
+	}
+	defer func() {
+		clear(sorted)
+		*ptrBuf = sorted[:0]
+		gridItemPtrBuffers.Put(ptrBuf)
+	}()
 	front, back := 0, len(items)
 	needsSort := false
 	for i := range items {

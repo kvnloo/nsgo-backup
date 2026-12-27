@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/nsgo-dev/nsgo/core/internal/parse"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/layout"
 )
@@ -27,14 +28,19 @@ type styleBucket struct {
 	rest  []*Style
 }
 
+type mergedClassStyleKey struct {
+	base, normal, important *Style
+}
+
 // styleIntern shares immutable *Style values across nodes in one engine using
 // two bounded generations, as parseCache and measureCache do.
 type styleIntern struct {
-	seed     maphash.Seed
-	now, old map[uint64]styleBucket
-	nowCount int
-	last0    *Style
-	last1    *Style
+	seed        maphash.Seed
+	now, old    map[uint64]styleBucket
+	nowCount    int
+	last0       *Style
+	last1       *Style
+	classMerges parse.Cache[mergedClassStyleKey, *Style]
 }
 
 func (b styleBucket) find(s *Style) *Style {
@@ -112,6 +118,39 @@ func (c *styleIntern) clear() {
 	c.nowCount = 0
 	c.last0 = nil
 	c.last1 = nil
+	c.classMerges.Clear()
+}
+
+// resolveClassMerge returns the shared merged *Style for an immutable inline
+// base combined with static normal and important class styles when none of
+// them carry state styles or per-node pointers, or nil when the slow restyle
+// path must run.
+func (c *styleIntern) resolveClassMerge(base, normal, important *Style) *Style {
+	k := mergedClassStyleKey{base: base, normal: normal, important: important}
+	if cached, ok := c.classMerges.Get(k); ok {
+		return cached
+	}
+	if base.Animated != nil || base.CursorImage != nil ||
+		base.hasStateStyles() || normal.hasStateStyles() || important.hasStateStyles() {
+		return nil
+	}
+	s := *base
+	if normal != &zeroStyle {
+		if base == &zeroStyle {
+			s = *normal
+		} else {
+			s = mergeStyles(*normal, s)
+		}
+	}
+	if important != &zeroStyle {
+		s = mergeStyles(s, *important)
+	}
+	if s.hasZeroSentinel() {
+		s = s.unzeroed()
+	}
+	interned := c.intern(&s)
+	c.classMerges.Put(k, interned)
+	return interned
 }
 
 // cloneImmutable copies s and detaches slices/nested pointers so external
@@ -594,11 +633,12 @@ type layoutStyleBucket struct {
 
 // layoutStyleIntern shares immutable *layout.Style values across nodes in one engine.
 type layoutStyleIntern struct {
-	seed     maphash.Seed
-	now, old map[uint64]layoutStyleBucket
-	nowCount int
-	last0    *layout.Style
-	last1    *layout.Style
+	seed        maphash.Seed
+	now, old    map[uint64]layoutStyleBucket
+	nowCount    int
+	last0       *layout.Style
+	last1       *layout.Style
+	activeStats *layout.Stats
 }
 
 func (c *layoutStyleIntern) clear() {

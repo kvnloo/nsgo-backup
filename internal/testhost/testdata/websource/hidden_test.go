@@ -12,9 +12,8 @@ import (
 // TestWebViewLoadsWhileHidden makes a web view under DisplayNone, as the test host does without a Ref.Reload, and checks that the platform loads its page there and runs its scripts, then lays it out as it shows.
 func TestWebViewLoadsWhileHidden(t *testing.T) {
 	switch nsgotest.Target() {
-	case "macos", "ios_simulator", "ios", "windows", "android":
+	case "macos", "ios_simulator", "ios", "linux", "windows", "android":
 	default:
-		// WebKitGTK can leave a page loaded before it is mapped blank, so Linux's waits.
 		t.Skip("checks the web views that load while hidden")
 	}
 	var mu sync.Mutex
@@ -68,4 +67,72 @@ window.nsgo.postMessage('loaded');
 	wait(1, "loaded")
 	a.Post(func() { hidden.Set(false) })
 	wait(2, "shown")
+}
+
+// TestWebViewLoadsInAHiddenLayer loads pages in a layer hidden with VisibilityHidden, as an app keeps the tabs behind the one it shows: each load ends and answers scripts at the view's own size while nothing of it is on screen, and the page paints once its layer shows.
+func TestWebViewLoadsInAHiddenLayer(t *testing.T) {
+	switch nsgotest.Target() {
+	case "macos", "ios_simulator", "ios", "linux", "windows", "android":
+	default:
+		t.Skip("checks the web views that load while hidden")
+	}
+	const first, second = `<!doctype html><title>First</title><style>html{background:#f00}</style>`, `<!doctype html><title>Second</title><style>html{background:#f00}</style>`
+	var ref core.Ref
+	var hidden *core.Signal[bool]
+	loads := make(chan struct{}, 8)
+	fails := make(chan error, 8)
+	a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		hidden = core.NewSignal(cx, true)
+		return core.View{Style: core.Style{Width: core.Pt(260), Height: core.Pt(160), Background: core.RGB(0x0000ff)}, Children: []core.Node{
+			core.View{
+				StyleFunc: func() core.Style {
+					if hidden.Get() {
+						return core.Style{Visibility: core.VisibilityHidden}
+					}
+					return core.Style{}
+				},
+				Children: []core.Node{core.WebView{
+					Ref: &ref, Source: core.WebHTML(first, ""), Style: core.Style{Width: core.Pt(240), Height: core.Pt(140)},
+					OnLoad:  func(core.WebNavigation) { loads <- struct{}{} },
+					OnError: func(err error) { fails <- err },
+				}},
+			},
+		}}
+	}, nsgotest.Size(260, 160))
+	loaded := func(title string) {
+		t.Helper()
+		a.WaitUntil(30*time.Second, func() bool { return len(loads) > 0 || len(fails) > 0 })
+		select {
+		case err := <-fails:
+			t.Fatalf("%s did not load: %v", title, err)
+		case <-loads:
+		}
+		type answer struct {
+			json string
+			err  error
+		}
+		answers := make(chan answer, 1)
+		a.Post(func() {
+			ref.Evaluate(`[document.title, innerWidth, innerHeight]`, func(json string, err error) { answers <- answer{json, err} })
+		})
+		a.WaitUntil(10*time.Second, func() bool { return len(answers) > 0 })
+		if got := <-answers; got.err != nil || got.json != `["`+title+`",240,140]` {
+			t.Fatalf("the hidden page %s answered %s, %v", title, got.json, got.err)
+		}
+	}
+	// red reports whether the middle of the page is on screen in its color, over the window's blue.
+	red := func() bool {
+		img := a.Capture()
+		b := img.Bounds()
+		r, _, blue, _ := img.At(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/3).RGBA()
+		return r > 0xd000 && blue < 0x3000
+	}
+	loaded("First")
+	a.Post(func() { ref.Load(core.WebHTML(second, "")) })
+	loaded("Second")
+	if red() {
+		t.Fatal("the hidden page is on screen")
+	}
+	a.Post(func() { hidden.Set(false) })
+	a.WaitUntil(10*time.Second, red)
 }

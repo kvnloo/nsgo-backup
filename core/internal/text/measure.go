@@ -5,6 +5,7 @@
 package text
 
 import (
+	"encoding/binary"
 	"hash/maphash"
 	"math"
 	"time"
@@ -28,6 +29,7 @@ const (
 // nodes on the single engine goroutine.
 type PreparedLease struct {
 	p    driver.PreparedText
+	pool *MeasureCache
 	refs int
 }
 
@@ -37,6 +39,24 @@ func NewPreparedLease(p driver.PreparedText) *PreparedLease {
 		return nil
 	}
 	return &PreparedLease{p: p, refs: 1}
+}
+
+// NewLease wraps p with an initial reference count of 1, reusing a pooled
+// lease from c when available.
+func (c *MeasureCache) NewLease(p driver.PreparedText) *PreparedLease {
+	if p == nil {
+		return nil
+	}
+	if n := len(c.freeLeases); n > 0 {
+		l := c.freeLeases[n-1]
+		c.freeLeases[n-1] = nil
+		c.freeLeases = c.freeLeases[:n-1]
+		l.p = p
+		l.pool = c
+		l.refs = 1
+		return l
+	}
+	return &PreparedLease{p: p, pool: c, refs: 1}
 }
 
 // Prepared returns the underlying driver.PreparedText.
@@ -63,9 +83,17 @@ func (l *PreparedLease) Release() {
 		return
 	}
 	l.refs--
-	if l.refs <= 0 && l.p != nil {
-		l.p.Release()
-		l.p = nil
+	if l.refs <= 0 {
+		if l.p != nil {
+			l.p.Release()
+			l.p = nil
+		}
+		if pool := l.pool; pool != nil {
+			l.pool = nil
+			if len(pool.freeLeases) < 256 {
+				pool.freeLeases = append(pool.freeLeases, l)
+			}
+		}
 	}
 }
 
@@ -97,8 +125,13 @@ type MeasureCache struct {
 	seed     maphash.Seed
 	now, old map[measureKey]driver.Size
 
-	sharedNow, sharedOld map[uint64]sharedPreparedEntry
-	laidNow, laidOld     map[laidKey]laidEntry
+	// Map values stay <= 2 bytes (indices into dense slice slabs) so Go's
+	// map runtime never heap-allocates >128-byte AttributedText entries.
+	sharedNow, sharedOld           map[uint64]uint16
+	sharedSlotsNow, sharedSlotsOld []sharedPreparedEntry
+	laidNow, laidOld               map[laidKey]uint16
+	laidSlotsNow, laidSlotsOld     []laidEntry
+	freeLeases                     []*PreparedLease
 
 	// Counters for core.WorkCounts (never reset by Clear).
 	Measures     uint64
@@ -141,10 +174,10 @@ func NewMeasureCache() MeasureCache {
 		seed:      maphash.MakeSeed(),
 		now:       map[measureKey]driver.Size{},
 		old:       map[measureKey]driver.Size{},
-		sharedNow: map[uint64]sharedPreparedEntry{},
-		sharedOld: map[uint64]sharedPreparedEntry{},
-		laidNow:   map[laidKey]laidEntry{},
-		laidOld:   map[laidKey]laidEntry{},
+		sharedNow: map[uint64]uint16{},
+		sharedOld: map[uint64]uint16{},
+		laidNow:   map[laidKey]uint16{},
+		laidOld:   map[laidKey]uint16{},
 	}
 }
 
@@ -174,25 +207,55 @@ func (c *MeasureCache) Clear() {
 
 // ClearSharedPrepared releases all per-commit shared prepared texts.
 func (c *MeasureCache) ClearSharedPrepared() {
-	for k, e := range c.sharedNow {
-		e.lease.Release()
-		delete(c.sharedNow, k)
+	if len(c.sharedSlotsNow) == 0 && len(c.sharedSlotsOld) == 0 {
+		return
 	}
-	for k, e := range c.sharedOld {
-		e.lease.Release()
-		delete(c.sharedOld, k)
+	if len(c.sharedSlotsNow) > 0 {
+		for i := range c.sharedSlotsNow {
+			if l := c.sharedSlotsNow[i].lease; l != nil {
+				l.Release()
+			}
+		}
+		clear(c.sharedSlotsNow)
+		c.sharedSlotsNow = c.sharedSlotsNow[:0]
+		clear(c.sharedNow)
+	}
+	if len(c.sharedSlotsOld) > 0 {
+		for i := range c.sharedSlotsOld {
+			if l := c.sharedSlotsOld[i].lease; l != nil {
+				l.Release()
+			}
+		}
+		clear(c.sharedSlotsOld)
+		c.sharedSlotsOld = c.sharedSlotsOld[:0]
+		clear(c.sharedOld)
 	}
 }
 
 // ClearLaid releases all cached cross-commit final text layouts.
 func (c *MeasureCache) ClearLaid() {
-	for k, e := range c.laidNow {
-		e.layout.Release()
-		delete(c.laidNow, k)
+	if len(c.laidSlotsNow) == 0 && len(c.laidSlotsOld) == 0 {
+		return
 	}
-	for k, e := range c.laidOld {
-		e.layout.Release()
-		delete(c.laidOld, k)
+	if len(c.laidSlotsNow) > 0 {
+		for i := range c.laidSlotsNow {
+			if l := c.laidSlotsNow[i].layout; l != nil {
+				l.Release()
+			}
+		}
+		clear(c.laidSlotsNow)
+		c.laidSlotsNow = c.laidSlotsNow[:0]
+		clear(c.laidNow)
+	}
+	if len(c.laidSlotsOld) > 0 {
+		for i := range c.laidSlotsOld {
+			if l := c.laidSlotsOld[i].layout; l != nil {
+				l.Release()
+			}
+		}
+		clear(c.laidSlotsOld)
+		c.laidSlotsOld = c.laidSlotsOld[:0]
+		clear(c.laidOld)
 	}
 }
 
@@ -206,24 +269,28 @@ func textsMatch(a, b *driver.AttributedText, colorsFromText bool) bool {
 // GetSharedPrepared returns a retained PreparedLease for an equal text cached
 // during the current commit, or nil on a miss.
 func (c *MeasureCache) GetSharedPrepared(hash uint64, at *driver.AttributedText, colorsFromText bool) *PreparedLease {
-	if e, ok := c.sharedNow[hash]; ok {
+	if idx, ok := c.sharedNow[hash]; ok {
+		e := &c.sharedSlotsNow[idx]
 		if !textsMatch(&e.text, at, colorsFromText) {
 			return nil
 		}
 		c.PreparedHits++
 		return e.lease.Retain()
 	}
-	e, ok := c.sharedOld[hash]
+	idx, ok := c.sharedOld[hash]
 	if !ok {
 		return nil
 	}
+	e := &c.sharedSlotsOld[idx]
 	if !textsMatch(&e.text, at, colorsFromText) {
 		return nil
 	}
+	entry := *e
+	*e = sharedPreparedEntry{}
 	delete(c.sharedOld, hash)
 	c.PreparedHits++
-	lease := e.lease.Retain()
-	c.insertSharedEntry(hash, e)
+	lease := entry.lease.Retain()
+	c.insertSharedEntry(hash, entry)
 	return lease
 }
 
@@ -240,22 +307,29 @@ func (c *MeasureCache) PutSharedPrepared(hash uint64, at *driver.AttributedText,
 
 func (c *MeasureCache) insertSharedEntry(hash uint64, entry sharedPreparedEntry) {
 	if c.sharedNow == nil {
-		c.sharedNow = map[uint64]sharedPreparedEntry{}
-		c.sharedOld = map[uint64]sharedPreparedEntry{}
+		c.sharedNow = map[uint64]uint16{}
+		c.sharedOld = map[uint64]uint16{}
 	}
-	if prev, exists := c.sharedNow[hash]; exists {
-		prev.lease.Release()
-		c.sharedNow[hash] = entry
+	if idx, exists := c.sharedNow[hash]; exists {
+		c.sharedSlotsNow[idx].lease.Release()
+		c.sharedSlotsNow[idx] = entry
 		return
 	}
-	if len(c.sharedNow) >= SharedPreparedSize {
-		for k, e := range c.sharedOld {
-			e.lease.Release()
-			delete(c.sharedOld, k)
+	if len(c.sharedSlotsNow) >= SharedPreparedSize {
+		for i := range c.sharedSlotsOld {
+			if l := c.sharedSlotsOld[i].lease; l != nil {
+				l.Release()
+			}
 		}
+		clear(c.sharedSlotsOld)
+		c.sharedSlotsOld = c.sharedSlotsOld[:0]
+		clear(c.sharedOld)
 		c.sharedOld, c.sharedNow = c.sharedNow, c.sharedOld
+		c.sharedSlotsOld, c.sharedSlotsNow = c.sharedSlotsNow, c.sharedSlotsOld
 	}
-	c.sharedNow[hash] = entry
+	idx := uint16(len(c.sharedSlotsNow))
+	c.sharedSlotsNow = append(c.sharedSlotsNow, entry)
+	c.sharedNow[hash] = idx
 }
 
 func makeLaidKey(hash uint64, size driver.Size) laidKey {
@@ -271,7 +345,8 @@ func makeLaidKey(hash uint64, size driver.Size) laidKey {
 // colorsFromText is true; decorations are always compared).
 func (c *MeasureCache) LaidOut(hash uint64, size driver.Size, at *driver.AttributedText, colorsFromText bool) driver.SharedTextLayout {
 	k := makeLaidKey(hash, size)
-	if e, ok := c.laidNow[k]; ok {
+	if idx, ok := c.laidNow[k]; ok {
+		e := &c.laidSlotsNow[idx]
 		if !textsMatch(&e.text, at, colorsFromText) {
 			return nil
 		}
@@ -279,18 +354,21 @@ func (c *MeasureCache) LaidOut(hash uint64, size driver.Size, at *driver.Attribu
 		e.layout.Retain()
 		return e.layout
 	}
-	e, ok := c.laidOld[k]
+	idx, ok := c.laidOld[k]
 	if !ok {
 		return nil
 	}
+	e := &c.laidSlotsOld[idx]
 	if !textsMatch(&e.text, at, colorsFromText) {
 		return nil
 	}
+	entry := *e
+	*e = laidEntry{}
 	delete(c.laidOld, k)
 	c.LaidShared++
-	e.layout.Retain()
-	c.insertLaidEntry(k, e)
-	return e.layout
+	entry.layout.Retain()
+	c.insertLaidEntry(k, entry)
+	return entry.layout
 }
 
 // HasLaid reports whether the cross-commit final layout cache already holds a
@@ -298,11 +376,11 @@ func (c *MeasureCache) LaidOut(hash uint64, size driver.Size, at *driver.Attribu
 // LaidShared.
 func (c *MeasureCache) HasLaid(hash uint64, size driver.Size, at *driver.AttributedText, colorsFromText bool) bool {
 	k := makeLaidKey(hash, size)
-	if e, ok := c.laidNow[k]; ok {
-		return textsMatch(&e.text, at, colorsFromText)
+	if idx, ok := c.laidNow[k]; ok {
+		return textsMatch(&c.laidSlotsNow[idx].text, at, colorsFromText)
 	}
-	if e, ok := c.laidOld[k]; ok {
-		return textsMatch(&e.text, at, colorsFromText)
+	if idx, ok := c.laidOld[k]; ok {
+		return textsMatch(&c.laidSlotsOld[idx].text, at, colorsFromText)
 	}
 	return false
 }
@@ -319,26 +397,55 @@ func (c *MeasureCache) PutLaid(hash uint64, size driver.Size, at *driver.Attribu
 	})
 }
 
+// PutLaidIfAbsent retains layout in the cross-commit final layout cache under
+// (hash, size) only when neither generation holds that key yet, avoiding
+// redundant copies and atomic refcount churn when an outgoing node's layout is
+// still warm in the cache.
+func (c *MeasureCache) PutLaidIfAbsent(hash uint64, size driver.Size, at *driver.AttributedText, layout driver.SharedTextLayout) {
+	if layout == nil {
+		return
+	}
+	k := makeLaidKey(hash, size)
+	if _, ok := c.laidNow[k]; ok {
+		return
+	}
+	if _, ok := c.laidOld[k]; ok {
+		return
+	}
+	layout.Retain()
+	c.insertLaidEntry(k, laidEntry{
+		text:   *at,
+		layout: layout,
+	})
+}
+
 func (c *MeasureCache) insertLaidEntry(k laidKey, entry laidEntry) {
 	if c.laidNow == nil {
-		c.laidNow = map[laidKey]laidEntry{}
-		c.laidOld = map[laidKey]laidEntry{}
+		c.laidNow = map[laidKey]uint16{}
+		c.laidOld = map[laidKey]uint16{}
 	}
 	// Overwriting an entry already in the current generation does not rotate
 	// generations, so ticking tables updating the same keys keep warm entries.
-	if prev, exists := c.laidNow[k]; exists {
-		prev.layout.Release()
-		c.laidNow[k] = entry
+	if idx, exists := c.laidNow[k]; exists {
+		c.laidSlotsNow[idx].layout.Release()
+		c.laidSlotsNow[idx] = entry
 		return
 	}
-	if len(c.laidNow) >= LaidCacheSize {
-		for ok, oe := range c.laidOld {
-			oe.layout.Release()
-			delete(c.laidOld, ok)
+	if len(c.laidSlotsNow) >= LaidCacheSize {
+		for i := range c.laidSlotsOld {
+			if l := c.laidSlotsOld[i].layout; l != nil {
+				l.Release()
+			}
 		}
+		clear(c.laidSlotsOld)
+		c.laidSlotsOld = c.laidSlotsOld[:0]
+		clear(c.laidOld)
 		c.laidOld, c.laidNow = c.laidNow, c.laidOld
+		c.laidSlotsOld, c.laidSlotsNow = c.laidSlotsNow, c.laidSlotsOld
 	}
-	c.laidNow[k] = entry
+	idx := uint16(len(c.laidSlotsNow))
+	c.laidSlotsNow = append(c.laidSlotsNow, entry)
+	c.laidNow[k] = idx
 }
 
 // Has reports whether the cache already holds a measurement for (text, width).
@@ -495,46 +602,87 @@ func (c *MeasureCache) Word(engine driver.TextEngine, at *driver.AttributedText)
 	return s.Width
 }
 
+type plainTextHashKey struct {
+	text      string
+	styleHash uint64
+	maxLines  int
+	ellipsize driver.EllipsizeMode
+}
+
+// StyleHash returns the layout hash of s (all of it except foreground and
+// decoration colors) under c's seed, for reuse across content-only updates.
+func (c *MeasureCache) StyleHash(s driver.TextStyle) uint64 {
+	if c.seed == (maphash.Seed{}) {
+		c.seed = maphash.MakeSeed()
+	}
+	return StyleHash(c.seed, s)
+}
+
+// StyleHash returns the layout hash of s (all of it except foreground and
+// decoration colors) under seed.
+func StyleHash(seed maphash.Seed, s driver.TextStyle) uint64 {
+	k := driver.TextStyleKeyOf(s)
+	k.Color, k.DecorationColor = 0, 0
+	return maphash.Comparable(seed, k)
+}
+
 // Hash is the layout hash of at: what measuring it depends on, which is
 // all of it but its colors and shadow.
 func (c *MeasureCache) Hash(at *driver.AttributedText) uint64 {
+	if c.seed == (maphash.Seed{}) {
+		c.seed = maphash.MakeSeed()
+	}
 	return Hash(c.seed, at)
+}
+
+// HashWithStyle returns the layout hash of at given precomputed styleHash =
+// c.StyleHash(at.Style).
+func (c *MeasureCache) HashWithStyle(at *driver.AttributedText, styleHash uint64) uint64 {
+	if c.seed == (maphash.Seed{}) {
+		c.seed = maphash.MakeSeed()
+	}
+	return HashWithStyle(c.seed, at, styleHash)
 }
 
 // Hash is the layout hash of at under seed: what measuring it depends on,
 // which is all of it but its colors and shadow.
 func Hash(seed maphash.Seed, at *driver.AttributedText) uint64 {
-	var h maphash.Hash
-	h.SetSeed(seed)
-	h.WriteString(at.Text)
-	writeStyle(&h, at.Style)
-	var b [8]byte
-	word := func(v uint64) {
-		for i := range b {
-			b[i] = byte(v >> (8 * i))
-		}
-		h.Write(b[:])
-	}
-	word(uint64(at.MaxLines))
-	word(uint64(at.Ellipsize))
-	word(uint64(len(at.Spans)))
-	for _, sp := range at.Spans {
-		word(uint64(sp.Start))
-		word(uint64(sp.End))
-		writeStyle(&h, sp.Style)
-	}
-	word(uint64(len(at.Attachments)))
-	for _, a := range at.Attachments {
-		word(uint64(a.Offset))
-		word(uint64(math.Float32bits(float32(a.Size.Width)))<<32 | uint64(math.Float32bits(float32(a.Size.Height))))
-		word(uint64(a.Align) | uint64(math.Float32bits(float32(a.Descent)))<<32)
-	}
-	return h.Sum64()
+	return HashWithStyle(seed, at, StyleHash(seed, at.Style))
 }
 
-// writeStyle writes what of s lays text out: all of it but its colors.
-func writeStyle(h *maphash.Hash, s driver.TextStyle) {
-	k := driver.TextStyleKeyOf(s)
-	k.Color, k.DecorationColor = 0, 0
-	maphash.WriteComparable(h, k)
+// HashWithStyle is Hash using a precomputed StyleHash(seed, at.Style).
+func HashWithStyle(seed maphash.Seed, at *driver.AttributedText, styleHash uint64) uint64 {
+	if len(at.Spans) == 0 && len(at.Attachments) == 0 {
+		return maphash.Comparable(seed, plainTextHashKey{
+			text:      at.Text,
+			styleHash: styleHash,
+			maxLines:  at.MaxLines,
+			ellipsize: at.Ellipsize,
+		})
+	}
+	var h maphash.Hash
+	h.SetSeed(seed)
+	h.WriteByte(1)
+	h.WriteString(at.Text)
+	var b [32]byte
+	binary.LittleEndian.PutUint64(b[0:8], styleHash)
+	binary.LittleEndian.PutUint64(b[8:16], uint64(at.MaxLines))
+	binary.LittleEndian.PutUint64(b[16:24], uint64(at.Ellipsize))
+	binary.LittleEndian.PutUint64(b[24:32], uint64(len(at.Spans)))
+	h.Write(b[:32])
+	for _, sp := range at.Spans {
+		binary.LittleEndian.PutUint64(b[0:8], uint64(sp.Start))
+		binary.LittleEndian.PutUint64(b[8:16], uint64(sp.End))
+		binary.LittleEndian.PutUint64(b[16:24], StyleHash(seed, sp.Style))
+		h.Write(b[:24])
+	}
+	binary.LittleEndian.PutUint64(b[0:8], uint64(len(at.Attachments)))
+	h.Write(b[:8])
+	for _, a := range at.Attachments {
+		binary.LittleEndian.PutUint64(b[0:8], uint64(a.Offset))
+		binary.LittleEndian.PutUint64(b[8:16], uint64(math.Float32bits(float32(a.Size.Width)))<<32|uint64(math.Float32bits(float32(a.Size.Height))))
+		binary.LittleEndian.PutUint64(b[16:24], uint64(a.Align)|uint64(math.Float32bits(float32(a.Descent)))<<32)
+		h.Write(b[:24])
+	}
+	return h.Sum64()
 }

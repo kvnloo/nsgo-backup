@@ -42,6 +42,7 @@ func (n *testNode) Style() *Style       { return &n.style }
 func (n *testNode) ChildCount() int     { return len(n.children) }
 func (n *testNode) Child(i int) Node    { return n.children[i] }
 func (n *testNode) LayoutState() *State { return &n.state }
+func (n *testNode) LayoutStats() *Stats { return nil }
 
 // Measure is Taffy's test_measure_function.
 func (n *testNode) Measure(known Size[Opt], available Size[AvailableSpace]) Size[float32] {

@@ -3,6 +3,8 @@
 package macos
 
 import (
+	"cmp"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -345,6 +347,98 @@ func TestMultilineInputStaysOnTextKit2(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestInputKeepsItsBaselineOnFocus checks that a single-line input's text, placeholder and masked text stay on one baseline as the field takes the focus, is typed in and loses it, with and without a line height, for fonts with and without leading: a field editor that counts Hiragino Sans's leading, half its size, raises the line the field's cell draws without it. Boxes of both heights put the centered line between two pixels, one on a 1x display and one on a 2x one, where AppKit moves the editor of any field but the first the process edits, so another field is edited before each.
+func TestInputKeepsItsBaselineOnFocus(t *testing.T) {
+	for _, family := range []string{"", "Hiragino Sans", "PingFang SC"} {
+		for _, box := range []struct {
+			name       string
+			less       float64 // device pixels the box is lower than 40 points
+			lineHeight driver.Points
+		}{{"40", 0, 0}, {"40", 0, 28}, {"40-1px", 1, 0}, {"40-1px", 1, 28}} {
+			for _, tc := range []struct {
+				name              string
+				text, placeholder string
+				masked            bool
+			}{
+				{name: "text", text: "HHHH"},
+				{name: "placeholder", placeholder: "HHHH"},
+				{name: "masked", text: "HHHH", masked: true},
+			} {
+				t.Run(fmt.Sprintf("%s/%s/%v/%s", cmp.Or(family, "system"), box.name, box.lineHeight, tc.name), func(t *testing.T) {
+					onMain(func() {
+						loadAppKit()
+						window, before, done := baselineField(driver.TextStyle{Font: driver.Font{Family: "Hiragino Sans", Size: 14, Weight: 400}, Color: driver.RGB(0)}, 40, false, "HHHH", "")
+						before.input.focus()
+						pixel := 1 / objc.Send[float64](window, sel("backingScaleFactor"))
+						done()
+						const w = 300
+						// The core gives a view whole device pixels, so one pixel less puts the middle of the box between two at any scale.
+						h := 40 - box.less*pixel
+						window, v, done := baselineField(driver.TextStyle{Font: driver.Font{Family: family, Size: 14, Weight: 400}, LineHeight: box.lineHeight, Color: driver.RGB(0)}, h, tc.masked, tc.text, tc.placeholder)
+						defer done()
+						baseline := func(when string) float64 {
+							t.Helper()
+							v.native.Send(sel("layoutSubtreeIfNeeded"))
+							got := baselines(v.native, w, h)
+							if len(got) != 1 {
+								t.Fatalf("%s: baselines %v, want one line", when, got)
+							}
+							return got[0]
+						}
+						want := baseline("at rest")
+						check := func(when string) {
+							t.Helper()
+							// The cell's line and the editor's may round to pixels apart.
+							if got := baseline(when); math.Abs(got-want) > pixel {
+								t.Errorf("%s the baseline is at %v pt, want %v as at rest", when, got, want)
+							}
+						}
+						v.input.focus()
+						editor := v.input.editor()
+						if editor == 0 {
+							t.Fatal("the field has no editor while focused")
+						}
+						check("focused")
+						if tc.text != "" {
+							editor.Send(sel("insertText:"), apple.NSString("HH"))
+							check("typed in")
+						}
+						if !objc.Send[bool](window, selMakeFirstResponer, objc.ID(0)) || v.input.editor() != 0 {
+							t.Fatal("the field did not end editing")
+						}
+						check("after the focus")
+					})
+				})
+			}
+		}
+	}
+}
+
+// baselineField puts a focusable single-line input of a 300 by h box, with text or a placeholder in style, in a window of its own, which done ends.
+func baselineField(style driver.TextStyle, h float64, masked bool, text, placeholder string) (window objc.ID, v *view, done func()) {
+	const w = 300
+	window = objc.ID(multilineGeometryWindow()).Send(selAlloc).Send(sel("initWithContentRect:styleMask:backing:defer:"),
+		apple.Rect(0, 0, w, h), uint(0), uint(2), false)
+	window.Send(sel("setReleasedWhenClosed:"), false)
+	s := &surface{views: make([]*view, 2), animator: driver.NewAnimator(func(driver.Event) {})}
+	v = s.create(driver.KindInput, 1)
+	s.views[v.id] = v
+	v.input.fs.Dispatch = func(driver.Event) {}
+	window.Send(sel("contentView")).Send(selAddSubview, v.native)
+	v.native.Send(selSetFrame, apple.Rect(0, 0, w, h))
+	v.configure(&driver.InputConfig{
+		Style: style, Masked: masked,
+		Placeholder: placeholder, PlaceholderColor: driver.RGB(0),
+		HideCaret: true, // the caret is ink too
+		Content:   driver.Bounds{Size: driver.Size{Width: w, Height: driver.Points(h)}},
+	})
+	v.input.replaceText(text)
+	return window, v, func() {
+		s.delete(v, false)
+		window.Send(selRelease)
+	}
 }
 
 // baselines returns the baselines of the lines of dark ink v draws in a w by h box, from its top: the bottom of each band of rows with ink, which is where capitals stand.

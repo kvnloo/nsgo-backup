@@ -24,6 +24,7 @@ type view struct {
 	passWidget   bool    // widget is NsgoPassView
 	role         int32   // GtkAccessibleRole the widget was made with
 	roleSet      bool
+	loads        int32 // hidden pages in it that load, for which its widget stays mapped (loadHidden)
 	id           driver.NodeID
 	kind         driver.ViewKind
 	parent       *view

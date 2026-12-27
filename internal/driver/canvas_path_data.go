@@ -3,6 +3,7 @@ package driver
 import (
 	"fmt"
 	"math"
+	"slices"
 )
 
 // appendCorner appends an axis-aligned elliptical arc around (cx, cy)
@@ -11,15 +12,18 @@ func appendCorner(ops []DrawOp, cx, cy, rx, ry float32, from, to float64) []Draw
 	a0 := from * math.Pi / 180
 	a1 := to * math.Pi / 180
 	n := int(math.Ceil(math.Abs(a1-a0) / (math.Pi / 2)))
+	ops = slices.Grow(ops, n)
 	step := (a1 - a0) / float64(n)
 	for i := range n {
 		t0 := a0 + float64(float64(i)*step)
 		t1 := t0 + step
 		alpha := 4.0 / 3.0 * math.Tan((t1-t0)/4)
-		x0, y0 := float64(cx)+float64(float64(rx)*math.Cos(t0)), float64(cy)+float64(float64(ry)*math.Sin(t0))
-		x1, y1 := float64(cx)+float64(float64(rx)*math.Cos(t1)), float64(cy)+float64(float64(ry)*math.Sin(t1))
-		d0x, d0y := -float64(rx)*math.Sin(t0), float64(ry)*math.Cos(t0)
-		d1x, d1y := -float64(rx)*math.Sin(t1), float64(ry)*math.Cos(t1)
+		s0, c0 := math.Sincos(t0)
+		s1, c1 := math.Sincos(t1)
+		x0, y0 := float64(cx)+float64(float64(rx)*c0), float64(cy)+float64(float64(ry)*s0)
+		x1, y1 := float64(cx)+float64(float64(rx)*c1), float64(cy)+float64(float64(ry)*s1)
+		d0x, d0y := -float64(rx)*s0, float64(ry)*c0
+		d1x, d1y := -float64(rx)*s1, float64(ry)*c1
 		ops = append(ops, DrawOp{Kind: DrawCubicTo, X1: float32(x0 + float64(alpha*d0x)), Y1: float32(y0 + float64(alpha*d0y)),
 			X2: float32(x1 - float64(alpha*d1x)), Y2: float32(y1 - float64(alpha*d1y)), X: float32(x1), Y: float32(y1)})
 	}
@@ -32,6 +36,15 @@ func appendCorner(ops []DrawOp, cx, cy, rx, ry float32, from, to float64) []Draw
 // When joins is not nil, it receives the index in ops of every cubic curve that continues an arc after its first, whose start is not a vertex of the path.
 func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 	sc := svgScanner{s: d}
+	sc.skip()
+	if sc.eof() {
+		return ops, nil
+	}
+	if !isPathCommand(sc.peek()) {
+		return ops, fmt.Errorf("svg: path data %q: expected a command", d)
+	}
+	rem := len(d) - sc.i
+	ops = slices.Grow(ops, min(rem, rem/16+4))
 	var (
 		x, y   float32 // the current point
 		sx, sy float32 // the subpath's start
@@ -42,14 +55,6 @@ func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 		last   byte // the command repeated by bare numbers
 		prev   byte // the command of the segment before
 	)
-	num := func() (float32, error) {
-		n, ok := sc.number()
-		if !ok {
-			return 0, fmt.Errorf("svg: path data %q: expected a number", d)
-		}
-		return n, nil
-	}
-	rel := func(cmd byte) bool { return cmd >= 'a' && cmd <= 'z' }
 	for {
 		sc.skip()
 		if sc.eof() {
@@ -63,30 +68,22 @@ func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 		} else {
 			return ops, fmt.Errorf("svg: path data %q: expected a command", d)
 		}
-		lower := rel(cmd)
-		toX := func(v float32) float32 {
-			if lower {
-				return x + v
-			}
-			return v
-		}
-		toY := func(v float32) float32 {
-			if lower {
-				return y + v
-			}
-			return v
-		}
+		lower := cmd >= 'a' && cmd <= 'z'
 		switch cmd {
 		case 'M', 'm':
-			nx, err := num()
-			if err != nil {
-				return ops, err
+			nx, ok := sc.number()
+			if !ok {
+				goto badNum
 			}
-			ny, err := num()
-			if err != nil {
-				return ops, err
+			ny, ok := sc.number()
+			if !ok {
+				goto badNum
 			}
-			x, y = toX(nx), toY(ny)
+			if lower {
+				x, y = x+nx, y+ny
+			} else {
+				x, y = nx, ny
+			}
 			sx, sy = x, y
 			ops = append(ops, DrawOp{Kind: DrawMoveTo, X: x, Y: y})
 			prev = 'M'
@@ -95,15 +92,19 @@ func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 				last = 'l'
 			}
 			for sc.numberStart() {
-				nx, err := num()
-				if err != nil {
-					return ops, err
+				nx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				ny, err := num()
-				if err != nil {
-					return ops, err
+				ny, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				x, y = toX(nx), toY(ny)
+				if lower {
+					x, y = x+nx, y+ny
+				} else {
+					x, y = nx, ny
+				}
 				ops = append(ops, DrawOp{Kind: DrawLineTo, X: x, Y: y})
 				prev = 'L'
 			}
@@ -112,15 +113,19 @@ func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 				return ops, fmt.Errorf("svg: path data %q: L needs a point", d)
 			}
 			for sc.numberStart() {
-				nx, err := num()
-				if err != nil {
-					return ops, err
+				nx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				ny, err := num()
-				if err != nil {
-					return ops, err
+				ny, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				x, y = toX(nx), toY(ny)
+				if lower {
+					x, y = x+nx, y+ny
+				} else {
+					x, y = nx, ny
+				}
 				ops = append(ops, DrawOp{Kind: DrawLineTo, X: x, Y: y})
 				prev = 'L'
 			}
@@ -130,11 +135,15 @@ func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 				return ops, fmt.Errorf("svg: path data %q: H needs a number", d)
 			}
 			for sc.numberStart() {
-				nx, err := num()
-				if err != nil {
-					return ops, err
+				nx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				x = toX(nx)
+				if lower {
+					x += nx
+				} else {
+					x = nx
+				}
 				ops = append(ops, DrawOp{Kind: DrawLineTo, X: x, Y: y})
 				prev = 'L'
 			}
@@ -144,146 +153,151 @@ func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 				return ops, fmt.Errorf("svg: path data %q: V needs a number", d)
 			}
 			for sc.numberStart() {
-				ny, err := num()
-				if err != nil {
-					return ops, err
+				ny, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				y = toY(ny)
+				if lower {
+					y += ny
+				} else {
+					y = ny
+				}
 				ops = append(ops, DrawOp{Kind: DrawLineTo, X: x, Y: y})
 				prev = 'L'
 			}
 			last = cmd
 		case 'C', 'c':
-			for {
-				if !sc.numberStart() {
-					break
+			for sc.numberStart() {
+				x1, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				x1, err := num()
-				if err != nil {
-					return ops, err
+				y1, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				y1, err := num()
-				if err != nil {
-					return ops, err
+				x2, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				x2, err := num()
-				if err != nil {
-					return ops, err
+				y2, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				y2, err := num()
-				if err != nil {
-					return ops, err
+				nx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				nx, err := num()
-				if err != nil {
-					return ops, err
+				ny, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				ny, err := num()
-				if err != nil {
-					return ops, err
+				if lower {
+					x1, y1, x2, y2 = x+x1, y+y1, x+x2, y+y2
+					x, y = x+nx, y+ny
+				} else {
+					x, y = nx, ny
 				}
-				x1, y1, x2, y2 = toX(x1), toY(y1), toX(x2), toY(y2)
-				x, y = toX(nx), toY(ny)
 				ops = append(ops, DrawOp{Kind: DrawCubicTo, X1: x1, Y1: y1, X2: x2, Y2: y2, X: x, Y: y})
 				ctrlX, ctrlY, prev = x2, y2, 'C'
 			}
 			last = cmd
 		case 'S', 's':
-			for {
-				if !sc.numberStart() {
-					break
+			for sc.numberStart() {
+				x2, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				x2, err := num()
-				if err != nil {
-					return ops, err
+				y2, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				y2, err := num()
-				if err != nil {
-					return ops, err
+				nx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				nx, err := num()
-				if err != nil {
-					return ops, err
-				}
-				ny, err := num()
-				if err != nil {
-					return ops, err
+				ny, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
 				x1, y1 := x, y
 				if prev == 'C' || prev == 'S' {
 					x1, y1 = float32(2*x)-ctrlX, float32(2*y)-ctrlY
 				}
-				x2, y2 = toX(x2), toY(y2)
-				x, y = toX(nx), toY(ny)
+				if lower {
+					x2, y2 = x+x2, y+y2
+					x, y = x+nx, y+ny
+				} else {
+					x, y = nx, ny
+				}
 				ops = append(ops, DrawOp{Kind: DrawCubicTo, X1: x1, Y1: y1, X2: x2, Y2: y2, X: x, Y: y})
 				ctrlX, ctrlY, prev = x2, y2, 'S'
 			}
 			last = cmd
 		case 'Q', 'q':
-			for {
-				if !sc.numberStart() {
-					break
+			for sc.numberStart() {
+				qx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				qx, err := num()
-				if err != nil {
-					return ops, err
+				qy, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				qy, err := num()
-				if err != nil {
-					return ops, err
+				nx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				nx, err := num()
-				if err != nil {
-					return ops, err
+				ny, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				ny, err := num()
-				if err != nil {
-					return ops, err
+				if lower {
+					qx, qy = x+qx, y+qy
+					x, y = x+nx, y+ny
+				} else {
+					x, y = nx, ny
 				}
-				qx, qy = toX(qx), toY(qy)
-				x, y = toX(nx), toY(ny)
 				ops = append(ops, DrawOp{Kind: DrawQuadTo, X1: qx, Y1: qy, X: x, Y: y})
 				quadX, quadY, prev = qx, qy, 'Q'
 			}
 			last = cmd
 		case 'T', 't':
-			for {
-				if !sc.numberStart() {
-					break
+			for sc.numberStart() {
+				nx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				nx, err := num()
-				if err != nil {
-					return ops, err
-				}
-				ny, err := num()
-				if err != nil {
-					return ops, err
+				ny, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
 				qx, qy := x, y
 				if prev == 'Q' || prev == 'T' {
 					qx, qy = float32(2*x)-quadX, float32(2*y)-quadY
 				}
-				x, y = toX(nx), toY(ny)
+				if lower {
+					x, y = x+nx, y+ny
+				} else {
+					x, y = nx, ny
+				}
 				ops = append(ops, DrawOp{Kind: DrawQuadTo, X1: qx, Y1: qy, X: x, Y: y})
 				quadX, quadY, prev = qx, qy, 'T'
 			}
 			last = cmd
 		case 'A', 'a':
-			for {
-				if !sc.numberStart() {
-					break
+			for sc.numberStart() {
+				rx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				rx, err := num()
-				if err != nil {
-					return ops, err
+				ry, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				ry, err := num()
-				if err != nil {
-					return ops, err
-				}
-				rotation, err := num()
-				if err != nil {
-					return ops, err
+				rotation, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
 				large, ok := sc.flag()
 				if !ok {
@@ -293,15 +307,17 @@ func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 				if !ok {
 					return ops, fmt.Errorf("svg: path data %q: expected an arc flag", d)
 				}
-				nx, err := num()
-				if err != nil {
-					return ops, err
+				nx, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				ny, err := num()
-				if err != nil {
-					return ops, err
+				ny, ok := sc.number()
+				if !ok {
+					goto badNum
 				}
-				nx, ny = toX(nx), toY(ny)
+				if lower {
+					nx, ny = x+nx, y+ny
+				}
 				first := len(ops)
 				ops = appendSVGArc(ops, x, y, rx, ry, rotation, large, sweep, nx, ny)
 				if joins != nil {
@@ -322,6 +338,8 @@ func appendPathData(ops []DrawOp, d string, joins *[]int) ([]DrawOp, error) {
 			return ops, fmt.Errorf("svg: path data %q: unknown command %q", d, cmd)
 		}
 	}
+badNum:
+	return ops, fmt.Errorf("svg: path data %q: expected a number", d)
 }
 
 // appendSVGArc appends an SVG elliptical arc from (x0, y0) to (x1, y1) as
@@ -335,7 +353,7 @@ func appendSVGArc(ops []DrawOp, x0, y0, rx, ry, rotation float32, large, sweep b
 	}
 	rx, ry = float32(math.Abs(float64(rx))), float32(math.Abs(float64(ry)))
 	phi := float64(rotation) * math.Pi / 180
-	cos, sin := math.Cos(phi), math.Sin(phi)
+	sin, cos := math.Sincos(phi)
 	frx, fry := float64(rx), float64(ry)
 	dx, dy := (float64(x0)-float64(x1))/2, (float64(y0)-float64(y1))/2
 	xp := float64(cos*dx) + float64(sin*dy)
@@ -372,11 +390,13 @@ func appendSVGArc(ops []DrawOp, x0, y0, rx, ry, rotation float32, large, sweep b
 	// A last bit that differs between architectures must not make a quarter turn two segments.
 	segments := max(int(math.Ceil(math.Abs(da)/(math.Pi/2)-1e-6)), 1)
 	step := da / float64(segments)
+	ops = slices.Grow(ops, segments)
 	at := func(t float64) (x, y, dx, dy float64) {
-		x = cx + float64(frx*math.Cos(t)*cos) - float64(fry*math.Sin(t)*sin)
-		y = cy + float64(frx*math.Cos(t)*sin) + float64(fry*math.Sin(t)*cos)
-		dx = float64(-frx*math.Sin(t)*cos) - float64(fry*math.Cos(t)*sin)
-		dy = float64(-frx*math.Sin(t)*sin) + float64(fry*math.Cos(t)*cos)
+		st, ct := math.Sincos(t)
+		x = cx + float64(frx*ct*cos) - float64(fry*st*sin)
+		y = cy + float64(frx*ct*sin) + float64(fry*st*cos)
+		dx = float64(-frx*st*cos) - float64(fry*ct*sin)
+		dy = float64(-frx*st*sin) + float64(fry*ct*cos)
 		return
 	}
 	for i := range segments {

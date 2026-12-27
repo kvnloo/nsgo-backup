@@ -182,6 +182,77 @@ func TestEffectsWithPaletteConcreteAndDeferred(t *testing.T) {
 			t.Fatalf("mask stop[0] = %#x, want %#x", got.Mask.Stops[0].Color, palette.Text)
 		}
 	})
+
+	t.Run("concrete and deferred gradients resolve without mutating source stops", func(t *testing.T) {
+		concrete := Gradient{
+			Kind:  GradientLinear,
+			Angle: 90,
+			Space: ColorSpaceSRGB,
+			Stops: []ColorStop{{Color: RGB(0x2563eb)}, {Color: RGB(0xf97316)}},
+		}
+		resolved := currentStops(concrete, textColor, pal)
+		if &resolved.Stops[0] != &concrete.Stops[0] {
+			t.Fatal("currentStops copied stops slice for concrete gradient")
+		}
+
+		// Deferred 2-stop gradient (uses stack buffer in paintGradient).
+		def2 := Gradient{
+			Kind:  GradientLinear,
+			Angle: 90,
+			Space: ColorSpaceSRGB,
+			Stops: []ColorStop{{Color: ColorAccent}, {Color: CurrentColor}},
+		}
+		// Deferred 6-stop gradient (exceeds stack buffer, clones without mutating source).
+		def6 := Gradient{
+			Kind:  GradientLinear,
+			Angle: 90,
+			Space: ColorSpaceSRGB,
+			Stops: []ColorStop{
+				{Color: ColorAccent},
+				{Color: RGB(0x112233)},
+				{Color: CurrentColor},
+				{Color: ColorDanger},
+				{Color: RGB(0x445566)},
+				{Color: ColorText},
+			},
+		}
+		s := Style{Gradients: []Gradient{def2, def6}}
+		got := s.effectsWithPalette(size, textColor, pal)
+		if got == nil || len(got.Gradients) != 2 {
+			t.Fatalf("effectsWithPalette gradients = %+v", got)
+		}
+		if got.Gradients[0].Stops[0].Color != palette.Accent || got.Gradients[0].Stops[1].Color != textColor {
+			t.Fatalf("def2 stops = %+v", got.Gradients[0].Stops)
+		}
+		if got.Gradients[1].Stops[0].Color != palette.Accent ||
+			got.Gradients[1].Stops[2].Color != textColor ||
+			got.Gradients[1].Stops[3].Color != palette.Danger ||
+			got.Gradients[1].Stops[5].Color != palette.Text {
+			t.Fatalf("def6 stops = %+v", got.Gradients[1].Stops)
+		}
+		if !def2.Stops[0].Color.IsDeferred() || !def2.Stops[1].Color.IsDeferred() ||
+			!def6.Stops[0].Color.IsDeferred() || !def6.Stops[5].Color.IsDeferred() {
+			t.Fatal("source gradient Stops slice was mutated")
+		}
+		// Single concrete sRGB gradient: 1 (*driver.Effects) + 1 ([]GradientPaint) + 1 ([]GradientStop) = 3 allocs.
+		sConcrete := Style{Gradients: []Gradient{concrete}}
+		if allocs := testing.AllocsPerRun(50, func() {
+			if sConcrete.effectsWithPalette(size, textColor, pal) == nil {
+				t.Fatal("expected non-nil")
+			}
+		}); allocs != 3 {
+			t.Fatalf("concrete sRGB gradient allocated %.2f times, want 3", allocs)
+		}
+		// Single deferred 2-stop sRGB gradient: same 3 allocs (no temporary []ColorStop heap alloc).
+		sDef2 := Style{Gradients: []Gradient{def2}}
+		if allocs := testing.AllocsPerRun(50, func() {
+			if sDef2.effectsWithPalette(size, textColor, pal) == nil {
+				t.Fatal("expected non-nil")
+			}
+		}); allocs != 3 {
+			t.Fatalf("deferred 2-stop sRGB gradient allocated %.2f times, want 3", allocs)
+		}
+	})
 }
 
 var benchEffectsSink *driver.Effects
@@ -256,5 +327,59 @@ func BenchmarkStyleEffectsWithPaletteEmptySlices(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		benchEffectsSink = s.effectsWithPalette(size, RGB(0x111111), pal)
+	}
+}
+
+func BenchmarkStyleEffectsWithPaletteGradient(b *testing.B) {
+	palette := DefaultTheme().Light
+	pal := palette.lookup()
+	size := Size{Width: 320, Height: 64}
+	cases := []struct {
+		name string
+		s    Style
+	}{
+		{
+			name: "ConcreteOklab",
+			s: Style{
+				Gradients: []Gradient{LinearGradient(135, RGB(0x2563eb), RGB(0xf97316))},
+			},
+		},
+		{
+			name: "ConcreteSameRGBFade",
+			s: Style{
+				Gradients: []Gradient{LinearGradient(180, RGBA(0x2563eb, 0.85), RGBA(0x2563eb, 0.15))},
+			},
+		},
+		{
+			name: "ConcreteSRGB",
+			s: Style{
+				Gradients: []Gradient{{
+					Kind:  GradientLinear,
+					Angle: 90,
+					Space: ColorSpaceSRGB,
+					Stops: []ColorStop{{Color: RGB(0x2563eb)}, {Color: RGB(0xf97316)}},
+				}},
+			},
+		},
+		{
+			name: "DeferredAlphaFade",
+			s: Style{
+				Gradients: []Gradient{LinearGradient(180, ColorAccent.WithAlpha(0.12), Transparent)},
+			},
+		},
+		{
+			name: "DeferredOklab",
+			s: Style{
+				Gradients: []Gradient{LinearGradient(135, ColorAccent, RGB(0xf97316))},
+			},
+		},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				benchEffectsSink = tc.s.effectsWithPalette(size, RGB(0x111111), pal)
+			}
+		})
 	}
 }

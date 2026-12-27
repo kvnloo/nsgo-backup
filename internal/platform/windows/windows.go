@@ -777,7 +777,9 @@ type window struct {
 	// itself lets the mouse go (dropCapture), so an active touch responder
 	// or press is not cancelled.
 	droppingCapture bool
-	// treeOrders are the children's ids in the tree's order of the views whose children a ZIndex stacks in another (driver.ItemTreeOrder), kept off view, which most never need.
+	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
+	focusStart, focusStartIn driver.NodeID
+	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
 	treeOrders map[*view][]driver.NodeID
 	// uia are the UI Automation elements made for the views (uia.go).
 	uia                map[uint64]*uiaElement
@@ -2212,6 +2214,8 @@ func (w *window) apply(b *driver.MountBatch) {
 				fn(w)
 			}
 			continue
+		case driver.ItemFocusStart:
+			w.focusStart, w.focusStartIn = it.ID, it.Parent
 		case driver.ItemKeymap:
 			started := it.HeldKeys && !w.heldKeys
 			w.setKeymap(it.Keys(), it.HeldKeys, it.HeldMouseButtons)
@@ -4236,6 +4240,10 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		// The host's loop translated the key before it came here; Run's
 		// loop asks the shortcuts first.
 		if w.embedded && (w.keyDown(wParam, lParam) || w.shortcut(wParam, lParam)) {
+			w.skipChar = true
+			return 0
+		}
+		if w.embedded && w.focusOnTyping(wParam, lParam) {
 			w.skipChar = true
 			return 0
 		}

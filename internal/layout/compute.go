@@ -241,8 +241,8 @@ func computeChildLayout(n Node, in layoutInput) layoutOutput {
 // its parent's block formatting context when bctx is set.
 func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput {
 	st := n.LayoutState()
-	if begin := st.beginWork(); begin != nil {
-		if end := begin(); end != nil {
+	if st.extra != nil && st.extra.beginWork != nil {
+		if end := st.extra.beginWork(); end != nil {
 			defer end()
 		}
 	}
@@ -252,25 +252,34 @@ func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput 
 		st.cache.final.oofCandidates = nil
 		return computeHiddenLayout(n)
 	}
+	childCount := -1
+	var style *Style
 	// Ignoring size constraints only changes a leaf with min or max sizes, so
 	// share cache entries with the clamped measurement everywhere else.
-	if in.ignoreSizeConstraints && (n.ChildCount() != 0 || !hasSizeConstraints(n.Style())) {
-		in.ignoreSizeConstraints = false
+	if in.ignoreSizeConstraints {
+		childCount = n.ChildCount()
+		if childCount != 0 {
+			in.ignoreSizeConstraints = false
+		} else {
+			style = n.Style()
+			if !hasSizeConstraints(style) {
+				in.ignoreSizeConstraints = false
+			}
+		}
 	}
 
-	var stats *Stats
-	if sn, ok := n.(StatsNode); ok {
-		stats = sn.LayoutStats()
-	}
+	stats := n.LayoutStats()
 	if stats != nil {
 		stats.Lookups++
 	}
-	out, ok := st.cache.get(&in)
+	cacheMode := cacheModeOf(&in)
+	key := newCacheKey(&in)
+	out, ok := st.cache.getKey(in.runMode, cacheMode, key)
 	if !ok {
 		if stats != nil {
 			stats.Computed++
 		}
-		out = computeUncachedLayout(n, st, in, bctx)
+		out = computeUncachedLayout(n, st, style, childCount, in, bctx, cacheMode, key)
 		if in.runMode == performLayout {
 			st.performed = passes.Load()
 		}
@@ -282,13 +291,19 @@ func computeNodeLayout(n Node, in layoutInput, bctx *blockContext) layoutOutput 
 }
 
 // computeUncachedLayout is computeNodeLayout on a cache miss.
-func computeUncachedLayout(n Node, st *State, in layoutInput, bctx *blockContext) layoutOutput {
-	style := n.Style()
+func computeUncachedLayout(n Node, st *State, style *Style, childCount int, in layoutInput, bctx *blockContext,
+	cacheMode uint8, key cacheKey) layoutOutput {
+	if style == nil {
+		style = n.Style()
+	}
+	if childCount < 0 && style.Display != DisplayNone {
+		childCount = n.ChildCount()
+	}
 	var out layoutOutput
 	switch {
 	case style.Display == DisplayNone:
 		out = computeHiddenLayout(n)
-	case n.ChildCount() == 0:
+	case childCount == 0:
 		out = computeLeafLayout(in, style, n)
 		st.ask(&in, &out)
 	case style.Display == DisplayBlock:
@@ -313,7 +328,7 @@ func computeUncachedLayout(n Node, st *State, in layoutInput, bctx *blockContext
 	ignoresParentHeight := !style.Size.Height.usesPercentage() &&
 		!style.MinSize.Height.usesPercentage() &&
 		!style.MaxSize.Height.usesPercentage()
-	st.cache.store(&in, &out, ignoresParentHeight)
+	st.cache.storeKey(in.runMode, cacheMode, key, &out, ignoresParentHeight)
 	return out
 }
 
@@ -442,8 +457,8 @@ func roundLayout(n Node, cumulativeX, cumulativeY float32, parentPX, parentPY, r
 			defer end()
 		}
 	}
-	u := st.Unrounded
-	l := u
+	u := &st.Unrounded
+	l := *u
 
 	cumulativeX += u.Location.X
 	cumulativeY += u.Location.Y
@@ -523,7 +538,7 @@ func roundLayout(n Node, cumulativeX, cumulativeY float32, parentPX, parentPY, r
 	origin := Point[float32]{cumulativeX, cumulativeY}
 	ratio32 := float32(ratio)
 	if st.kidsRounded && st.kidsPerformed == st.performed && st.kidsRatio == ratio32 &&
-		sameSnap(st.kidsOrigin, origin, ratio) && exactSums(x, y, &u, ratio) {
+		sameSnap(st.kidsOrigin, origin, ratio) && exactSums(x, y, u, ratio) {
 		return
 	}
 	st.kidsRounded, st.kidsPerformed, st.kidsOrigin, st.kidsRatio = true, st.performed, origin, ratio32

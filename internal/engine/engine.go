@@ -984,6 +984,15 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 			// A test's steps reach every view, as NSH's test drivers.
 			t.SetViewPacing(false)
 		}
+		commit := s.commit
+		s.commit = func() *driver.MountBatch {
+			b := commit()
+			if t.TakeFocusStarted() {
+				// The next press is reported even after another: it ends the place Tab goes on from.
+				e.modality.Store(0)
+			}
+			return b
+		}
 		surfaces[t.ID()] = s
 		e.commits.openSurface(t.ID(), platformBarrierCapabilities(p))
 		if rate := t.PreferredFrameRate(); rate != (core.FrameRateRange{}) {

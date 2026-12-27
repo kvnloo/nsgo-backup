@@ -3,6 +3,7 @@
 package macos
 
 import (
+	"math"
 	"runtime"
 	"slices"
 	"sync"
@@ -193,7 +194,7 @@ func registerInput() {
 	apple.ClassOf(objc.ID(classPlaceholderLabel)).AddMethod(sel("cellClass"),
 		objc.NewIMP(func(objc.ID, objc.SEL) objc.Class { return classPlaceholderCell }), "#@:")
 	classSecureEditor = register("NsgoSecureEditor", apple.Class("NSSecureTextView"), nil, slices.Concat(editorCursor(), pasteEditorMethods()))
-	classSecureFieldCell = register("NsgoSecureFieldCell", apple.Class("NSSecureTextFieldCell"), nil, append(editorAccessMethods(true), fieldCellDrawMethod()))
+	classSecureFieldCell = register("NsgoSecureFieldCell", apple.Class("NSSecureTextFieldCell"), nil, append(editorAccessMethods(true), fieldCellDrawMethod(), fieldCellEditorMethod()))
 	if superFrag := apple.Class("NSTextLayoutFragment"); superFrag != 0 {
 		classTextFragment = register("NsgoInputTextFragment", superFrag, nil, []objc.MethodDef{
 			{Cmd: sel("drawAtPoint:inContext:"), Fn: func(self objc.ID, cmd objc.SEL, pt apple.CGPoint, ctx uintptr) {
@@ -366,6 +367,22 @@ func fieldCellDrawMethod() objc.MethodDef {
 			apple.DrawWithFontSmoothing(currentCGContext(), inputOf(view).antialiased(), func() {
 				apple.Super(self, cmd, frame, view)
 			})
+		},
+	}
+}
+
+// fieldCellEditorMethod readies the field editor a cell is about to edit in to lay out its line as the cell draws it at rest, without the font's leading: counted in, a font that has some (Hiragino Sans, half its size) gets an editor taller than the field, which AppKit centers over it, and the text rises by half the leading as the field takes the focus.
+func fieldCellEditorMethod() objc.MethodDef {
+	return objc.MethodDef{
+		Cmd: sel("setUpFieldEditorAttributes:"),
+		Fn: func(self objc.ID, cmd objc.SEL, editor objc.ID) objc.ID {
+			e := apple.SendSuper[objc.ID](self, cmd, editor)
+			lm := textKit2(e)
+			if lm == 0 {
+				lm = e.Send(sel("layoutManager"))
+			}
+			lm.Send(sel("setUsesFontLeading:"), false)
+			return e
 		},
 	}
 }
@@ -801,7 +818,9 @@ func (in *input) replaceText(text string) {
 	old := in.text()
 	caret, ok := in.selection()
 	in.applying = true
-	in.setText(text)
+	if !in.replaceRange(old, text) {
+		in.setText(text)
+	}
 	in.styleLines()
 	if ok {
 		at := driver.CaretAfter(old, caret.End, text)
@@ -812,6 +831,26 @@ func (in *input) replaceText(text string) {
 	if r, ok := in.selection(); ok {
 		in.fs.SetSelection(r)
 	}
+}
+
+// replaceRange replaces the part of a focused text view's text that differs from text as an edit of its own, reporting whether the view took it, so undo takes it back and then what was typed before. AppKit's undo goes by ranges, which a new string would leave wrong.
+func (in *input) replaceRange(old, text string) bool {
+	e := in.editor()
+	if !in.multiline || !in.focused || e == 0 {
+		return false
+	}
+	start, end, insert := field.Replaced(old, text)
+	r, ns := apple.NSRange{Location: uint(start), Length: uint(end - start)}, apple.NSString(insert)
+	in.clipping = true
+	defer func() { in.clipping = false }()
+	e.Send(sel("breakUndoCoalescing"))
+	if !objc.Send[bool](e, sel("shouldChangeTextInRange:replacementString:"), r, ns) {
+		return false
+	}
+	e.Send(sel("replaceCharactersInRange:withString:"), r, ns)
+	e.Send(sel("didChangeText"))
+	e.Send(sel("breakUndoCoalescing"))
+	return in.text() == text
 }
 
 // styleLines styles a text view's lines after its text is replaced.
@@ -2158,6 +2197,11 @@ func inputLayout(self objc.ID, cmd objc.SEL) {
 	}
 	h := objc.Send[apple.CGSize](in.field, selIntrinsicContentSize).Height
 	y := float64(box.Origin.Y) + (float64(box.Size.Height)-h)/2
+	if window := in.field.Send(selWindow); window != 0 {
+		// On a whole pixel: AppKit stretches the editor of a field between two to whole pixels and, once the process edited another field, centers it over the field, which raises the text by up to two pixels as the field takes the focus. The cell draws at the same place either way.
+		scale := objc.Send[float64](window, sel("backingScaleFactor"))
+		y = math.Round(y*scale) / scale
+	}
 	want := apple.Rect(x, y, w, h)
 	if objc.Send[apple.CGRect](in.field, selFrame) != want {
 		// Resizing an active single-line NSTextField can make AppKit restart

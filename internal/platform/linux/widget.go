@@ -235,6 +235,9 @@ func viewSnapshotCallback(widget, snapshot uintptr) {
 		r.w.snapshotScrollContent(r.v, snapshot)
 		return
 	}
+	if r.v.viewStyle().Hidden {
+		return // mapped for a page that loads in it
+	}
 	r.w.snapshotView(r.v, snapshot)
 }
 
@@ -677,11 +680,10 @@ func (w *window) invalidate(v *view, inv viewInvalidation) {
 	}
 }
 
-// showWidget hides v's widget, and with it what it hosts, while v is
-// hidden.
+// showWidget hides v's widget, and with it what it hosts, while v is hidden. One a hidden page loads in stays mapped but draws nothing (viewSnapshotCallback).
 func (w *window) showWidget(v *view) {
 	if v.widget != 0 {
-		gtkWidgetSetChildVisible(v.widget, boolInt(!v.viewStyle().Hidden))
+		gtkWidgetSetChildVisible(v.widget, boolInt(!v.viewStyle().Hidden || v.loads > 0))
 		w.syncCanTarget(v)
 	}
 }
@@ -1028,7 +1030,10 @@ func (w *window) allocateView(v *view) {
 			if v.web != nil {
 				// WebKit sizes a page's surface from its widget: mapped at
 				// 0 × 0 it may never present a frame, so a page maps once
-				// its view has a size.
+				// its view has a size. One under DisplayNone has none, so it loads in a point.
+				if v.web.hiddenIn != nil {
+					b.Size.Width, b.Size.Height = max(b.Size.Width, 1), max(b.Size.Height, 1)
+				}
 				gtkWidgetSetChildVisible(c, boolInt(b.Size.Width >= 1 && b.Size.Height >= 1))
 			}
 			allocateNative(c, b)
@@ -1113,7 +1118,7 @@ func (w *window) placeInScrollContent(v *view) {
 }
 
 func (w *window) placeWith(v *view, ox, oy float32, applyParentZoom bool) {
-	if v.viewStyle().Hidden {
+	if v.viewStyle().Hidden && v.loads == 0 {
 		return
 	}
 	f := v.shownFrame()

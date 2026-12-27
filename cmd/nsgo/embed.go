@@ -215,6 +215,63 @@ func appleEmbedSlices(sys *appleOS) []appleEmbedSlice {
 	return iosSlices
 }
 
+// name is what -slices calls sl.
+func (sl appleEmbedSlice) name() string {
+	switch {
+	case sl.catalyst:
+		return "catalyst"
+	case strings.HasSuffix(sl.target, "-simulator"):
+		return "simulator"
+	}
+	return "device"
+}
+
+// selectEmbedSlices keeps the slices of all that names lists, each a slice's name or name/architecture (simulator/arm64), in all's order; no names keep every slice.
+func selectEmbedSlices(all []appleEmbedSlice, names []string) ([]appleEmbedSlice, error) {
+	if len(names) == 0 {
+		return all, nil
+	}
+	var accepted []string
+	for _, sl := range all {
+		accepted = append(accepted, sl.name())
+		for _, arch := range sl.archs {
+			accepted = append(accepted, sl.name()+"/"+arch)
+		}
+	}
+	for _, name := range names {
+		if !slices.Contains(accepted, name) {
+			return nil, fmt.Errorf("-slices %q: use %s", name, strings.Join(accepted, ", "))
+		}
+	}
+	var out []appleEmbedSlice
+	for _, sl := range all {
+		var archs []string
+		for _, arch := range sl.archs {
+			if slices.Contains(names, sl.name()) || slices.Contains(names, sl.name()+"/"+arch) {
+				archs = append(archs, arch)
+			}
+		}
+		if len(archs) > 0 {
+			sl.archs = archs
+			out = append(out, sl)
+		}
+	}
+	return out, nil
+}
+
+// appleCgoEnv is the cgo environment of an Apple mobile build: flags, the SDK and target every C file and link needs, then the user's own CGO_CFLAGS and CGO_LDFLAGS, such as a C library's -L and -l.
+func appleCgoEnv(clang, flags string) []string {
+	env := []string{"CGO_ENABLED=1", "CC=" + clang + " " + flags}
+	for _, name := range []string{"CGO_CFLAGS", "CGO_LDFLAGS"} {
+		value := flags
+		if own := os.Getenv(name); own != "" {
+			value += " " + own
+		}
+		env = append(env, name+"="+value)
+	}
+	return env
+}
+
 // clangArch is clang's name of Go's architecture.
 func clangArch(goarch string) string {
 	if goarch == "amd64" {
@@ -253,7 +310,11 @@ func buildAppleFramework(ctx context.Context, p *project, sys *appleOS, dir stri
 	}
 	header := strings.NewReplacer("{{name}}", p.Name, "{{platform}}", headerPlatform).Replace(embedHeader)
 	args := []string{"-create-xcframework"}
-	for _, sl := range appleEmbedSlices(sys) {
+	selected, err := selectEmbedSlices(appleEmbedSlices(sys), p.buildSlices)
+	if err != nil {
+		return err
+	}
+	for _, sl := range selected {
 		sliceMinimum := frameworkMinimum(minimum, sl.catalyst)
 		sdk, err := output(ctx, "xcrun", "--sdk", sl.sdk, "--show-sdk-path")
 		if err != nil {
@@ -274,8 +335,7 @@ func buildAppleFramework(ctx context.Context, p *project, sys *appleOS, dir stri
 					" -isystem " + filepath.Join(support, "usr/include")
 			}
 			lib := filepath.Join(slice, arch, "lib"+module+".a")
-			env := []string{"GOOS=" + sl.goos, "GOARCH=" + arch, "CGO_ENABLED=1",
-				"CC=" + clang + " " + flags, "CGO_CFLAGS=" + flags, "CGO_LDFLAGS=" + flags}
+			env := append([]string{"GOOS=" + sl.goos, "GOARCH=" + arch}, appleCgoEnv(clang, flags)...)
 			tags, ldflags := []string{"nsgoembed"}, []string(nil)
 			if sl.catalyst {
 				// AppKit's threads drop the signal stack Go's preemption

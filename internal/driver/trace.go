@@ -155,6 +155,7 @@ var itemNames = map[ItemKind]string{
 	ItemWatchPointer:      "watch-pointer",
 	ItemEditMenu:          "edit-menu",
 	ItemTextLoupe:         "text-loupe",
+	ItemFocusStart:        "focus-start",
 	ItemImageCacheLimit:   "image-cache-limit",
 	ItemAppClipOverlay:    "app-clip-overlay",
 	ItemCapture:           "capture",

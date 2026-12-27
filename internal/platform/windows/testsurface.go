@@ -720,10 +720,7 @@ func (t *testSurface) stroke(key string, down, up bool) error {
 				lParam |= 1 << 30
 			}
 			t.held[k.vk] = true
-			w := t.w
-			if !w.keyDown(k.vk, lParam) && !w.shortcut(k.vk, lParam) && (w.focusedField() == nil || !w.editKey(k.vk, k.ctrl || t.holds(vkControl), k.shift || t.holds(vkShift), k.alt || t.holds(vkMenu))) {
-				hostSendMessage.Call(w.hwnd, wmKeyDown, k.vk, lParam)
-			}
+			t.deliverKeyDown(k.vk, lParam, &state, k.ctrl || t.holds(vkControl), k.shift || t.holds(vkShift), k.alt || t.holds(vkMenu), k.meta || t.holds(vkLWin) || t.holds(vkRWin))
 		}
 		if up {
 			delete(t.held, k.vk)
@@ -803,10 +800,7 @@ func (t *testSurface) strokeCode(code, name string, down bool) error {
 			state[sided] |= 0x80
 			state[vk] |= 0x80
 			hostSetKeyboardState.Call(uintptr(unsafe.Pointer(&state)))
-			w := t.w
-			if !w.keyDown(vk, lParam) && !w.shortcut(vk, lParam) && (w.focusedField() == nil || !w.editKey(vk, t.holds(vkControl), t.holds(vkShift), t.holds(vkMenu))) {
-				hostSendMessage.Call(w.hwnd, wmKeyDown, vk, lParam)
-			}
+			t.deliverKeyDown(vk, lParam, &state, t.holds(vkControl), t.holds(vkShift), t.holds(vkMenu), t.holds(vkLWin) || t.holds(vkRWin))
 			return
 		}
 		t.setHeld(&state, vk)
@@ -819,6 +813,44 @@ func (t *testSurface) strokeCode(code, name string, down bool) error {
 
 // Back is Escape, which goes back from a field too.
 func (t *testSurface) Back() error { return t.Key("escape") }
+
+// deliverKeyDown runs one hardware key press through the window's key stages in the order serveMessage and TranslateMessage do: focused OnKeyDown, shortcuts, FocusOnTyping, field editing keys, WM_KEYDOWN and the translated WM_CHAR when a field has the focus.
+func (t *testSurface) deliverKeyDown(vk, lParam uintptr, state *[256]byte, ctrl, shift, alt, meta bool) {
+	w := t.w
+	if w.keyDown(vk, lParam) || w.shortcut(vk, lParam) {
+		return
+	}
+	w.tryFocusOnTyping(vk, lParam, false)
+	if w.focusedField() != nil && w.editKey(vk, ctrl, shift, alt) {
+		return
+	}
+	hostSendMessage.Call(w.hwnd, wmKeyDown, vk, lParam)
+	if w.skipChar {
+		w.skipChar = false
+		return
+	}
+	if w.focusedField() == nil || meta {
+		return
+	}
+	switch vk {
+	case vkTab, vkReturn, vkBack, vkEscape:
+		return
+	}
+	if (ctrl || alt) && !(ctrl && alt && altGraphTypes(vk, lParam)) {
+		return
+	}
+	layout, _, _ := activeKeyboardLayout.Call(0)
+	var chars [8]uint16
+	const keepKeyboardState = 4
+	n, _, _ := keyCodeUnicode.Call(vk, (lParam>>16)&0x1ff, uintptr(unsafe.Pointer(&state[0])), uintptr(unsafe.Pointer(&chars[0])), uintptr(len(chars)), keepKeyboardState, layout)
+	if signed := int32(n); signed > 0 && signed <= int32(len(chars)) {
+		for _, u := range chars[:signed] {
+			if u >= 0x20 && u != 0x7f {
+				hostSendMessage.Call(w.hwnd, wmChar, uintptr(u), lParam)
+			}
+		}
+	}
+}
 
 // Answer clicks the button at index of the alert the window draws, or presses Escape for -1, as a user would.
 func (t *testSurface) Answer(id uint32, index int) error {

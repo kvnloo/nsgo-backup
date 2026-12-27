@@ -1186,3 +1186,69 @@ func TestDrawBasesOnlyWhereRead(t *testing.T) {
 		t.Errorf("14 uniform buffers and vertex_index: %v, want an error that names it", err)
 	}
 }
+
+func TestCompilePipelinePrunesUnreachedStageHelpers(t *testing.T) {
+	const src = `
+@group(0) @binding(0) var<storage, read_write> out: array<f32>;
+var<workgroup> tile: array<f32, 4>;
+
+fn maybe_drop(x: f32) {
+	if (x < 0.0) {
+		discard;
+	}
+}
+
+fn frag_helper(x: f32) -> vec4<f32> {
+	maybe_drop(x);
+	return vec4<f32>(dpdx(x), 0.0, 0.0, 1.0);
+}
+
+fn touch_wg(i: u32) -> f32 {
+	return tile[i];
+}
+
+@vertex
+fn vs_main(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> {
+	return vec4<f32>(p, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+	return frag_helper(pos.x);
+}
+
+@compute @workgroup_size(4)
+fn cs_main(@builtin(local_invocation_index) idx: u32) {
+	tile[idx] = 1.0;
+	workgroupBarrier();
+	out[idx] = touch_wg(idx);
+}
+`
+	prog, err := wgsl.CompilePipeline(src)
+	if err != nil {
+		t.Fatalf("wgsl.CompilePipeline: %v", err)
+	}
+	out, err := hlsl.CompilePipeline(prog.IR)
+	if err != nil {
+		t.Fatalf("hlsl.CompilePipeline: %v", err)
+	}
+	for _, forbidden := range []string{"discard;", "ddx(", "W0["} {
+		if strings.Contains(out.VertexSource, forbidden) {
+			t.Errorf("vertex source contains %q:\n%s", forbidden, out.VertexSource)
+		}
+	}
+	if !strings.Contains(out.PixelSource, "discard;") || !strings.Contains(out.PixelSource, "ddx(") {
+		t.Errorf("pixel source missing discard or ddx:\n%s", out.PixelSource)
+	}
+	if strings.Contains(out.PixelSource, "W0[") {
+		t.Errorf("pixel source contains workgroup access:\n%s", out.PixelSource)
+	}
+	for _, forbidden := range []string{"discard;", "ddx("} {
+		if strings.Contains(out.ComputeSource, forbidden) {
+			t.Errorf("compute source contains %q:\n%s", forbidden, out.ComputeSource)
+		}
+	}
+	if !strings.Contains(out.ComputeSource, "W0[") {
+		t.Errorf("compute source missing workgroup helper:\n%s", out.ComputeSource)
+	}
+}

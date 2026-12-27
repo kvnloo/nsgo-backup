@@ -103,8 +103,8 @@ func gridAlignAndPositionItem(node Node, order uint32, gridArea Rect[float32], c
 		style.Inset.Top.resolveToOption(containingBlockSize.Height),
 		style.Inset.Bottom.resolveToOption(containingBlockSize.Height),
 	}
-	padding := rectResolveOrZero(style.padding(), Some(containingBlockSize.Width))
-	border := rectResolveOrZero(style.border(), Some(containingBlockSize.Width))
+	padding := rectResolveOrZero(style.Padding, Some(containingBlockSize.Width))
+	border := rectResolveOrZero(style.Border, Some(containingBlockSize.Width))
 	paddingBorderSize := rectSumAxes(rectAdd(padding, border))
 	var boxSizingAdjustment Size[float32]
 	if style.BoxSizing == ContentBox {

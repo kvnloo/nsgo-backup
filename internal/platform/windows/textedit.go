@@ -101,6 +101,14 @@ func (m *editModel) setText(text string) {
 	m.composition = nil
 }
 
+// replaceText replaces the text as setText does, but as a step of the history, for a value the app sets in the field the user types in.
+func (m *editModel) replaceText(text string) {
+	m.record(editOther)
+	undos := m.undos
+	m.setText(text)
+	m.undos = undos
+}
+
 // selectRange selects from anchor to caret, clamped to the text and moved
 // onto character boundaries.
 func (m *editModel) selectRange(anchor, caret int) {

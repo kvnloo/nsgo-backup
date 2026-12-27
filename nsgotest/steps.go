@@ -985,10 +985,16 @@ func (a *App) editTo(v *View, text string, caret int) {
 		return
 	}
 	a.edits[v.ID]++
-	v.Text = text
+	before, typed := v.Selection, driver.TextRange{Start: caret, End: caret}
+	v.Text, v.Selection = text, typed
 	a.syncInputContent(v)
 	a.dispatch(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: text, Count: a.edits[v.ID]})
-	a.moveSelection(v, driver.TextRange{Start: caret, End: caret})
+	if v.Text != text {
+		// The app answered with a value of its own, which moved the caret on from where the edit left it.
+		typed = v.Selection
+	}
+	v.Selection = before
+	a.moveSelection(v, typed)
 	if v.Events.Has(driver.EventCaretMove) && !a.noCaretMoves {
 		at, size := v.caret()
 		a.dispatch(driver.Event{Kind: driver.EventCaretMove, ID: v.ID, Point: at, Size: size})
@@ -1233,7 +1239,7 @@ func (a *App) KeyCommands() []KeyCommand {
 	return out
 }
 
-// Key presses a key on a hardware keyboard, as the app's keymap reads it ("mod+s", "Escape", "a", or a modifier alone, "shift"), and lets it come up: the focused view's OnKeyDown hears it first, and a key it consumes goes no further; else a binding of the keymap fires, unless the focused view uses the key itself as on a device (core.KeyAuto), a field its editing keys, a pressable view Return and Space, a slider or a tab bar its arrows; else, in a desktop or web environment, Tab and Shift+Tab move the keyboard focus between fields and pressable views, and Return or Space press the pressable view it is on with the modifiers held, except with Alt on Windows, where they go to the window menu; then a key that types text moves the focus to the field of core.FocusOnTyping, in a desktop or web environment where nothing has it; the focused field takes a character, Backspace or Enter, mod+a selects all its text, and mod+c, mod+x and mod+v copy, cut and paste with Clipboard when no application-menu item has the key as its shortcut; else, in a macOS, Windows or Linux environment, the enabled application-menu item with the key as its shortcut is chosen, unless it is NotInText and a field or web view has the focus; else Escape goes back, once however long it is held. A key nothing takes does nothing, as on a device. Then the key comes up, which OnKeyUp of the view that heard it go down hears, with the key's modifiers still held. The modifiers KeyDown holds join the key, so KeyDown("shift") then Key("a") presses shift+a.
+// Key presses a key on a hardware keyboard, as the app's keymap reads it ("mod+s", "Escape", "ArrowLeft" or "left", "a", or a modifier alone, "shift"), and lets it come up: the focused view's OnKeyDown hears it first, and a key it consumes goes no further; else a binding of the keymap fires, unless the focused view uses the key itself as on a device (core.KeyAuto), a field its editing keys, a pressable view Return and Space, a slider or a tab bar its arrows; else, in a desktop or web environment, Tab and Shift+Tab move the keyboard focus between fields and pressable views, and Return or Space press the pressable view it is on with the modifiers held, except with Alt on Windows, where they go to the window menu; then a key that types text moves the focus to the field of core.FocusOnTyping, in a desktop or web environment where nothing has it; the focused field takes a character, Backspace or Enter, mod+a selects all its text, and mod+c, mod+x and mod+v copy, cut and paste with Clipboard when no application-menu item has the key as its shortcut; else, in a macOS, Windows or Linux environment, the enabled application-menu item with the key as its shortcut is chosen, unless it is NotInText and a field or web view has the focus; else Escape goes back, once however long it is held. A key nothing takes does nothing, as on a device. Then the key comes up, which OnKeyUp of the view that heard it go down hears, with the key's modifiers still held. The modifiers KeyDown holds join the key, so KeyDown("shift") then Key("a") presses shift+a.
 func (a *App) Key(key string) {
 	a.t.Helper()
 	a.step("key(%s)", key)
@@ -1973,6 +1979,11 @@ func (a *App) moveFocus(back bool) {
 			break
 		}
 	}
+	// Nothing has the focus: Tab goes on from where a view that had it was.
+	var start *View
+	if cur == nil {
+		start, cur = a.views[a.focusStart], a.views[a.focusStartIn]
+	}
 	if cur != nil {
 		var scope *View
 		// One around the modal confines nothing.
@@ -1992,22 +2003,31 @@ func (a *App) moveFocus(back bool) {
 			shown = filtered
 		}
 	}
+	if start != nil && !slices.Contains(shown, start) {
+		start = a.shownBefore(start, shown)
+	}
 	var stops []*View
-	at := -1
+	at, from := -1, -1
 	for _, v := range a.tabOrder(a.inTreeOrder(shown)) {
-		if !focusable(v) {
-			continue
+		if focusable(v) {
+			if v.Focused {
+				at = len(stops)
+			}
+			stops = append(stops, v)
 		}
-		if v.Focused {
-			at = len(stops)
+		if v == start && start != nil {
+			from = len(stops)
 		}
-		stops = append(stops, v)
 	}
 	if len(stops) == 0 {
 		return
 	}
 	next := 0
 	switch {
+	case at < 0 && from >= 0 && back:
+		next = (from + len(stops) - 1) % len(stops)
+	case at < 0 && from >= 0:
+		next = from % len(stops)
 	case at >= 0 && back:
 		next = (at + len(stops) - 1) % len(stops)
 	case at >= 0:
@@ -2021,6 +2041,24 @@ func (a *App) moveFocus(back bool) {
 		}
 	}
 	a.setFocus(stops[next], true)
+}
+
+// shownBefore returns the last of shown before v in the tree's order, nil for none.
+func (a *App) shownBefore(v *View, shown []*View) (last *View) {
+	var walk func(p *View) bool
+	walk = func(p *View) bool {
+		if p == v {
+			return true
+		}
+		if slices.Contains(shown, p) {
+			last = p
+		}
+		return slices.ContainsFunc(p.treeChildren(), walk)
+	}
+	if root := a.views[a.rootID]; root != nil {
+		walk(root)
+	}
+	return last
 }
 
 // inTreeOrder returns views in the tree's order, where a ZIndex has

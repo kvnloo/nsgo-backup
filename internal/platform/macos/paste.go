@@ -60,7 +60,7 @@ func registerPaste() {
 		}},
 		{Cmd: selFirstRectForRange, Fn: firstRectForCharacterRange},
 	}...), pasteEditorMethods()...))
-	classFieldCell = register("NsgoFieldCell", apple.Class("NSTextFieldCell"), nil, append(editorAccessMethods(true), fieldCellDrawMethod(), objc.MethodDef{
+	classFieldCell = register("NsgoFieldCell", apple.Class("NSTextFieldCell"), nil, append(editorAccessMethods(true), fieldCellDrawMethod(), fieldCellEditorMethod(), objc.MethodDef{
 		Cmd: sel("fieldEditorForView:"),
 		Fn: func(self objc.ID, _ objc.SEL, control objc.ID) objc.ID {
 			v := views[control]
@@ -113,7 +113,12 @@ func registerWindowDelegate() {
 				if s := windowSurface(window); s != nil {
 					s.fullScreenTransition.next = nil
 					s.refresh()
+					hide := s.fullScreenTransition.hide
+					s.fullScreenTransition.hide = false
 					s.finishFullScreenTransition(false)
+					if hide {
+						s.orderWindowOut()
+					}
 				}
 			},
 		}, {

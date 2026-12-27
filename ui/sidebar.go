@@ -18,7 +18,10 @@ type SidebarItem struct {
 	// TextFunc replaces Text and may change while the sidebar shows.
 	Text     string
 	TextFunc func() string
-	Icon     func() *core.SVG
+	// Label is what assistive technology reads for the row, its text when empty: the row is one element there, so say here what Trailing, Subtitle or Content shows. LabelFunc replaces Label and may change while the sidebar shows.
+	Label     string
+	LabelFunc func() string
+	Icon      func() *core.SVG
 	// Leading replaces Icon with a custom node on line 1. LeadingWidth
 	// sets the shared leading column width for two-line or custom-leading
 	// items (16 points for Icon, 18 points for Leading when zero).
@@ -199,6 +202,20 @@ func (s Sidebar) Render(cx *core.Scope) core.Node {
 				return textValue(it.Text, it.TextFunc)
 			}
 		}
+		spoken, spokenFunc := labelText, labelFunc
+		if first.Label != "" || first.LabelFunc != nil {
+			spoken, spokenFunc = textPair(first.Label, first.LabelFunc)
+		}
+		if dynamic {
+			spoken = ""
+			spokenFunc = func() string {
+				it := now()
+				if label := textValue(it.Label, it.LabelFunc); label != "" {
+					return label
+				}
+				return textValue(it.Text, it.TextFunc)
+			}
+		}
 		expanded := first.Expanded
 		if expanded != nil && dynamic {
 			expanded = func() bool {
@@ -310,7 +327,7 @@ func (s Sidebar) Render(cx *core.Scope) core.Node {
 				}}
 			}
 		}
-		row := core.View{Ref: ref, Role: core.RoleButton, Label: labelText, LabelFunc: labelFunc, Selected: on, Expanded: expanded, NoFocus: true, TestID: first.TestID,
+		row := core.View{Ref: ref, Role: core.RoleButton, Label: spoken, LabelFunc: spokenFunc, Selected: on, Expanded: expanded, NoFocus: true, TestID: first.TestID,
 			OnPress: func(core.PressEvent) {
 				take()
 				choose(id)

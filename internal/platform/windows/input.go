@@ -44,6 +44,7 @@ var (
 
 	immAssociateContextEx    = imm32.NewProc("ImmAssociateContextEx")
 	immGetContext            = imm32.NewProc("ImmGetContext")
+	immGetVirtualKey         = imm32.NewProc("ImmGetVirtualKey")
 	immReleaseContext        = imm32.NewProc("ImmReleaseContext")
 	immNotifyIME             = imm32.NewProc("ImmNotifyIME")
 	immSetCompositionWindow  = imm32.NewProc("ImmSetCompositionWindow")
@@ -1225,9 +1226,14 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 		return false
 	}
 	scope := modalScope
-	if cur != nil && !cur.deleted && reaches(modalScope, cur) {
+	// Without a focus, Tab goes on from where a view that had it was.
+	in, start := cur, (*view)(nil)
+	if cur == nil {
+		in, start = w.view(w.focusStartIn), w.view(w.focusStart)
+	}
+	if in != nil && !in.deleted && reaches(modalScope, in) {
 		var found *view
-		for p := cur; p != nil; p = p.parent {
+		for p := in; p != nil; p = p.parent {
 			if p.deleted || p.viewStyle().Hidden {
 				found = nil
 				break
@@ -1245,6 +1251,7 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 		}
 	}
 	var stops []*view
+	from := -1 // the stops before start's place
 	var collect func(v *view)
 	collect = func(v *view) {
 		if v.viewStyle().Hidden || (v != scope && v.kind == driver.KindModal) {
@@ -1252,6 +1259,9 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 		}
 		if w.focusableIn(v, modalScope) {
 			stops = append(stops, v)
+		}
+		if v == start {
+			from = len(stops)
 		}
 		for _, c := range v.treeChildren() {
 			collect(c)
@@ -1278,6 +1288,12 @@ func (w *window) tabFrom(cur *view, back bool, dir driver.NativeFocusDirection) 
 			next = (i + len(stops) - 1) % len(stops)
 		} else {
 			next = (i + 1) % len(stops)
+		}
+	} else if from >= 0 {
+		if back {
+			next = (from + len(stops) - 1) % len(stops)
+		} else {
+			next = from % len(stops)
 		}
 	}
 	if in := stops[next].field; in != nil {
@@ -2098,7 +2114,9 @@ func (in *textInput) setValue(text string, count uint32) {
 	}
 }
 
+// setText replaces the text, which empties the undo history except in the field the user types in, where undo takes the app's change back and then what was typed before.
 func (in *textInput) setText(text string) {
+	keep := in.focused && in.editable() && !in.config.Masked && in.model.composition == nil
 	if in.re != nil {
 		if in.model.text == text && in.re.getText() == text {
 			in.reBaseline = text
@@ -2109,7 +2127,12 @@ func (in *textInput) setText(text string) {
 		if open {
 			in.model.composition = &imeText{}
 		}
-		in.re.setText(text)
+		if keep {
+			in.re.replaceText(in.re.getText(), text)
+		}
+		if !keep || in.re.getText() != text {
+			in.re.setText(text)
+		}
 		in.reBaseline = in.re.getText()
 		caretU16 := driver.UTF16Units(text, in.model.caret)
 		in.re.setSel(caretU16, caretU16)
@@ -2129,7 +2152,11 @@ func (in *textInput) setText(text string) {
 	// A composition the IME opened with nothing in it yet stays open (a
 	// click or a return still completes it).
 	open := in.model.composition != nil
-	in.model.setText(text)
+	if keep {
+		in.model.replaceText(text)
+	} else {
+		in.model.setText(text)
+	}
 	if open {
 		in.model.composition = &imeText{}
 	}

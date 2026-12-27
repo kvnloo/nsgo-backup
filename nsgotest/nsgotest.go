@@ -334,6 +334,8 @@ type App struct {
 	diskSpace         driver.DiskSpaceResult
 	userDirs          map[core.StandardDir]string
 	userDirsPinned    bool
+	// launch is what the system started the app for (LaunchedWith).
+	launch Launch
 
 	t    testing.TB
 	size driver.Size
@@ -342,6 +344,7 @@ type App struct {
 	// modality is the input modality last reported, as a platform reports
 	// a key or a press before what it causes (inputBy).
 	modality                  uint32
+	focusStart, focusStartIn  driver.NodeID // driver.ItemFocusStart
 	pipSupported, pipPossible bool
 	// report takes what the app reports failing (Errors).
 	report func(error)
@@ -973,6 +976,9 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 		if a.viewPacing {
 			t.Skip("nsgotest: ViewPacing exercises lazy rows and view culling, which runs headless only")
 		}
+		if len(a.launch.events()) > 0 {
+			t.Skip("nsgotest: LaunchedWith reports what the system starts the app for, which runs headless only")
+		}
 		a.startTarget(view, fn)
 		return a
 	}
@@ -1179,6 +1185,7 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	env.ClipboardFiles = true
 	env.ClipboardWriteResult = true
 	env.TreeOrder = true
+	env.FocusStart = true
 	a.tree.SetEnvironment(env)
 	if desktop {
 		// The app's own surface runs the app's function, as on a desktop; a root view is one showing it as the main view, as nsgo.Run makes it.
@@ -1192,6 +1199,9 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 		view = core.AppRoot(fn)
 	}
 	a.launchPurchases()
+	for _, ev := range a.launch.events() {
+		a.post(ev)
+	}
 	a.tree.Mount(view)
 	a.done()
 	return a
@@ -1957,6 +1967,7 @@ func (a *App) surfaceEnv(surface *core.Tree, env driver.Environment) driver.Envi
 	env.ClipboardFiles = true
 	env.ClipboardWriteResult = true
 	env.TreeOrder = true
+	env.FocusStart = true
 	env.WindowTransparent = a.clear[surface.ID()]
 	if a.maximized[surface.ID()] {
 		env.Maximized = true
@@ -2113,6 +2124,7 @@ func (a *App) SetEnvironment(env driver.Environment) {
 	env.ClipboardFiles = true
 	env.ClipboardWriteResult = true
 	env.TreeOrder = true
+	env.FocusStart = true
 	if a.cloud != nil {
 		a.cloud.setAvailable(env.CloudStorage)
 	}

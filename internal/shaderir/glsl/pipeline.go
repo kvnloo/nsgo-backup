@@ -163,13 +163,19 @@ func CompilePipelineWithOptions(p *shaderir.Program, version GLSLVersion, opts P
 	if err := w.prepareDefs(); err != nil {
 		return PipelineSource{}, err
 	}
-	wgHelpers := computeWorkgroupHelpers(p)
-	var helperLines, nonComputeHelpers []string
+	wgHelpers := p.ComputeOnlyHelpers()
+	fragHelpers := p.FragmentOnlyHelpers()
+	var vsHelpers, fsHelpers, csHelpers []string
 	for _, spec := range w.defs {
 		fl := w.emitFuncSpec(spec)
-		helperLines = append(helperLines, fl...)
+		if !wgHelpers[spec.fn.Index] && !fragHelpers[spec.fn.Index] {
+			vsHelpers = append(vsHelpers, fl...)
+		}
 		if !wgHelpers[spec.fn.Index] {
-			nonComputeHelpers = append(nonComputeHelpers, fl...)
+			fsHelpers = append(fsHelpers, fl...)
+		}
+		if !fragHelpers[spec.fn.Index] {
+			csHelpers = append(csHelpers, fl...)
 		}
 	}
 
@@ -189,7 +195,7 @@ func CompilePipelineWithOptions(p *shaderir.Program, version GLSLVersion, opts P
 		w.uniformBlocks = append(w.uniformBlocks, UniformBlockSlot{Group: shaderir.DrawBaseGroup, BlockName: drawBaseBlock, Slot: drawBaseSlot})
 	}
 
-	buildStage := func(stage string, body []string) string {
+	buildStage := func(stage string, helpers, body []string) string {
 		if len(body) == 0 {
 			return ""
 		}
@@ -386,79 +392,21 @@ func CompilePipelineWithOptions(p *shaderir.Program, version GLSLVersion, opts P
 			}
 		}
 		lines = append(lines, "")
-		if stage == "compute" {
-			lines = append(lines, helperLines...)
-		} else {
-			lines = append(lines, nonComputeHelpers...)
-		}
+		lines = append(lines, helpers...)
 		lines = append(lines, body...)
 		return strings.TrimSpace(strings.Join(lines, "\n")) + "\n"
 	}
 
 	return PipelineSource{
-		VertexSource:   buildStage("vertex", vsBody),
-		FragmentSource: buildStage("fragment", fsBody),
-		ComputeSource:  buildStage("compute", csBody),
+		VertexSource:   buildStage("vertex", vsHelpers, vsBody),
+		FragmentSource: buildStage("fragment", fsHelpers, fsBody),
+		ComputeSource:  buildStage("compute", csHelpers, csBody),
 		WorkgroupSize:  p.ComputeFunc.WorkgroupSize,
 		UniformBlocks:  w.uniformBlocks,
 		StorageBuffers: w.storageBuffers,
 		StorageImages:  w.storageImages,
 		SamplerPairs:   w.samplerPairs,
 	}, nil
-}
-
-func computeWorkgroupHelpers(p *shaderir.Program) map[int]bool {
-	if len(p.Workgroups) == 0 || len(p.Funcs) == 0 {
-		return nil
-	}
-	usesWG := map[int]bool{}
-	callees := map[int][]int{}
-	var walkExpr func(fnIdx int, e shaderir.Expr)
-	walkExpr = func(fnIdx int, e shaderir.Expr) {
-		switch e.Type {
-		case shaderir.WorkgroupVariable:
-			usesWG[fnIdx] = true
-		case shaderir.FunctionExpr:
-			callees[fnIdx] = append(callees[fnIdx], e.Index)
-		}
-		for _, sub := range e.Exprs {
-			walkExpr(fnIdx, sub)
-		}
-	}
-	var walkBlock func(fnIdx int, b *shaderir.Block)
-	walkBlock = func(fnIdx int, b *shaderir.Block) {
-		if b == nil {
-			return
-		}
-		for _, s := range b.Stmts {
-			for _, e := range s.Exprs {
-				walkExpr(fnIdx, e)
-			}
-			for _, sub := range s.Blocks {
-				walkBlock(fnIdx, sub)
-			}
-		}
-	}
-	for _, f := range p.Funcs {
-		walkBlock(f.Index, f.Block)
-	}
-	changed := true
-	for changed {
-		changed = false
-		for fnIdx, list := range callees {
-			if usesWG[fnIdx] {
-				continue
-			}
-			for _, c := range list {
-				if usesWG[c] {
-					usesWG[fnIdx] = true
-					changed = true
-					break
-				}
-			}
-		}
-	}
-	return usesWG
 }
 
 func glslImageAccess(a shaderir.StorageAccess) string {

@@ -53,9 +53,14 @@ func (t *tree) tab(back bool) {
 	findModal(root)
 
 	scope := modalHost
-	if t.focus != nil {
+	// Without a focus, Tab goes on from where a view that had it was.
+	in, start := t.focus, (*view)(nil)
+	if in == nil {
+		in, start = t.views[t.focusStartIn], t.views[t.focusStart]
+	}
+	if in != nil {
 		var found *view
-		for p := t.focus; p != nil; p = p.parent {
+		for p := in; p != nil; p = p.parent {
 			if !visible(p) {
 				found = nil
 				break
@@ -73,6 +78,7 @@ func (t *tree) tab(back bool) {
 	}
 
 	var stops []*view
+	from := -1 // the stops before start's place
 	var visit func(*view)
 	visit = func(v *view) {
 		if !visible(v) || (v != scope && v.kind == driver.KindModal) {
@@ -80,6 +86,9 @@ func (t *tree) tab(back bool) {
 		}
 		if focusable(v) {
 			stops = append(stops, v)
+		}
+		if v == start {
+			from = len(stops)
 		}
 		for _, c := range t.treeChildren(v) {
 			visit(c)
@@ -90,6 +99,12 @@ func (t *tree) tab(back bool) {
 		return
 	}
 	i := slices.Index(stops, t.focus)
+	if i < 0 && from >= 0 {
+		i = from // back goes to the stop before it, forward to the one there
+		if !back {
+			i--
+		}
+	}
 	if back {
 		if i <= 0 {
 			i = len(stops)

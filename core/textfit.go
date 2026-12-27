@@ -115,6 +115,7 @@ func newFittedAttachmentNode(n *node, scale float32) *fittedAttachmentNode {
 }
 func (f *fittedAttachmentNode) Style() *layout.Style       { return &f.style }
 func (f *fittedAttachmentNode) LayoutState() *layout.State { return &f.state }
+func (f *fittedAttachmentNode) LayoutStats() *layout.Stats { return nil }
 func (f *fittedAttachmentNode) ChildCount() int            { return len(f.children) }
 func (f *fittedAttachmentNode) Child(i int) layout.Node    { return f.children[i] }
 func (f *fittedAttachmentNode) size() Size {

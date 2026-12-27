@@ -540,6 +540,11 @@ func monoCapsString(mono bool) string {
 	return "audio/x-raw,channels=2"
 }
 
+// monoFilterDesc is the part of a pipeline that setCapsFilterMono switches between one channel and two. The filter still takes the channels from before the switch until the converter ahead of it follows: with the default mode, a switch while the pipeline starts or while a buffer is on its way ends the pipeline with "The stream is in the wrong format".
+func monoFilterDesc(mono bool) string {
+	return "audioconvert ! capsfilter name=mono caps-change-mode=delayed caps=\"" + monoCapsString(mono) + "\" ! audioconvert"
+}
+
 func setCapsFilterMono(filter uintptr, mono bool) {
 	if filter == 0 || gstCapsFromString == nil {
 		return
@@ -578,7 +583,7 @@ func soundMixerTo(output string) *soundMixer {
 
 func soundMixerToWithEnded(output string, ended func(uint32, uint32)) *soundMixer {
 	desc := "audiotestsrc is-live=true wave=sine freq=0 samplesperbuffer=480 ! " + soundCaps +
-		" ! audiomixer name=mixer ignore-inactive-pads=true ! audioconvert ! capsfilter name=mono caps=\"audio/x-raw,channels=2\" ! audioconvert ! " +
+		" ! audiomixer name=mixer ignore-inactive-pads=true ! " + monoFilterDesc(false) + " ! " +
 		soundCaps + " ! audioconvert ! audioresample ! " + output
 	pipeline, message := soundPipeline(desc)
 	if pipeline == 0 {

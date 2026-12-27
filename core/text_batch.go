@@ -422,7 +422,8 @@ func (t *Tree) tryReuseSharedLayout(tn *textNode, box Bounds) bool {
 		return false
 	}
 	text := &tn.text
-	tn.setLaid(tn.hash, box.Size, text, shared)
+	tn.noteLaidHit()
+	tn.setLaid(box.Size, shared)
 	tn.pending = &driver.TextContent{
 		Text: text.Text, Layout: shared, Content: box, Style: text.Style, Spans: text.Spans, Shadow: text.Shadow,
 		MaxLines: text.MaxLines, Ellipsize: text.Ellipsize,
@@ -453,8 +454,9 @@ func (t *Tree) applyLayoutBatch(nodes []*node, boxes []Bounds, reqs []driver.Tex
 		tn := n.text
 		text := &tn.text
 		if sl, ok := layouts[i].(driver.SharedTextLayout); ok && t.canShareLayout(tn) {
+			tn.noteLaidMiss(false)
 			t.measures.PutLaid(tn.hash, boxes[i].Size, text, sl)
-			tn.setLaid(tn.hash, boxes[i].Size, text, sl)
+			tn.setLaid(boxes[i].Size, sl)
 		}
 		tn.pending = &driver.TextContent{
 			Text: text.Text, Layout: layouts[i], Content: boxes[i], Style: text.Style, Spans: text.Spans, Shadow: text.Shadow,

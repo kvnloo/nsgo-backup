@@ -3,7 +3,6 @@ package layout
 import (
 	"fmt"
 	"math"
-	"strings"
 )
 
 // This file parses CSS grid values (track lists and placements) the way
@@ -85,10 +84,27 @@ func startsNumber(s string) bool {
 	return isDigit(c) || (c == '.' && len(s) > 1 && isDigit(s[1]))
 }
 
+func trimCSSSpaceLeft(s string) string {
+	i := 0
+	for i < len(s) {
+		switch s[i] {
+		case ' ', '\t', '\n', '\r', '\f':
+			i++
+		default:
+			return s[i:]
+		}
+	}
+	return ""
+}
+
 func tokenizeUntil(s string, closer byte) ([]cssToken, string, error) {
-	var toks []cssToken
+	capHint := 4
+	if closer == 0 {
+		capHint = 8
+	}
+	toks := make([]cssToken, 0, capHint)
 	for {
-		s = strings.TrimLeft(s, " \t\n\r\f")
+		s = trimCSSSpaceLeft(s)
 		if s == "" {
 			if closer != 0 {
 				return nil, "", fmt.Errorf("missing %q", closer)

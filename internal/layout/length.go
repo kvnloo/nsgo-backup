@@ -196,6 +196,9 @@ func sizeResolveOrZero(s Size[Length], basis Size[Opt]) Size[float32] {
 // rectResolveOrZero resolves every side against one basis, as padding and
 // borders resolve against the containing block's width.
 func rectResolveOrZero(r Rect[Length], basis Opt) Rect[float32] {
+	if r == (Rect[Length]{}) {
+		return Rect[float32]{}
+	}
 	return Rect[float32]{
 		Left:   r.Left.resolveOrZero(basis),
 		Right:  r.Right.resolveOrZero(basis),
