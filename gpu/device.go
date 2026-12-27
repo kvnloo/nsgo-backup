@@ -96,7 +96,7 @@ type Device struct {
 	asyncMu        sync.Mutex
 	asyncPipelines map[*Pipeline]struct{}
 
-	// onError receives the validation errors found while recording, such as a pipeline refused by SetPipeline: ViewProps.OnError for a view, LastError for a SoftwareRenderer. reportedMismatches holds the pipeline mismatches already reported, so a mistake repeated every frame is reported once.
+	// onError receives the validation errors found while recording, such as a pipeline refused by SetPipeline: ViewProps.OnError for a view, LastError for a SoftwareRenderer. reportedMismatches holds the pipeline mismatches and refused copies already reported, so a mistake repeated every frame is reported once.
 	onError            func(Error)
 	reportedMismatches map[pipelineMismatch]struct{}
 
@@ -109,13 +109,13 @@ type Device struct {
 	presentAsk  *PresentMode
 }
 
-// pipelineMismatch is a pipeline SetPipeline refused and why, the key that reports each refusal once.
+// pipelineMismatch is a pipeline SetPipeline refused, or 0 for a copy an encoder refused, and why, the key that reports each refusal once.
 type pipelineMismatch struct {
 	pipeline driver.GPUID
 	detail   string
 }
 
-// pipelineRefusal is a SetPipeline an encoder refused, reported when its command buffer is submitted.
+// pipelineRefusal is a SetPipeline or copy an encoder refused, reported when its command buffer is submitted.
 type pipelineRefusal struct {
 	pipelineMismatch
 	label     string
@@ -139,7 +139,10 @@ func (d *Device) reportRefusals(refusals []pipelineRefusal, passOffset int) {
 		if r.label != "" {
 			name = fmt.Sprintf("pipeline %q", r.label)
 		}
-		msg := fmt.Sprintf("render pass %d: %s does not fit the pass's attachments, so its draws are skipped: %s", passOffset+r.passIndex, name, r.detail)
+		msg := r.detail
+		if r.pipeline != 0 {
+			msg = fmt.Sprintf("render pass %d: %s does not fit the pass's attachments, so its draws are skipped: %s", passOffset+r.passIndex, name, r.detail)
+		}
 		if d.onError != nil {
 			d.onError(Error{Code: ErrInvalidDescriptor, Message: msg})
 		} else {
@@ -4957,12 +4960,95 @@ func (e *Encoder) CopyBufferToBuffer(src *Buffer, srcOffset uint64, dst *Buffer,
 	})
 }
 
-// CopyBufferToTexture records a buffer-to-texture copy.
+// refuseCopy keeps a copy that cannot be made whole out of the frame and has Device.Submit report why, once for the same reason.
+func (e *Encoder) refuseCopy(name, why string) {
+	e.refusals = append(e.refusals, pipelineRefusal{detail: name + ": " + why})
+}
+
+// copyRegionError says why a copy of width by height texels of layers images does not fit c's level, or returns "".
+func copyRegionError(c TextureCopy, width, height, layers uint32) string {
+	d := &c.Texture.desc
+	if c.Texture.external {
+		return "an imported texture cannot be copied"
+	}
+	if c.MipLevel >= d.MipLevels {
+		return fmt.Sprintf("the texture has no mip level %d", c.MipLevel)
+	}
+	w, h, depth := driver.GPUMipSize3D(d.Width, d.Height, d.Depth, c.MipLevel)
+	if bw, bh := d.Format.BlockSize(); d.Format.IsCompressed() {
+		// The blocks at the right and bottom edges of a small level reach past it.
+		if c.OriginX%bw != 0 || c.OriginY%bh != 0 || width%bw != 0 && c.OriginX+width != w || height%bh != 0 && c.OriginY+height != h {
+			return fmt.Sprintf("a %dx%d copy at (%d, %d) cuts through %s's %dx%d blocks", width, height, c.OriginX, c.OriginY, d.Format, bw, bh)
+		}
+		w, h = (w+bw-1)/bw*bw, (h+bh-1)/bh*bh
+	}
+	if uint64(c.OriginX)+uint64(width) > uint64(w) || uint64(c.OriginY)+uint64(height) > uint64(h) {
+		return fmt.Sprintf("%dx%d texels at (%d, %d) do not fit mip level %d of %dx%d", width, height, c.OriginX, c.OriginY, c.MipLevel, w, h)
+	}
+	first, have, what := c.ArrayLayer, d.Layers, "layers"
+	if d.Dimension == Dim3D {
+		if c.ArrayLayer != 0 {
+			return "a Dim3D texture has no ArrayLayer: OriginZ picks its slice"
+		}
+		first, have, what = c.OriginZ, depth, "slices"
+	} else if c.OriginZ != 0 {
+		return "only a Dim3D texture has an OriginZ: ArrayLayer picks a layer or face"
+	}
+	if uint64(first)+uint64(layers) > uint64(have) {
+		return fmt.Sprintf("%s %d to %d do not fit the texture's %d", what, first, uint64(first)+uint64(layers)-1, have)
+	}
+	return ""
+}
+
+// copyLayout fills in l's zero fields for a copy of width by height texels of layers images of format, and says why the copy does not fit size bytes, or returns "".
+func copyLayout(l DataLayout, format TextureFormat, width, height, layers uint32, size uint64) (driver.GPUDataLayout, string) {
+	out := driver.GPUDataLayout{Offset: l.Offset, BytesPerRow: l.BytesPerRow, RowsPerImage: l.RowsPerImage}
+	bw, bh := format.BlockSize()
+	bpb := driver.GPUTextureFormat(format).BytesPerBlock()
+	if bpb == 0 {
+		return out, fmt.Sprintf("a %s texture takes no copies from a buffer", format)
+	}
+	row, rows := (width+bw-1)/bw*bpb, (height+bh-1)/bh
+	if out.BytesPerRow == 0 {
+		out.BytesPerRow = row
+	}
+	if out.RowsPerImage == 0 {
+		out.RowsPerImage = rows
+	}
+	if out.BytesPerRow < row || out.BytesPerRow%bpb != 0 {
+		return out, fmt.Sprintf("BytesPerRow %d is not a whole number of %d-byte texels or blocks of at least %d bytes", out.BytesPerRow, bpb, row)
+	}
+	if out.RowsPerImage < rows {
+		return out, fmt.Sprintf("RowsPerImage %d is less than the %d rows copied", out.RowsPerImage, rows)
+	}
+	pitch := uint64(out.BytesPerRow)
+	if need := pitch*uint64(out.RowsPerImage)*uint64(layers-1) + pitch*uint64(rows-1) + uint64(row); out.Offset > size || need > size-out.Offset {
+		return out, fmt.Sprintf("it reads %d bytes from offset %d of a buffer of %d", need, out.Offset, size)
+	}
+	return out, ""
+}
+
+// CopyBufferToTexture records a copy of width by height texels of each of layers images from src to dst: array layers or cube faces from dst.ArrayLayer on, or, in a Dim3D texture, slices from dst.OriginZ on. 0 layers copies one. A whole cube map is 6 layers from ArrayLayer 0. In src.Layout each image begins BytesPerRow times RowsPerImage bytes after the one before, and the buffer may end with the last row's last texel; WebGPU takes only a BytesPerRow that is a multiple of 256.
+//
+// Every image is copied or none: Device.Submit reports a copy that does not fit the texture or the buffer, or whose texture is multisampled, as an ErrInvalidDescriptor error through ViewProps.OnError or the renderer's LastError.
 func (e *Encoder) CopyBufferToTexture(src BufferCopy, dst TextureCopy, width, height, layers uint32) {
 	if e == nil || e.finished || e.dev == nil || !e.dev.alive() {
 		return
 	}
-	if !src.Buffer.Valid() || !dst.Texture.Valid() || dst.Texture.external || src.Buffer.dev.Load() != e.dev || dst.Texture.dev.Load() != e.dev || src.Buffer.epoch.Load() != e.epoch || dst.Texture.epoch.Load() != e.epoch {
+	if !src.Buffer.Valid() || !dst.Texture.Valid() || src.Buffer.dev.Load() != e.dev || dst.Texture.dev.Load() != e.dev || src.Buffer.epoch.Load() != e.epoch || dst.Texture.epoch.Load() != e.epoch || width == 0 || height == 0 {
+		return
+	}
+	layers = max(layers, 1)
+	why := copyRegionError(dst, width, height, layers)
+	if why == "" && dst.Texture.desc.SampleCount > 1 {
+		why = "a multisampled texture takes no copies from a buffer"
+	}
+	var layout driver.GPUDataLayout
+	if why == "" {
+		layout, why = copyLayout(src.Layout, dst.Texture.desc.Format, width, height, layers, src.Buffer.size.Load())
+	}
+	if why != "" {
+		e.refuseCopy("CopyBufferToTexture", why)
 		return
 	}
 	e.copies = append(e.copies, driver.GPUCopyOp{
@@ -4972,12 +5058,8 @@ func (e *Encoder) CopyBufferToTexture(src BufferCopy, dst TextureCopy, width, he
 		DstID:     dst.Texture.id.Load(),
 		Width:     width,
 		Height:    height,
-		Layers:    max(layers, 1),
-		SrcLayout: driver.GPUDataLayout{
-			Offset:       src.Layout.Offset,
-			BytesPerRow:  src.Layout.BytesPerRow,
-			RowsPerImage: src.Layout.RowsPerImage,
-		},
+		Layers:    layers,
+		SrcLayout: layout,
 		DstTex: driver.GPUTextureCopy{
 			Texture:    dst.Texture.id.Load(),
 			MipLevel:   dst.MipLevel,
@@ -4989,13 +5071,47 @@ func (e *Encoder) CopyBufferToTexture(src BufferCopy, dst TextureCopy, width, he
 	})
 }
 
-// CopyTextureToTexture records a texture-to-texture copy.
+// CopyTextureToTexture records a copy of width by height texels of each of layers images from src to dst, counted in each as CopyBufferToTexture counts them, so layers of an array may become slices of a Dim3D texture and the other way round. 0 layers copies one.
+//
+// Every image is copied or none: Device.Submit reports a copy that does not fit one of the textures, that copies between a block-compressed, depth or multisampled texture and one of another format, or that copies part of a depth or multisampled texture's level, as an ErrInvalidDescriptor error through ViewProps.OnError or the renderer's LastError. So it does a copy between textures of different sample counts: ResolveTexture makes a multisampled texture single-sampled. WebGL 2, OpenGL below 4.3 and OpenGL ES below 3.2 have no copy between block-compressed textures and report ErrUnsupported, as WebGL 2 and OpenGL ES below 3.2 do for multisampled ones.
 func (e *Encoder) CopyTextureToTexture(src, dst TextureCopy, width, height, layers uint32) {
 	if e == nil || e.finished || e.dev == nil || !e.dev.alive() {
 		return
 	}
-	if !src.Texture.Valid() || !dst.Texture.Valid() || src.Texture.external || dst.Texture.external || src.Texture.dev.Load() != e.dev || dst.Texture.dev.Load() != e.dev || src.Texture.epoch.Load() != e.epoch || dst.Texture.epoch.Load() != e.epoch {
+	if !src.Texture.Valid() || !dst.Texture.Valid() || src.Texture.dev.Load() != e.dev || dst.Texture.dev.Load() != e.dev || src.Texture.epoch.Load() != e.epoch || dst.Texture.epoch.Load() != e.epoch || width == 0 || height == 0 {
 		return
+	}
+	layers = max(layers, 1)
+	if why := copyRegionError(src, width, height, layers); why != "" {
+		e.refuseCopy("CopyTextureToTexture", "source: "+why)
+		return
+	}
+	if why := copyRegionError(dst, width, height, layers); why != "" {
+		e.refuseCopy("CopyTextureToTexture", "destination: "+why)
+		return
+	}
+	s, d := &src.Texture.desc, &dst.Texture.desc
+	if s.SampleCount != d.SampleCount {
+		why := fmt.Sprintf("a texture of %d samples does not copy to one of %d", s.SampleCount, d.SampleCount)
+		if d.SampleCount == 1 {
+			why += ": ResolveTexture does that"
+		}
+		e.refuseCopy("CopyTextureToTexture", why)
+		return
+	}
+	whole := s.Format.IsDepthStencil() || d.Format.IsDepthStencil() || s.SampleCount > 1
+	if s.Format != d.Format && (whole || s.Format.IsCompressed() || d.Format.IsCompressed()) {
+		e.refuseCopy("CopyTextureToTexture", fmt.Sprintf("%s does not copy to %s", s.Format, d.Format))
+		return
+	}
+	if whole {
+		// WebGPU and Direct3D 11 copy no part of a depth or multisampled texture's level.
+		sw, sh := MipSize(s.Width, s.Height, src.MipLevel)
+		dw, dh := MipSize(d.Width, d.Height, dst.MipLevel)
+		if width != sw || height != sh || width != dw || height != dh {
+			e.refuseCopy("CopyTextureToTexture", fmt.Sprintf("%dx%d texels are part of a level of %s with %d samples, which is copied whole", width, height, s.Format, s.SampleCount))
+			return
+		}
 	}
 	e.copies = append(e.copies, driver.GPUCopyOp{
 		Kind:      driver.GPUCopyTextureToTexture,
@@ -5004,7 +5120,7 @@ func (e *Encoder) CopyTextureToTexture(src, dst TextureCopy, width, height, laye
 		DstID:     dst.Texture.id.Load(),
 		Width:     width,
 		Height:    height,
-		Layers:    max(layers, 1),
+		Layers:    layers,
 		SrcTex: driver.GPUTextureCopy{
 			Texture:    src.Texture.id.Load(),
 			MipLevel:   src.MipLevel,

@@ -429,6 +429,19 @@ func (h *Headless) writeTexture(fc *frameCtx, op *driver.GPUResourceOp) {
 	fc.markTransferWrite()
 }
 
+// copyImages are the subresource, offset and extent of a copy of layers images of t from c on. Vulkan counts a 3D image's slices in the extent's depth, beside one layer.
+func (t *vkTexture) copyImages(c driver.GPUTextureCopy, layers uint32) (sub vkImageSubresourceLayers, offset vkOffset3D, depth uint32) {
+	sub = vkImageSubresourceLayers{aspectMask: vkImageAspectColorBit, mipLevel: c.MipLevel, baseArrayLayer: c.ArrayLayer, layerCount: max(layers, 1)}
+	offset = vkOffset3D{x: int32(c.OriginX), y: int32(c.OriginY)}
+	depth = 1
+	if t.dimension == driver.GPUDim3D {
+		depth = sub.layerCount
+		sub.baseArrayLayer, sub.layerCount = 0, 1
+		offset.z = int32(c.OriginZ)
+	}
+	return sub, offset, depth
+}
+
 func (h *Headless) copyBufferToTexture(fc *frameCtx, cp *driver.GPUCopyOp) {
 	src := h.buffers[cp.SrcID]
 	dst := h.textures[cp.DstID]
@@ -447,19 +460,15 @@ func (h *Headless) copyBufferToTexture(fc *frameCtx, cp *driver.GPUCopyOp) {
 		return
 	}
 	h.transitionImage(cmd, dst, vkImageLayoutTransferDstOptimal)
+	sub, offset, depth := dst.copyImages(cp.DstTex, cp.Layers)
 	// The buffer's row pitch and RowsPerImage count blocks; Vulkan takes both in texels.
 	region := vkBufferImageCopy{
 		bufferOffset:      cp.SrcLayout.Offset,
 		bufferRowLength:   cp.SrcLayout.BytesPerRow / bpb * bw,
 		bufferImageHeight: cp.SrcLayout.RowsPerImage * bh,
-		imageSubresource: vkImageSubresourceLayers{
-			aspectMask:     vkImageAspectColorBit,
-			mipLevel:       cp.DstTex.MipLevel,
-			baseArrayLayer: cp.DstTex.ArrayLayer,
-			layerCount:     max(cp.Layers, 1),
-		},
-		imageOffset: vkOffset3D{x: int32(cp.DstTex.OriginX), y: int32(cp.DstTex.OriginY), z: int32(cp.DstTex.OriginZ)},
-		imageExtent: vkExtent3D{width: max(cp.Width, 1), height: max(cp.Height, 1), depth: 1},
+		imageSubresource:  sub,
+		imageOffset:       offset,
+		imageExtent:       vkExtent3D{width: max(cp.Width, 1), height: max(cp.Height, 1), depth: depth},
 	}
 	vkCall(h.fn.cmdCopyBufToImg, cmd, uintptr(src.handle), uintptr(dst.image), vkImageLayoutTransferDstOptimal, 1, uintptr(unsafe.Pointer(&region)))
 	runtime.KeepAlive(&region)
@@ -481,23 +490,12 @@ func (h *Headless) copyTextureToTexture(fc *frameCtx, cp *driver.GPUCopyOp) {
 	}
 	h.transitionImage(cmd, src, vkImageLayoutTransferSrcOptimal)
 	h.transitionImage(cmd, dst, vkImageLayoutTransferDstOptimal)
-	region := vkImageCopy{
-		srcSubresource: vkImageSubresourceLayers{
-			aspectMask:     vkImageAspectColorBit,
-			mipLevel:       cp.SrcTex.MipLevel,
-			baseArrayLayer: cp.SrcTex.ArrayLayer,
-			layerCount:     max(cp.Layers, 1),
-		},
-		srcOffset: vkOffset3D{x: int32(cp.SrcTex.OriginX), y: int32(cp.SrcTex.OriginY), z: int32(cp.SrcTex.OriginZ)},
-		dstSubresource: vkImageSubresourceLayers{
-			aspectMask:     vkImageAspectColorBit,
-			mipLevel:       cp.DstTex.MipLevel,
-			baseArrayLayer: cp.DstTex.ArrayLayer,
-			layerCount:     max(cp.Layers, 1),
-		},
-		dstOffset: vkOffset3D{x: int32(cp.DstTex.OriginX), y: int32(cp.DstTex.OriginY), z: int32(cp.DstTex.OriginZ)},
-		extent:    vkExtent3D{width: max(cp.Width, 1), height: max(cp.Height, 1), depth: 1},
-	}
+	region := vkImageCopy{extent: vkExtent3D{width: max(cp.Width, 1), height: max(cp.Height, 1)}}
+	var srcDepth, dstDepth uint32
+	region.srcSubresource, region.srcOffset, srcDepth = src.copyImages(cp.SrcTex, cp.Layers)
+	region.dstSubresource, region.dstOffset, dstDepth = dst.copyImages(cp.DstTex, cp.Layers)
+	// Between a 3D image and an array, one end counts slices and the other layers.
+	region.extent.depth = max(srcDepth, dstDepth)
 	vkCall(h.fn.cmdCopyImage, cmd, uintptr(src.image), vkImageLayoutTransferSrcOptimal, uintptr(dst.image), vkImageLayoutTransferDstOptimal, 1, uintptr(unsafe.Pointer(&region)))
 	runtime.KeepAlive(&region)
 	h.transitionImage(cmd, src, vkImageLayoutGeneral)

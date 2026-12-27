@@ -891,7 +891,7 @@ type TextureCopy struct {
 	ArrayLayer uint32
 	OriginX    uint32
 	OriginY    uint32
-	OriginZ    uint32 // depth slice offset for Dim3D textures
+	OriginZ    uint32 // depth slice offset for Dim3D textures, whose ArrayLayer is 0
 }
 
 // TextureWrite identifies a texture subresource (mip level, array layer or cubemap face, and optional sub-rectangle or 3D sub-box) for Device.WriteTextureRegion.
@@ -910,8 +910,8 @@ type TextureWrite struct {
 // DataLayout describes linear pixel data layout in a Go byte slice or Buffer.
 type DataLayout struct {
 	Offset       uint64
-	BytesPerRow  uint32
-	RowsPerImage uint32
+	BytesPerRow  uint32 // from one row of texels, or of blocks in a compressed format, to the next; 0 for rows without a gap
+	RowsPerImage uint32 // rows of texels, or of blocks in a compressed format, from one layer or slice to the next; 0 for images without a gap
 }
 
 // TextureRegion selects a rectangular region for Device.ReadTexture.

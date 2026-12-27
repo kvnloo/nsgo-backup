@@ -64,6 +64,7 @@ var (
 	glCompressedTexSubImage2D         func(target uint32, level, x, y, w, h int32, format uint32, imageSize int32, data unsafe.Pointer)
 	glCompressedTexImage3D            func(target uint32, level int32, internalFormat uint32, w, h, d, border, imageSize int32, data unsafe.Pointer)
 	glCompressedTexSubImage3D         func(target uint32, level, x, y, z, w, h, d int32, format uint32, imageSize int32, data unsafe.Pointer)
+	glCopyImageSubData                func(src, srcTarget uint32, srcLevel, srcX, srcY, srcZ int32, dst, dstTarget uint32, dstLevel, dstX, dstY, dstZ, w, h, d int32)
 	glGenSamplers                     func(n int32, out *uint32)
 	glDeleteSamplers                  func(n int32, ids *uint32)
 	glBindSampler                     func(unit, sampler uint32)
@@ -223,6 +224,7 @@ func loadGPUFuncs() bool {
 			opt(&glCompressedTexSubImage2D, "glCompressedTexSubImage2D")
 			opt(&glCompressedTexImage3D, "glCompressedTexImage3D")
 			opt(&glCompressedTexSubImage3D, "glCompressedTexSubImage3D")
+			opt(&glCopyImageSubData, "glCopyImageSubData")
 			opt(&glGetStringi, "glGetStringi")
 			fn(&glGenSamplers, "glGenSamplers")
 			fn(&glDeleteSamplers, "glDeleteSamplers")
@@ -809,6 +811,20 @@ func (e epoxyGL) GetProgramBinary(prog uint32) (uint32, []byte, bool) {
 	return binFmt, buf[:written], true
 }
 
+// SupportsCopyImage asks for a version or extension, as SupportsIndexedBlend does.
+func (e epoxyGL) SupportsCopyImage() bool {
+	if glCopyImageSubData == nil {
+		return false
+	}
+	major, minor := e.GetIntegerv(glgpu.GLMajorVersion), e.GetIntegerv(glgpu.GLMinorVersion)
+	if e.es {
+		return major > 3 || (major == 3 && minor >= 2)
+	}
+	return major > 4 || (major == 4 && minor >= 3) || e.hasExtension("GL_ARB_copy_image")
+}
+func (e epoxyGL) CopyImageSubData(src, srcTarget uint32, srcLevel, srcX, srcY, srcZ int32, dst, dstTarget uint32, dstLevel, dstX, dstY, dstZ, width, height, depth int32) {
+	glCopyImageSubData(src, srcTarget, srcLevel, srcX, srcY, srcZ, dst, dstTarget, dstLevel, dstX, dstY, dstZ, width, height, depth)
+}
 func (e epoxyGL) SupportsCompute() bool {
 	if glDispatchCompute == nil || glDispatchComputeIndirect == nil || glMemoryBarrier == nil ||
 		glBindImageTexture == nil || glTexStorage2D == nil || glTexStorage3D == nil || glMapBufferRange == nil ||

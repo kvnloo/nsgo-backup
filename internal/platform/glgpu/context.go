@@ -335,6 +335,12 @@ type glAPI interface {
 	GetError() uint32
 }
 
+// glImageCopier is optionally implemented by glAPI providers that copy between images without a framebuffer, which OpenGL does from 4.3 on and OpenGL ES from 3.2 on.
+type glImageCopier interface {
+	SupportsCopyImage() bool
+	CopyImageSubData(src, srcTarget uint32, srcLevel, srcX, srcY, srcZ int32, dst, dstTarget uint32, dstLevel, dstX, dstY, dstZ, width, height, depth int32)
+}
+
 // glTimerAPI is optionally implemented by glAPI providers that expose OpenGL 3.3 Core GL_TIME_ELAPSED or GLES EXT_disjoint_timer_query.
 type glTimerAPI interface {
 	SupportsTimerQueries() (supported, hasDisjoint bool)
@@ -1550,15 +1556,7 @@ func (c *glGPUContext) writeTexture(id driver.GPUID, dst driver.GPUTextureCopy, 
 		}
 		c.flushComputeBarrier()
 		c.gl.BindTexture(t.target, t.glID)
-		switch t.dim {
-		case driver.GPUDimCube:
-			face := gpuGLTextureCubeMapPosX + min(dst.ArrayLayer, 5)
-			c.gl.CompressedTexSubImage2D(face, int32(dst.MipLevel), int32(dst.OriginX), int32(dst.OriginY), int32(uploadW), int32(uploadH), uint32(internalFmt), int32(len(packed)), packed)
-		case driver.GPUDim2DArray:
-			c.gl.CompressedTexSubImage3D(gpuGLTexture2DArray, int32(dst.MipLevel), int32(dst.OriginX), int32(dst.OriginY), int32(dst.ArrayLayer), int32(uploadW), int32(uploadH), 1, uint32(internalFmt), int32(len(packed)), packed)
-		default:
-			c.gl.CompressedTexSubImage2D(gpuGLTexture2D, int32(dst.MipLevel), int32(dst.OriginX), int32(dst.OriginY), int32(uploadW), int32(uploadH), uint32(internalFmt), int32(len(packed)), packed)
-		}
+		c.compressedSubImage(t, dst, uploadW, uploadH, uint32(internalFmt), packed)
 		c.gl.BindTexture(t.target, 0)
 		return nil
 	}
@@ -2149,13 +2147,16 @@ func (c *glGPUContext) execCopy(op driver.GPUCopyOp, defaultFBO uint32) *glGPUEr
 		if !ok {
 			return &glGPUError{code: driver.GPUErrorInvalidDescriptor, message: "copy buffer to texture: unsupported format"}
 		}
+		if dst.format.IsCompressed() {
+			return c.copyBufferToCompressed(src, dst, op)
+		}
 		srcID, srcOffset := src.glID, uintptr(op.SrcLayout.Offset)
 		switch {
 		case bgra && !c.es:
 			pixelFmt = gpuGLBGRA
 		case bgra:
 			// OpenGL ES reads no BGRA pixels into an RGBA8 texture, so they are reordered in a buffer of their own.
-			swapped, err := c.swapBufferRB(src, op)
+			swapped, err := c.swapBufferRB(src, dst.format, op)
 			if err != nil {
 				return err
 			}
@@ -2173,16 +2174,21 @@ func (c *glGPUContext) execCopy(op driver.GPUCopyOp, defaultFBO uint32) *glGPUEr
 		c.gl.PixelStorei(gpuGLUnpackRowLength, rowLen)
 		switch dst.dim {
 		case driver.GPUDimCube:
-			face := op.DstTex.ArrayLayer % 6
-			c.gl.TexSubImage2DOffset(gpuGLTextureCubeMapPosX+face, int32(op.DstTex.MipLevel), int32(op.DstTex.OriginX), int32(op.DstTex.OriginY), int32(op.Width), int32(op.Height), pixelFmt, pixelType, srcOffset)
-		case driver.GPUDim2DArray:
-			c.gl.TexSubImage3DOffset(gpuGLTexture2DArray, int32(op.DstTex.MipLevel), int32(op.DstTex.OriginX), int32(op.DstTex.OriginY), int32(op.DstTex.ArrayLayer), int32(op.Width), int32(op.Height), int32(max(op.Layers, 1)), pixelFmt, pixelType, srcOffset)
-		case driver.GPUDim3D:
+			// OpenGL ES uploads a cube's faces one by one.
+			image := uintptr(max(op.SrcLayout.BytesPerRow, op.Width*bpp)) * uintptr(max(op.SrcLayout.RowsPerImage, op.Height))
+			for l := range max(op.Layers, 1) {
+				c.gl.TexSubImage2DOffset(gpuGLTextureCubeMapPosX+(op.DstTex.ArrayLayer+l)%6, int32(op.DstTex.MipLevel), int32(op.DstTex.OriginX), int32(op.DstTex.OriginY), int32(op.Width), int32(op.Height), pixelFmt, pixelType, srcOffset+uintptr(l)*image)
+			}
+		case driver.GPUDim2DArray, driver.GPUDim3D:
+			target, z := uint32(gpuGLTexture2DArray), op.DstTex.ArrayLayer
+			if dst.dim == driver.GPUDim3D {
+				target, z = gpuGLTexture3D, op.DstTex.OriginZ
+			}
 			imgH := int32(op.SrcLayout.RowsPerImage)
 			if imgH != 0 {
 				c.gl.PixelStorei(gpuGLUnpackImageHeight, imgH)
 			}
-			c.gl.TexSubImage3DOffset(gpuGLTexture3D, int32(op.DstTex.MipLevel), int32(op.DstTex.OriginX), int32(op.DstTex.OriginY), int32(op.DstTex.OriginZ), int32(op.Width), int32(op.Height), int32(max(op.Layers, 1)), pixelFmt, pixelType, srcOffset)
+			c.gl.TexSubImage3DOffset(target, int32(op.DstTex.MipLevel), int32(op.DstTex.OriginX), int32(op.DstTex.OriginY), int32(z), int32(op.Width), int32(op.Height), int32(max(op.Layers, 1)), pixelFmt, pixelType, srcOffset)
 			if imgH != 0 {
 				c.gl.PixelStorei(gpuGLUnpackImageHeight, 0)
 			}
@@ -2201,11 +2207,53 @@ func (c *glGPUContext) execCopy(op driver.GPUCopyOp, defaultFBO uint32) *glGPUEr
 		if !okS || !okD {
 			return &glGPUError{code: driver.GPUErrorInvalidDescriptor, message: "copy texture to texture: unknown texture"}
 		}
+		if src.format.IsCompressed() || dst.format.IsCompressed() {
+			// A framebuffer takes no compressed texture, so a blit cannot copy one.
+			copier, ok := c.gl.(glImageCopier)
+			if !ok || !copier.SupportsCopyImage() {
+				return &glGPUError{code: driver.GPUErrorUnsupported, message: "copy texture to texture: compressed textures need OpenGL 4.3 or OpenGL ES 3.2"}
+			}
+			copier.CopyImageSubData(src.glID, src.target, int32(op.SrcTex.MipLevel), int32(op.SrcTex.OriginX), int32(op.SrcTex.OriginY), int32(op.SrcTex.ArrayLayer),
+				dst.glID, dst.target, int32(op.DstTex.MipLevel), int32(op.DstTex.OriginX), int32(op.DstTex.OriginY), int32(op.DstTex.ArrayLayer),
+				int32(op.Width), int32(op.Height), int32(max(op.Layers, 1)))
+			return nil
+		}
+		if src.sampleCount > 1 {
+			// OpenGL ES blits into no multisampled framebuffer, and OpenGL blits a whole one as it is.
+			if copier, ok := c.gl.(glImageCopier); ok && copier.SupportsCopyImage() {
+				copier.CopyImageSubData(src.glID, src.target, 0, 0, 0, 0, dst.glID, dst.target, 0, 0, 0, 0, int32(op.Width), int32(op.Height), 1)
+				return nil
+			} else if c.es {
+				return &glGPUError{code: driver.GPUErrorUnsupported, message: "copy texture to texture: multisampled textures need OpenGL ES 3.2"}
+			}
+		}
 		rFBO := c.ensureFBO(&c.readFBO)
 		dFBO := c.ensureFBO(&c.drawFBO)
 		c.gl.Disable(gpuGLScissorTest)
 		c.gl.BindFramebuffer(gpuGLReadFramebuffer, rFBO)
 		c.gl.BindFramebuffer(gpuGLDrawFramebuffer, dFBO)
+		attachment, mask := uint32(gpuGLColorAttachment0), uint32(gpuGLColorBufferBit)
+		if src.format.IsDepthStencil() {
+			attachment, mask = gpuGLDepthAttachment, gpuGLDepthBufferBit
+			if src.format.HasStencil() {
+				attachment, mask = gpuGLDepthStencilAttach, mask|gpuGLStencilBufferBit
+			}
+			// What an earlier copy left attached need not fit a depth buffer.
+			c.gl.FramebufferTexture2D(gpuGLReadFramebuffer, gpuGLColorAttachment0, gpuGLTexture2D, 0, 0)
+			c.gl.FramebufferTexture2D(gpuGLDrawFramebuffer, gpuGLColorAttachment0, gpuGLTexture2D, 0, 0)
+			// A framebuffer that names a color attachment it lacks is incomplete before OpenGL 4.1.
+			c.gl.ReadBuffer(gpuGLNone)
+			c.gl.DrawBuffers([]uint32{gpuGLNone})
+			defer func() {
+				c.gl.BindFramebuffer(gpuGLReadFramebuffer, rFBO)
+				c.gl.BindFramebuffer(gpuGLDrawFramebuffer, dFBO)
+				c.gl.FramebufferTexture2D(gpuGLReadFramebuffer, attachment, gpuGLTexture2D, 0, 0)
+				c.gl.FramebufferTexture2D(gpuGLDrawFramebuffer, attachment, gpuGLTexture2D, 0, 0)
+				c.gl.ReadBuffer(gpuGLColorAttachment0)
+				c.gl.DrawBuffers([]uint32{gpuGLColorAttachment0})
+				c.gl.BindFramebuffer(gpuGLFramebuffer, defaultFBO)
+			}()
+		}
 		layers := max(op.Layers, 1)
 		for l := range layers {
 			srcLayer := op.SrcTex.ArrayLayer + l
@@ -2216,12 +2264,12 @@ func (c *glGPUContext) execCopy(op driver.GPUCopyOp, defaultFBO uint32) *glGPUEr
 			if dst.dim == driver.GPUDim3D {
 				dstLayer = op.DstTex.OriginZ + l
 			}
-			c.attachTextureToFBO(gpuGLReadFramebuffer, gpuGLColorAttachment0, src, op.SrcTex.MipLevel, srcLayer)
-			c.attachTextureToFBO(gpuGLDrawFramebuffer, gpuGLColorAttachment0, dst, op.DstTex.MipLevel, dstLayer)
+			c.attachTextureToFBO(gpuGLReadFramebuffer, attachment, src, op.SrcTex.MipLevel, srcLayer)
+			c.attachTextureToFBO(gpuGLDrawFramebuffer, attachment, dst, op.DstTex.MipLevel, dstLayer)
 			c.gl.BlitFramebuffer(
 				int32(op.SrcTex.OriginX), int32(op.SrcTex.OriginY), int32(op.SrcTex.OriginX+op.Width), int32(op.SrcTex.OriginY+op.Height),
 				int32(op.DstTex.OriginX), int32(op.DstTex.OriginY), int32(op.DstTex.OriginX+op.Width), int32(op.DstTex.OriginY+op.Height),
-				gpuGLColorBufferBit, gpuGLNearest,
+				mask, gpuGLNearest,
 			)
 		}
 		c.gl.BindFramebuffer(gpuGLFramebuffer, defaultFBO)
@@ -2229,22 +2277,61 @@ func (c *glGPUContext) execCopy(op driver.GPUCopyOp, defaultFBO uint32) *glGPUEr
 	return nil
 }
 
-// swapBufferRB makes a buffer of the pixels op, a copy to a texture, reads from src, with red and blue swapped.
-func (c *glGPUContext) swapBufferRB(src *glGPUBuffer, op driver.GPUCopyOp) (uint32, *glGPUError) {
+// readCopySource reads the bytes op, a copy to a texture of format, takes from src, and returns how many are from one image to the next.
+func (c *glGPUContext) readCopySource(src *glGPUBuffer, format driver.GPUTextureFormat, op driver.GPUCopyOp) ([]byte, uint64, *glGPUError) {
 	mapper, ok := c.gl.(glBufferMapper)
 	if !ok || op.SrcLayout.Offset >= src.size {
-		return 0, &glGPUError{code: driver.GPUErrorInvalidDescriptor, message: "copy buffer to texture: cannot read the buffer"}
+		return nil, 0, &glGPUError{code: driver.GPUErrorInvalidDescriptor, message: "copy buffer to texture: cannot read the buffer"}
 	}
-	row := uint64(op.SrcLayout.BytesPerRow)
-	if row == 0 {
-		row = uint64(op.Width) * 4
-	}
-	size := min(row*uint64(max(op.SrcLayout.RowsPerImage, op.Height))*uint64(max(op.Layers, 1)), src.size-op.SrcLayout.Offset)
+	bw, bh := format.BlockSize()
+	image := uint64(max(op.SrcLayout.BytesPerRow, (op.Width+bw-1)/bw*format.BytesPerBlock())) * uint64(max(op.SrcLayout.RowsPerImage, (op.Height+bh-1)/bh))
+	size := min(image*uint64(max(op.Layers, 1)), src.size-op.SrcLayout.Offset)
 	c.gl.BindBuffer(gpuGLCopyReadBuffer, src.glID)
-	pixels, ok := mapper.MapBufferRangeRead(gpuGLCopyReadBuffer, int(op.SrcLayout.Offset), int(size))
+	data, ok := mapper.MapBufferRangeRead(gpuGLCopyReadBuffer, int(op.SrcLayout.Offset), int(size))
 	c.gl.BindBuffer(gpuGLCopyReadBuffer, 0)
 	if !ok {
-		return 0, &glGPUError{code: driver.GPUErrorFailed, message: "copy buffer to texture: OpenGL could not map the buffer"}
+		return nil, 0, &glGPUError{code: driver.GPUErrorFailed, message: "copy buffer to texture: OpenGL could not map the buffer"}
+	}
+	return data, image, nil
+}
+
+// copyBufferToCompressed uploads op's blocks through the CPU, as OpenGL ES and WebGL have no row length for compressed pixels.
+func (c *glGPUContext) copyBufferToCompressed(src *glGPUBuffer, dst *glGPUTexture, op driver.GPUCopyOp) *glGPUError {
+	data, image, glErr := c.readCopySource(src, dst.format, op)
+	if glErr != nil {
+		return glErr
+	}
+	internalFmt, _, _, _, _ := glTextureFormatInfo(dst.format)
+	c.gl.BindTexture(dst.target, dst.glID)
+	defer c.gl.BindTexture(dst.target, 0)
+	for l := range max(op.Layers, 1) {
+		packed, err := driver.PackCompressedBlocks(dst.format, op.Width, op.Height, driver.GPUDataLayout{Offset: uint64(l) * image, BytesPerRow: op.SrcLayout.BytesPerRow}, data)
+		if err != nil {
+			return &glGPUError{code: driver.GPUErrorInvalidDescriptor, message: "copy buffer to texture: " + err.Error()}
+		}
+		c.compressedSubImage(dst, driver.GPUTextureCopy{MipLevel: op.DstTex.MipLevel, ArrayLayer: op.DstTex.ArrayLayer + l, OriginX: op.DstTex.OriginX, OriginY: op.DstTex.OriginY}, op.Width, op.Height, uint32(internalFmt), packed)
+	}
+	return nil
+}
+
+// compressedSubImage uploads w by h texels of packed blocks into one image of t, which is bound.
+func (c *glGPUContext) compressedSubImage(t *glGPUTexture, dst driver.GPUTextureCopy, w, h, internalFmt uint32, packed []byte) {
+	switch t.dim {
+	case driver.GPUDimCube:
+		face := gpuGLTextureCubeMapPosX + min(dst.ArrayLayer, 5)
+		c.gl.CompressedTexSubImage2D(face, int32(dst.MipLevel), int32(dst.OriginX), int32(dst.OriginY), int32(w), int32(h), internalFmt, int32(len(packed)), packed)
+	case driver.GPUDim2DArray:
+		c.gl.CompressedTexSubImage3D(gpuGLTexture2DArray, int32(dst.MipLevel), int32(dst.OriginX), int32(dst.OriginY), int32(dst.ArrayLayer), int32(w), int32(h), 1, internalFmt, int32(len(packed)), packed)
+	default:
+		c.gl.CompressedTexSubImage2D(gpuGLTexture2D, int32(dst.MipLevel), int32(dst.OriginX), int32(dst.OriginY), int32(w), int32(h), internalFmt, int32(len(packed)), packed)
+	}
+}
+
+// swapBufferRB makes a buffer of the pixels op, a copy to a BGRA texture of format, reads from src, with red and blue swapped.
+func (c *glGPUContext) swapBufferRB(src *glGPUBuffer, format driver.GPUTextureFormat, op driver.GPUCopyOp) (uint32, *glGPUError) {
+	pixels, _, err := c.readCopySource(src, format, op)
+	if err != nil {
+		return 0, err
 	}
 	id := c.gl.GenBuffer()
 	c.gl.BindBuffer(gpuGLPixelUnpackBuffer, id)

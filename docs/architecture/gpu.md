@@ -227,7 +227,7 @@ func (e *Encoder) Device() *Device
 func (e *Encoder) BeginRenderPass(desc RenderPassDesc) *RenderPass
 func (e *Encoder) CopyBufferToBuffer(src *Buffer, srcOffset uint64, dst *Buffer, dstOffset, size uint64)
 func (e *Encoder) CopyBufferToTexture(src BufferCopy, dst TextureCopy, width, height, layers uint32)
-func (e *Encoder) CopyTextureToTexture(src, dst TextureCopy, width, height, layers uint32)
+func (e *Encoder) CopyTextureToTexture(src, dst TextureCopy, width, height, layers uint32) // both copy all layers, faces or slices, or none and report why
 func (e *Encoder) Finish() *CommandBuffer
 
 // RenderPassDesc targets either the view's current swapchain drawable
@@ -341,7 +341,7 @@ return gpu.View{
 - **Linux**: the backend makes an EGLImage with `EGL_EXT_image_dma_buf_import` (naming the modifier where `_modifiers` is present) on the display `eglGetCurrentDisplay` gives inside the `GtkGLArea`'s context, and binds it with `glEGLImageTargetTexture2DOES`; a GLX context reports no support.
 - **macOS and iOS** ([#2740](https://github.com/nsgo-dev/nsgo/issues/2740)): `ExternalIOSurface` takes an `IOSurfaceRef` or a `CVPixelBufferRef` backed by one, such as VideoToolbox's frames, and the Metal backend makes the plane's texture with `newTextureWithDescriptor:iosurface:plane:`, rejecting a plane whose size or the surface's pixel format (`420v`/`420f` and `x420`/`xf20` with their 4:2:2 and 4:4:4 forms, `BGRA`, `RGBA`, `L008`, `2C08`, `L016`, `2C16`) does not match the descriptor. The texture holds the IOSurface, and the command buffers that sample it hold the texture, so the surface outlives the frames already committed when it closes.
 - **CUDA** (Linux and Windows): `ExternalCUDA` takes a plane's `CUcontext`, `CUdeviceptr` and pitch, as NVDEC maps its frames. The texture is the backend's own, a GL `GL_TEXTURE_2D` (GTK, WGL and both headless contexts) or a D3D11 `ID3D11Texture2D`, which `internal/platform/cuda` registers with `cuGraphicsGLRegisterImage` or `cuGraphicsD3D11RegisterResource` and each import maps write-discard, fills with one `cuMemcpy2D` on the GPU and unmaps; BGRA planes are swizzled on GL. libcuda (`libcuda.so.1`, `nvcuda.dll`) is loaded through purego and `cuInit`; support is reported only where `cuGLGetDevices` or `cuD3D11GetDevices` finds a CUDA device driving the context, so other GPUs and machines without NVIDIA's driver report none. A video imports a plane per frame, so rather than registering one texture per frame, a closed import's texture stays registered in a pool of the device's (`cuda.Pool`, `cuda.PoolSize` textures) keyed by context, format and size, which the next import of that key takes. A plane imported at a new size unregisters the pooled textures of its context and format at the old one, and frames of the old size that close later are unregistered rather than pooled; beyond the pool's size the oldest goes, and closing or losing the device unregisters them all.
-- **Lifetime**: the caller keeps the handle, file descriptors or CUDA memory, open until the first frame submitted after the import completes. Imported textures are only sampled: writes, copies, readbacks and render passes on them are dropped or rejected, and they are not retained across device loss. Closing one releases what the backend opened after the frames already submitted, so a decoder's frame goes back to its pool once the `FrameFence` of the last frame that sampled it completes.
+- **Lifetime**: the caller keeps the handle, file descriptors or CUDA memory, open until the first frame submitted after the import completes. Imported textures are only sampled: copies are reported as `ErrInvalidDescriptor`, and writes, readbacks and render passes on them are dropped or rejected, and they are not retained across device loss. Closing one releases what the backend opened after the frames already submitted, so a decoder's frame goes back to its pool once the `FrameFence` of the last frame that sampled it completes.
 
 ### Hardware renderers without a view
 
@@ -512,6 +512,7 @@ Testing follows NSGo's two-tier model ([testing](testing.md)):
      - Lit 3D cube with vertex normals, uniform buffer updates, and alpha blending;
      - Instanced draw (`DrawIndexedInstanced`);
      - Uploads, copies, clears and readbacks of the RGBA and BGRA formats in one channel order (`CheckChannelOrder`, [#5325](https://github.com/nsgo-dev/nsgo/issues/5325));
+     - Copies of several layers, cube faces and slices at once from padded buffers and between textures, block-compressed, depth and multisampled ones included (`CheckCopies`, [#6699](https://github.com/nsgo-dev/nsgo/issues/6699));
      - Offscreen render-to-texture pass sampled by a second pass;
      - Resize and device-loss recovery.
    - Runs in CI across Apple Silicon (Metal), Windows (D3D11 / WARP), Linux (Xvfb + Mesa `llvmpipe` / GL 3.3), Web (headless Chrome with WebGPU and forced WebGL 2 fallback), and Android (emulator GLES 3.0).

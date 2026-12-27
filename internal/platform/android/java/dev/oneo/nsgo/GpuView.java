@@ -632,7 +632,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
     private boolean anisotropySupported;
     private boolean drawIndirectSupported;
     private int maxColorAttachments = 1;
-    private boolean indexedBlendCore; // OpenGL ES 3.2, rather than GL_EXT_draw_buffers_indexed
+    private boolean es32; // which has indexed blending and image copies without an extension
     private boolean computeSupported;
     /** What bindsImageLevels found, once a view asked: one driver serves the process. */
     private static Boolean imageLevelsBind;
@@ -783,8 +783,8 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
         drawIndirectSupported = es31;
         String exts = GLES30.glGetString(GLES30.GL_EXTENSIONS);
         // A device that shares one blend state between draw buffers draws to one.
-        indexedBlendCore = glMajor > 3 || (glMajor == 3 && glMinor >= 2);
-        boolean indexedBlend = indexedBlendCore
+        es32 = glMajor > 3 || (glMajor == 3 && glMinor >= 2);
+        boolean indexedBlend = es32
                 || (es31 && exts != null && exts.contains("GL_EXT_draw_buffers_indexed"));
         maxColorAttachments = indexedBlend ? Math.max(1, Math.min(8, Math.min(
                 glInt(GLES30.GL_MAX_DRAW_BUFFERS, 1), glInt(GLES30.GL_MAX_COLOR_ATTACHMENTS, 1)))) : 1;
@@ -834,7 +834,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 && exts.contains("GL_EXT_texture_compression_bptc");
         // What gpu.go's glFormatUsages reads: linear filtering of, drawing to, and blending into float textures.
         int floatCaps = (exts != null && exts.contains("GL_OES_texture_float_linear") ? 1 : 0)
-                | (indexedBlendCore || (exts != null && exts.contains("GL_EXT_color_buffer_float")) ? 2 : 0)
+                | (es32 || (exts != null && exts.contains("GL_EXT_color_buffer_float")) ? 2 : 0)
                 | (exts != null && exts.contains("GL_EXT_float_blend") ? 4 : 0);
         surfaceSamples = msaa4x && requestedSampleCount == 4 && ensureMsaa() && presentsMsaa() ? 4 : 1;
         if (surfaceSamples == 1) releaseMsaa();
@@ -2430,8 +2430,14 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 BufferObj src = buffers.get(cp.srcId);
                 TextureObj dst = textures.get(cp.dstId);
                 if (src != null && dst != null && !dst.isRenderbuffer && !dst.isDepth && dst.bpp > 0 && cp.w > 0 && cp.h > 0) {
-                    int rowBytes = cp.bytesPerRow > 0 ? cp.bytesPerRow : cp.w * dst.bpp;
-                    int copyLen = (int) Math.min(src.size - cp.srcOff, (long) rowBytes * cp.h * cp.layers);
+                    // dst.bpp is a block's bytes in a compressed format, whose rows are rows of 4x4 blocks.
+                    int blocksX = dst.isCompressed ? (cp.w + 3) / 4 : cp.w;
+                    int rows = dst.isCompressed ? (cp.h + 3) / 4 : cp.h;
+                    int rowBytes = cp.bytesPerRow > 0 ? cp.bytesPerRow : blocksX * dst.bpp;
+                    // From one layer, face or slice to the next.
+                    int imageBytes = rowBytes * Math.max(cp.rowsPerImage, rows);
+                    int copyLen = (int) Math.min(src.size - cp.srcOff,
+                            (long) imageBytes * (cp.layers - 1) + (long) rowBytes * (rows - 1) + blocksX * dst.bpp);
                     if (copyLen > 0) {
                         GLES30.glBindBuffer(GLES30.GL_COPY_READ_BUFFER, src.glId);
                         java.nio.Buffer mapped = GLES30.glMapBufferRange(
@@ -2445,21 +2451,17 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                             }
                             GLES30.glBindTexture(dst.target, dst.glId);
                             GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1);
-                            int rowPixels = (cp.bytesPerRow > 0 && cp.bytesPerRow != cp.w * dst.bpp) ? cp.bytesPerRow / dst.bpp : 0;
-                            GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, rowPixels);
-                            GLES30.glPixelStorei(GLES30.GL_UNPACK_IMAGE_HEIGHT, cp.rowsPerImage > 0 ? cp.rowsPerImage : 0);
-                            if (dst.target == GLES30.GL_TEXTURE_2D_ARRAY || dst.target == GLES30.GL_TEXTURE_3D) {
+                            if (!dst.isCompressed && (dst.target == GLES30.GL_TEXTURE_2D_ARRAY || dst.target == GLES30.GL_TEXTURE_3D)) {
+                                int rowPixels = (cp.bytesPerRow > 0 && cp.bytesPerRow != cp.w * dst.bpp) ? cp.bytesPerRow / dst.bpp : 0;
+                                GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, rowPixels);
+                                GLES30.glPixelStorei(GLES30.GL_UNPACK_IMAGE_HEIGHT, cp.rowsPerImage > 0 ? cp.rowsPerImage : 0);
                                 GLES30.glTexSubImage3D(dst.target, cp.dstMip, cp.dx, cp.dy, cp.dstLayer, cp.w, cp.h, cp.layers,
                                         dst.pixelFormat, dst.pixelType, upload);
-                            } else if (dst.target == GLES30.GL_TEXTURE_CUBE_MAP) {
-                                GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_CUBE_MAP_POSITIVE_X + Math.min(cp.dstLayer, 5),
-                                        cp.dstMip, cp.dx, cp.dy, cp.w, cp.h, dst.pixelFormat, dst.pixelType, upload);
+                                GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, 0);
+                                GLES30.glPixelStorei(GLES30.GL_UNPACK_IMAGE_HEIGHT, 0);
                             } else {
-                                GLES30.glTexSubImage2D(GLES30.GL_TEXTURE_2D, cp.dstMip, cp.dx, cp.dy, cp.w, cp.h,
-                                        dst.pixelFormat, dst.pixelType, upload);
+                                copyImages(dst, cp, (ByteBuffer) upload, blocksX * dst.bpp, rows, rowBytes, imageBytes);
                             }
-                            GLES30.glPixelStorei(GLES30.GL_UNPACK_ROW_LENGTH, 0);
-                            GLES30.glPixelStorei(GLES30.GL_UNPACK_IMAGE_HEIGHT, 0);
                             GLES30.glBindTexture(dst.target, 0);
                             GLES30.glUnmapBuffer(GLES30.GL_COPY_READ_BUFFER);
                         }
@@ -2471,6 +2473,17 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
             case COPY_TEXTURE_TO_TEXTURE: {
                 TextureObj src = textures.get(cp.srcId);
                 TextureObj dst = textures.get(cp.dstId);
+                if (src != null && dst != null && (src.isCompressed || dst.isCompressed || src.sampleCount > 1)) {
+                    // A framebuffer takes no compressed texture and a multisampled one takes no blit.
+                    if (!es32) {
+                        emitError(generation, ERR_UNSUPPORTED, "CopyTextureToTexture: " + (src.sampleCount > 1 ? "multisampled" : "compressed")
+                                + " textures need OpenGL ES 3.2");
+                        break;
+                    }
+                    GLES32.glCopyImageSubData(src.glId, src.target, cp.srcMip, cp.sx, cp.sy, cp.srcLayer,
+                            dst.glId, dst.target, cp.dstMip, cp.dx, cp.dy, cp.dstLayer, cp.w, cp.h, cp.layers);
+                    break;
+                }
                 if (src != null && dst != null && cp.w > 0 && cp.h > 0) {
                     if (readFbo == 0) {
                         int[] ids = new int[1];
@@ -2483,19 +2496,59 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                         drawFbo = ids[0];
                     }
                     GLES30.glDisable(GLES30.GL_SCISSOR_TEST);
-                    int attachment = src.isDepth ? GLES30.GL_DEPTH_ATTACHMENT : GLES30.GL_COLOR_ATTACHMENT0;
-                    int mask = src.isDepth ? GLES30.GL_DEPTH_BUFFER_BIT : GLES30.GL_COLOR_BUFFER_BIT;
+                    int attachment = GLES30.GL_COLOR_ATTACHMENT0;
+                    int mask = GLES30.GL_COLOR_BUFFER_BIT;
+                    if (src.isDepth) {
+                        attachment = GLES30.GL_DEPTH_ATTACHMENT;
+                        mask = GLES30.GL_DEPTH_BUFFER_BIT;
+                        if (src.format == FORMAT_DEPTH24_PLUS_STENCIL8) {
+                            attachment = GLES30.GL_DEPTH_STENCIL_ATTACHMENT;
+                            mask |= GLES30.GL_STENCIL_BUFFER_BIT;
+                        }
+                    }
+                    GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, readFbo);
+                    GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, drawFbo);
+                    if (src.isDepth) {
+                        // What an earlier copy left attached need not fit a depth buffer.
+                        detachFromFbos(GLES30.GL_COLOR_ATTACHMENT0);
+                    }
                     for (int l = 0; l < cp.layers; l++) {
-                        GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, readFbo);
                         attachTextureToFbo(GLES30.GL_READ_FRAMEBUFFER, attachment, src, cp.srcMip, cp.srcLayer + l);
-                        GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, drawFbo);
                         attachTextureToFbo(GLES30.GL_DRAW_FRAMEBUFFER, attachment, dst, cp.dstMip, cp.dstLayer + l);
                         GLES30.glBlitFramebuffer(cp.sx, cp.sy, cp.sx + cp.w, cp.sy + cp.h, cp.dx, cp.dy, cp.dx + cp.w, cp.dy + cp.h,
                                 mask, GLES30.GL_NEAREST);
                     }
+                    if (src.isDepth) {
+                        detachFromFbos(attachment);
+                    }
                     GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
                 }
                 break;
+            }
+        }
+    }
+
+    /** Uploads a buffer copy image by image without the gaps between its rows, as OpenGL ES has no row length for compressed pixels and takes a cube's faces one by one. */
+    private static void copyImages(TextureObj dst, CopyOp cp, ByteBuffer pixels, int row, int rows, int rowBytes, int imageBytes) {
+        ByteBuffer packed = ByteBuffer.allocateDirect(row * rows);
+        byte[] line = new byte[row];
+        for (int l = 0; l < cp.layers; l++) {
+            packed.clear();
+            for (int y = 0; y < rows; y++) {
+                pixels.position(l * imageBytes + y * rowBytes);
+                pixels.get(line);
+                packed.put(line);
+            }
+            packed.flip();
+            int target = dst.target == GLES30.GL_TEXTURE_CUBE_MAP
+                    ? GLES30.GL_TEXTURE_CUBE_MAP_POSITIVE_X + Math.min(cp.dstLayer + l, 5) : dst.target;
+            if (!dst.isCompressed) {
+                GLES30.glTexSubImage2D(target, cp.dstMip, cp.dx, cp.dy, cp.w, cp.h, dst.pixelFormat, dst.pixelType, packed);
+            } else if (target == GLES30.GL_TEXTURE_2D_ARRAY) {
+                GLES30.glCompressedTexSubImage3D(target, cp.dstMip, cp.dx, cp.dy, cp.dstLayer + l,
+                        cp.w, cp.h, 1, dst.internalFormat, row * rows, packed);
+            } else {
+                GLES30.glCompressedTexSubImage2D(target, cp.dstMip, cp.dx, cp.dy, cp.w, cp.h, dst.internalFormat, row * rows, packed);
             }
         }
     }
@@ -3117,7 +3170,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
     private void applyColorTargets(ColorTarget[] targets) {
         for (int i = 0; i < targets.length; i++) {
             ColorTarget t = targets[i];
-            if (!indexedBlendCore) {
+            if (!es32) {
                 GLES31Ext.glColorMaskiEXT(i, (t.writeMask & 1) != 0, (t.writeMask & 2) != 0,
                         (t.writeMask & 4) != 0, (t.writeMask & 8) != 0);
                 if (t.blendEnabled) {
@@ -3673,6 +3726,11 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
         } else {
             GLES30.glDeleteTextures(1, new int[] {tex.glId}, 0);
         }
+    }
+
+    private static void detachFromFbos(int attachment) {
+        GLES30.glFramebufferTexture2D(GLES30.GL_READ_FRAMEBUFFER, attachment, GLES30.GL_TEXTURE_2D, 0, 0);
+        GLES30.glFramebufferTexture2D(GLES30.GL_DRAW_FRAMEBUFFER, attachment, GLES30.GL_TEXTURE_2D, 0, 0);
     }
 
     private static void attachTextureToFbo(int fboTarget, int attachment, TextureObj tex, int mip, int layer) {

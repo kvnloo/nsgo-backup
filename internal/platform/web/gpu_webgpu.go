@@ -1277,17 +1277,14 @@ func (b *webgpuBackend) execCopy(enc js.Value, cp driver.GPUCopyOp) {
 		if !ok1 || !ok2 {
 			return
 		}
-		bpp := dst.desc.Format.BytesPerPixel()
-		if bpp == 0 {
-			bpp = 4
-		}
+		bw, bh := dst.desc.Format.BlockSize()
 		bpr := cp.SrcLayout.BytesPerRow
 		if bpr == 0 {
-			bpr = cp.Width * bpp
+			bpr = (cp.Width + bw - 1) / bw * dst.desc.Format.BytesPerBlock()
 		}
 		rows := cp.SrcLayout.RowsPerImage
 		if rows == 0 {
-			rows = cp.Height
+			rows = (cp.Height + bh - 1) / bh
 		}
 		srcObj := map[string]any{
 			"buffer":       src.gpuBuf,

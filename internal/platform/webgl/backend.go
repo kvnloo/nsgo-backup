@@ -1058,24 +1058,8 @@ func (b *Backend) execOp(op driver.GPUResourceOp) {
 			if err != nil || len(packed) == 0 {
 				return
 			}
-			arr := js.Global().Get("Uint8Array").New(len(packed))
-			js.CopyBytesToJS(arr, packed)
 			gl.Call("bindTexture", int(tex.target), tex.glTex)
-			switch tex.desc.Dimension {
-			case driver.GPUDimCube:
-				face := glTextureCubeMapPosX + op.TextureDst.ArrayLayer
-				gl.Call("compressedTexSubImage2D", int(face), int(op.TextureDst.MipLevel),
-					int(op.TextureDst.OriginX), int(op.TextureDst.OriginY), int(w), int(h),
-					int(tex.info.InternalFormat), arr)
-			case driver.GPUDim2DArray:
-				gl.Call("compressedTexSubImage3D", int(glTexture2DArray), int(op.TextureDst.MipLevel),
-					int(op.TextureDst.OriginX), int(op.TextureDst.OriginY), int(op.TextureDst.ArrayLayer),
-					int(w), int(h), 1, int(tex.info.InternalFormat), arr)
-			default:
-				gl.Call("compressedTexSubImage2D", int(glTexture2D), int(op.TextureDst.MipLevel),
-					int(op.TextureDst.OriginX), int(op.TextureDst.OriginY), int(w), int(h),
-					int(tex.info.InternalFormat), arr)
-			}
+			b.compressedSubImage(tex, op.TextureDst, w, h, packed)
 			gl.Call("bindTexture", int(tex.target), js.Null())
 			return
 		}
@@ -1372,12 +1356,16 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 		if !ok1 || !ok2 || dst.isRB {
 			return
 		}
+		if dst.info.IsCompressed {
+			b.copyBufferToCompressed(src, dst, cp)
+			return
+		}
 		srcBuf, srcOffset := src.glBuf, int(cp.SrcLayout.Offset)
 		if dst.desc.Format.IsBGRA() {
 			if cp.SrcLayout.Offset >= src.size {
 				return
 			}
-			srcBuf, srcOffset = b.swapBufferRB(src, cp), 0
+			srcBuf, srcOffset = b.swapBufferRB(src, dst.desc.Format, cp), 0
 			defer gl.Call("deleteBuffer", srcBuf)
 		}
 		gl.Call("bindBuffer", int(glPixelUnpackBuffer), srcBuf)
@@ -1391,28 +1379,31 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 			gl.Call("pixelStorei", int(glUnpackRowLength), int(cp.SrcLayout.BytesPerRow/bpp))
 		}
 		switch dst.desc.Dimension {
-		case driver.GPUDim2DArray:
-			gl.Call("texSubImage3D", int(glTexture2DArray), int(cp.DstTex.MipLevel),
-				int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.DstTex.ArrayLayer),
-				int(cp.Width), int(cp.Height), int(max(cp.Layers, 1)),
-				int(dst.info.Format), int(dst.info.Type), srcOffset)
-		case driver.GPUDim3D:
+		case driver.GPUDimCube:
+			// WebGL uploads a cube's faces one by one.
+			image := int(max(cp.SrcLayout.BytesPerRow, cp.Width*bpp)) * int(max(cp.SrcLayout.RowsPerImage, cp.Height))
+			for l := range max(cp.Layers, 1) {
+				gl.Call("texSubImage2D", int(glTextureCubeMapPosX+cp.DstTex.ArrayLayer+l), int(cp.DstTex.MipLevel),
+					int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.Width), int(cp.Height),
+					int(dst.info.Format), int(dst.info.Type), srcOffset+int(l)*image)
+			}
+		case driver.GPUDim2DArray, driver.GPUDim3D:
+			z := cp.DstTex.ArrayLayer
+			if dst.desc.Dimension == driver.GPUDim3D {
+				z = cp.DstTex.OriginZ
+			}
 			if cp.SrcLayout.RowsPerImage > 0 {
 				gl.Call("pixelStorei", int(glUnpackImageHeight), int(cp.SrcLayout.RowsPerImage))
 			}
-			gl.Call("texSubImage3D", int(glTexture3D), int(cp.DstTex.MipLevel),
-				int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.DstTex.OriginZ),
+			gl.Call("texSubImage3D", int(dst.target), int(cp.DstTex.MipLevel),
+				int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(z),
 				int(cp.Width), int(cp.Height), int(max(cp.Layers, 1)),
 				int(dst.info.Format), int(dst.info.Type), srcOffset)
 			if cp.SrcLayout.RowsPerImage > 0 {
 				gl.Call("pixelStorei", int(glUnpackImageHeight), 0)
 			}
 		default:
-			faceTarget := dst.target
-			if dst.desc.Dimension == driver.GPUDimCube {
-				faceTarget = glTextureCubeMapPosX + cp.DstTex.ArrayLayer
-			}
-			gl.Call("texSubImage2D", int(faceTarget), int(cp.DstTex.MipLevel),
+			gl.Call("texSubImage2D", int(dst.target), int(cp.DstTex.MipLevel),
 				int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.Width), int(cp.Height),
 				int(dst.info.Format), int(dst.info.Type), srcOffset)
 		}
@@ -1426,11 +1417,40 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 		if !ok1 || !ok2 {
 			return
 		}
+		if multisampled := src.desc.SampleCount > 1; multisampled || src.info.IsCompressed || dst.info.IsCompressed {
+			// A framebuffer takes no compressed texture, a multisampled one takes no blit, and WebGL has no other copy.
+			what := "compressed"
+			if multisampled {
+				what = "multisampled"
+			}
+			if ev := b.ctrl.MakeError(driver.GPUErrorUnsupported, "CopyTextureToTexture: WebGL 2 copies no "+what+" textures"); ev != nil && b.emit != nil {
+				b.emit(ev)
+			}
+			return
+		}
 		rfbo := b.ensureReadFBO()
 		dfbo := b.ensureDrawFBO()
 		gl.Call("disable", int(glScissorTest))
 		gl.Call("bindFramebuffer", int(glReadFramebuffer), rfbo)
 		gl.Call("bindFramebuffer", int(glDrawFramebuffer), dfbo)
+		attachment, mask := glColorAttachment0, glColorBufferBit
+		if src.desc.Format.IsDepthStencil() {
+			attachment, mask = glDepthAttachment, glDepthBufferBit
+			if src.desc.Format.HasStencil() {
+				attachment, mask = glDepthStencilAttach, mask|glStencilBufferBit
+			}
+			// The color images of earlier copies may be of another size.
+			b.attachTextureToFBO(glReadFramebuffer, glColorAttachment0, nil, 0, 0)
+			b.attachTextureToFBO(glDrawFramebuffer, glColorAttachment0, nil, 0, 0)
+			defer func() {
+				gl.Call("bindFramebuffer", int(glReadFramebuffer), rfbo)
+				gl.Call("bindFramebuffer", int(glDrawFramebuffer), dfbo)
+				b.attachTextureToFBO(glReadFramebuffer, attachment, nil, 0, 0)
+				b.attachTextureToFBO(glDrawFramebuffer, attachment, nil, 0, 0)
+				gl.Call("bindFramebuffer", int(glReadFramebuffer), b.target)
+				gl.Call("bindFramebuffer", int(glDrawFramebuffer), b.target)
+			}()
+		}
 		layers := max(cp.Layers, 1)
 		for l := range layers {
 			srcLayer := cp.SrcTex.ArrayLayer + l
@@ -1441,31 +1461,73 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 			if dst.desc.Dimension == driver.GPUDim3D {
 				dstLayer = cp.DstTex.OriginZ + l
 			}
-			b.attachTextureToFBO(glReadFramebuffer, glColorAttachment0, src, cp.SrcTex.MipLevel, srcLayer)
-			b.attachTextureToFBO(glDrawFramebuffer, glColorAttachment0, dst, cp.DstTex.MipLevel, dstLayer)
+			b.attachTextureToFBO(glReadFramebuffer, attachment, src, cp.SrcTex.MipLevel, srcLayer)
+			b.attachTextureToFBO(glDrawFramebuffer, attachment, dst, cp.DstTex.MipLevel, dstLayer)
 			gl.Call("blitFramebuffer",
 				int(cp.SrcTex.OriginX), int(cp.SrcTex.OriginY), int(cp.SrcTex.OriginX+cp.Width), int(cp.SrcTex.OriginY+cp.Height),
 				int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.DstTex.OriginX+cp.Width), int(cp.DstTex.OriginY+cp.Height),
-				int(glColorBufferBit), int(glNearest))
+				int(mask), int(glNearest))
 		}
 		gl.Call("bindFramebuffer", int(glReadFramebuffer), b.target)
 		gl.Call("bindFramebuffer", int(glDrawFramebuffer), b.target)
 	}
 }
 
-// swapBufferRB makes a buffer of the pixels cp, a copy to a texture, reads from src, with red and blue swapped, as WebGL reads no BGRA pixels.
-func (b *Backend) swapBufferRB(src *gl2Buffer, cp driver.GPUCopyOp) js.Value {
-	row := uint64(cp.SrcLayout.BytesPerRow)
-	if row == 0 {
-		row = uint64(cp.Width) * 4
-	}
-	size := min(row*uint64(max(cp.SrcLayout.RowsPerImage, cp.Height))*uint64(max(cp.Layers, 1)), src.size-cp.SrcLayout.Offset)
-	arr := js.Global().Get("Uint8Array").New(int(size))
+// readCopySource reads the bytes cp, a copy to a texture of format, takes from src, whose end is past their offset, and returns how many are from one image to the next.
+func (b *Backend) readCopySource(src *gl2Buffer, format driver.GPUTextureFormat, cp driver.GPUCopyOp) ([]byte, uint64) {
+	bw, bh := format.BlockSize()
+	image := uint64(max(cp.SrcLayout.BytesPerRow, (cp.Width+bw-1)/bw*format.BytesPerBlock())) * uint64(max(cp.SrcLayout.RowsPerImage, (cp.Height+bh-1)/bh))
+	data := make([]byte, min(image*uint64(max(cp.Layers, 1)), src.size-cp.SrcLayout.Offset))
+	arr := js.Global().Get("Uint8Array").New(len(data))
 	b.gl.Call("bindBuffer", int(glCopyReadBuffer), src.glBuf)
 	b.gl.Call("getBufferSubData", int(glCopyReadBuffer), int(cp.SrcLayout.Offset), arr)
 	b.gl.Call("bindBuffer", int(glCopyReadBuffer), js.Null())
-	pixels := make([]byte, size)
-	js.CopyBytesToGo(pixels, arr)
+	js.CopyBytesToGo(data, arr)
+	return data, image
+}
+
+// copyBufferToCompressed uploads cp's blocks through the CPU, as WebGL has no row length for compressed pixels.
+func (b *Backend) copyBufferToCompressed(src *gl2Buffer, dst *gl2Texture, cp driver.GPUCopyOp) {
+	if cp.SrcLayout.Offset >= src.size {
+		return
+	}
+	data, image := b.readCopySource(src, dst.desc.Format, cp)
+	b.gl.Call("bindTexture", int(dst.target), dst.glTex)
+	defer b.gl.Call("bindTexture", int(dst.target), js.Null())
+	for l := range max(cp.Layers, 1) {
+		packed, err := driver.PackCompressedBlocks(dst.desc.Format, cp.Width, cp.Height, driver.GPUDataLayout{Offset: uint64(l) * image, BytesPerRow: cp.SrcLayout.BytesPerRow}, data)
+		if err != nil {
+			return
+		}
+		at := cp.DstTex
+		at.ArrayLayer += l
+		b.compressedSubImage(dst, at, cp.Width, cp.Height, packed)
+	}
+}
+
+// compressedSubImage uploads w by h texels of packed blocks into one image of tex, which is bound.
+func (b *Backend) compressedSubImage(tex *gl2Texture, dst driver.GPUTextureCopy, w, h uint32, packed []byte) {
+	arr := js.Global().Get("Uint8Array").New(len(packed))
+	js.CopyBytesToJS(arr, packed)
+	if tex.desc.Dimension == driver.GPUDim2DArray {
+		b.gl.Call("compressedTexSubImage3D", int(glTexture2DArray), int(dst.MipLevel),
+			int(dst.OriginX), int(dst.OriginY), int(dst.ArrayLayer),
+			int(w), int(h), 1, int(tex.info.InternalFormat), arr)
+		return
+	}
+	target := tex.target
+	if tex.desc.Dimension == driver.GPUDimCube {
+		target = glTextureCubeMapPosX + dst.ArrayLayer
+	}
+	b.gl.Call("compressedTexSubImage2D", int(target), int(dst.MipLevel),
+		int(dst.OriginX), int(dst.OriginY), int(w), int(h),
+		int(tex.info.InternalFormat), arr)
+}
+
+// swapBufferRB makes a buffer of the pixels cp, a copy to a texture, reads from src, with red and blue swapped, as WebGL reads no BGRA pixels.
+func (b *Backend) swapBufferRB(src *gl2Buffer, format driver.GPUTextureFormat, cp driver.GPUCopyOp) js.Value {
+	pixels, _ := b.readCopySource(src, format, cp)
+	arr := js.Global().Get("Uint8Array").New(len(pixels))
 	js.CopyBytesToJS(arr, driver.GPUSwapRB(pixels))
 	buf := b.gl.Call("createBuffer")
 	b.gl.Call("bindBuffer", int(glPixelUnpackBuffer), buf)

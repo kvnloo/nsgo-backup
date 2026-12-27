@@ -66,6 +66,18 @@ func (t *softTexture) level(layer, mip uint32) *softTexture {
 	return t.sub[layer*t.mips+mip]
 }
 
+// image returns the level that holds image l of a copy from c on, a layer or face or a 3D texture's slice, and the slice in it, or nil past the end.
+func (t *softTexture) image(c GPUTextureCopy, l uint32) (*softTexture, int) {
+	if t.desc.Dimension != GPUDim3D {
+		return t.level(c.ArrayLayer+l, c.MipLevel), 0
+	}
+	lv := t.level(0, c.MipLevel)
+	if lv == nil || c.OriginZ+l >= max(lv.desc.Depth, 1) {
+		return nil, 0
+	}
+	return lv, int(c.OriginZ + l)
+}
+
 func newSoftTextureLevel(desc GPUTextureDesc, w, h, samples int) *softTexture {
 	desc.Width, desc.Height, desc.Depth, desc.Layers, desc.MipLevels = uint32(w), uint32(h), 1, 1, 1
 	st := &softTexture{desc: desc, samples: samples}
@@ -870,8 +882,12 @@ func (d *GPUSoftwareDevice) execOp(op GPUResourceOp) (*GPUSoftReadback, error) {
 		if tex.desc.Format.IsCompressed() {
 			regionW := tex.desc.Width - op.TextureDst.OriginX
 			regionH := tex.desc.Height - op.TextureDst.OriginY
+			bw, bh := tex.desc.Format.BlockSize()
+			// As on the native backends, rows shorter than the texture's write only their blocks.
+			if blocks := op.DataLayout.BytesPerRow / tex.desc.Format.BytesPerBlock(); blocks > 0 {
+				regionW = min(regionW, blocks*bw)
+			}
 			if op.DataLayout.RowsPerImage > 0 {
-				_, bh := tex.desc.Format.BlockSize()
 				if op.DataLayout.RowsPerImage*bh < regionH {
 					regionH = op.DataLayout.RowsPerImage * bh
 				}
@@ -1250,7 +1266,20 @@ func (d *GPUSoftwareDevice) execCopy(cp GPUCopyOp) error {
 			return fmt.Errorf("gpu: CopyBufferToTexture references unknown resource")
 		}
 		if t.desc.Format.IsCompressed() {
-			return decodeCompressedIntoTexture(t, cp.DstTex.OriginX, cp.DstTex.OriginY, cp.Width, cp.Height, cp.SrcLayout, s.data)
+			bw, bh := t.desc.Format.BlockSize()
+			layout := cp.SrcLayout
+			image := uint64(max(layout.BytesPerRow, (cp.Width+bw-1)/bw*t.desc.Format.BytesPerBlock())) * uint64(max(layout.RowsPerImage, (cp.Height+bh-1)/bh))
+			for l := range max(cp.Layers, 1) {
+				t := tb.level(cp.DstTex.ArrayLayer+l, cp.DstTex.MipLevel)
+				if t == nil {
+					return fmt.Errorf("gpu: CopyBufferToTexture subresource out of bounds")
+				}
+				if err := decodeCompressedIntoTexture(t, cp.DstTex.OriginX, cp.DstTex.OriginY, cp.Width, cp.Height, layout, s.data); err != nil {
+					return err
+				}
+				layout.Offset += image
+			}
+			return nil
 		}
 		bpp := int(t.desc.Format.BytesPerPixel())
 		if bpp == 0 {
@@ -1270,15 +1299,14 @@ func (d *GPUSoftwareDevice) execCopy(cp GPUCopyOp) error {
 		}
 		src = src[cp.SrcLayout.Offset:]
 		dw, dh := int(t.desc.Width), int(t.desc.Height)
-		dd := int(max(t.desc.Depth, 1))
-		ox, oy, oz := int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.DstTex.OriginZ)
-		depth := 1
-		if tb.desc.Dimension == GPUDim3D {
-			depth = int(max(cp.Layers, 1))
-		}
+		ox, oy := int(cp.DstTex.OriginX), int(cp.DstTex.OriginY)
 		sliceStride := stride * max(rowsPerImage, 1)
-		for z := 0; z < depth && oz+z < dd; z++ {
-			sliceStart := z * sliceStride
+		for l := range max(cp.Layers, 1) {
+			t, z := tb.image(cp.DstTex, l)
+			if t == nil {
+				return fmt.Errorf("gpu: CopyBufferToTexture subresource out of bounds")
+			}
+			sliceStart := int(l) * sliceStride
 			for y := 0; y < int(cp.Height) && oy+y < dh; y++ {
 				rowStart := sliceStart + y*stride
 				if rowStart >= len(src) {
@@ -1289,7 +1317,7 @@ func (d *GPUSoftwareDevice) execCopy(cp GPUCopyOp) error {
 					if si+bpp > len(src) {
 						break
 					}
-					t.storeTexel(((oz+z)*dh+(oy+y))*dw+(ox+x), quantizeColorForFormat(t.desc.Format, decodePixelBytes(src[si:si+bpp], t.desc.Format)))
+					t.storeTexel((z*dh+(oy+y))*dw+(ox+x), quantizeColorForFormat(t.desc.Format, decodePixelBytes(src[si:si+bpp], t.desc.Format)))
 				}
 			}
 		}
@@ -1299,22 +1327,13 @@ func (d *GPUSoftwareDevice) execCopy(cp GPUCopyOp) error {
 		if !ok1 || !ok2 {
 			return fmt.Errorf("gpu: CopyTextureToTexture references unknown texture")
 		}
-		if sb.desc.Dimension == GPUDim3D || tb.desc.Dimension == GPUDim3D {
-			s, t := sb.level(cp.SrcTex.ArrayLayer, cp.SrcTex.MipLevel), tb.level(cp.DstTex.ArrayLayer, cp.DstTex.MipLevel)
+		for l := range max(cp.Layers, 1) {
+			s, sz := sb.image(cp.SrcTex, l)
+			t, tz := tb.image(cp.DstTex, l)
 			if s == nil || t == nil {
 				return fmt.Errorf("gpu: CopyTextureToTexture subresource out of bounds")
 			}
-			if err := copySoftTextureRegion3D(s, t, cp); err != nil {
-				return err
-			}
-			return nil
-		}
-		for l := uint32(0); l < max(cp.Layers, 1); l++ {
-			s, t := sb.level(cp.SrcTex.ArrayLayer+l, cp.SrcTex.MipLevel), tb.level(cp.DstTex.ArrayLayer+l, cp.DstTex.MipLevel)
-			if s == nil || t == nil {
-				return fmt.Errorf("gpu: CopyTextureToTexture subresource out of bounds")
-			}
-			if err := copySoftTextureRegion(s, t, cp); err != nil {
+			if err := copySoftTextureRegion(s, t, sz, tz, cp); err != nil {
 				return err
 			}
 		}
@@ -1355,29 +1374,6 @@ func downsampleSoftLevel3D(src, dst *softTexture) {
 	}
 }
 
-func copySoftTextureRegion3D(s, t *softTexture, cp GPUCopyOp) error {
-	if s.color == nil || t.color == nil {
-		return fmt.Errorf("gpu: CopyTextureToTexture format mismatch")
-	}
-	sw, sh, sd := int(s.desc.Width), int(s.desc.Height), int(max(s.desc.Depth, 1))
-	dw, dh, dd := int(t.desc.Width), int(t.desc.Height), int(max(t.desc.Depth, 1))
-	cw := min(int(cp.Width), sw-min(int(cp.SrcTex.OriginX), sw), dw-min(int(cp.DstTex.OriginX), dw))
-	ch := min(int(cp.Height), sh-min(int(cp.SrcTex.OriginY), sh), dh-min(int(cp.DstTex.OriginY), dh))
-	cd := min(int(max(cp.Layers, 1)), sd-min(int(cp.SrcTex.OriginZ), sd), dd-min(int(cp.DstTex.OriginZ), dd))
-	sn := max(s.samples, 1)
-	for z := range cd {
-		for y := range ch {
-			for x := range cw {
-				sp := ((int(cp.SrcTex.OriginZ)+z)*sh+int(cp.SrcTex.OriginY)+y)*sw + int(cp.SrcTex.OriginX) + x
-				dp := ((int(cp.DstTex.OriginZ)+z)*dh+int(cp.DstTex.OriginY)+y)*dw + int(cp.DstTex.OriginX) + x
-				si := sp * sn * 4
-				t.storeTexel(dp, quantizeColorForFormat(t.desc.Format, [4]float32{s.color[si], s.color[si+1], s.color[si+2], s.color[si+3]}))
-			}
-		}
-	}
-	return nil
-}
-
 // downsampleSoftLevel fills dst with a 2x2 box filter of src. Colors are stored linear, so sRGB formats are averaged in linear space before quantizing for dst's format.
 func downsampleSoftLevel(src, dst *softTexture) {
 	if src == nil || dst == nil || src.color == nil || dst.color == nil {
@@ -1402,20 +1398,23 @@ func downsampleSoftLevel(src, dst *softTexture) {
 	}
 }
 
-// copySoftTextureRegion copies a cp.Width x cp.Height region between two single-subresource texture views, clipped to both.
-func copySoftTextureRegion(s, t *softTexture, cp GPUCopyOp) error {
+// copySoftTextureRegion copies a cp.Width x cp.Height region from slice sz of s to slice tz of t, two single-subresource texture views, clipped to both.
+func copySoftTextureRegion(s, t *softTexture, sz, tz int, cp GPUCopyOp) error {
 	cp.Width = min(cp.Width, s.desc.Width-min(cp.SrcTex.OriginX, s.desc.Width), t.desc.Width-min(cp.DstTex.OriginX, t.desc.Width))
 	cp.Height = min(cp.Height, s.desc.Height-min(cp.SrcTex.OriginY, s.desc.Height), t.desc.Height-min(cp.DstTex.OriginY, t.desc.Height))
 	sw, dw := int(s.desc.Width), int(t.desc.Width)
+	n := max(s.samples, 1)
+	if n != max(t.samples, 1) {
+		return fmt.Errorf("gpu: CopyTextureToTexture between %d and %d samples", n, max(t.samples, 1))
+	}
 	if s.depth != nil && t.depth != nil {
-		sn, tn := max(s.samples, 1), max(t.samples, 1)
 		for y := range int(cp.Height) {
-			for x := range int(cp.Width) {
-				v := s.depth[((int(cp.SrcTex.OriginY)+y)*sw+int(cp.SrcTex.OriginX)+x)*sn]
-				dp := (int(cp.DstTex.OriginY)+y)*dw + int(cp.DstTex.OriginX) + x
-				for k := range tn {
-					t.depth[dp*tn+k] = v
-				}
+			si := ((int(cp.SrcTex.OriginY)+y)*sw + int(cp.SrcTex.OriginX)) * n
+			di := ((int(cp.DstTex.OriginY)+y)*dw + int(cp.DstTex.OriginX)) * n
+			row := int(cp.Width) * n
+			copy(t.depth[di:di+row], s.depth[si:si+row])
+			if s.stencil != nil && t.stencil != nil {
+				copy(t.stencil[di:di+row], s.stencil[si:si+row])
 			}
 		}
 		return nil
@@ -1425,10 +1424,13 @@ func copySoftTextureRegion(s, t *softTexture, cp GPUCopyOp) error {
 	}
 	for y := range int(cp.Height) {
 		for x := range int(cp.Width) {
-			sp := (int(cp.SrcTex.OriginY)+y)*sw + int(cp.SrcTex.OriginX) + x
-			dp := (int(cp.DstTex.OriginY)+y)*dw + int(cp.DstTex.OriginX) + x
-			si := sp * max(s.samples, 1) * 4
-			t.storeTexel(dp, quantizeColorForFormat(t.desc.Format, [4]float32{s.color[si], s.color[si+1], s.color[si+2], s.color[si+3]}))
+			sp := (sz*int(s.desc.Height)+int(cp.SrcTex.OriginY)+y)*sw + int(cp.SrcTex.OriginX) + x
+			dp := (tz*int(t.desc.Height)+int(cp.DstTex.OriginY)+y)*dw + int(cp.DstTex.OriginX) + x
+			for k := range n {
+				si, di := (sp*n+k)*4, (dp*n+k)*4
+				q := quantizeColorForFormat(t.desc.Format, [4]float32{s.color[si], s.color[si+1], s.color[si+2], s.color[si+3]})
+				copy(t.color[di:di+4], q[:])
+			}
 		}
 	}
 	return nil

@@ -198,6 +198,7 @@ type wglGL struct {
 	compressedTexSubImage2D        uintptr
 	compressedTexImage3D           uintptr
 	compressedTexSubImage3D        uintptr
+	copyImageSubData               uintptr
 	texParameteri                  uintptr
 	genSamplers                    uintptr
 	deleteSamplers                 uintptr
@@ -354,6 +355,7 @@ func loadWGLProcs() (*wglGL, error) {
 	opt(&g.compressedTexSubImage2D, "glCompressedTexSubImage2D")
 	opt(&g.compressedTexImage3D, "glCompressedTexImage3D")
 	opt(&g.compressedTexSubImage3D, "glCompressedTexSubImage3D")
+	opt(&g.copyImageSubData, "glCopyImageSubData")
 	req(&g.texParameteri, "glTexParameteri")
 
 	req(&g.genSamplers, "glGenSamplers")
@@ -645,6 +647,12 @@ func (g *wglGL) CompressedTexSubImage3D(target uint32, level, x, y, z, width, he
 		syscall.SyscallN(g.compressedTexSubImage3D, uintptr(target), uintptr(level), uintptr(x), uintptr(y), uintptr(z), uintptr(width), uintptr(height), uintptr(depth), uintptr(format), uintptr(imageSize), wglSlicePtr(data))
 		runtime.KeepAlive(data)
 	}
+}
+
+// SupportsCopyImage reports whether the function is there, as it is in every OpenGL 4.3 context, the least a wglGL runs on.
+func (g *wglGL) SupportsCopyImage() bool { return g.copyImageSubData != 0 }
+func (g *wglGL) CopyImageSubData(src, srcTarget uint32, srcLevel, srcX, srcY, srcZ int32, dst, dstTarget uint32, dstLevel, dstX, dstY, dstZ, width, height, depth int32) {
+	syscall.SyscallN(g.copyImageSubData, uintptr(src), uintptr(srcTarget), uintptr(srcLevel), uintptr(srcX), uintptr(srcY), uintptr(srcZ), uintptr(dst), uintptr(dstTarget), uintptr(dstLevel), uintptr(dstX), uintptr(dstY), uintptr(dstZ), uintptr(width), uintptr(height), uintptr(depth))
 }
 func (g *wglGL) TexParameteri(target, pname uint32, param int32) {
 	syscall.SyscallN(g.texParameteri, uintptr(target), uintptr(pname), uintptr(param))

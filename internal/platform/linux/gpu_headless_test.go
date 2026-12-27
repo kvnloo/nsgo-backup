@@ -68,3 +68,12 @@ func TestEGLLibrariesLoad(t *testing.T) {
 		})
 	}
 }
+
+// TestHeadlessGLCopiesEveryLayer holds OpenGL and OpenGL ES to copying every layer, face and slice asked for (#6699).
+func TestHeadlessGLCopiesEveryLayer(t *testing.T) {
+	for name, forceES := range map[string]bool{"opengl": false, "opengles": true} {
+		t.Run(name, func(t *testing.T) {
+			gputest.CheckCopies(t, newTestGLRenderer(t, 1, 1, forceES))
+		})
+	}
+}

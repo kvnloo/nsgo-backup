@@ -29,7 +29,13 @@ func (h d3d11Host) NewGPUHeadless(cfg driver.GPUViewConfig, width, height int, e
 }
 
 // TestD3D11KeepsTheChannelOrder holds Direct3D 11, on the machine's adapter and on WARP, to one order of red and blue in every upload, copy and readback (#5325).
-func TestD3D11KeepsTheChannelOrder(t *testing.T) {
+func TestD3D11KeepsTheChannelOrder(t *testing.T) { onEveryD3D11(t, gputest.CheckChannelOrder) }
+
+// TestD3D11CopiesEveryLayer holds Direct3D 11, on the machine's adapter and on WARP, to copying every layer, face and slice asked for (#6699).
+func TestD3D11CopiesEveryLayer(t *testing.T) { onEveryD3D11(t, gputest.CheckCopies) }
+
+// onEveryD3D11 runs check on Direct3D 11 on the machine's adapter and on WARP.
+func onEveryD3D11(t *testing.T, check func(*testing.T, gputest.Renderer)) {
 	if err := d3dCompile.Find(); err != nil {
 		t.Skip(err)
 	}
@@ -47,7 +53,7 @@ func TestD3D11KeepsTheChannelOrder(t *testing.T) {
 			}
 			defer r.Close()
 			t.Logf("%+v", r.Device().Adapter())
-			gputest.CheckChannelOrder(t, r)
+			check(t, r)
 		})
 	}
 }
