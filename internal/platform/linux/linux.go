@@ -234,6 +234,10 @@ type window struct {
 	// watchedRoot is the window whose focus the surface follows, once
 	// mapped in one.
 	watchedRoot uintptr
+	// awake is the one-line field whose caret GTK has, and pressing the press being handled (entrycaret.go).
+	awake    *view
+	resting  map[*view]*entryCaret // the carets of one-line fields without the focus, kept off the view for its size
+	pressing entryPress
 	// language is what the menus say (driver.ItemDirection).
 	language string
 	// loopback are the auth sessions the default browser shows.

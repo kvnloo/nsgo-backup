@@ -234,7 +234,11 @@ func (w *window) focusCommand(v *view, selectionSet bool) {
 	}
 	w.setControlFocus(nil)
 	w.setEditorFocusable(v, true)
-	if gtkEntryGrabFocusWithoutSelecting(v.entry) != 0 && !selectionSet {
+	grabbed := gtkEntryGrabFocusWithoutSelecting(v.entry) != 0
+	if !w.entryRests(v) {
+		w.wakeCaret(v)
+	}
+	if grabbed && !selectionSet {
 		end := int32(utf8.RuneCountInString(w.editorText(v)))
 		gtkEditableSelectRegion(v.entry, end, end)
 	}

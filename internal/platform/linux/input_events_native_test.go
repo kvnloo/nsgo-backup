@@ -173,9 +173,6 @@ func TestInputAlignmentFollowsDirection(t *testing.T) {
 				}
 			}
 		}
-		if name == "one line" && gtkGetMinorVersion() < 18 {
-			continue // GtkText took the direction from the letters until 4.18
-		}
 		if right < p.width*9/10 {
 			t.Errorf("%s: the last line ends at %d of %d", name, right, p.width)
 		}

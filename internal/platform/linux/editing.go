@@ -171,6 +171,10 @@ func bindEditing() {
 		{&gtkLabelSetAttributes, "gtk_label_set_attributes"},
 		{&gtkLabelSetXalign, "gtk_label_set_xalign"},
 		{&gtkLabelSetYalign, "gtk_label_set_yalign"},
+		{&gtkWidgetGetAncestor, "gtk_widget_get_ancestor"},
+		{&gtkPopoverMenuGetType, "gtk_popover_menu_get_type"},
+		{&gdkSeatGetKeyboard, "gdk_seat_get_keyboard"},
+		{&gdkDeviceGetDirection, "gdk_device_get_direction"},
 		{&gtkStyleContextAddForDisplay, "gtk_style_context_add_provider_for_display"},
 		{&gtkStyleContextRemoveDisplay, "gtk_style_context_remove_provider_for_display"},
 	} {
@@ -375,14 +379,7 @@ func (w *window) configure(v *view, in *driver.InputConfig) {
 		if label := entryPlaceholder(v.entry); label != 0 {
 			setWidgetAttributes(label, in, in.Placeholder, w.runRises(in, in.Placeholder, driver.Auto), true)
 		}
-		switch in.Style.Align {
-		case driver.TextAlignCenter:
-			gtkEntrySetAlignment(v.entry, 0.5)
-		case driver.TextAlignEnd:
-			gtkEntrySetAlignment(v.entry, 1)
-		default:
-			gtkEntrySetAlignment(v.entry, 0)
-		}
+		w.alignEntry(v, w.editorText(v))
 	}
 	if in.Disabled && w.focus == v {
 		// GTK takes the focus from an editor it makes insensitive without its focus controller's leave, and that controller then reports no enter as the field takes the focus again, so the focus leaves first.
@@ -550,6 +547,7 @@ func (w *window) makeEditor(v *view, multiline bool) {
 			gSignalConnect(text, "paste-clipboard", cbPasteClipboard, w.handle)
 			w.entries[text] = v
 			trackAccessText(v, v.entry, text)
+			w.watchEntryAlign(text)
 		}
 		gtkWidgetSetName(v.entry, cstr(editorName(v)))
 	}
@@ -578,6 +576,10 @@ func (w *window) dropEditor(v *view) {
 	if w.caret.v == v {
 		w.stopCaretBlink()
 	}
+	if w.awake == v {
+		w.awake = nil
+	}
+	delete(w.resting, v)
 	v.preedit.Reset()
 	w.setNativeTarget(v, false)
 	for k, e := range w.entries {
@@ -858,7 +860,7 @@ func (w *window) setText(v *view, text string) {
 		gtkTextBufferSelectRange(v.buffer, &it, &it)
 		runtime.KeepAlive(&it)
 	} else {
-		gtkEditableSelectRegion(v.entry, int32(at), int32(at))
+		w.placeCaret(v, at, at)
 	}
 	v.setting = false
 	v.fs.SetSelection(driver.TextRange{Start: u, End: u})
@@ -893,6 +895,9 @@ func (w *window) selection(v *view) (start, end int) {
 		runtime.KeepAlive(&s)
 		runtime.KeepAlive(&e)
 		return so, eo
+	}
+	if r := w.resting[v]; r != nil {
+		return min(r.bound, r.at), max(r.bound, r.at)
 	}
 	var s, e int32
 	gtkEditableGetSelectionBounds(v.entry, &s, &e)
@@ -930,7 +935,7 @@ func (w *window) selectRange(v *view, r driver.TextRange) {
 		gtkTextBufferGetIterAtOffset(v.buffer, &e, int32(start))
 		gtkTextBufferSelectRange(v.buffer, &s, &e)
 	} else {
-		gtkEditableSelectRegion(v.entry, int32(start), int32(end))
+		w.placeCaret(v, start, end)
 	}
 	v.setting = false
 	v.fs.SetSelection(driver.TextRange{Start: unitsOf(text, start), End: unitsOf(text, end)})
@@ -1030,6 +1035,7 @@ func (w *window) insertText(v *view, text string) {
 	if v.buffer != 0 {
 		replaceInBuffer(v.buffer, startChar, endChar, edit.Text)
 	} else {
+		delete(w.resting, v)
 		gtkEditableSelectRegion(v.entry, int32(startChar), int32(endChar))
 		if delegate := gtkEditableGetDelegate(v.entry); delegate != 0 {
 			if startChar != endChar {
@@ -1047,8 +1053,8 @@ func (w *window) insertText(v *view, text string) {
 				gtkEditableInsertText(v.entry, cstr(edit.Text), int32(len(edit.Text)), uintptr(unsafe.Pointer(&pos)))
 			}
 		}
-		if sNow, eNow := w.selection(v); sNow != caretChar || eNow != caretChar {
-			gtkEditableSelectRegion(v.entry, int32(caretChar), int32(caretChar))
+		if sNow, eNow := w.selection(v); sNow != caretChar || eNow != caretChar || w.entryRests(v) {
+			w.placeCaret(v, caretChar, caretChar)
 		}
 	}
 	v.setting = false
@@ -1094,9 +1100,15 @@ func (w *window) edited(v *view) {
 		v.showHint(text)
 	} else {
 		w.styleEntryText(v, text, false)
+		if entryFollowsLetters() {
+			w.alignEntry(v, text)
+		}
 	}
 	if v.setting {
 		return
+	}
+	if w.entryRests(v) {
+		w.post(func() { w.restCaret(v) }) // edited without the focus, as by a paste the app asked for
 	}
 	if v.acting {
 		v.changed = true
@@ -1131,6 +1143,9 @@ func (w *window) focusEntry(v *view) {
 			gtkWidgetGrabFocus(v.textView)
 		} else {
 			gtkEntryGrabFocusWithoutSelecting(v.entry)
+			if !w.entryRests(v) {
+				w.wakeCaret(v)
+			}
 		}
 		return
 	}
@@ -1215,6 +1230,9 @@ func entryDeleteCallback(entry uintptr, start, end int32, data uintptr) {
 
 func entrySelectionCallback(entry uintptr, pspec uintptr, data uintptr) {
 	if w, v := editorOf(entry, data); v != nil {
+		if !v.setting {
+			delete(w.resting, v) // GTK moved its caret
+		}
 		w.reportSelection(v)
 	}
 }

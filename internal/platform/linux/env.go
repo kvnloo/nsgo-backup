@@ -726,6 +726,7 @@ func mappedCallback(widget, data uintptr) {
 			w.watchedRoot = root
 			// The host's window may outlive this surface. GTK disconnects these broadcasts when either endpoint goes.
 			gSignalConnectObj(root, cstr("notify::is-active"), cbActivity, w.surface, 0)
+			gSignalConnectObj(root, cstr("notify::focus-widget"), cbEntryFocus, w.surface, 0)
 			if native := gtkWidgetGetNative(w.surface); native != 0 {
 				if top := gtkNativeGetSurface(native); top != 0 {
 					gSignalConnectObj(top, cstr("notify::state"), cbActivity, w.surface, 0)

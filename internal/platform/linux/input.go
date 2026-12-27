@@ -2406,16 +2406,19 @@ func (w *window) shield(event uintptr) bool {
 
 func (w *window) shieldEvent(event uintptr, fromPopup bool) bool {
 	typ := gdkEventGetEventType(event)
+	w.pressing = entryPress{}
 	if typ == gdkGrabBroken {
 		w.selectUp()
 		return false
 	}
 	if typ == gdkTouchBegin {
+		w.pressing.button = 1
 		w.engine.InputModality(driver.ModalityPointer)
 		w.shieldScroll.reset()
 		return false
 	}
 	if typ == gdkButtonPress {
+		w.pressing = entryPress{gdkButtonEventGetButton(event), gdkEventGetModifierState(event)&gdkShift != 0}
 		w.shieldScroll.reset()
 	}
 	if typ == gdkButtonPress || typ == gdkMotionNotify {
