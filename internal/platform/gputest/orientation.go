@@ -1,4 +1,6 @@
 // Package gputest holds scenes that exercise a hardware GPU device, and checks what they draw against the software device, so each backend's tests hold its device to the same results.
+//
+// nsgo test -target web gives the browser of a package whose tests import this one a WebGPU adapter.
 package gputest
 
 import (
@@ -176,6 +178,16 @@ func orientationPictures(t *testing.T, r Renderer, withCompute, withMSAA bool) [
 		check(err)
 		return p
 	}
+	// onto makes the same pipeline for the surface, whose format is the device's own choice, such as a browser's BGRA canvas.
+	onto := func(vs, fs string, edit func(*gpu.PipelineDesc)) *gpu.Pipeline {
+		t.Helper()
+		return pipeline(vs, fs, func(d *gpu.PipelineDesc) {
+			if edit != nil {
+				edit(d)
+			}
+			d.Targets[0].Format = dev.SurfaceFormat()
+		})
+	}
 	cull := func(front gpu.FrontFace, mode gpu.CullMode) func(*gpu.PipelineDesc) {
 		return func(d *gpu.PipelineDesc) { d.Primitive = gpu.PrimitiveState{FrontFace: front, CullMode: mode} }
 	}
@@ -250,33 +262,34 @@ func orientationPictures(t *testing.T, r Renderer, withCompute, withMSAA bool) [
 	read("drawn/read in part", painted, gpu.TextureRegion{X: 3, Y: 1, Width: 7, Height: 4}, 7)
 
 	// The state a pass sets, into a texture and into the surface.
-	corner, slope := pipeline("corner", "paint", nil), pipeline("full", "slope", nil)
+	corner := pipeline("corner", "paint", nil)
 	view := func(p *gpu.RenderPass) { p.SetViewport(2, 1, 12, 8, 0, 1) }
 	clip := func(p *gpu.RenderPass) { p.SetScissor(3, 2, 9, 5) }
 	for _, sc := range []struct {
 		name     string
-		pipe     *gpu.Pipeline
+		vs, fs   string
+		edit     func(*gpu.PipelineDesc)
 		vertices uint32
 		set      func(*gpu.RenderPass)
 	}{
-		{"position", paint, 3, nil},
-		{"corner", corner, 6, nil},
-		{"viewport", corner, 6, view},
-		{"scissor", paint, 3, clip},
-		{"derivatives", slope, 3, nil},
-		{"front counterclockwise", pipeline("corner", "side", cull(gpu.FrontCCW, gpu.CullNone)), 6, nil},
-		{"front clockwise", pipeline("corner", "side", cull(gpu.FrontCW, gpu.CullNone)), 6, nil},
-		{"cull back", pipeline("corner", "side", cull(gpu.FrontCCW, gpu.CullBack)), 6, nil},
-		{"cull front", pipeline("corner", "side", cull(gpu.FrontCCW, gpu.CullFront)), 6, nil},
+		{"position", "full", "paint", nil, 3, nil},
+		{"corner", "corner", "paint", nil, 6, nil},
+		{"viewport", "corner", "paint", nil, 6, view},
+		{"scissor", "full", "paint", nil, 3, clip},
+		{"derivatives", "full", "slope", nil, 3, nil},
+		{"front counterclockwise", "corner", "side", cull(gpu.FrontCCW, gpu.CullNone), 6, nil},
+		{"front clockwise", "corner", "side", cull(gpu.FrontCW, gpu.CullNone), 6, nil},
+		{"cull back", "corner", "side", cull(gpu.FrontCCW, gpu.CullBack), 6, nil},
+		{"cull front", "corner", "side", cull(gpu.FrontCCW, gpu.CullFront), 6, nil},
 	} {
 		tex := target()
-		draw(into(tex), sc.pipe, sc.vertices, sc.set)
+		draw(into(tex), pipeline(sc.vs, sc.fs, sc.edit), sc.vertices, sc.set)
 		read(sc.name+"/texture", tex, whole, Width)
-		draw(gpu.ColorAttachment{}, sc.pipe, sc.vertices, sc.set)
+		draw(gpu.ColorAttachment{}, onto(sc.vs, sc.fs, sc.edit), sc.vertices, sc.set)
 		read(sc.name+"/surface", nil, whole, Width)
 	}
 	g := bind(painted)
-	draw(gpu.ColorAttachment{}, readers[0].pipe, 3, func(p *gpu.RenderPass) { p.SetBindGroup(0, g) })
+	draw(gpu.ColorAttachment{}, onto("full", "sampled", nil), 3, func(p *gpu.RenderPass) { p.SetBindGroup(0, g) })
 	read("drawn/onto the surface", nil, whole, Width)
 
 	// Drawn and written rows in one texture, by a copy between textures and by an upload over a drawing.

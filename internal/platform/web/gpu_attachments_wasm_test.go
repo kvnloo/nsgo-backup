@@ -3,111 +3,19 @@
 package web
 
 import (
-	"errors"
 	"syscall/js"
 	"testing"
-	"time"
 
-	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/gputest"
 	"github.com/nsgo-dev/nsgo/internal/platform/webgl"
 )
 
-// errNoWebGPU says how to run the tests that need WebGPU, which headless Chromium on Linux leaves off.
-var errNoWebGPU = errors.New("no WebGPU device: point NSGO_BROWSER at a script that runs Chromium with --enable-unsafe-webgpu --use-webgpu-adapter=swiftshader")
-
-// webgpuHost makes a WebGPU device on a view of its own, never falling back to WebGL 2.
-type webgpuHost struct{}
-
-type webgpuHeadless struct {
-	g     *gpuView
-	ready *driver.GPUEvent
-	reads chan struct{}
-	due   int
-}
-
-func (h *webgpuHeadless) Ready() *driver.GPUEvent { return h.ready }
-
-func (h *webgpuHeadless) Submit(f driver.GPUFrame) {
-	for _, op := range f.Ops {
-		if op.Kind == driver.GPUOpReadTexture {
-			h.due++
-		}
-	}
-	h.g.submit(f)
-}
-
-func (h *webgpuHeadless) Wait() {
-	for timeout := time.After(10 * time.Second); h.due > 0; h.due-- {
-		select {
-		case <-h.reads:
-		case <-timeout:
-			h.due = 0
-			return
-		}
-	}
-}
-
-func (h *webgpuHeadless) Release() {
-	h.g.release()
-	h.g.v.el.Call("remove")
-}
-
-func (webgpuHost) NewGPUHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent)) (driver.GPUHeadless, error) {
-	doc := js.Global().Get("document")
-	if !doc.Truthy() || !hasNavigatorGPU() {
-		return nil, errNoWebGPU
-	}
-	s := &surface{doc: doc}
-	s.env.PixelRatio = 1
-	v := s.create(2, driver.KindGPU)
-	v.size = driver.Size{Width: driver.Points(width), Height: driver.Points(height)}
-	doc.Get("body").Call("appendChild", v.el)
-	h := &webgpuHeadless{g: v.gpu, reads: make(chan struct{}, 1024)}
-	ready := make(chan *driver.GPUEvent, 1)
-	v.gpu.onEvent = func(ev *driver.GPUEvent) {
-		if ev.Kind == driver.GPUEventDeviceReady {
-			ready <- ev
-			return
-		}
-		emit(ev)
-		if ev.Kind == driver.GPUEventReadback {
-			h.reads <- struct{}{}
-		}
-	}
-	s.configureGPU(v, cfg)
-	s.initPendingGPUs()
-	select {
-	case h.ready = <-ready:
-	case <-time.After(10 * time.Second):
-	}
-	if h.ready == nil || v.gpu.ctrl.Backend != webgl.BackendWebGPU {
-		h.Release()
-		return nil, errNoWebGPU
-	}
-	return h, nil
-}
-
-func newWebRenderer(t *testing.T, host driver.GPUHeadlessMaker) *gpu.HardwareRenderer {
-	t.Helper()
-	defer func(prev any) { driver.GPUHeadlessHost = prev }(driver.GPUHeadlessHost)
-	driver.GPUHeadlessHost = host
-	r, err := gpu.NewHardwareRenderer(gputest.Width, gputest.Height, gpu.FormatUndefined)
-	if err != nil {
-		t.Skip(err)
-	}
-	t.Cleanup(r.Close)
-	return r
-}
-
-// TestWebDrawsToOneLevelAndLayer holds WebGPU, when the browser has it, and WebGL 2 to the software device in passes that draw to, resolve into or depth test with textures of several levels, layers and slices (#5323).
+// TestWebDrawsToOneLevelAndLayer holds WebGPU and WebGL 2 to the software device in passes that draw to, resolve into or depth test with textures of several levels, layers and slices (#5323).
 func TestWebDrawsToOneLevelAndLayer(t *testing.T) {
-	if !js.Global().Get("document").Truthy() {
-		t.Skip("no document here: run with nsgo test -target web")
-	}
-	t.Run("webgpu", func(t *testing.T) { gputest.CheckAttachments(t, newWebRenderer(t, webgpuHost{})) })
-	t.Run("webgl2", func(t *testing.T) { gputest.CheckAttachments(t, newWebRenderer(t, webgl2Host{})) })
+	onEachGPUBackend(t, func(t *testing.T, backend webgl.BackendKind) {
+		gputest.CheckAttachments(t, newTestRenderer(t, backend))
+	})
 }
 
 // TestWebGPUMakesEachAttachmentViewOnce draws two frames on a device that records its calls, which needs no WebGPU: each attachment has a view of one level and layer, and the second frame makes none (#5323).

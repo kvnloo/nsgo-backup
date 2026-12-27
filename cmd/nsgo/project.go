@@ -120,6 +120,8 @@ type project struct {
 	// testBinary builds the package's tests with the nsgotest tag in
 	// place of the app, for nsgo test -target.
 	testBinary bool
+	// testWebGPU gives the web target's browser a WebGPU adapter (webGPUArgs).
+	testWebGPU bool
 	// isolatedTestHost suppresses production localized appName overrides in
 	// Apple InfoPlist.strings when building an isolated macOS test host bundle.
 	isolatedTestHost bool

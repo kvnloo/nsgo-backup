@@ -116,7 +116,7 @@ func runTargetTests(ctx context.Context, p *project, opts testOptions) error {
 			return errors.New(offscreenHostHint)
 		}
 	}
-	p.testBinary = true
+	p.testBinary, p.testWebGPU = true, links.gputest
 	progress := begin("building the tests for %s", opts.target)
 	runner, err := targetFor(ctx, p, opts)
 	if err != nil {
@@ -390,7 +390,8 @@ func linksPlatform(ctx context.Context, p *project, target string) (bool, error)
 	return links.platform, err
 }
 
-type hostLinks struct{ platform, nsgotest bool }
+// gputest reports that the tests link internal/platform/gputest, NSGo's own checks of a GPU backend, for which the web target's browser has a WebGPU adapter (webGPUArgs). No app can import it, so apps' tests keep the browser they have.
+type hostLinks struct{ platform, nsgotest, gputest bool }
 
 // A backend's own tests can link the platform and have a TestMain
 // without using nsgotest at all. They cannot opt into offscreen windows.
@@ -406,6 +407,9 @@ func testLinks(ctx context.Context, p *project, target string) (hostLinks, error
 		}
 		if dep == "github.com/nsgo-dev/nsgo/nsgotest" {
 			links.nsgotest = true
+		}
+		if dep == "github.com/nsgo-dev/nsgo/internal/platform/gputest" {
+			links.gputest = true
 		}
 	}
 	return links, nil
