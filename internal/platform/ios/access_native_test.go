@@ -3,6 +3,10 @@
 package ios_test
 
 import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,4 +130,106 @@ func TestCustomEditorDocumentAccessibility(t *testing.T) {
 	if _, _, rects, _, _ := ios.DocumentAccessForTest("sink", "shown", 0, 4); len(rects) != 0 {
 		t.Errorf("a range no text shows has boxes %v", rects)
 	}
+}
+
+func TestVoiceOverTreeOrderUnderZIndexAndListRecycling(t *testing.T) {
+	const wait = 5 * time.Second
+	var list core.Ref
+	var zFirst, zThird *core.Signal[int]
+	var showExtra *core.Signal[bool]
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		zFirst = core.NewSignal(cx, 10)
+		zThird = core.NewSignal(cx, 5)
+		showExtra = core.NewSignal(cx, false)
+		return core.View{Style: core.Style{FlexGrow: 1, Padding: core.Edges{Top: 60}}, Children: []core.Node{
+			core.View{TestID: "zbox", Style: core.Style{Width: core.Pt(240), Height: core.Pt(120)}, Children: []core.Node{
+				base.Button{TestID: "first", Label: "First",
+					StyleFunc: func() core.Style { return core.Style{Width: core.Pt(100), Height: core.Pt(36), ZIndex: zFirst.Get()} }},
+				core.View{Style: core.Style{Width: core.Pt(100), Height: core.Pt(36)}, Children: []core.Node{
+					base.Button{TestID: "second", Label: "SecondNested", Style: core.Style{Width: core.Pt(90), Height: core.Pt(30)}},
+				}},
+				core.Show{When: showExtra.Get, Then: func(*core.Scope) core.Node {
+					return base.Button{TestID: "inserted", Label: "Inserted",
+						Style: core.Style{Width: core.Pt(100), Height: core.Pt(36), ZIndex: 20}}
+				}},
+				base.Button{TestID: "third", Label: "Third",
+					StyleFunc: func() core.Style { return core.Style{Width: core.Pt(100), Height: core.Pt(36), ZIndex: zThird.Get()} }},
+			}},
+			core.List{
+				Ref:                 &list,
+				TestID:              "list",
+				Style:               core.Style{Width: core.Pt(240), Height: core.Pt(160)},
+				EstimatedSize:       40,
+				StickyHeaderIndices: []int{0, 12},
+				Count:               func() int { return 30 },
+				Key:                 func(i int) any { return i },
+				Row: func(_ *core.Scope, row core.ListRow) core.Node {
+					return core.View{Style: core.Style{Width: core.Pt(220), Height: core.Pt(40)}, Children: []core.Node{
+						base.Button{
+							LabelFunc: func() string { return fmt.Sprintf("Row-%d", row.Index()) },
+							Style:     core.Style{Width: core.Pt(200), Height: core.Pt(36)},
+						},
+					}}
+				},
+			},
+			core.Canvas{
+				TestID: "canvas",
+				Style:  core.Style{Width: core.Pt(120), Height: core.Pt(40)},
+				Draw: func(ctx *core.CanvasContext) {
+					ctx.AddNode(core.CanvasNode{ID: "n1", Role: core.RoleButton, Label: "NodeOne", Bounds: core.Bounds{Size: core.Size{Width: 50, Height: 30}}})
+					ctx.AddNode(core.CanvasNode{ID: "n2", Role: core.RoleButton, Label: "NodeTwo", Bounds: core.Bounds{Origin: core.Point{X: 60}, Size: core.Size{Width: 50, Height: 30}}})
+				},
+			},
+		}}
+	})
+	app.Settle()
+
+	checkBox := func(want []string, wantCustom bool) {
+		t.Helper()
+		app.WaitUntil(wait, func() bool {
+			got, custom, ok := ios.AccessibilityOrderForTest("zbox")
+			return ok && custom == wantCustom && slices.Equal(got, want)
+		})
+	}
+	checkBox([]string{"First", "SecondNested", "Third"}, true)
+
+	app.Post(func() { showExtra.Set(true) })
+	checkBox([]string{"First", "SecondNested", "Inserted", "Third"}, true)
+
+	// Clearing ZIndex drops ItemTreeOrder to nil so accessibilityElements returns nil again.
+	app.Post(func() {
+		showExtra.Set(false)
+		zFirst.Set(0)
+		zThird.Set(0)
+	})
+	checkBox([]string{"First", "SecondNested", "Third"}, false)
+
+	// Verify CanvasNode axNodes remain intact on KindCanvas.
+	app.WaitUntil(wait, func() bool {
+		got, custom, ok := ios.AccessibilityOrderForTest("canvas")
+		return ok && custom && slices.Equal(got, []string{"NodeOne", "NodeTwo"})
+	})
+
+	// Scroll list through cell recycling and sticky headers (0 and 12).
+	for _, row := range []int{6, 15, 11} {
+		app.Post(func() { list.ScrollTo(core.Point{Y: core.Points(row * 40)}, false) })
+		app.Settle()
+	}
+	app.WaitUntil(wait, func() bool {
+		got, custom, ok := ios.AccessibilityOrderForTest("list")
+		if !ok || !custom || len(got) == 0 {
+			return false
+		}
+		prev := -1
+		for _, item := range got {
+			idx, err := strconv.Atoi(strings.TrimPrefix(item, "Row-"))
+			if err != nil || idx <= prev {
+				return false
+			}
+			prev = idx
+		}
+		joined := strings.Join(got, ",")
+		return strings.Contains(joined, "Row-11,Row-12,Row-13,Row-14")
+	})
 }

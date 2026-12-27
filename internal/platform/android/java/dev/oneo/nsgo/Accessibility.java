@@ -111,6 +111,28 @@ final class Accessibility {
         }
     }
 
+    /**
+     * Maps each child node ID to its 0..N-1 rank in treeOrder when treeOrder is a
+     * non-empty permutation of childIds (matching driver.InTreeOrder), or returns
+     * null when treeOrder is empty or no longer names exactly childIds.
+     */
+    static java.util.HashMap<Integer, Integer> treeOrderRanks(int[] childIds, int[] treeOrder) {
+        if (childIds == null || treeOrder == null || treeOrder.length == 0 || treeOrder.length != childIds.length) {
+            return null;
+        }
+        java.util.HashMap<Integer, Integer> ranks = new java.util.HashMap<>(treeOrder.length * 2);
+        for (int i = 0; i < treeOrder.length; i++) {
+            if (ranks.put(treeOrder[i], i) != null) return null;
+        }
+        boolean[] matched = new boolean[treeOrder.length];
+        for (int id : childIds) {
+            Integer r = ranks.get(id);
+            if (r == null || matched[r]) return null;
+            matched[r] = true;
+        }
+        return ranks;
+    }
+
     /** Returns the word Go sent for Protocol.SPOKEN_* index i, or null if unavailable. */
     static String spokenWord(String[] spoken, int index) {
         if (spoken == null || index < 0 || index >= spoken.length) return null;

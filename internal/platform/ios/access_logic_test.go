@@ -1,6 +1,7 @@
 package ios
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -134,6 +135,40 @@ func TestSpokenCurrentStates(t *testing.T) {
 	} {
 		if got := spokenValueIn(&tc.props, tc.lang); got != tc.want {
 			t.Errorf("%s: spokenValueIn(%q) = %q, want %q", tc.name, tc.lang, got, tc.want)
+		}
+	}
+}
+
+func TestTreeOrderedAccessibilityElements(t *testing.T) {
+	kids := []treeOrderedChild[string]{
+		{nodeID: 20, element: "nonElementWrapperContainer", visible: true},
+		{nodeID: 30, element: "hiddenSpareCell", visible: false},
+		{nodeID: 10, element: "topZIndexButton", visible: true},
+	}
+
+	if got, ok := treeOrderedElements(false, false, nil, kids, nil); ok || got != nil {
+		t.Fatalf("nil order = (%v, %t), want (nil, false)", got, ok)
+	}
+
+	got, ok := treeOrderedElements(false, false, []string{"refreshControl"}, kids, []driver.NodeID{10, 20, 30})
+	if !ok || !slices.Equal(got, []string{"refreshControl", "topZIndexButton", "nonElementWrapperContainer"}) {
+		t.Fatalf("reordered = (%v, %t), want ([refreshControl topZIndexButton nonElementWrapperContainer], true)", got, ok)
+	}
+
+	if got, ok := treeOrderedElements(true, false, nil, kids, []driver.NodeID{10, 20, 30}); ok || got != nil {
+		t.Fatalf("isElement=true returned (%v, %t), want (nil, false)", got, ok)
+	}
+	if got, ok := treeOrderedElements(false, true, nil, kids, []driver.NodeID{10, 20, 30}); ok || got != nil {
+		t.Fatalf("hasCustomNodes=true returned (%v, %t), want (nil, false)", got, ok)
+	}
+
+	for _, bad := range [][]driver.NodeID{
+		{10, 20},
+		{10, 20, 99},
+		{10, 10, 20},
+	} {
+		if got, ok := treeOrderedElements(false, false, nil, kids, bad); ok || got != nil {
+			t.Fatalf("bad order %v returned (%v, %t), want (nil, false)", bad, got, ok)
 		}
 	}
 }

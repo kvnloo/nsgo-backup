@@ -776,6 +776,7 @@ func readEnvironmentEighth(r *reader) (driver.Environment, byte) {
 	readEnvironmentAppearance(r, &env)
 	eighth := readEighthCapabilities(r)
 	env.ClipboardWriteResult = clipboardWriteResultSupported(third, eighth)
+	env.TreeOrder = eighth&capTreeOrder != 0
 	return env, eighth
 }
 
@@ -1024,6 +1025,9 @@ const capClipboardWriteResult = 1
 
 // capAccessibilityCurrent is the eighth capability byte's bit for a runtime that reads ViewProps.Current after WheelActivation and reports its localized state word to TalkBack (Protocol.CAP_ACCESSIBILITY_CURRENT). Older prebuilt runtimes leave it clear so ViewProps keeps its legacy wire length.
 const capAccessibilityCurrent = 2
+
+// capTreeOrder is the eighth capability byte's bit for a runtime that reads ItemTreeOrder in mount batches and orders accessibility children in logical tree order (Protocol.CAP_TREE_ORDER). Older prebuilt runtimes leave it clear so Env.TreeOrder stays false and Go never writes ItemTreeOrder onto the pipe.
+const capTreeOrder = 4
 
 // readEighthCapabilities reads the eighth capability byte appended after the short date pattern; older runtimes stop earlier and read as 0.
 func readEighthCapabilities(r *reader) byte {

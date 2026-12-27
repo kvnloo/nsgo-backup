@@ -403,6 +403,7 @@ func (s *surface) close() {
 		}
 	}
 	s.closeSheets()
+	s.treeOrders = nil
 	s.releaseGhosts()
 	// Its native objects go with it, and their addresses come back.
 	for id, v := range views {

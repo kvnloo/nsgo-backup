@@ -22,6 +22,7 @@ type capabilities struct {
 // applyCapabilities sets the capability flags on env for idiom, gating out features tvOS does not provide or has not enabled yet so core.Env reports them accurately.
 func applyCapabilities(env *driver.Environment, idiom driver.Idiom, c capabilities) {
 	tv := idiom == driver.IdiomTV
+	env.TreeOrder = true
 	env.DiscoverServices = !tv
 	env.Speech = !tv && c.speech
 	env.Speak = c.speak

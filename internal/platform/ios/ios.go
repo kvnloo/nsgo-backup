@@ -67,8 +67,9 @@ type view struct {
 	// the unclipped pixel budget.
 	laidFrame, needFrame apple.CGRect
 	oversizedText        bool
-	// up is the view the batches inserted v in, nil while v is out of the tree.
-	up *view
+	// up is the view the batches inserted v in, nil while v is out of the tree, and kids its children in stacking order.
+	up   *view
+	kids []*view
 	// menuButton is the button over v's content that opens its menu (ItemViewMenu), 0 when it has none: clear, or the glass that holds the content (backdropMenuGlass).
 	menuButton objc.ID
 	// menuGlass is what menuButton's glass was last made of, and menuHolder the view in it that holds v's container.
@@ -358,6 +359,8 @@ type surface struct {
 	// axCovers are the outermost views the newest modal covers, axDialogs those with a dialog's role, and axTopped whether something shows above that modal (coverAccessibility).
 	axCovers, axDialogs []*view
 	axTopped            bool
+	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
+	treeOrders map[*view][]driver.NodeID
 	// nativeFocus is the native view whose component holds the keyboard focus, in its view or, nativeHanded, in a view of its own; nativeHanding is the one whose component moves the focus in now (nativefocus.go).
 	nativeFocus, nativeHanding *view
 	nativeHanded               bool
@@ -2352,10 +2355,23 @@ func (s *surface) apply(b *driver.MountBatch) {
 		v := s.views[it.ID]
 		switch it.Kind {
 		case driver.ItemDelete:
-			v.up = nil
+			if old := v.up; old != nil {
+				old.kids = slices.DeleteFunc(old.kids, func(c *view) bool { return c == v })
+				v.up = nil
+			}
+			for _, c := range v.kids {
+				if c.up == v {
+					c.up = nil
+				}
+			}
+			v.kids = nil
+			delete(s.treeOrders, v)
 			s.delete(v, s.leaves(v.native) || s.vanish(v, lb))
 		case driver.ItemRemove:
-			v.up = nil
+			if old := v.up; old != nil {
+				old.kids = slices.DeleteFunc(old.kids, func(c *view) bool { return c == v })
+				v.up = nil
+			}
 			if st := s.stackOf(v); st != nil {
 				st.leave(v)
 			}
@@ -2367,8 +2383,33 @@ func (s *surface) apply(b *driver.MountBatch) {
 			if !s.leaves(v.native) {
 				apple.Msg(v.native, selRemoveFromSuperview)
 			}
+		case driver.ItemTreeOrder:
+			if order := it.TreeOrder(); len(order) > 0 {
+				if s.treeOrders == nil {
+					s.treeOrders = map[*view][]driver.NodeID{}
+				}
+				s.treeOrders[v] = order
+			} else {
+				delete(s.treeOrders, v)
+			}
 		case driver.ItemInsert:
-			v.up = s.views[it.Parent]
+			parentView := s.views[it.Parent]
+			if parentView == nil {
+				break
+			}
+			if old := v.up; old != nil {
+				old.kids = slices.DeleteFunc(old.kids, func(c *view) bool { return c == v })
+			}
+			v.up = parentView
+			at := len(parentView.kids)
+			if it.Before != 0 && int(it.Before) < len(s.views) {
+				if b := s.views[it.Before]; b != nil {
+					if j := slices.Index(parentView.kids, b); j >= 0 {
+						at = j
+					}
+				}
+			}
+			parentView.kids = slices.Insert(parentView.kids, at, v)
 			if v.kind == driver.KindModal && v.isSheet() {
 				// A sheet holds the modal's view, wherever the core puts it.
 				if v.sheet == nil {

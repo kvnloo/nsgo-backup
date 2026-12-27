@@ -2603,8 +2603,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     | Protocol.CAP_IMAGE_FILE | Protocol.CAP_ALERT_INPUT | Protocol.CAP_ACCESSIBILITY_DOCUMENT | Protocol.CAP_SCROLL_FADING_AND_PIN);
             DynamicColors.write(getContext(), d);
             Protocol.writeString(d, first.shortDatePattern(formatLocale));
-            // The seventh capability byte's bits are all taken: an eighth follows the short date pattern. Its bits: Protocol.CAP_CLIPBOARD_WRITE_RESULT, Protocol.CAP_ACCESSIBILITY_CURRENT.
-            d.writeByte(Protocol.CAP_CLIPBOARD_WRITE_RESULT | Protocol.CAP_ACCESSIBILITY_CURRENT);
+            // The seventh capability byte's bits are all taken: an eighth follows the short date pattern. Its bits: Protocol.CAP_CLIPBOARD_WRITE_RESULT, Protocol.CAP_ACCESSIBILITY_CURRENT, Protocol.CAP_TREE_ORDER.
+            d.writeByte(Protocol.CAP_CLIPBOARD_WRITE_RESULT | Protocol.CAP_ACCESSIBILITY_CURRENT | Protocol.CAP_TREE_ORDER);
         } catch (IOException impossible) {
             throw new AssertionError(impossible);
         }
@@ -5400,7 +5400,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             case Protocol.ITEM_INSERT: {
                 Node parent = nodes.get(in.readInt());
                 Node before = nodes.get(in.readInt()); // none for ID 0: last
+                if (n.up != null) n.up.kids.remove(n);
                 n.up = parent;
+                int kidIndex = before == null ? -1 : parent.kids.indexOf(before);
+                if (kidIndex >= 0) parent.kids.add(kidIndex, n);
+                else parent.kids.add(n);
                 detach(n.view);
                 ViewGroup group = parent.children;
                 int index = before == null ? -1 : group.indexOfChild(before.view);
@@ -5437,14 +5441,39 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     engine.stateStore.removeNode(surface, n.id);
                 }
                 if (pendingFocusView == n.view) cancelPendingFocus();
+                if (n.up != null) {
+                    n.up.kids.remove(n);
+                    n.up = null;
+                }
                 detach(n.view);
                 if (!backdropNodes.isEmpty()) updateBackdropAncestors();
                 break;
+            case Protocol.ITEM_TREE_ORDER: {
+                int count = in.readInt();
+                int[] order = count > 0 ? new int[count] : null;
+                for (int i = 0; i < count; i++) order[i] = in.readInt();
+                if (n != null && !Arrays.equals(n.treeOrder, order)) {
+                    n.treeOrder = order;
+                    View host = n.children != null ? n.children : n.view;
+                    if (accessibility != null && accessibility.isEnabled() && host.isAttachedToWindow()) {
+                        AccessibilityEvent changed = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+                        changed.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+                        host.sendAccessibilityEventUnchecked(changed);
+                    }
+                }
+                break;
+            }
             case Protocol.ITEM_DELETE:
                 if (!clearingNativeTree && engine != null) {
                     engine.stateStore.removeNode(surface, n.id);
                 }
                 if (pendingFocusView == n.view) cancelPendingFocus();
+                if (n.up != null) {
+                    n.up.kids.remove(n);
+                    n.up = null;
+                }
+                n.kids.clear();
+                n.treeOrder = null;
                 if (n.effect != null) endShaderEffect(n);
                 // Dropping the node drops its views, its text layout and its
                 // bitmaps. A view inside one fading out goes with it.
@@ -8882,6 +8911,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     @Override public void draw(Canvas canvas) {
                         Box.decorate(canvas, this, super::draw);
                     }
+                    @Override public void addChildrenForAccessibility(ArrayList<View> outChildren) {
+                        orderAccessibilityChildren(this, byView.get(this), outChildren,
+                                super::addChildrenForAccessibility);
+                    }
                     @Override public boolean dispatchTouchEvent(MotionEvent e) {
                         if (!allowLeafDispatch(this, e)) return false;
                         int action = e.getActionMasked();
@@ -8916,6 +8949,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     @Override public void draw(Canvas canvas) {
                         Box.decorate(canvas, this, super::draw);
                     }
+                    @Override public void addChildrenForAccessibility(ArrayList<View> outChildren) {
+                        orderAccessibilityChildren(this, byView.get(this), outChildren,
+                                super::addChildrenForAccessibility);
+                    }
                     @Override public boolean dispatchTouchEvent(MotionEvent e) {
                         if (!allowLeafDispatch(this, e)) return false;
                         Node node = byView.get(this);
@@ -8937,6 +8974,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
                     @Override public void draw(Canvas canvas) {
                         Box.decorate(canvas, this, super::draw);
+                    }
+                    @Override public void addChildrenForAccessibility(ArrayList<View> outChildren) {
+                        orderAccessibilityChildren(this, byView.get(this), outChildren,
+                                super::addChildrenForAccessibility);
                     }
                     @Override public boolean dispatchTouchEvent(MotionEvent e) {
                         if (!allowLeafDispatch(this, e)) return false;
@@ -9091,7 +9132,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 n.children.addView(n.gpu, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
                 break;
             case Protocol.KIND_SCROLL:
-                n.children = new Content(context);
+                n.children = new Content(context, n);
                 scroller(n, false, false);
                 break;
             default:
@@ -10133,6 +10174,59 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         info.getExtras().putParcelableArray(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, boxes);
     }
 
+    private void orderAccessibilityChildren(ViewGroup container, Node parent, ArrayList<View> outChildren,
+            java.util.function.Consumer<ArrayList<View>> superAdd) {
+        if (parent == null || parent.treeOrder == null || parent.treeOrder.length == 0) {
+            superAdd.accept(outChildren);
+            return;
+        }
+        int[] childIds = new int[parent.kids.size()];
+        for (int i = 0; i < childIds.length; i++) childIds[i] = parent.kids.get(i).id;
+        java.util.HashMap<Integer, Integer> ranks = Accessibility.treeOrderRanks(childIds, parent.treeOrder);
+        if (ranks == null) {
+            superAdd.accept(outChildren);
+            return;
+        }
+        ArrayList<View> raw = new ArrayList<>();
+        superAdd.accept(raw);
+        if (raw.size() <= 1) {
+            outChildren.addAll(raw);
+            return;
+        }
+        @SuppressWarnings("unchecked")
+        ArrayList<View>[] buckets = new ArrayList[parent.treeOrder.length];
+        ArrayList<View> leading = null;
+        ArrayList<View> trailing = null;
+        boolean sawRanked = false;
+        for (int i = 0, n = raw.size(); i < n; i++) {
+            View v = raw.get(i);
+            View direct = v;
+            while (direct != null) {
+                ViewParent vp = direct.getParent();
+                if (vp == container) break;
+                direct = vp instanceof View ? (View) vp : null;
+            }
+            Node cn = direct != null ? byView.get(direct) : null;
+            Integer rank = cn != null ? ranks.get(cn.id) : null;
+            if (rank != null) {
+                sawRanked = true;
+                if (buckets[rank] == null) buckets[rank] = new ArrayList<>(1);
+                buckets[rank].add(v);
+            } else if (!sawRanked) {
+                if (leading == null) leading = new ArrayList<>(1);
+                leading.add(v);
+            } else {
+                if (trailing == null) trailing = new ArrayList<>(1);
+                trailing.add(v);
+            }
+        }
+        if (leading != null) outChildren.addAll(leading);
+        for (ArrayList<View> bucket : buckets) {
+            if (bucket != null) outChildren.addAll(bucket);
+        }
+        if (trailing != null) outChildren.addAll(trailing);
+    }
+
     /**
      * A view node's container, whose children may draw outside it, as
      * without Clip. While its node follows gestures it takes the touches
@@ -10143,6 +10237,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         Node node;
         ShaderEffect effect;
         private boolean picturing;
+
+        @Override
+        public void addChildrenForAccessibility(ArrayList<View> outChildren) {
+            orderAccessibilityChildren(this, node != null ? node : byView.get(this), outChildren,
+                    super::addChildrenForAccessibility);
+        }
 
         @Override
         public void onDescendantInvalidated(View child, View target) {
@@ -12027,6 +12127,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * axis unbounded, so it takes the size ItemScrollContent gave it.
      */
     private final class Content extends FrameLayout {
+        final Node node;
         final Object backdropState = Backdrop.createState();
         private final Backdrop.Callbacks backdropCallbacks = new Backdrop.Callbacks() {
             @Override public void superDraw(Canvas canvas) { Content.super.draw(canvas); }
@@ -12036,10 +12137,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             @Override public void superOnDrawForeground(Canvas canvas) { Content.super.onDrawForeground(canvas); }
         };
 
-        Content(Context context) {
+        Content(Context context, Node node) {
             super(context);
+            this.node = node;
             setClipChildren(false);
             setClipToPadding(false);
+        }
+
+        @Override
+        public void addChildrenForAccessibility(ArrayList<View> outChildren) {
+            orderAccessibilityChildren(this, node, outChildren, super::addChildrenForAccessibility);
         }
 
         @Override
@@ -12091,6 +12198,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             super(context);
             setClipChildren(false);
             setClipToPadding(false);
+        }
+
+        @Override
+        public void addChildrenForAccessibility(ArrayList<View> outChildren) {
+            orderAccessibilityChildren(this, byView.get(this), outChildren,
+                    super::addChildrenForAccessibility);
         }
 
         @Override
@@ -12186,6 +12299,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         FrameVisibility keyframeVisibility;
         /** The node the view went into, whose perspective its turns are seen in. */
         Node up;
+        /** Direct child nodes in stacking order (matching ItemInsert's Before), for validating ItemTreeOrder. */
+        final ArrayList<Node> kids = new ArrayList<>();
+        /** Child node IDs in logical tree order (Protocol.ITEM_TREE_ORDER), or null when matching stacking order. */
+        int[] treeOrder;
         /** A modal's animation, -1 for other nodes, and whether it was presented. */
         int modal = -1;
         boolean presented;

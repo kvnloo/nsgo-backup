@@ -550,6 +550,8 @@ final class Protocol {
     static final int CAP_CLIPBOARD_WRITE_RESULT = 1;
     /** The environment's eighth capability byte's bit for a runtime that reads View.AccessibilityCurrent after ViewProps's wheel activation fields and reports its localized state word to TalkBack (capAccessibilityCurrent in protocol.go). */
     static final int CAP_ACCESSIBILITY_CURRENT = 2;
+    /** The environment's eighth capability byte's bit for a runtime that reads ITEM_TREE_ORDER in mount batches and orders accessibility children by the logical tree order (capTreeOrder in protocol.go). */
+    static final int CAP_TREE_ORDER = 4;
     /** What follows the seventh capability byte, ending the environment: no dynamic colors, Material 3's roles in light and dark (Android 14 and later), or the five tonal palettes they come from (Android 12 and 13), as DynamicColors writes them (dynamicColors* in protocol.go). */
     static final int DYNAMIC_COLORS_NONE = 0;
     static final int DYNAMIC_COLORS_ROLES = 1;
@@ -990,6 +992,7 @@ final class Protocol {
     static final int ITEM_INSERT_TEXT = 144;
     static final int ITEM_EDIT_COMMAND = 147;
     static final int ITEM_COMMIT_COMPOSITION = 150;
+    static final int ITEM_TREE_ORDER = 151;
 
     // Bitmask carried in ITEM_EDIT_MENU, EVENT_EDIT_ACTION, ITEM_EDIT_COMMAND and an input's EVENT_CONTEXT_MENU, as driver.EditAction.
     static final int EDIT_CUT = 1;

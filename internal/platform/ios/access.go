@@ -4,7 +4,6 @@ package ios
 
 import (
 	"runtime"
-	"slices"
 	"strings"
 	"unsafe"
 
@@ -93,6 +92,7 @@ func accessMethods() []objc.MethodDef {
 		{Cmd: selCustomAction, Fn: accessibilityCustom},
 		{Cmd: sel("accessibilityLabel"), Fn: accessibilityLabel},
 		{Cmd: sel("accessibilityAttributedLabel"), Fn: accessibilityAttributedLabel},
+		{Cmd: sel("accessibilityElements"), Fn: accessibilityElements},
 	}
 }
 
@@ -154,8 +154,31 @@ func (v *view) spokenLabel() string {
 		return l
 	}
 	var parts []string
-	collectText(v.native, &parts)
+	collectViewText(v, &parts)
 	return strings.Join(parts, " ")
+}
+
+func collectViewText(v *view, out *[]string) {
+	if v == nil || len(v.kids) == 0 {
+		if v != nil {
+			collectText(v.native, out)
+		}
+		return
+	}
+	for _, c := range v.treeChildren() {
+		if c == nil || c.native == 0 || c.axHidden || objc.Send[bool](c.native, sel("isHidden")) ||
+			objc.Send[bool](c.native, sel("accessibilityElementsHidden")) {
+			continue
+		}
+		if l := c.label(); l != "" {
+			*out = append(*out, l)
+			continue
+		}
+		if c.kind == driver.KindText {
+			continue
+		}
+		collectViewText(c, out)
+	}
 }
 
 func collectText(native objc.ID, out *[]string) {
@@ -165,6 +188,68 @@ func collectText(native objc.ID, out *[]string) {
 		}
 		return "", false
 	})
+}
+
+// treeChildren returns v's children in the tree's order, which VoiceOver
+// follows where a ZIndex or list cell reuse stacks them in another.
+func (v *view) treeChildren() []*view {
+	if v.surface == nil || len(v.surface.treeOrders) == 0 {
+		return v.kids
+	}
+	return driver.InTreeOrder(v.kids, v.surface.treeOrders[v], func(c *view) driver.NodeID { return c.id })
+}
+
+// accessibilityElements orders v's subviews in the tree's order when
+// ItemTreeOrder says they stack in another, keeping non-element container
+// subviews so VoiceOver traverses into their accessible descendants.
+func accessibilityElements(self objc.ID, cmd objc.SEL) objc.ID {
+	v := views[self]
+	if v == nil || v.id == 0 || self != v.native || len(v.axNodes) > 0 || v.surface == nil {
+		return apple.SendSuper[objc.ID](self, cmd)
+	}
+	if v.axElement || objc.Send[bool](self, sel("isAccessibilityElement")) {
+		return 0
+	}
+	order := v.surface.treeOrders[v]
+	if len(order) == 0 {
+		return apple.SendSuper[objc.ID](self, cmd)
+	}
+	var hosted []objc.ID
+	addHosted := func(sub objc.ID) {
+		if sub == 0 || objc.Send[bool](sub, sel("isHidden")) || objc.Send[bool](sub, sel("accessibilityElementsHidden")) {
+			return
+		}
+		hosted = append(hosted, sub)
+	}
+	if v.sc != nil && v.sc.refresh != 0 {
+		addHosted(v.sc.refresh)
+	}
+	if v.input != nil && v.input.field != 0 {
+		addHosted(v.input.field)
+	}
+	if v.componentView != 0 {
+		addHosted(v.componentView)
+	}
+	candidates := make([]treeOrderedChild[objc.ID], len(v.kids))
+	for i, c := range v.kids {
+		if c == nil {
+			continue
+		}
+		vis := c.native != 0 && !c.axHidden && c.sheet == nil && c.split == nil &&
+			!objc.Send[bool](c.native, sel("isHidden")) &&
+			!objc.Send[bool](c.native, sel("accessibilityElementsHidden")) &&
+			objc.Send[bool](c.native, sel("isDescendantOfView:"), self)
+		candidates[i] = treeOrderedChild[objc.ID]{
+			nodeID:  c.id,
+			element: c.native,
+			visible: vis,
+		}
+	}
+	els, ok := treeOrderedElements(false, false, hosted, candidates, order)
+	if !ok {
+		return apple.SendSuper[objc.ID](self, cmd)
+	}
+	return nsArray(els)
 }
 
 // accessibilityLabel answers VoiceOver with spokenLabel, read when asked
@@ -209,7 +294,7 @@ func (v *view) textChanged(text string) {
 				text = p.label()
 				if text == "" {
 					var parts []string
-					collectText(p.native, &parts)
+					collectViewText(p, &parts)
 					text = strings.Join(parts, " ")
 				}
 			}

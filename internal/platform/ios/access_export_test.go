@@ -79,3 +79,58 @@ func DocumentAccessForTest(testID, textID string, from, to int) (value string, s
 	})
 	return
 }
+
+// AccessibilityOrderForTest traverses the accessibility hierarchy rooted at the
+// view with testID in the order VoiceOver visits it (preferring
+// accessibilityElements when non-nil, else subviews) and reports the leaf
+// element labels along with whether the root container returned a custom
+// accessibilityElements array.
+func AccessibilityOrderForTest(testID string) (labels []string, customElements, ok bool) {
+	onMainSync(func() {
+		var root objc.ID
+		for _, v := range runner.views {
+			if v != nil && v.viewProps().TestID == testID {
+				root = v.native
+				break
+			}
+		}
+		if root == 0 {
+			return
+		}
+		ok = true
+		uiView := objc.ID(apple.Class("UIView"))
+		rootEls := root.Send(sel("accessibilityElements"))
+		customElements = rootEls != 0
+
+		var walk func(objc.ID)
+		walk = func(obj objc.ID) {
+			if obj == 0 {
+				return
+			}
+			isView := objc.Send[bool](obj, sel("isKindOfClass:"), uiView)
+			if isView && (objc.Send[bool](obj, sel("isHidden")) || objc.Send[bool](obj, sel("accessibilityElementsHidden"))) {
+				return
+			}
+			if objc.Send[bool](obj, sel("isAccessibilityElement")) {
+				if l := apple.GoString(obj.Send(sel("accessibilityLabel"))); l != "" {
+					labels = append(labels, l)
+				}
+				return
+			}
+			if els := obj.Send(sel("accessibilityElements")); els != 0 {
+				for i := range objc.Send[uint](els, sel("count")) {
+					walk(els.Send(sel("objectAtIndex:"), i))
+				}
+				return
+			}
+			if isView {
+				subs := obj.Send(sel("subviews"))
+				for i := range objc.Send[uint](subs, sel("count")) {
+					walk(subs.Send(sel("objectAtIndex:"), i))
+				}
+			}
+		}
+		walk(root)
+	})
+	return
+}

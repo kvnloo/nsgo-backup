@@ -509,8 +509,12 @@ type window struct {
 	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
 	focusStart, focusStartIn driver.NodeID
 	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
-	treeOrders   map[*view][]driver.NodeID
-	controlFocus *view // the ordinary widget with keyboard focus
+	treeOrders          map[*view][]driver.NodeID
+	accessChains        map[*view][]uintptr
+	accessChainWidgets  map[*view]uintptr
+	customAccessParents map[uintptr]uintptr
+	customAccessNext    map[uintptr]uintptr
+	controlFocus        *view // the ordinary widget with keyboard focus
 	// nativeFocus is the native view whose component holds the focus, focusDir the direction Tab moves the focus to a view in now, and adoptingFocus set while a component's widget took it by itself (nativefocus.go).
 	nativeFocus     *view
 	focusDir        driver.NativeFocusDirection
@@ -2635,6 +2639,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			}
 		}
 	}
+	w.syncAccessOrders()
 	// Bindings change with the batch, and its views exist now.
 	w.animator.InvalidateVisibility()
 	if wasSuppressed && w.animatorWantsFrames() {
@@ -2842,6 +2847,7 @@ func (w *window) delete(v *view) {
 	}
 	v.source.reset(driver.ImageSource{})
 	v.placeholder.reset(driver.ImageSource{})
+	w.dropAccessOrder(v)
 	w.dropWidget(v)
 	if w.focusedPartCanvas == v {
 		w.focusedPartCanvas, w.focusedPartID = nil, ""

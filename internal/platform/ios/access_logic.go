@@ -111,3 +111,43 @@ func activeDescendantAnnouncement(activeID, prevActiveID driver.NodeID, targetLa
 	}
 	return targetLabel
 }
+
+// treeOrderedChild describes a direct child view candidate for UIKit's
+// accessibilityElements array.
+type treeOrderedChild[ID comparable] struct {
+	nodeID  driver.NodeID
+	element ID
+	visible bool
+}
+
+// treeOrderedElements builds a container's UIKit accessibilityElements list
+// when order is a valid non-empty permutation of children's nodeIDs (matching
+// driver.InTreeOrder), keeping visible hosted controls ahead of visible child
+// subviews (including non-element container subviews so VoiceOver traverses
+// into their accessible descendants). It returns (nil, false) when the
+// container should delegate to super or return nil.
+func treeOrderedElements[ID comparable](isElement, hasCustomNodes bool, hosted []ID, children []treeOrderedChild[ID], order []driver.NodeID) ([]ID, bool) {
+	if isElement || hasCustomNodes || len(order) == 0 || len(order) != len(children) {
+		return nil, false
+	}
+	byID := make(map[driver.NodeID]int, len(children))
+	for i, c := range children {
+		if _, dup := byID[c.nodeID]; dup {
+			return nil, false
+		}
+		byID[c.nodeID] = i
+	}
+	out := make([]ID, 0, len(hosted)+len(children))
+	out = append(out, hosted...)
+	for _, id := range order {
+		idx, ok := byID[id]
+		if !ok {
+			return nil, false
+		}
+		delete(byID, id)
+		if children[idx].visible {
+			out = append(out, children[idx].element)
+		}
+	}
+	return out, true
+}

@@ -160,6 +160,7 @@ func registerViewType() error {
 		// Value.setCurrentValue calls to increment/decrement actions.
 		info := gInterfaceInfo{init: cbRangeIfaceInit}
 		gTypeAddInterfaceStatic(viewType, gtkAccessibleRangeGetType(), &info)
+		registerAccessOrderInterface(viewType, viewPassType)
 	})
 	return viewTypeErr
 }
@@ -181,7 +182,17 @@ func viewClassInitCallback(class, data uintptr) {
 // viewDisposeCallback unparents the children, as GTK asks of widgets
 // that parent their own, and chains up.
 func viewDisposeCallback(object uintptr) {
+	var win *window
+	if r, ok := lookupWidget(object); ok {
+		win = r.w
+		if win != nil {
+			win.clearCustomAccessParent(object)
+		}
+	}
 	for c := gtkWidgetGetFirstChild(object); c != 0; c = gtkWidgetGetFirstChild(object) {
+		if win != nil {
+			win.clearCustomAccessParent(c)
+		}
 		gtkWidgetUnparent(c)
 	}
 	forgetWidget(object)
@@ -306,6 +317,7 @@ func (w *window) dropScrollContent(v *view) {
 		return
 	}
 	for c := gtkWidgetGetFirstChild(sc); c != 0; c = gtkWidgetGetFirstChild(sc) {
+		w.clearCustomAccessParent(c)
 		gtkWidgetUnparent(c)
 	}
 	if gtkWidgetGetParent(sc) != 0 {
@@ -338,6 +350,7 @@ func (w *window) unparentWidget(widget uintptr) {
 	if widget == 0 {
 		return
 	}
+	w.clearCustomAccessParent(widget)
 	if parent := gtkWidgetGetParent(widget); parent != 0 {
 		gtkWidgetUnparent(widget)
 		w.queueAllocate(parent)

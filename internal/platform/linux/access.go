@@ -777,7 +777,7 @@ func statusText(v *view) string {
 				parts = append(parts, n.plain)
 			}
 		default:
-			for _, c := range n.children {
+			for _, c := range n.treeChildren() {
 				if !c.viewProps().ElementsHidden && !c.viewStyle().Hidden && !c.deleted {
 					walk(c)
 				}

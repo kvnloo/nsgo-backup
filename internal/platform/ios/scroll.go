@@ -73,6 +73,7 @@ func scrollMethods() []objc.MethodDef {
 		{Cmd: sel("gestureRecognizer:shouldRequireFailureOfGestureRecognizer:"), Fn: scrollPanWaits},
 		{Cmd: selCanBecomeFocused, Fn: scrollCanBecomeFocused},
 		{Cmd: sel("didUpdateFocusInContext:withAnimationCoordinator:"), Fn: scrollDidUpdateFocus},
+		{Cmd: sel("accessibilityElements"), Fn: accessibilityElements},
 	}
 }
 

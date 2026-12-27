@@ -365,6 +365,7 @@ type surface struct {
 	alertInputCap           atomic.Bool
 	clipboardWriteResultCap atomic.Bool
 	accessibilityCurrentCap atomic.Bool
+	treeOrderCap            atomic.Bool
 	deviceCredentialCap     atomic.Bool
 	headerSearchCap         atomic.Bool
 	purchasesCap            atomic.Bool
@@ -730,6 +731,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			if env != nil {
 				s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 				s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
+				s.treeOrderCap.Store(env.TreeOrder)
 				env.Battery = readBattery()
 				fillDeviceHints(env)
 			}
@@ -869,8 +871,10 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			readEnvironmentAppearance(&r, &env)
 			eighth := readEighthCapabilities(&r)
 			env.ClipboardWriteResult = clipboardWriteResultSupported(third, eighth)
+			env.TreeOrder = eighth&capTreeOrder != 0
 			s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
 			s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
+			s.treeOrderCap.Store(env.TreeOrder)
 			s.webSubresources.Store(fifth&capWebSubresources != 0)
 			env.WebViewCapabilities.RestrictSubresources = fifth&capWebSubresources != 0
 			s.webSnapshots.Store(fifth&capWebSnapshot != 0)
@@ -2185,6 +2189,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 	popupMenuCap := s.protocolFeatures.Load()&featPopupMenu != 0
 	commitCompositionCap := s.protocolFeatures.Load()&featCommitComposition != 0
 	clearTextSelectionCap := s.protocolFeatures.Load()&featClearTextSelection != 0
+	treeOrderCap := s.treeOrderCap.Load()
 	outsideBatch := func(it driver.MountItem) bool {
 		return it.Kind == driver.ItemRevealFile || it.Kind == driver.ItemTrashFile ||
 			it.Kind == driver.ItemOpenDirectory || it.Kind == driver.ItemReleaseDirectory ||
@@ -2198,6 +2203,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 			it.Kind == driver.ItemEditCommand && !editCommandCap ||
 			it.Kind == driver.ItemPopupMenu && !popupMenuCap ||
 			it.Kind == driver.ItemCommitComposition && !commitCompositionCap ||
+			it.Kind == driver.ItemTreeOrder && !treeOrderCap ||
 			it.Kind == driver.ItemImageInfo || it.Kind == driver.ItemImageCacheLimit ||
 			it.Kind == driver.ItemClearClipboard || it.Kind == driver.ItemSetClipboard && clipboardExt ||
 			it.Kind == driver.ItemShowNotification && notifyImgExt && hasNotificationImages(it.Notification()) ||
@@ -3014,6 +3020,12 @@ func encodeBatchWithCurrent(w *writer, b *driver.MountBatch, first, sendScrollTa
 		case driver.ItemInsert:
 			w.u32(uint32(it.Parent))
 			w.u32(uint32(it.Before))
+		case driver.ItemTreeOrder:
+			order := it.TreeOrder()
+			w.u32(uint32(len(order)))
+			for _, id := range order {
+				w.u32(uint32(id))
+			}
 		case driver.ItemFrame:
 			w.bounds(it.Frame)
 			writeLayoutTransition(w, it.Transition())

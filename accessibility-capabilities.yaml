@@ -113,7 +113,7 @@ targets:
         notes: Maps spoken range/text values, selected/disabled/busy traits, and spoken checkable, expandable, level, current, and invalid states; row/set position metadata is not exposed (tracked in GitHub issues), and UIKit has no orientation to report.
       focus_and_traversal:
         status: supported
-        notes: Supports VoiceOver element order and programmatic ItemAccessibilityFocus via UIAccessibilityLayoutChangedNotification.
+        notes: Supports VoiceOver element order (following ItemTreeOrder under ZIndex and recycled List rows) and programmatic ItemAccessibilityFocus via UIAccessibilityLayoutChangedNotification.
       actions:
         status: supported
         notes: Maps accessibilityActivate, accessibilityIncrement, accessibilityDecrement, accessibilityPerformEscape, accessibilityPerformMagicTap, and UIAccessibilityCustomAction.
@@ -162,7 +162,7 @@ targets:
         notes: Shares iOS spoken range/text values and state traits; row/set position metadata is absent.
       focus_and_traversal:
         status: supported
-        notes: UIKit Focus Engine drives Siri Remote directional focus alongside VoiceOver UIAccessibilityLayoutChangedNotification.
+        notes: UIKit Focus Engine drives Siri Remote directional focus alongside VoiceOver tree-ordered accessibilityElements and UIAccessibilityLayoutChangedNotification.
       actions:
         status: supported
         notes: Shares iOS UIAccessibility standard and custom actions.
@@ -240,7 +240,7 @@ targets:
         notes: Maps RangeInfo, checkable/checked/mixed, selected, disabled, expanded, busy, current (behind CAP_ACCESSIBILITY_CURRENT), invalid (setContentInvalid), and localized stateDescription (API 30+, extras below API 30); Android has no orientation to report.
       focus_and_traversal:
         status: supported
-        notes: Supports importantForAccessibility, explore-by-touch, and ItemAccessibilityFocus.
+        notes: Supports importantForAccessibility, explore-by-touch, tree-ordered child traversal behind CAP_TREE_ORDER, and ItemAccessibilityFocus.
       actions:
         status: supported
         notes: Maps click, long-click, scroll forward/backward, expand, collapse, set-progress, and stable-ID custom AccessibilityAction entries (no escape/magicTap on Android).
@@ -272,6 +272,7 @@ targets:
         - internal/platform/android/canvasnode_protocol_test.go
         - internal/platform/android/canvaspart_test.go
         - internal/platform/android/active_descendant_test.go
+        - internal/platform/android/treeorder_test.go
         - core/canvas_node_accessibility_test.go
         - nsgotest/canvas_node_test.go
         - nsgotest/a11y_contract_test.go
@@ -343,7 +344,7 @@ targets:
         notes: Maps GtkAccessible properties/states (disabled, selected, checked/mixed, expanded, busy, invalid, multiselectable, orientation, spoken current state in description) and GtkAccessibleRange numeric values.
       focus_and_traversal:
         status: supported
-        notes: Keeps active Tab stops focusable in GTK/AT-SPI with modal focus restoration and ItemAccessibilityFocus.
+        notes: Keeps active Tab stops focusable in GTK/AT-SPI, orders AT-SPI accessible sibling chains by ItemTreeOrder on GTK 4.10+, and supports modal focus restoration and ItemAccessibilityFocus.
       actions:
         status: partial
         notes: Supports GtkAccessibleRange.set_current_value and keyboard activation/standard key actions; GTK 4 has no custom accessibility actions API (access.go).

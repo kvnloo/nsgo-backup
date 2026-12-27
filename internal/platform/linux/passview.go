@@ -58,6 +58,7 @@ func (w *window) remakeWidget(v *view, pass bool) {
 		savedFocus = w.focusedWidgetIn(v)
 	}
 	old := v.widget
+	w.dropAccessOrder(v)
 	parent := gtkWidgetGetParent(old)
 	nw := w.newViewWidget(v, pass)
 	if parent != 0 {
@@ -98,6 +99,10 @@ func (w *window) remakeWidget(v *view, pass bool) {
 		setWidget(nw, widgetRef{w: w, v: v})
 	} else if savedFocus != 0 {
 		w.restoreFocusWidget(savedFocus)
+	}
+	w.syncAccessOrder(v)
+	if v.parent != nil {
+		w.syncAccessOrder(v.parent)
 	}
 	gtkWidgetQueueDraw(nw)
 }
