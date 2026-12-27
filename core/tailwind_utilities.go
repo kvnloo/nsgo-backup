@@ -85,6 +85,10 @@ func (t *tailwindTheme) keyword(u string) (classDecl, bool) {
 		return func(s *Style, _ *classProps, _ *classEnv) { s.PointerEvents = PointerEventsNone }, true
 	case "pointer-events-auto":
 		return func(s *Style, _ *classProps, _ *classEnv) { s.PointerEvents = PointerEventsOn }, true
+	case "pointer-events-box-none":
+		// NSH's class, not Tailwind's: the view lets the pointer through to
+		// what is under it, and the views inside it take it.
+		return func(s *Style, _ *classProps, _ *classEnv) { s.PointerEvents = PointerEventsBoxNone }, true
 	case "space-x-reverse":
 		return func(_ *Style, p *classProps, _ *classEnv) { p.reverseX = true }, true
 	case "space-y-reverse":
