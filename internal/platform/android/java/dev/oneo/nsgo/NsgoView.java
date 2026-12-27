@@ -5160,6 +5160,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             sharesEarly.clear();
         }
         Node typing = focusedInput;
+        blurredInput = false;
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(batch));
         try {
             in.readInt();
@@ -5245,7 +5246,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         batchActiveChanged.clear();
         batchAnnounced.clear();
-        if (typing != null && nodes.get(typing.id) != typing) hideOrphanedKeyboard();
+        if (blurredInput || typing != null && nodes.get(typing.id) != typing) hideOrphanedKeyboard();
         checkFocus();
         coverAccessibility();
         // Bindings and values change in batches too.
@@ -5608,7 +5609,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             case Protocol.ITEM_BLUR:
                 if (n != null && pendingFocusView == n.view) cancelPendingFocus();
                 if (n != null && n.field != null && n.field.hasFocus()) {
-                    blurInput(n.field);
+                    // The batch may go on to focus another field, as a page turned to one of its own does, so the keyboard goes only once it is in.
+                    if (!requestFocus()) n.field.clearFocus();
+                    blurredInput = true;
                 } else if (n != null && n.view.isFocused()) {
                     requestFocus();
                 }
@@ -9190,7 +9193,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return field;
     }
 
-    /** Hides the IME after a batch deleted the field it typed into, which Android leaves up, unless another field has the focus or is about to take it. */
+    /** Whether the batch being applied took the focus from a text field (ITEM_BLUR). */
+    private boolean blurredInput;
+
+    /** Hides the IME after a batch deleted or blurred the field it typed into, which Android leaves up, unless another field has the focus or is about to take it. */
     private void hideOrphanedKeyboard() {
         if (pendingFocusView != null) return;
         View focused = getRootView().findFocus();
