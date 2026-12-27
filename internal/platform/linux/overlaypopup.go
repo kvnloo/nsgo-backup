@@ -69,8 +69,9 @@ var (
 	gdkEventGetSurface          func(uintptr) uintptr
 
 	cbPainterSnapshot, cbPainterMeasure, cbPainterClassInit uintptr
-	cbPopupRealize, cbPopupLayout                           uintptr
-	painterType                                             uintptr
+	cbPainterSizeAllocate, cbPainterDispose                 uintptr
+	cbPopupRealize, cbPopupUnrealize, cbPopupLayout         uintptr
+	painterType, painterParentDispose                       uintptr
 
 	bindOverlayPopups = sync.OnceFunc(func() {
 		gtk := func(fn any, name string) { purego.RegisterLibFunc(fn, gtkLib, name) }
@@ -89,11 +90,18 @@ var (
 		bindWindowLimits()
 		cbPainterSnapshot = newCallback(painterSnapshotCallback)
 		cbPainterMeasure = newCallback(painterMeasureCallback)
+		cbPainterSizeAllocate = newCallback(painterSizeAllocateCallback)
+		cbPainterDispose = newCallback(painterDisposeCallback)
 		cbPainterClassInit = newCallback(func(class, data uintptr) {
+			parent := gTypeClassPeekParent(class)
+			painterParentDispose = *(*uintptr)(cPointer(parent + offDispose))
+			setSlot(class, offDispose, cbPainterDispose)
+			setSlot(class, offSizeAllocate, cbPainterSizeAllocate)
 			setSlot(class, offSnapshot, cbPainterSnapshot)
 			setSlot(class, offMeasure, cbPainterMeasure)
 		})
 		cbPopupRealize = newCallback(popupRealizeCallback)
+		cbPopupUnrealize = newCallback(popupUnrealizeCallback)
 		cbPopupLayout = newCallback(popupLayoutCallback)
 		var widget gTypeQuery
 		gTypeQueryFn(gtkWidgetGetType(), &widget)
@@ -149,6 +157,19 @@ type overlayPopup struct {
 	// told is where the core was last told the popup went.
 	told    driver.Event
 	toldSet bool
+
+	// Compositor behind-surface blur state (popupblur.go).
+	realized      bool
+	blurReady     bool
+	blurApplied   bool
+	blurActive    bool
+	blurMode      popupBlurMode
+	blurSurface   uintptr
+	blurRects     []popupBlurRect
+	wlBlur        *wlPopupSurfaceBlur
+	blurWidgets   []popupCSSBlurWidget
+	layoutHandler uint64
+	layoutSurface uintptr
 }
 
 // popupsEnabled reports whether overlays show past the window: with a
@@ -215,6 +236,7 @@ func (w *window) syncPopups() {
 	}
 	for _, p := range w.overlayPopups {
 		p.place()
+		p.syncBackdropBlur()
 	}
 }
 
@@ -239,6 +261,28 @@ func (w *window) popupShowing(v *view) *overlayPopup {
 		return nil
 	}
 	return w.popupOf(v)
+}
+
+// popupContaining returns the open overlayPopup whose subtree holds v, or nil
+// while v shows in the window itself.
+func (w *window) popupContaining(v *view) *overlayPopup {
+	if len(w.overlayPopups) == 0 {
+		return nil
+	}
+	for cur := v; cur != nil; cur = cur.parent {
+		if cur.viewProps().BeyondWindow {
+			if p := w.popupOf(cur); p != nil {
+				return p
+			}
+		}
+	}
+	return nil
+}
+
+// skipsPopupMaterialBackdrop reports whether v's in-tree GSK backdrop blur is
+// replaced by the compositor's behind-surface blur on v's popover.
+func (w *window) skipsPopupMaterialBackdrop(v *view, s *driver.ViewStyle) bool {
+	return drawsPopupMaterial(s) && w.popupContaining(v) != nil && popupBlurSupportedFn()
 }
 
 // tellOverlayRoom gives the root view the size of its window's monitor, or
@@ -298,6 +342,7 @@ func (w *window) openPopup(root, v *view) {
 	gtkPopoverSetChild(p.popover, p.painter)
 	gtkWidgetSetParent(p.popover, w.surface)
 	gSignalConnect(p.popover, "realize", cbPopupRealize, h)
+	gSignalConnect(p.popover, "unrealize", cbPopupUnrealize, h)
 	w.setupPointerInputs(p.popover, h)
 	w.overlayPopups = append(w.overlayPopups, p)
 	w.syncScrollContent(root)
@@ -313,6 +358,12 @@ func (p *overlayPopup) close() {
 	w := p.w
 	w.overlayPopups = slices.DeleteFunc(w.overlayPopups, func(q *overlayPopup) bool { return q == p })
 	delete(overlayPopups, p.handle)
+	p.releaseBackdropBlur(true)
+	if p.layoutHandler != 0 && p.layoutSurface != 0 && gSignalHandlerDisconnect != nil {
+		gSignalHandlerDisconnect(p.layoutSurface, p.layoutHandler)
+		p.layoutHandler, p.layoutSurface = 0, 0
+	}
+	p.realized, p.blurReady = false, false
 	gtkPopoverPopdown(p.popover)
 	gtkWidgetUnparent(p.popover)
 	forgetWidget(p.painter)
@@ -656,6 +707,8 @@ func (p *overlayPopup) placed(surface uintptr) {
 		return
 	}
 	p.setUnplaced(false)
+	p.blurReady = true
+	p.syncBackdropBlur()
 	// The compositor shrinks a popup the screen has no room for: the
 	// frame's share of what it gave is the overlay's room there. The
 	// popover lays the painter out from the surface's start whichever side
@@ -786,6 +839,7 @@ func (w *window) captureOverlay(v *view, c, snap uintptr) bool {
 	}
 	p.node = gtkSnapshotFreeToNode(aside)
 	p.nodeOrigin = p.v.allocOrigin
+	p.syncBackdropBlur()
 	gtkWidgetQueueDraw(p.painter)
 	return true
 }
@@ -904,6 +958,7 @@ func (p *overlayPopup) setUnplaced(on bool) {
 		return
 	}
 	p.unplaced = on
+	p.syncBackdropBlur()
 	if p.painter != 0 && gtkWidgetQueueDraw != nil {
 		gtkWidgetQueueDraw(p.painter)
 	}
@@ -955,13 +1010,31 @@ func popupRealizeCallback(widget, data uintptr) {
 	if p == nil {
 		return
 	}
+	p.realized = true
 	native := gtkWidgetGetNative(p.popover)
 	if native == 0 {
 		return
 	}
 	if s := gtkNativeGetSurface(native); s != 0 {
-		gSignalConnect(s, "layout", cbPopupLayout, data)
+		if p.layoutHandler != 0 && p.layoutSurface != 0 && gSignalHandlerDisconnect != nil {
+			gSignalHandlerDisconnect(p.layoutSurface, p.layoutHandler)
+		}
+		p.layoutSurface = s
+		p.layoutHandler = gSignalConnect(s, "layout", cbPopupLayout, data)
 	}
+}
+
+func popupUnrealizeCallback(widget, data uintptr) {
+	p := overlayPopups[data]
+	if p == nil {
+		return
+	}
+	p.releaseBackdropBlur(true)
+	if p.layoutHandler != 0 && p.layoutSurface != 0 && gSignalHandlerDisconnect != nil {
+		gSignalHandlerDisconnect(p.layoutSurface, p.layoutHandler)
+		p.layoutHandler, p.layoutSurface = 0, 0
+	}
+	p.realized, p.blurReady = false, false
 }
 
 func popupLayoutCallback(surface uintptr, width, height int32, data uintptr) {
@@ -982,12 +1055,49 @@ func popupLayoutCallback(surface uintptr, width, height int32, data uintptr) {
 	}
 }
 
+func painterDisposeCallback(object uintptr) {
+	for c := gtkWidgetGetFirstChild(object); c != 0; c = gtkWidgetGetFirstChild(object) {
+		gtkWidgetUnparent(c)
+	}
+	if painterParentDispose != 0 {
+		purego.SyscallN(painterParentDispose, object)
+	}
+}
+
+func painterSizeAllocateCallback(widget uintptr, width, height, baseline int32) {
+	r, ok := lookupWidget(widget)
+	if !ok || r.popup == nil {
+		return
+	}
+	for _, bw := range r.popup.blurWidgets {
+		if bw.widget == 0 || !bw.set {
+			continue
+		}
+		x := float32(math.Round(bw.applied.Left))
+		y := float32(math.Round(bw.applied.Top))
+		w := int32(max(math.Round(bw.applied.Width), 0))
+		h := int32(max(math.Round(bw.applied.Height), 0))
+		var t uintptr
+		if x != 0 || y != 0 {
+			pt := graphenePoint{x, y}
+			t = gskTransformTranslate(0, &pt)
+		}
+		gtkWidgetGetPreferredSize(bw.widget, nil, nil)
+		gtkWidgetAllocate(bw.widget, w, h, -1, t)
+	}
+}
+
 func painterSnapshotCallback(widget, snapshot uintptr) {
 	r, ok := lookupWidget(widget)
 	if !ok || r.popup == nil || r.popup.node == 0 || r.popup.unplaced {
 		return
 	}
 	p := r.popup
+	for _, bw := range p.blurWidgets {
+		if bw.widget != 0 && bw.set {
+			gtkWidgetSnapshotChild(widget, bw.widget, snapshot)
+		}
+	}
 	dx, dy := p.drawOffset()
 	gtkSnapshotSave(snapshot)
 	gtkSnapshotTranslate(snapshot, &graphenePoint{dx, dy})

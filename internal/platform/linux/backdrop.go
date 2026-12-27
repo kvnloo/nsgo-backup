@@ -63,14 +63,17 @@ func (w *window) snapshotBackdrop(v *view, snap uintptr, sh *shape, filters []dr
 	}
 	node, known := w.backdrops[v]
 	if w.backdropStop == nil {
-		w.attachBackdropClock()
-		if n := w.backdropOf(v, sh, filters); n != 0 {
-			if node != 0 {
-				gskRenderNodeUnref(node)
-			}
-			node = n
+		n := w.backdropOf(v, sh, filters)
+		if node != 0 {
+			gskRenderNodeUnref(node)
 		}
-		w.backdrops[v] = node
+		node = n
+		if node != 0 {
+			w.attachBackdropClock()
+			w.backdrops[v] = node
+		} else {
+			delete(w.backdrops, v)
+		}
 	} else if !known {
 		w.backdrops[v] = 0
 	}
@@ -90,12 +93,19 @@ func (w *window) backdropOf(v *view, sh *shape, filters []driver.Filter) uintptr
 	snap := gtkSnapshotNew()
 	pops := pushFilters(snap, filters)
 	gtkSnapshotPushClip(snap, &grapheneRect{-reach, -reach, sh.w + 2*reach, sh.h + 2*reach})
-	w.snapshotBehind(v, snap, reach)
+	ok := w.snapshotBehind(v, snap, reach)
 	gtkSnapshotPop(snap)
 	for range pops {
 		gtkSnapshotPop(snap)
 	}
-	return gtkSnapshotFreeToNode(snap)
+	node := gtkSnapshotFreeToNode(snap)
+	if !ok {
+		if node != 0 {
+			gskRenderNodeUnref(node)
+		}
+		return 0
+	}
+	return node
 }
 
 // backdropBlur is the widest blur among filters, as a standard deviation
@@ -113,12 +123,40 @@ func backdropBlur(filters []driver.Filter) driver.Points {
 	return blur
 }
 
-// snapshotBehind draws what the window drew behind host into snap, in
-// host's points: the surface's background, reach points wider than the
-// surface so a blur at its edges takes the background rather than
-// nothing, and the root view up to host. It reports false where host has
-// no backdrop.
+// snapshotBehind draws what the window (or v's popover, when host shows in one
+// past its window) drew behind host into snap, in host's points: for the
+// window, the surface's background reach points wider than the surface and the
+// root view up to host; for a see-through popover, only what the popover's
+// overlay drew behind host. It reports false where host has no backdrop.
 func (w *window) snapshotBehind(host *view, snap uintptr, reach float32) bool {
+	if p := w.popupContaining(host); p != nil {
+		if p.v == nil || p.v.widget == 0 || host == p.v {
+			return false
+		}
+		path, popupToHost, ok := backdropPath(p.v, host)
+		if !ok {
+			return false
+		}
+		gtkSnapshotSave(snap)
+		defer gtkSnapshotRestore(snap)
+		if t := gskMatrixTransform(0, popupToHost); t != 0 {
+			gtkSnapshotTransform(snap, t)
+			gskTransformUnref(t)
+		}
+		prevStop, prevPath, prevStopped := w.backdropStop, w.backdropPath, w.backdropStopped
+		w.backdropStop, w.backdropPath, w.backdropStopped = host, path, false
+		defer func() {
+			w.backdropStop, w.backdropPath, w.backdropStopped = prevStop, prevPath, prevStopped
+		}()
+		gtkSnapshotSave(snap)
+		if t := gskMatrixTransform(0, p.v.placedMatrix(0, 0)); t != 0 {
+			gtkSnapshotTransform(snap, t)
+			gskTransformUnref(t)
+		}
+		w.snapshotView(p.v, snap)
+		gtkSnapshotRestore(snap)
+		return true
+	}
 	root := w.view(w.root)
 	if w.surface == 0 || root == nil || root.widget == 0 {
 		return false

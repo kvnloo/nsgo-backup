@@ -106,6 +106,169 @@ func TestBackdropBlurMatchesWaylandBackgroundEffectManagerGlobal(t *testing.T) {
 	if caps.BackdropBlur.State != CapabilitySupported || caps.BackdropBlur.Protocol != "ext_background_effect_manager_v1" {
 		t.Fatalf("BackdropBlur = %+v, want supported via ext_background_effect_manager_v1", caps.BackdropBlur)
 	}
+	if caps.PopupBlur.State != CapabilitySupported || caps.PopupBlur.Protocol != "ext_background_effect_manager_v1" {
+		t.Fatalf("PopupBlur = %+v, want supported via ext_background_effect_manager_v1", caps.PopupBlur)
+	}
+}
+
+func TestPopupBlurCapabilities(t *testing.T) {
+	cases := []struct {
+		name      string
+		probe     CompositorProbe
+		wantOK    bool
+		wantProto string
+	}{
+		{
+			name: "Wayland GTK 4.14 with ext_background_effect_manager_v1 supports popup blur via direct wl_region",
+			probe: CompositorProbe{
+				GDKBackend:        "wayland",
+				GTKMinorVersion:   14,
+				DisplayComposited: true,
+				WaylandGlobals:    map[string]uint32{ProtoExtBackgroundEffect: 1},
+			},
+			wantOK:    true,
+			wantProto: ProtoExtBackgroundEffect,
+		},
+		{
+			name: "Wayland KWin < 6.4 with org_kde_kwin_blur_manager supports popup blur",
+			probe: CompositorProbe{
+				GDKBackend:        "wayland",
+				GTKMinorVersion:   22,
+				DisplayComposited: true,
+				WaylandGlobals:    map[string]uint32{ProtoKDEKWinBlurManager: 1},
+			},
+			wantOK:    true,
+			wantProto: ProtoKDEKWinBlurManager,
+		},
+		{
+			name: "Wayland KWin 6.4+ advertising both protocols prefers ext_background_effect_manager_v1",
+			probe: CompositorProbe{
+				GDKBackend:        "wayland",
+				GTKMinorVersion:   24,
+				DisplayComposited: true,
+				WaylandGlobals: map[string]uint32{
+					ProtoExtBackgroundEffect: 1,
+					ProtoKDEKWinBlurManager:  1,
+				},
+			},
+			wantOK:    true,
+			wantProto: ProtoExtBackgroundEffect,
+		},
+		{
+			name: "Wayland falls back to org_kde_kwin_blur_manager when GDK_WAYLAND_DISABLE disables ext_background_effect_manager_v1",
+			probe: CompositorProbe{
+				GDKBackend:        "wayland",
+				GTKMinorVersion:   24,
+				DisplayComposited: true,
+				GDKWaylandDisable: ProtoExtBackgroundEffect,
+				WaylandGlobals: map[string]uint32{
+					ProtoExtBackgroundEffect: 1,
+					ProtoKDEKWinBlurManager:  1,
+				},
+			},
+			wantOK:    true,
+			wantProto: ProtoKDEKWinBlurManager,
+		},
+		{
+			name: "Wayland falls back to org_kde_kwin_blur_manager when ext_background_effect_manager_v1 omits blur capability",
+			probe: CompositorProbe{
+				GDKBackend:                "wayland",
+				GTKMinorVersion:           22,
+				DisplayComposited:         true,
+				ExtBackgroundEffectNoBlur: true,
+				WaylandGlobals: map[string]uint32{
+					ProtoExtBackgroundEffect: 1,
+					ProtoKDEKWinBlurManager:  1,
+				},
+			},
+			wantOK:    true,
+			wantProto: ProtoKDEKWinBlurManager,
+		},
+		{
+			name: "Wayland GDK_WAYLAND_DISABLE=all disables all Wayland popup blur protocols",
+			probe: CompositorProbe{
+				GDKBackend:        "wayland",
+				GTKMinorVersion:   24,
+				DisplayComposited: true,
+				GDKWaylandDisable: "all",
+				WaylandGlobals: map[string]uint32{
+					ProtoExtBackgroundEffect: 1,
+					ProtoKDEKWinBlurManager:  1,
+				},
+			},
+			wantOK: false,
+		},
+		{
+			name: "GNOME Wayland without blur protocol keeps PopupBlur unsupported",
+			probe: CompositorProbe{
+				GDKBackend:        "wayland",
+				XDGCurrentDesktop: "GNOME",
+				GTKMinorVersion:   22,
+				DisplayComposited: true,
+				WaylandGlobals:    map[string]uint32{ProtoExtIdleNotifier: 1},
+			},
+			wantOK: false,
+		},
+		{
+			name: "Composited X11 with _KDE_NET_WM_BLUR_BEHIND_REGION supports popup blur",
+			probe: CompositorProbe{
+				GDKBackend:             "x11",
+				XDGSessionType:         "x11",
+				DisplayComposited:      true,
+				X11KDEBlurBehindRegion: true,
+			},
+			wantOK:    true,
+			wantProto: "x11:_KDE_NET_WM_BLUR_BEHIND_REGION",
+		},
+		{
+			name: "Uncomposited X11 (bare Xvfb) rejects _KDE_NET_WM_BLUR_BEHIND_REGION",
+			probe: CompositorProbe{
+				GDKBackend:             "x11",
+				XDGSessionType:         "x11",
+				DisplayComposited:      false,
+				X11KDEBlurBehindRegion: true,
+			},
+			wantOK: false,
+		},
+		{
+			name: "Composited XWayland under KWin supports _KDE_NET_WM_BLUR_BEHIND_REGION on app popups",
+			probe: CompositorProbe{
+				GDKBackend:             "x11",
+				WaylandDisplay:         "wayland-0",
+				XDGSessionType:         "wayland",
+				XDGCurrentDesktop:      "KDE",
+				DisplayComposited:      true,
+				X11KDEBlurBehindRegion: true,
+			},
+			wantOK:    true,
+			wantProto: "x11:_KDE_NET_WM_BLUR_BEHIND_REGION",
+		},
+		{
+			name: "Composited XWayland under GNOME without _KDE_NET_WM_BLUR_BEHIND_REGION keeps PopupBlur unsupported",
+			probe: CompositorProbe{
+				GDKBackend:             "x11",
+				WaylandDisplay:         "wayland-0",
+				XDGSessionType:         "wayland",
+				XDGCurrentDesktop:      "GNOME",
+				DisplayComposited:      true,
+				X11KDEBlurBehindRegion: false,
+			},
+			wantOK: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			caps := DeriveCompositorCapabilities(tc.probe)
+			assertCapInvariants(t, caps)
+			if caps.PopupBlur.Supported() != tc.wantOK {
+				t.Fatalf("PopupBlur = %+v, want supported=%v", caps.PopupBlur, tc.wantOK)
+			}
+			if tc.wantOK && caps.PopupBlur.Protocol != tc.wantProto {
+				t.Fatalf("PopupBlur.Protocol = %q, want %q", caps.PopupBlur.Protocol, tc.wantProto)
+			}
+		})
+	}
 }
 
 func TestDeriveCompositorCapabilitiesMatrix(t *testing.T) {

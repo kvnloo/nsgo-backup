@@ -54,7 +54,9 @@ func classifyStyleInvalidation(old, next *driver.ViewStyle, hadTransition, hasTr
 		old.TintColor != next.TintColor ||
 		old.BackfaceHidden != next.BackfaceHidden ||
 		old.BlendMode != next.BlendMode ||
-		old.Effects != next.Effects
+		old.Effects != next.Effects ||
+		old.Material != next.Material ||
+		old.Glass != next.Glass
 	switch {
 	case transformChanged && (paintChanged || next.BackfaceHidden):
 		return invalidateBoth, allocSelf

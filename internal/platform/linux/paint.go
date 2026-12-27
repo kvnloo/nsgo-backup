@@ -123,7 +123,11 @@ func (w *window) snapshotView(v *view, snap uintptr) {
 			}
 		}
 		if len(e.BackdropFilters) > 0 {
-			w.snapshotBackdrop(v, cur, &sh, e.BackdropFilters)
+			if w.skipsPopupMaterialBackdrop(v, s) {
+				w.releaseBackdrop(v)
+			} else {
+				w.snapshotBackdrop(v, cur, &sh, e.BackdropFilters)
+			}
 		}
 		if rim, inset, ok := s.Rim(); ok {
 			if !e.BackgroundClipText {

@@ -184,7 +184,7 @@ func (f Fins) Glass() Finish { return f.floating(f.shown().glass) }
 
 // Menu is a floating popup panel (menus, popovers, dropdowns): the
 // system's material with a translucent tint where popups draw one
-// (core.Env.PopupMaterials: macOS, Windows 11), and opaque on the theme's
+// (core.Env.PopupMaterials: macOS, Windows 11, Linux compositors with popup blur), and opaque on the theme's
 // surface elsewhere.
 func (f Fins) Menu() Finish {
 	p := f.cx.Palette()
