@@ -627,6 +627,9 @@ func TestSelectionOverlayFallbackWithoutOffscreen(t *testing.T) {
 	}, nsgotest.Size(480, 240))
 	app.SetEnvironment(core.Environment{OS: core.OSAndroid, CanRenderDrawings: false})
 	app.WaitUntil(5*time.Second, func() bool { return ref.v != nil && ref.v.rows > 4 })
+	if nsgotest.Target() != "" && hostRendersDrawings(app, ref) {
+		t.Skip("this platform renders drawings off the screen, whatever the environment says")
+	}
 	term.Feed([]byte("\x1b[?25l\x1b[2J\x1b[Hhello world\r\nsecond line\r\nthird line"))
 	app.Settle()
 

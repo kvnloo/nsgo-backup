@@ -16,6 +16,14 @@ import (
 )
 
 // newTerminal makes a terminal of opts, skipping where none runs.
+// foreignKeys reports whether the test runs in a browser whose keyboard is not the Mac's its environment names: a page keeps the system's own keys.
+func foreignKeys(app *nsgotest.App, ref *Ref) bool {
+	var apple bool
+	app.Post(func() { apple = core.Untracked(ref.v.cx, ref.v.cx.Env().AppleKeys) })
+	app.Settle()
+	return nsgotest.Target() == "web" && !apple
+}
+
 func newTerminal(t *testing.T, opts Options) *Terminal {
 	t.Helper()
 	if runtime.GOOS == "js" && opts.Conn == nil {

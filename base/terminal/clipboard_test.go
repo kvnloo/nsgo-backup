@@ -126,6 +126,9 @@ func TestKittyPasteImageSnapshot(t *testing.T) {
 	app.Settle()
 	term.Feed([]byte("\x1b[?5522h"))
 	app.WaitUntil(3*time.Second, func() bool { return ref.v.focused.GetUntracked() })
+	if foreignKeys(app, ref) {
+		pasteKey = "ctrl+shift+v"
+	}
 	app.Key(pasteKey)
 	offer := clipboardReply(t, app, conn, "status=DONE")
 	_, tail, ok := strings.Cut(offer, ":pw=")
