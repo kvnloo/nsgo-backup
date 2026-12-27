@@ -335,8 +335,11 @@ type surface struct {
 	barAnimated bool
 	// headers are the navigation bar's heights; oriented the modals
 	// that limit the orientations, in the order they were presented.
-	headers  [2]driver.Points
-	oriented []*view
+	headers    [2]driver.Points
+	oriented   []*view
+	sheets     sheetQueue[objc.ID]
+	sheetOrder []*view
+	engineGen  uint64
 	// The active scope's orientation set and UIKit's orientation before it.
 	requestedOrientation driver.Orientation
 	previousOrientation  uint
@@ -934,6 +937,7 @@ func attachScene(cfg driver.SurfaceConfig) {
 	}
 	s := scenes[i]
 	s.tree = cfg.ID
+	s.engineGen++
 	s.engine = runner.engine.Attach(cfg.ID, s)
 	if s.discarded {
 		// The system discarded the scene before its tree came.
@@ -1181,6 +1185,7 @@ func (s *surface) startEngine(test *testOpen) {
 		s.startTicking()
 	}
 	s.quitLife.enterForeground()
+	s.engineGen++
 	s.engine = engine.Start(s, s.app, opts)
 	e := s.engine
 	apple.SetNotificationPress(e.Dispatch)
@@ -1641,13 +1646,13 @@ func (s *surface) viewController() objc.ID {
 }
 
 // topController returns the view controller on top of the surface's
-// window's.
+// window's, stopping before any controller being dismissed.
 func (s *surface) topController() objc.ID {
-	top := s.uiWindow().Send(sel("rootViewController"))
-	for p := top.Send(sel("presentedViewController")); p != 0; p = top.Send(sel("presentedViewController")) {
-		top = p
-	}
-	return top
+	return walkTopController(
+		s.uiWindow().Send(sel("rootViewController")),
+		func(c objc.ID) objc.ID { return c.Send(sel("presentedViewController")) },
+		s.isDismissingController,
+	)
 }
 
 // alert presents a over whatever the window shows; the action chosen goes
@@ -2788,6 +2793,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 
 // finish updates modals and starts their entrances once a batch's frames are set.
 func (s *surface) finish() {
+	s.stepSheets()
 	s.updateModals()
 	if v := s.focused; !onTV() && v != nil && !v.focusable() {
 		v.native.Send(selResign)

@@ -25,24 +25,58 @@ func SheetStateForTest() SheetTouchStateForTest {
 		if runner == nil {
 			return
 		}
-		for ctrl, v := range sheets {
+		for c := runner.topController(); c != 0; c = c.Send(sel("presentingViewController")) {
+			v := sheets[c]
 			if v == nil || v.surface != runner || v.sheet == nil || v.sheet.gone {
 				continue
 			}
-			view := ctrl.Send(sel("view"))
+			view := c.Send(sel("view"))
 			if view == 0 || view.Send(sel("window")) == 0 {
 				continue
 			}
 			origin := objc.Send[apple.CGPoint](view, sel("convertPoint:toView:"), apple.CGPoint{}, objc.ID(0))
 			st = SheetTouchStateForTest{
 				Presented:           true,
-				ModalInPresentation: objc.Send[bool](ctrl, sel("isModalInPresentation")),
+				ModalInPresentation: objc.Send[bool](c, sel("isModalInPresentation")),
 				OriginY:             origin.Y,
 			}
-			break
+			return
 		}
 	})
 	return st
+}
+
+// PresentedSheetCountForTest returns how many non-dismissing NsgoSheetControllers
+// are currently mounted in a window along runner's presentedViewController chain.
+func PresentedSheetCountForTest() int {
+	var count int
+	onMainSync(func() {
+		if runner == nil {
+			return
+		}
+		for c := runner.topController(); c != 0; c = c.Send(sel("presentingViewController")) {
+			v := sheets[c]
+			if v == nil || v.surface != runner || v.sheet == nil || v.sheet.gone {
+				continue
+			}
+			view := c.Send(sel("view"))
+			if view != 0 && view.Send(sel("window")) != 0 {
+				count++
+			}
+		}
+	})
+	return count
+}
+
+// SheetQueueBusyForTest reports whether runner has an in-flight or queued sheet transition.
+func SheetQueueBusyForTest() bool {
+	var busy bool
+	onMainSync(func() {
+		if runner != nil {
+			busy = runner.sheets.busy()
+		}
+	})
+	return busy
 }
 
 // WindowPointForTest converts a local point in view id into window coordinates.
