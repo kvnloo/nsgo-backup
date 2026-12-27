@@ -1257,6 +1257,33 @@ func TestHotKeyRegistrationState(t *testing.T) {
 	}
 }
 
+// A login item needs no window of the core's: it goes to a platform that takes the app's tray icons, and to no other.
+func TestLoginItemWithoutWindows(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		root := testRoot(RootOptions{Post: func(func()) {}, Clock: NewManualClock(time.Unix(0, 0)), Tray: own})
+		tree := NewTree(root, ApproxTextEngine{})
+		var answers []bool
+		tree.Mount(func(cx *Scope) Node {
+			cx.SetLaunchAtLogin(true)
+			cx.LaunchAtLogin(func(on bool) { answers = append(answers, on) })
+			return View{}
+		})
+		var set, asked bool
+		if b := tree.Commit(); b != nil {
+			for _, it := range b.Items {
+				set = set || it.Kind == driver.ItemSetLaunchAtLogin && it.On
+				asked = asked || it.Kind == driver.ItemLaunchAtLogin
+			}
+		}
+		if set != own || asked != own {
+			t.Errorf("an app's own surface %v: set %v, asked %v", own, set, asked)
+		}
+		if answered := slices.Equal(answers, []bool{false}); answered == own {
+			t.Errorf("an app's own surface %v: answered %v before the platform", own, answers)
+		}
+	}
+}
+
 func TestTrayWithoutWindows(t *testing.T) {
 	root := testRoot(RootOptions{Post: func(func()) {}, Clock: NewManualClock(time.Unix(0, 0)), Tray: true})
 	tree := NewTree(root, ApproxTextEngine{})
