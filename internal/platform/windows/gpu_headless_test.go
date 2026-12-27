@@ -10,7 +10,47 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/cuda"
+	"github.com/nsgo-dev/nsgo/internal/platform/gputest"
 )
+
+// d3d11Host makes Direct3D 11 devices of one driver type, where headlessHost prefers OpenGL and refuses WARP.
+type d3d11Host struct{ driverType uintptr }
+
+func (h d3d11Host) NewGPUHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent)) (driver.GPUHeadless, error) {
+	d3d, err := createD3D(h.driverType)
+	if err != nil {
+		return nil, err
+	}
+	g, err := mountGPUDevice(d3d, cfg, width, height, emit)
+	if err != nil {
+		return nil, err
+	}
+	return g, nil
+}
+
+// TestD3D11KeepsTheChannelOrder holds Direct3D 11, on the machine's adapter and on WARP, to one order of red and blue in every upload, copy and readback (#5325).
+func TestD3D11KeepsTheChannelOrder(t *testing.T) {
+	if err := d3dCompile.Find(); err != nil {
+		t.Skip(err)
+	}
+	for _, tc := range []struct {
+		name       string
+		driverType uintptr
+	}{{"default adapter", d3dDriverHardware}, {"WARP", d3dDriverWARP}} {
+		t.Run(tc.name, func(t *testing.T) {
+			prev := driver.GPUHeadlessHost
+			driver.GPUHeadlessHost = d3d11Host{tc.driverType}
+			r, err := gpu.NewHardwareRenderer(1, 1, gpu.FormatUndefined)
+			driver.GPUHeadlessHost = prev
+			if err != nil {
+				t.Skip(err)
+			}
+			defer r.Close()
+			t.Logf("%+v", r.Device().Adapter())
+			gputest.CheckChannelOrder(t, r)
+		})
+	}
+}
 
 func TestD3D11HeadlessHardwareAdapter(t *testing.T) {
 	t.Run("WARP", func(t *testing.T) {

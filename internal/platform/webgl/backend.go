@@ -394,7 +394,7 @@ func (b *Backend) features() driver.GPUFeatures {
 	return f
 }
 
-// formatUsages is what the context does with the extended formats. BGRA8UnormSRGB is left out, because WebGL 2 uploads no BGRA pixels, and so are 4x attachments, which a context may refuse for float formats.
+// formatUsages is what the context does with the extended formats. 4x attachments of the float formats are left out, because a context may refuse them.
 func (b *Backend) formatUsages() map[driver.GPUTextureFormat]driver.GPUFormatUsage {
 	float32 := driver.GPUFormatSampled
 	rg11b10 := driver.GPUFormatSampled | driver.GPUFormatFilterable
@@ -409,9 +409,10 @@ func (b *Backend) formatUsages() map[driver.GPUTextureFormat]driver.GPUFormatUsa
 		}
 	}
 	return map[driver.GPUTextureFormat]driver.GPUFormatUsage{
-		driver.GPUFormatRG11B10Float: rg11b10,
-		driver.GPUFormatR32Float:     float32,
-		driver.GPUFormatRGBA32Float:  float32,
+		driver.GPUFormatBGRA8UnormSRGB: driver.GPUFormatSampled | driver.GPUFormatFilterable | driver.GPUFormatRenderable | driver.GPUFormatBlendable | driver.GPUFormatMultisampled,
+		driver.GPUFormatRG11B10Float:   rg11b10,
+		driver.GPUFormatR32Float:       float32,
+		driver.GPUFormatRGBA32Float:    float32,
 	}
 }
 
@@ -1103,6 +1104,9 @@ func (b *Backend) execOp(op driver.GPUResourceOp) {
 		if w == 0 || h == 0 {
 			return
 		}
+		if tex.desc.Format.IsBGRA() {
+			src = driver.GPUSwapRB(src)
+		}
 		arr := glPixels(src, tex.info.Type)
 
 		gl.Call("bindTexture", int(tex.target), tex.glTex)
@@ -1368,7 +1372,15 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 		if !ok1 || !ok2 || dst.isRB {
 			return
 		}
-		gl.Call("bindBuffer", int(glPixelUnpackBuffer), src.glBuf)
+		srcBuf, srcOffset := src.glBuf, int(cp.SrcLayout.Offset)
+		if dst.desc.Format.IsBGRA() {
+			if cp.SrcLayout.Offset >= src.size {
+				return
+			}
+			srcBuf, srcOffset = b.swapBufferRB(src, cp), 0
+			defer gl.Call("deleteBuffer", srcBuf)
+		}
+		gl.Call("bindBuffer", int(glPixelUnpackBuffer), srcBuf)
 		gl.Call("bindTexture", int(dst.target), dst.glTex)
 		gl.Call("pixelStorei", int(glUnpackAlignment), 1)
 		bpp := dst.info.BytesPerPixel
@@ -1383,7 +1395,7 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 			gl.Call("texSubImage3D", int(glTexture2DArray), int(cp.DstTex.MipLevel),
 				int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.DstTex.ArrayLayer),
 				int(cp.Width), int(cp.Height), int(max(cp.Layers, 1)),
-				int(dst.info.Format), int(dst.info.Type), int(cp.SrcLayout.Offset))
+				int(dst.info.Format), int(dst.info.Type), srcOffset)
 		case driver.GPUDim3D:
 			if cp.SrcLayout.RowsPerImage > 0 {
 				gl.Call("pixelStorei", int(glUnpackImageHeight), int(cp.SrcLayout.RowsPerImage))
@@ -1391,7 +1403,7 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 			gl.Call("texSubImage3D", int(glTexture3D), int(cp.DstTex.MipLevel),
 				int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.DstTex.OriginZ),
 				int(cp.Width), int(cp.Height), int(max(cp.Layers, 1)),
-				int(dst.info.Format), int(dst.info.Type), int(cp.SrcLayout.Offset))
+				int(dst.info.Format), int(dst.info.Type), srcOffset)
 			if cp.SrcLayout.RowsPerImage > 0 {
 				gl.Call("pixelStorei", int(glUnpackImageHeight), 0)
 			}
@@ -1402,7 +1414,7 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 			}
 			gl.Call("texSubImage2D", int(faceTarget), int(cp.DstTex.MipLevel),
 				int(cp.DstTex.OriginX), int(cp.DstTex.OriginY), int(cp.Width), int(cp.Height),
-				int(dst.info.Format), int(dst.info.Type), int(cp.SrcLayout.Offset))
+				int(dst.info.Format), int(dst.info.Type), srcOffset)
 		}
 		gl.Call("pixelStorei", int(glUnpackRowLength), 0)
 		gl.Call("bindBuffer", int(glPixelUnpackBuffer), js.Null())
@@ -1439,6 +1451,27 @@ func (b *Backend) execCopy(cp driver.GPUCopyOp) {
 		gl.Call("bindFramebuffer", int(glReadFramebuffer), b.target)
 		gl.Call("bindFramebuffer", int(glDrawFramebuffer), b.target)
 	}
+}
+
+// swapBufferRB makes a buffer of the pixels cp, a copy to a texture, reads from src, with red and blue swapped, as WebGL reads no BGRA pixels.
+func (b *Backend) swapBufferRB(src *gl2Buffer, cp driver.GPUCopyOp) js.Value {
+	row := uint64(cp.SrcLayout.BytesPerRow)
+	if row == 0 {
+		row = uint64(cp.Width) * 4
+	}
+	size := min(row*uint64(max(cp.SrcLayout.RowsPerImage, cp.Height))*uint64(max(cp.Layers, 1)), src.size-cp.SrcLayout.Offset)
+	arr := js.Global().Get("Uint8Array").New(int(size))
+	b.gl.Call("bindBuffer", int(glCopyReadBuffer), src.glBuf)
+	b.gl.Call("getBufferSubData", int(glCopyReadBuffer), int(cp.SrcLayout.Offset), arr)
+	b.gl.Call("bindBuffer", int(glCopyReadBuffer), js.Null())
+	pixels := make([]byte, size)
+	js.CopyBytesToGo(pixels, arr)
+	js.CopyBytesToJS(arr, driver.GPUSwapRB(pixels))
+	buf := b.gl.Call("createBuffer")
+	b.gl.Call("bindBuffer", int(glPixelUnpackBuffer), buf)
+	b.gl.Call("bufferData", int(glPixelUnpackBuffer), arr, int(glStreamDraw))
+	b.gl.Call("bindBuffer", int(glPixelUnpackBuffer), js.Null())
+	return buf
 }
 
 func (b *Backend) attachTextureToFBO(fboTarget, attachment uint32, tex *gl2Texture, mip, layer uint32) {

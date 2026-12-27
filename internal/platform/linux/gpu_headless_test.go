@@ -28,6 +28,15 @@ func TestHeadlessGLDrawsToOneLevelAndLayer(t *testing.T) {
 	}
 }
 
+// TestHeadlessGLKeepsTheChannelOrder holds OpenGL and OpenGL ES to one order of red and blue in every upload, copy and readback (#5325).
+func TestHeadlessGLKeepsTheChannelOrder(t *testing.T) {
+	for name, forceES := range map[string]bool{"opengl": false, "opengles": true} {
+		t.Run(name, func(t *testing.T) {
+			gputest.CheckChannelOrder(t, newTestGLRenderer(t, 1, 1, forceES))
+		})
+	}
+}
+
 // TestEGLLibrariesLoad holds the checks that keep libepoxy from aborting the process on a host with libepoxy but no libEGL, or no library for the API a headless context would use (#3659).
 func TestEGLLibrariesLoad(t *testing.T) {
 	for _, tc := range []struct {

@@ -510,6 +510,7 @@ Testing follows NSGo's two-tier model ([testing](testing.md)):
      - Textured quad with nearest/linear filtering, wrap modes, and mipmaps;
      - Lit 3D cube with vertex normals, uniform buffer updates, and alpha blending;
      - Instanced draw (`DrawIndexedInstanced`);
+     - Uploads, copies, clears and readbacks of the RGBA and BGRA formats in one channel order (`CheckChannelOrder`, [#5325](https://github.com/nsgo-dev/nsgo/issues/5325));
      - Offscreen render-to-texture pass sampled by a second pass;
      - Resize and device-loss recovery.
    - Runs in CI across Apple Silicon (Metal), Windows (D3D11 / WARP), Linux (Xvfb + Mesa `llvmpipe` / GL 3.3), Web (headless Chrome with WebGPU and forced WebGL 2 fallback), and Android (emulator GLES 3.0).

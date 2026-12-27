@@ -572,7 +572,7 @@ func (h *Headless) recordReadTexture(fc *frameCtx, op *driver.GPUResourceOp) {
 	rb.width = w
 	rb.height = ht
 	rb.bpp = bpp
-	rb.swapBGRA = tex.format == driver.GPUFormatBGRA8Unorm || tex.format == driver.GPUFormatBGRA8UnormSRGB
+	rb.swapBGRA = tex.format.IsBGRA()
 	fc.readbacks = append(fc.readbacks, rb)
 }
 

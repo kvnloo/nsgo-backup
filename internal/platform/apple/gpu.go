@@ -2054,7 +2054,7 @@ func (r *gpuRender) run(frame driver.GPUFrame) {
 			for y := range rb.rows {
 				copy(ev.Pixels[y*rb.row:(y+1)*rb.row], raw[y*rb.stride:y*rb.stride+rb.row])
 			}
-			if rb.format == driver.GPUFormatBGRA8Unorm || rb.format == driver.GPUFormatBGRA8UnormSRGB {
+			if rb.format.IsBGRA() {
 				for i := 0; i < len(ev.Pixels); i += 4 {
 					ev.Pixels[i], ev.Pixels[i+2] = ev.Pixels[i+2], ev.Pixels[i]
 				}

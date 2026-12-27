@@ -73,9 +73,14 @@ type glComputeAPI interface {
 	BindImageTexture(unit, texture uint32, level int32, layered bool, layer int32, access, format uint32)
 	TexStorage2D(target uint32, levels int32, internalFormat uint32, width, height int32)
 	TexStorage3D(target uint32, levels int32, internalFormat uint32, width, height, depth int32)
-	MapBufferRangeRead(target uint32, offset, length int) ([]byte, bool)
+	glBufferMapper
 	GetIntegeri_v(target, index uint32) int32
 	GetInteger64v(pname uint32) int64
+}
+
+// glBufferMapper is implemented by glAPI providers that read a bound buffer back, which OpenGL and OpenGL ES do from 3.0 on.
+type glBufferMapper interface {
+	MapBufferRangeRead(target uint32, offset, length int) ([]byte, bool)
 }
 
 type glStorageBufferSlot struct {

@@ -2814,10 +2814,10 @@ func imageTextureFormat(format TextureFormat) bool {
 	return false
 }
 
-// writeImageTexels uploads img to mip 0 of tex in tex's format, which imageTextureFormat accepts: BGRA formats get its bytes swizzled, and float formats its values, linearized when srgb reports that its bytes are sRGB-encoded, so they sample as an sRGB texture of those bytes does.
+// writeImageTexels uploads img to mip 0 of tex in tex's format, which imageTextureFormat accepts: 8-bit formats get its bytes, and float formats its values, linearized when srgb reports that its bytes are sRGB-encoded, so they sample as an sRGB texture of those bytes does.
 func (d *Device) writeImageTexels(tex *Texture, img *image.RGBA, srgb bool) {
 	format := tex.desc.Format
-	if format == FormatRGBA8Unorm || format == FormatRGBA8UnormSRGB {
+	if !format.IsFloat() {
 		d.WriteTextureRGBA(tex, 0, 0, img)
 		return
 	}
@@ -2829,18 +2829,13 @@ func (d *Device) writeImageTexels(tex *Texture, img *image.RGBA, srgb bool) {
 		row := img.Pix[y*img.Stride : y*img.Stride+w*4]
 		for x := range w {
 			px, dst := row[x*4:x*4+4], out[(y*w+x)*bpp:]
-			switch format {
-			case FormatBGRA8Unorm, FormatBGRA8UnormSRGB:
-				dst[0], dst[1], dst[2], dst[3] = px[2], px[1], px[0], px[3]
-			default:
-				c := [4]float32{float32(px[0]) / 255, float32(px[1]) / 255, float32(px[2]) / 255, float32(px[3]) / 255}
-				if srgb {
-					for i := range 3 {
-						c[i] = float32(colorspace.Linearize(float64(c[i])))
-					}
+			c := [4]float32{float32(px[0]) / 255, float32(px[1]) / 255, float32(px[2]) / 255, float32(px[3]) / 255}
+			if srgb {
+				for i := range 3 {
+					c[i] = float32(colorspace.Linearize(float64(c[i])))
 				}
-				driver.EncodeGPUReadbackPixel(dst, driver.GPUTextureFormat(format), c)
 			}
+			driver.EncodeGPUReadbackPixel(dst, driver.GPUTextureFormat(format), c)
 		}
 	}
 	d.WriteTextureRegion(TextureWrite{Texture: tex, Width: uint32(w), Height: uint32(h)}, out, DataLayout{BytesPerRow: uint32(w * bpp), RowsPerImage: uint32(h)})
@@ -2941,7 +2936,7 @@ func (d *Device) CreateTextureFromSource(cx *core.Scope, src core.ImageSource, d
 			done(nil, err)
 			return
 		}
-		uploadImg := preparePixelsForTexture(src.Pixels, desc.Format, desc.AlphaMode)
+		uploadImg := preparePixelsForTexture(src.Pixels, desc.AlphaMode)
 		d.WriteTextureRGBA(tex, 0, 0, uploadImg)
 		if desc.GenerateMipmaps && tex.desc.MipLevels > 1 {
 			if d.features.MipmapGeneration {
@@ -3000,9 +2995,8 @@ func (d *Device) CreateTextureFromSource(cx *core.Scope, src core.ImageSource, d
 	d.flushOpsOnly()
 }
 
-func preparePixelsForTexture(src *image.RGBA, format TextureFormat, alpha AlphaMode) *image.RGBA {
-	swapRB := format == FormatBGRA8Unorm || format == FormatBGRA8UnormSRGB
-	if alpha == AlphaPremultiplied && !swapRB {
+func preparePixelsForTexture(src *image.RGBA, alpha AlphaMode) *image.RGBA {
+	if alpha == AlphaPremultiplied {
 		return src
 	}
 	b := src.Bounds()
@@ -3017,9 +3011,6 @@ func preparePixelsForTexture(src *image.RGBA, format TextureFormat, alpha AlphaM
 				r = uint8(min((uint32(r)*255+uint32(a)/2)/uint32(a), 255))
 				g = uint8(min((uint32(g)*255+uint32(a)/2)/uint32(a), 255))
 				bl = uint8(min((uint32(bl)*255+uint32(a)/2)/uint32(a), 255))
-			}
-			if swapRB {
-				r, bl = bl, r
 			}
 			out.Pix[di+0] = r
 			out.Pix[di+1] = g
@@ -4608,19 +4599,23 @@ func (d *Device) WriteTextureMip(tex *Texture, mipLevel, arrayLayer uint32, data
 	})
 }
 
-// WriteTextureRGBA uploads img's RGBA pixels into tex at mipLevel and arrayLayer.
+// WriteTextureRGBA uploads img's RGBA pixels into tex at mipLevel and arrayLayer, reordered to B, G, R, A for the BGRA formats.
 func (d *Device) WriteTextureRGBA(tex *Texture, mipLevel, arrayLayer uint32, img *image.RGBA) {
 	if img == nil || tex == nil {
 		return
 	}
 	b := img.Bounds()
+	pix := img.Pix
+	if driver.GPUTextureFormat(tex.desc.Format).IsBGRA() {
+		pix = driver.GPUSwapRB(pix)
+	}
 	d.WriteTextureRegion(TextureWrite{
 		Texture:    tex,
 		MipLevel:   mipLevel,
 		ArrayLayer: arrayLayer,
 		Width:      uint32(b.Dx()),
 		Height:     uint32(b.Dy()),
-	}, img.Pix, DataLayout{
+	}, pix, DataLayout{
 		BytesPerRow:  uint32(img.Stride),
 		RowsPerImage: uint32(b.Dy()),
 	})

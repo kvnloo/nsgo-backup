@@ -49,6 +49,7 @@ const (
 	glPixelUnpackBuffer     uint32 = 0x88EC
 	glStaticDraw            uint32 = 0x88E4
 	glDynamicDraw           uint32 = 0x88E8
+	glStreamDraw            uint32 = 0x88E0
 	glFramebuffer           uint32 = 0x8D40
 	glReadFramebuffer       uint32 = 0x8CA8
 	glDrawFramebuffer       uint32 = 0x8CA9

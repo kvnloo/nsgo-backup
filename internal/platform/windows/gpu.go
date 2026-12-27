@@ -1885,7 +1885,7 @@ func (n *d3d11NativeOps) ReadTexture(swapHandle d3dReleaser, swapW, swapH uint32
 	}
 	srcBytes := unsafe.Slice(mapped.pData, int(mapped.rowPitch)*int(h))
 	out := make([]byte, int(w*h*bpp))
-	if srcFmt == driver.GPUFormatBGRA8Unorm || srcFmt == driver.GPUFormatBGRA8UnormSRGB {
+	if srcFmt.IsBGRA() {
 		d3dSwizzleBGRAtoRGBA(out, srcBytes, w, h, mapped.rowPitch)
 	} else {
 		d3dCopyPitchedRows(out, srcBytes, w, h, bpp, mapped.rowPitch)

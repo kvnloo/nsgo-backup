@@ -187,7 +187,7 @@ func softLoadAndDecodeImage(src ImageSource, format GPUTextureFormat, alpha GPUA
 		draw.Draw(rgba, rgba.Rect, m, b.Min, draw.Src)
 		pix = rgba.Pix
 	}
-	if format == GPUFormatBGRA8Unorm || format == GPUFormatBGRA8UnormSRGB {
+	if format.IsBGRA() {
 		for i := 0; i+3 < len(pix); i += 4 {
 			pix[i], pix[i+2] = pix[i+2], pix[i]
 		}

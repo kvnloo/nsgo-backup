@@ -161,6 +161,21 @@ func (f GPUTextureFormat) IsCompressed() bool {
 	}
 }
 
+// IsBGRA reports whether f stores its bytes as B, G, R, A, which uploads and buffer copies pass as they are and readbacks reorder to R, G, B, A.
+func (f GPUTextureFormat) IsBGRA() bool {
+	return f == GPUFormatBGRA8Unorm || f == GPUFormatBGRA8UnormSRGB
+}
+
+// GPUSwapRB returns a copy of the 4-byte pixels pix with their first and third channels swapped, which turns RGBA into BGRA and back.
+func GPUSwapRB(pix []byte) []byte {
+	out := make([]byte, len(pix))
+	copy(out, pix)
+	for i := 0; i+3 < len(out); i += 4 {
+		out[i], out[i+2] = out[i+2], out[i]
+	}
+	return out
+}
+
 // IsSRGB reports whether f stores sRGB-encoded RGB channels decoded to linear on sample.
 func (f GPUTextureFormat) IsSRGB() bool {
 	switch f {

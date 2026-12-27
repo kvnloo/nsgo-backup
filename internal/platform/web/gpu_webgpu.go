@@ -1618,7 +1618,7 @@ func (b *webgpuBackend) execReadTexture(op driver.GPUResourceOp) {
 	b.queue.Call("submit", []any{enc.Call("finish")})
 
 	mapPromise := staging.Call("mapAsync", int(webgpuMapRead))
-	swizzle := fmtKind == driver.GPUFormatBGRA8Unorm || fmtKind == driver.GPUFormatBGRA8UnormSRGB
+	swizzle := fmtKind.IsBGRA()
 	b.g.promiseThen(mapPromise, func(js.Value) {
 		if b.destroyed || b.g.ctrl.State == webgl.StateDestroyed {
 			staging.Call("destroy")
