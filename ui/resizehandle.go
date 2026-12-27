@@ -12,12 +12,14 @@ func HandleThumb(cx *core.Scope) core.Style {
 	if !Touch(cx) {
 		return core.Style{}
 	}
+	active := &core.Style{Opacity: core.Alpha(0.9), Transform: core.Transform{ScaleY: 1}}
 	return core.Style{Height: core.Pt(44), Width: core.Pt(3), CornerRadius: 1.5, Opacity: core.Alpha(0.001),
 		Transform:  core.Transform{ScaleY: 0.001},
 		Transition: core.Transition{Duration: 150 * time.Millisecond, Easing: core.EaseOut},
 		GroupStyle: &core.GroupStyle{
 			Hover:  &core.Style{Opacity: core.Alpha(0.4), Transform: core.Transform{ScaleY: 0.45}},
-			Active: &core.Style{Opacity: core.Alpha(0.9), Transform: core.Transform{ScaleY: 1}},
+			Active: active,
+			Data:   []core.DataStyle{{Name: "dragging", Style: active}, {Name: "pressed", Style: active}},
 		}}
 }
 

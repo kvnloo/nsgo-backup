@@ -184,3 +184,24 @@ base.EmojiPicker{
 ```
 
 `ui.EmojiPicker` is the themed form. `base.EmojiByShortcode` resolves an exact English shortcode (such as `:wave:` or `:wave_tone3:`) to its localized `base.Emoji`.
+
+## Dock and resizable panels
+
+`dock.Area` (`base/dock`, themed as `ui.DockArea`) arranges tab groups and splits with optional left, right and bottom docks, and `base.ResizablePanelGroup` resizes panels along one axis:
+
+```go
+dock.Area{
+	Layout:         layout.Get,
+	OnLayoutChange: layout.Set,
+	HandleStyle:    core.Style{Background: core.ColorBorder},
+	HandleStyleOf: func(h dock.Handle) core.Style {
+		if h.State.Active() {
+			return core.Style{Background: core.ColorAccent}
+		}
+		return core.Style{}
+	},
+	RenderPanel: renderPanel,
+}
+```
+
+`HandleStyleOf`, `HandleThumbStyleOf`, `RenderHandle` and `OnHandleStateChange` follow each divider's `base.ResizeHandleState` (`HandleIdle`, `HandleHovered`, `HandlePressed`, `HandleDragging`) so a dragged divider stays highlighted outside its 3-point band, while `OnDividerDrag` reports live sizes.

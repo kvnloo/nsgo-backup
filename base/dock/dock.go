@@ -65,12 +65,18 @@ type Area struct {
 	// RenderDragPreview renders what follows the pointer as a tab is
 	// dragged.
 	RenderDragPreview func(cx *core.Scope, tab Tab) core.Node
+	// RenderHandle renders what is inside each split or dock-edge handle's
+	// line, drawn again when that handle's state changes, never as a drag
+	// moves.
+	RenderHandle func(cx *core.Scope, h Handle) core.Node
 
 	// The parts' styles: each tab group's frame, its tab bar, each tab
 	// (Selected for the displayed one), the content frame its panels show
 	// in, the drop indicator, each handle's line and thumb (between the
-	// groups of a split and at each dock's edge; a GroupStyle follows the
-	// handle's hover and press), each dock's frame, and in the compact
+	// groups of a split and at each dock's edge; HandleStyleOf and
+	// HandleThumbStyleOf style each handle by its identity and
+	// base.ResizeHandleState, and a GroupStyle follows hover, press and
+	// data-pressed / data-dragging), each dock's frame, and in the compact
 	// presentation the side docks' drawers, the bottom dock's sheet and
 	// the backdrop behind them. Each part's Func, when set, merges over
 	// its style, again when what it reads changes, and its class goes
@@ -82,6 +88,7 @@ type Area struct {
 	StyleFunc, GroupStyleFunc, TabBarStyleFunc, TabStyleFunc, ContentStyleFunc func() core.Style
 	DropIndicatorStyle, HandleStyle, HandleThumbStyle                          core.Style
 	DropIndicatorStyleFunc, HandleStyleFunc, HandleThumbStyleFunc              func() core.Style
+	HandleStyleOf, HandleThumbStyleOf                                          func(Handle) core.Style
 	DockStyle, DrawerStyle, SheetStyle, BackdropStyle                          core.Style
 	DockStyleFunc, DrawerStyleFunc, SheetStyleFunc, BackdropStyleFunc          func() core.Style
 	// HandleLabel says what dragging a handle resizes, for assistive
@@ -107,6 +114,9 @@ type Area struct {
 	// GestureEnded on release or GestureCancelled on Escape or
 	// cancellation, even when sizes return to where the drag began.
 	OnDividerDrag func(DividerDrag)
+	// OnHandleStateChange follows each split or dock-edge divider's
+	// pointer progression (Idle, Hovered, Pressed, Dragging).
+	OnHandleStateChange func(Handle)
 	// OnPanelDropOutside reports, on desktops (macOS, Windows and Linux),
 	// a tab dragged past the window's edges and released there with no
 	// drop target. The layout does not change; the app tears the panel
@@ -170,6 +180,20 @@ type DropIndicator struct {
 	Group uint64
 	Side  core.Placement
 	Index int
+}
+
+// Handle is one resize divider of an Area: between two visible children of
+// split ID in Region (Index is the boundary after the Index'th visible
+// child), or at a dock's inner edge when ID is 0 (with Index 0). State
+// follows the pointer's progression with that divider, staying
+// base.HandleDragging while it is dragged even after the pointer leaves its
+// band.
+type Handle struct {
+	Region Placement
+	ID     uint64
+	Index  int
+	Axis   base.Axis
+	State  base.ResizeHandleState
 }
 
 // DividerDrag is a live report of a divider drag in an Area. For a
@@ -1028,12 +1052,32 @@ func (a *dockArea) split(region Placement, id uint64, s dockShape) core.Node {
 			})
 		}
 	}
+	splitHandle := func(h base.ResizeHandleContext) Handle {
+		return Handle{Region: region, ID: id, Index: h.Index, Axis: h.Axis, State: h.State}
+	}
+	var handleStyleOf, thumbStyleOf func(base.ResizeHandleContext) core.Style
+	if f := a.p.HandleStyleOf; f != nil {
+		handleStyleOf = func(h base.ResizeHandleContext) core.Style { return f(splitHandle(h)) }
+	}
+	if f := a.p.HandleThumbStyleOf; f != nil {
+		thumbStyleOf = func(h base.ResizeHandleContext) core.Style { return f(splitHandle(h)) }
+	}
+	var renderHandle func(*core.Scope, base.ResizeHandleContext) core.Node
+	if f := a.p.RenderHandle; f != nil {
+		renderHandle = func(cx *core.Scope, h base.ResizeHandleContext) core.Node { return f(cx, splitHandle(h)) }
+	}
+	var onStateChange func(base.ResizeHandleContext)
+	if f := a.p.OnHandleStateChange; f != nil {
+		onStateChange = func(h base.ResizeHandleContext) { f(splitHandle(h)) }
+	}
 	return base.ResizablePanelGroup{Axis: s.dir, Panels: panels,
 		Style:       core.Style{FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
 		HandleClass: a.p.HandleClass, HandleStyle: a.p.HandleStyle, HandleStyleFunc: a.p.HandleStyleFunc,
+		HandleStyleOf:    handleStyleOf,
 		HandleThumbClass: a.p.HandleThumbClass, HandleThumbStyle: a.p.HandleThumbStyle,
-		HandleThumbStyleFunc: a.p.HandleThumbStyleFunc, HandleLabel: a.p.HandleLabel,
-		OnDrag: onDrag,
+		HandleThumbStyleFunc: a.p.HandleThumbStyleFunc, HandleThumbStyleOf: thumbStyleOf,
+		RenderHandle: renderHandle, HandleLabel: a.p.HandleLabel,
+		OnDrag: onDrag, OnHandleStateChange: onStateChange,
 		OnResize: func(sizes []core.Points) {
 			a.edit(func(l *Layout) bool {
 				n := l.tree(region).find(id)
@@ -1641,8 +1685,27 @@ func (a *dockArea) dock(p Placement) core.Node {
 				}
 			}
 		})
+		edgeHandle := func(s base.ResizeHandleState) Handle {
+			return Handle{Region: p, Axis: dir, State: s}
+		}
+		var handleStyleOf, thumbStyleOf func(base.ResizeHandleState) core.Style
+		if f := a.p.HandleStyleOf; f != nil {
+			handleStyleOf = func(s base.ResizeHandleState) core.Style { return f(edgeHandle(s)) }
+		}
+		if f := a.p.HandleThumbStyleOf; f != nil {
+			thumbStyleOf = func(s base.ResizeHandleState) core.Style { return f(edgeHandle(s)) }
+		}
+		var renderHandle func(*core.Scope, base.ResizeHandleState) core.Node
+		if f := a.p.RenderHandle; f != nil {
+			renderHandle = func(cx *core.Scope, s base.ResizeHandleState) core.Node { return f(cx, edgeHandle(s)) }
+		}
+		var onStateChange func(base.ResizeHandleState)
+		if f := a.p.OnHandleStateChange; f != nil {
+			onStateChange = func(s base.ResizeHandleState) { f(edgeHandle(s)) }
+		}
 		handle := base.ResizeHandle{Axis: dir, Edge: edge, Class: a.p.HandleClass, Style: a.p.HandleStyle, StyleFunc: a.p.HandleStyleFunc,
-			ThumbClass: a.p.HandleThumbClass, ThumbStyle: a.p.HandleThumbStyle, ThumbStyleFunc: a.p.HandleThumbStyleFunc,
+			StyleOf: handleStyleOf, ThumbClass: a.p.HandleThumbClass, ThumbStyle: a.p.HandleThumbStyle, ThumbStyleFunc: a.p.HandleThumbStyleFunc,
+			ThumbStyleOf: thumbStyleOf, RenderHandle: renderHandle, OnStateChange: onStateChange,
 			Label: a.p.HandleLabel,
 			OnDragStart: func() {
 				start = core.Untracked(cx, func() core.Points { return a.dockSize(p) })

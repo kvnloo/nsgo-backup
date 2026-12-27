@@ -58,9 +58,10 @@ const (
 // panels back. Screen readers move it 10 points a step. A double click or
 // tap on it restores the two panels beside it: they forget the sizes the
 // user dragged them to and take their Size again, or share the room.
-// The band is a group (Style.Group "resize-handle"), so the app's
-// HandleStyle and HandleThumbStyle follow its hover and press with a
-// GroupStyle.
+// The band is a group (Style.Group "resize-handle") that also exposes
+// data-pressed and data-dragging, so HandleStyle and HandleThumbStyle can
+// follow hover, press and dragging via GroupStyle or HandleStyleOf and
+// HandleThumbStyleOf.
 type ResizablePanelGroup struct {
 	Axis   Axis
 	Panels []ResizablePanel
@@ -72,8 +73,10 @@ type ResizablePanelGroup struct {
 	// live sizes. It ends with GestureEnded on release (after OnResize,
 	// when sizes changed) or GestureCancelled on Escape or cancellation,
 	// even when sizes return to where the drag began.
-	OnDrag   func(ResizeDrag)
-	Disabled func() bool
+	OnDrag func(ResizeDrag)
+	// OnHandleStateChange follows each handle's pointer progression.
+	OnHandleStateChange func(ResizeHandleContext)
+	Disabled            func() bool
 
 	Class     string
 	Style     core.Style
@@ -83,12 +86,18 @@ type ResizablePanelGroup struct {
 	HandleClass     string
 	HandleStyle     core.Style
 	HandleStyleFunc func() core.Style
+	// HandleStyleOf merges a handle- and state-dependent style over
+	// HandleStyle and HandleStyleFunc.
+	HandleStyleOf func(ResizeHandleContext) core.Style
 	// HandleThumbClass or HandleThumbStyle, when set, styles a grip
 	// centered on the line, drawn upright as on a vertical line and
 	// turned a quarter on a horizontal one.
 	HandleThumbClass     string
 	HandleThumbStyle     core.Style
 	HandleThumbStyleFunc func() core.Style
+	// HandleThumbStyleOf merges a handle- and state-dependent style over
+	// HandleThumbStyle and HandleThumbStyleFunc.
+	HandleThumbStyleOf func(ResizeHandleContext) core.Style
 	// RenderHandle renders what is inside each handle's line, told which
 	// handle it is and how far the pointer has gone with it; it is drawn
 	// again when the handle's state changes, never as a drag moves.
@@ -305,6 +314,7 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 	// sizes as it starts, then reports. Event handlers read untracked.
 	var drag, moved *resizeState
 	var dragHandle int
+	var dragState *core.Signal[ResizeHandleState]
 	dragging := core.NewSignal(cx, false)
 	emitDrag := func(h int, phase core.GesturePhase, sizes []core.Points) {
 		if g.OnDrag != nil {
@@ -365,12 +375,15 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 		if drag == nil {
 			return
 		}
-		orig, h := drag, dragHandle
+		orig, h, st := drag, dragHandle, dragState
 		if moved != nil {
 			apply(moved, orig)
 		}
-		drag, moved = nil, nil
+		drag, moved, dragState = nil, nil, nil
 		dragging.Set(false)
+		if st != nil && st.GetUntracked() != HandleIdle {
+			st.Set(HandleIdle)
+		}
 		emitDrag(h, core.GestureCancelled, orig.sizes)
 	}
 	// A double click or tap on a handle forgets what the user dragged the
@@ -424,7 +437,7 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 	cx.Cleanup(func() {
 		if drag != nil {
 			orig, h := drag, dragHandle
-			drag, moved = nil, nil
+			drag, moved, dragState = nil, nil, nil
 			emitDrag(h, core.GestureCancelled, orig.sizes)
 		}
 	})
@@ -435,6 +448,7 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 
 	// handle is the handle before panel i.
 	handle := func(cx *core.Scope, i int) core.Node {
+		state := core.NewSignal(cx, HandleIdle)
 		at := func() int { return shownPos.GetUntracked()[i] - 1 }
 		pan := func(e core.PanEvent) {
 			if disabled() {
@@ -449,7 +463,7 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 				if h < 0 {
 					return
 				}
-				drag, moved, dragHandle = start(), nil, h
+				drag, moved, dragHandle, dragState = start(), nil, h, state
 				resetFrom = nil
 				dragging.Set(true)
 			case core.GestureEnded:
@@ -457,7 +471,7 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 					return
 				}
 				orig, last, h := drag, moved, dragHandle
-				drag, moved = nil, nil
+				drag, moved, dragState = nil, nil, nil
 				dragging.Set(false)
 				if last != nil {
 					report(orig, last)
@@ -530,15 +544,64 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 		if g.TestID != "" {
 			testID = g.TestID + "-handle-" + strconv.Itoa(i-1)
 		}
-		state := core.NewSignal(cx, HandleIdle)
+		context := func() (ResizeHandleContext, bool) {
+			idx := shownPos.Get()[i] - 1
+			if idx < 0 {
+				return ResizeHandleContext{}, false
+			}
+			return ResizeHandleContext{Index: idx, Axis: g.Axis, State: state.Get()}, true
+		}
+		if f := g.OnHandleStateChange; f != nil {
+			reported := HandleIdle
+			lastIdx := 0
+			cx.Effect(func() {
+				idx := shownPos.Get()[i] - 1
+				now := state.Get()
+				if idx < 0 {
+					return
+				}
+				if now != reported || (now != HandleIdle && idx != lastIdx) {
+					reported, lastIdx = now, idx
+					cx.Untrack(func() { f(ResizeHandleContext{Index: idx, Axis: g.Axis, State: now}) })
+				}
+			})
+			cx.Cleanup(func() {
+				if reported != HandleIdle {
+					idx := lastIdx
+					reported = HandleIdle
+					f(ResizeHandleContext{Index: idx, Axis: g.Axis, State: HandleIdle})
+				}
+			})
+		}
+		lineFn := g.HandleStyleFunc
+		if f := g.HandleStyleOf; f != nil {
+			lineFn = mergeStyleFuncs(lineFn, func() core.Style {
+				if h, ok := context(); ok {
+					return f(h)
+				}
+				return core.Style{}
+			})
+		}
+		thumbFn := g.HandleThumbStyleFunc
+		if f := g.HandleThumbStyleOf; f != nil {
+			thumbFn = mergeStyleFuncs(thumbFn, func() core.Style {
+				if h, ok := context(); ok {
+					return f(h)
+				}
+				return core.Style{}
+			})
+		}
 		var content core.Node
 		if g.RenderHandle != nil {
 			content = core.Dynamic(func(cx *core.Scope) core.Node {
-				return g.RenderHandle(cx, ResizeHandleContext{Index: shownPos.Get()[i] - 1, Axis: g.Axis, State: state.Get()})
+				if h, ok := context(); ok {
+					return g.RenderHandle(cx, h)
+				}
+				return nil
 			})
 		}
-		spec := handleBandSpec{horizontal: horizontal, thickness: parts.HandleBand, line: parts.Of(g.HandleClass, g.HandleStyle, g.HandleStyleFunc),
-			thumb: parts.Of(g.HandleThumbClass, g.HandleThumbStyle, g.HandleThumbStyleFunc), label: g.HandleLabel, testID: testID,
+		spec := handleBandSpec{horizontal: horizontal, thickness: parts.HandleBand, line: parts.Of(g.HandleClass, g.HandleStyle, lineFn),
+			thumb: parts.Of(g.HandleThumbClass, g.HandleThumbStyle, thumbFn), label: g.HandleLabel, testID: testID,
 			disabled: g.Disabled, onPan: pan, onStep: step, onDisableDrag: cancel, value: value, touch: !core.Untracked(cx, cx.Env().Desktop),
 			onDoublePress: func() { reset(at()) }, state: state, content: content}
 		if !desktopKeys {
