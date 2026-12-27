@@ -94,6 +94,13 @@ func (b storageBackend) WriteErr(c core.StorageChange) error {
 	return nil
 }
 
+func (b storageBackend) Damaged() error {
+	if d, ok := b.StorageBackend.(interface{ Damaged() error }); ok {
+		return d.Damaged()
+	}
+	return nil
+}
+
 // OpenFileStorage returns the store kept in dir/storage.json and the
 // storage.log beside it: the one already open in this process, so every
 // engine of the app shares it, or a new one. The directory is made on the
@@ -150,9 +157,10 @@ const logMin = 64 << 10
 // changing disjoint keys keep each other's changes. Replaying a log over
 // the storage.json written from it gives the same entries, so a crash
 // between writing that file and removing the log loses nothing, and a
-// crash in an append loses only that change: a read replays the log up to
-// its first line that is not a whole change, and the next append cuts the
-// rest off.
+// crash in an append loses only that change: a read replays the log's
+// whole changes, skipping a damaged complete line and stopping at a final
+// line without its line feed, and preserves a copy of a damaged log before
+// rewriting it.
 type fileStorage struct {
 	path string
 	mu   sync.Mutex
@@ -160,6 +168,21 @@ type fileStorage struct {
 	// unknown, and logLen the bytes of its whole changes then.
 	log    fs.FileInfo
 	logLen int64
+	// damaged collects the files set aside as damaged over this storage's life.
+	damaged error
+}
+
+// Damaged reports files set aside as damaged, nil when none were.
+func (f *fileStorage) Damaged() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.damaged
+}
+
+func (f *fileStorage) noteDamage(err error) {
+	if err != nil {
+		f.damaged = errors.Join(f.damaged, err)
+	}
 }
 
 var _ driver.StorageBackendWithErrors = (*fileStorage)(nil)
@@ -191,8 +214,10 @@ func (f *fileStorage) Load() (map[string]string, error) {
 // while the caller holds any cross-process lock, nil when neither file
 // exists. A storage.json that reads but does not parse is set aside as
 // storage.json.corrupt, with its log as storage.log.corrupt, rather than
-// left for the next write to replace. Only a successfully quarantined file
-// can start an empty store.
+// left for the next write to replace, and later damaged files are numbered
+// beside them. Only a successfully quarantined file can start an empty
+// store. A damaged complete line in the log is reported and a copy of the
+// log preserved before its whole changes are kept in a repaired log.
 func (f *fileStorage) readLocked() (map[string]string, error) {
 	f.log = nil
 	var entries map[string]string
@@ -225,29 +250,138 @@ func (f *fileStorage) readLocked() (map[string]string, error) {
 	if entries == nil {
 		entries = map[string]string{}
 	}
-	f.log, f.logLen = info, replayLog(entries, log)
+	end, damaged := replayLog(entries, log)
+	f.log, f.logLen = info, end
+	if damaged {
+		f.log = nil
+		if err := f.repairLogLocked(log); err != nil {
+			// The load still succeeds from the whole changes replayed, and
+			// the log left as it was keeps them for the next read.
+			f.logLen = end
+		}
+	}
 	return entries, nil
 }
 
+// repairLogLocked preserves a copy of log, whose complete line was damaged,
+// and rewrites storage.log with only its whole changes. The caller holds
+// the lock.
+func (f *fileStorage) repairLogLocked(log []byte) error {
+	valid := wholeLogLines(log)
+	copyPath, err := uniqueAside(f.logPath())
+	if err != nil {
+		f.noteDamage(&core.StorageDamagedError{Path: f.logPath()})
+		return err
+	}
+	if err := writeFile(copyPath, log); err != nil {
+		f.noteDamage(&core.StorageDamagedError{Path: f.logPath()})
+		return err
+	}
+	if len(valid) == 0 {
+		err = os.Remove(f.logPath())
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+	} else {
+		err = writeFile(f.logPath(), valid)
+	}
+	if err != nil {
+		f.noteDamage(&core.StorageDamagedError{Path: f.logPath(), Copy: copyPath})
+		return err
+	}
+	_ = filelock.SyncDir(filepath.Dir(f.path))
+	f.log, f.logLen = nil, int64(len(valid))
+	f.noteDamage(&core.StorageDamagedError{Path: f.logPath(), Copy: copyPath})
+	logging.Errorf("nsgo: the app's storage log was damaged; it was set aside as %s", copyPath)
+	return nil
+}
+
 // setAside moves a storage.json that does not parse, and its log, out of
-// the way, reporting an error only when they could not be moved.
+// the way, reporting an error only when they could not be moved. Each copy
+// takes the next free .corrupt name, so a later damaged file never replaces
+// an earlier copy.
 func (f *fileStorage) setAside(parseErr error) error {
-	aside := f.path + ".corrupt"
+	jsonAside, logAside, err := f.asidePaths()
+	if err != nil {
+		return fmt.Errorf("%s: %w; it could not be set aside (%v)", f.path, parseErr, err)
+	}
 	// The log first: its changes were made to the entries set aside, and
 	// one left without them would replay over none.
-	err := filelock.ReplaceFile(f.logPath(), f.logPath()+".corrupt")
+	err = filelock.ReplaceFile(f.logPath(), logAside)
+	movedLog := err == nil
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
 	if err == nil {
-		err = filelock.ReplaceFile(f.path, aside)
+		err = filelock.ReplaceFile(f.path, jsonAside)
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w; it could not be set aside (%v)", f.path, parseErr, err)
 	}
 	_ = filelock.SyncDir(filepath.Dir(f.path))
-	logging.Errorf("nsgo: the app's storage could not be parsed: %v; it was set aside as %s", parseErr, aside)
+	f.noteDamage(&core.StorageDamagedError{Path: f.path, Copy: jsonAside, Err: parseErr})
+	if movedLog {
+		f.noteDamage(&core.StorageDamagedError{Path: f.logPath(), Copy: logAside})
+	}
+	logging.Errorf("nsgo: the app's storage could not be parsed: %v; it was set aside as %s", parseErr, jsonAside)
 	return nil
+}
+
+// asidePaths returns the next free .corrupt paths for storage.json and its
+// log together, the first choice being storage.json.corrupt and
+// storage.log.corrupt.
+func (f *fileStorage) asidePaths() (jsonAside, logAside string, err error) {
+	for n := 1; ; n++ {
+		suffix := ".corrupt"
+		if n > 1 {
+			suffix = fmt.Sprintf(".corrupt.%d", n)
+		}
+		jsonAside = f.path + suffix
+		logAside = f.logPath() + suffix
+		taken, err := pathTaken(jsonAside)
+		if err != nil {
+			return "", "", err
+		}
+		if taken {
+			continue
+		}
+		if taken, err = pathTaken(logAside); err != nil {
+			return "", "", err
+		}
+		if !taken {
+			return jsonAside, logAside, nil
+		}
+	}
+}
+
+// uniqueAside returns the next free .corrupt path beside path.
+func uniqueAside(path string) (string, error) {
+	for n := 1; ; n++ {
+		suffix := ".corrupt"
+		if n > 1 {
+			suffix = fmt.Sprintf(".corrupt.%d", n)
+		}
+		candidate := path + suffix
+		taken, err := pathTaken(candidate)
+		if err != nil {
+			return "", err
+		}
+		if !taken {
+			return candidate, nil
+		}
+	}
+}
+
+func pathTaken(path string) (bool, error) {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 func (f *fileStorage) Write(c driver.StorageChange) {
@@ -273,6 +407,7 @@ func (f *fileStorage) WriteErr(c driver.StorageChange) error {
 	filelock.TightenDir(dir)
 
 	return filelock.WithLock(f.lockPath(), func() error {
+		cleanTempFiles(dir)
 		line := appendChange(nil, c)
 		logLen, err := f.logLength()
 		if err != nil {
@@ -335,7 +470,15 @@ func (f *fileStorage) logLength() (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return replayLog(nil, log), nil
+	end, damaged := replayLog(nil, log)
+	if damaged {
+		f.log = nil
+		if err := f.repairLogLocked(log); err != nil {
+			return 0, err
+		}
+		return f.logLen, nil
+	}
+	return end, nil
 }
 
 // appendLocked writes line to the log at offset at, the end of its whole
@@ -403,6 +546,7 @@ func (f *fileStorage) compact() error {
 		return nil
 	}
 	return filelock.WithLock(f.lockPath(), func() error {
+		cleanTempFiles(filepath.Dir(f.path))
 		entries, err := f.readLocked()
 		if err != nil || f.log == nil {
 			return err
@@ -410,6 +554,23 @@ func (f *fileStorage) compact() error {
 		_, err = f.rewriteLocked(entries)
 		return err
 	})
+}
+
+// cleanTempFiles removes stale .storage-*.tmp files a crashed write left in
+// dir. The caller holds the cross-process lock every write holds while its
+// temp file exists.
+func cleanTempFiles(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !strings.HasPrefix(name, ".storage-") || !strings.HasSuffix(name, ".tmp") {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, name))
+	}
 }
 
 func writeFile(path string, data []byte) error {

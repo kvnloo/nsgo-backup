@@ -90,6 +90,7 @@ if err := store.SetItem("tab", "library"); err != nil {
 ```
 
 - Reads follow changes. `SetItem` fails when a value would grow storage past the quota, 5 MiB by default.
+- A damaged `storage.json` or `storage.log` is set aside as a numbered `.corrupt` copy instead of failing the load, and `Storage.Damaged()` reports each `*core.StorageDamagedError` with where its copy is.
 - `cx.DataDir()` and `cx.CacheDir()` hold larger files; `cx.LogsDir()` holds logs; `cx.ConfigDir()` holds settings, in `$XDG_CONFIG_HOME` on Linux and the data directory elsewhere.
 - Before `nsgo.Run` (such as in a CLI subcommand), `core.AppDirs(id)` returns those standard per-OS paths (`Data`, `Cache`, `Logs`, `Config`) without a `Scope`. It reads only the OS environment and does not see runtime overrides such as `nsgo.DataDir`, iOS App Groups or `nsgotest` isolation; prefer `Scope.*Dir()` inside a running app.
 - On the web, storage is `localStorage`; set [`web.storage: indexeddb`](web.md#web-storage) for more.

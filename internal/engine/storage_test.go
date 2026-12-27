@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -857,9 +858,9 @@ func TestFileStorageLogReplaysWholeChanges(t *testing.T) {
 		t.Fatalf("storage.log = %q", log)
 	}
 
-	// A line that is no change ends the replay.
+	// A damaged complete line is skipped, and whole changes after it apply.
 	os.WriteFile(logPath, []byte(`["set","a","3"]`+"\n"+`["set","a"]`+"\n"+`["remove","b"]`+"\n"), 0o600)
-	if got := loadFile(t, dir); len(got) != 2 || got["a"] != "3" || got["b"] != "2" {
+	if got := loadFile(t, dir); len(got) != 1 || got["a"] != "3" {
 		t.Fatalf("entries = %v", got)
 	}
 
@@ -899,6 +900,125 @@ func TestFileStorageKeepsAnotherProcessesAppends(t *testing.T) {
 	}
 	if log, _ := os.ReadFile(logPath); strings.Contains(string(log), `"z"`) {
 		t.Fatalf("a torn change was kept: %q", log)
+	}
+}
+
+func TestFileStorageKeepsEachDamagedCopy(t *testing.T) {
+	dir := t.TempDir()
+	path, logPath := filepath.Join(dir, "storage.json"), filepath.Join(dir, "storage.log")
+	const first, second = "{first", "{second"
+	for i, content := range []string{first, second} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(logPath, []byte(`["set","k","`+strconv.Itoa(i)+`"]`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if keys := graphOn(NewStorage(&fileStorage{path: path})).Keys(); len(keys) != 0 {
+			t.Fatalf("run %d: keys = %v", i, keys)
+		}
+	}
+	for _, c := range []struct{ path, want string }{
+		{path + ".corrupt", first},
+		{path + ".corrupt.2", second},
+		{logPath + ".corrupt", `["set","k","0"]` + "\n"},
+		{logPath + ".corrupt.2", `["set","k","1"]` + "\n"},
+	} {
+		if data, err := os.ReadFile(c.path); err != nil || string(data) != c.want {
+			t.Fatalf("%s = %q, %v; want %q", c.path, data, err, c.want)
+		}
+	}
+}
+
+func TestFileStorageDamagedMiddleLogLineKeepsLaterChanges(t *testing.T) {
+	dir := t.TempDir()
+	path, logPath := filepath.Join(dir, "storage.json"), filepath.Join(dir, "storage.log")
+	whole := `["set","a","one"]` + "\n" +
+		`["set","b","two"]` + "\n" +
+		`["set","c","three"]` + "\n" +
+		`["set","d","four"]` + "\n"
+	damaged := []byte(whole)
+	line2 := len(`["set","a","one"]` + "\n")
+	for i := line2; i < line2+16; i++ {
+		damaged[i] = 0
+	}
+	if err := os.WriteFile(logPath, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStorage(&fileStorage{path: path})
+	s := graphOn(store)
+	got := map[string]string{}
+	for _, k := range s.Keys() {
+		v, _ := s.GetItem(k)
+		got[k] = v
+	}
+	want := map[string]string{"a": "one", "c": "three", "d": "four"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("entries = %v, want %v", got, want)
+	}
+	var damagedErr *core.StorageDamagedError
+	if !errors.As(s.Damaged(), &damagedErr) {
+		t.Fatalf("Damaged() = %v, want *core.StorageDamagedError", s.Damaged())
+	}
+	if damagedErr.Path != logPath {
+		t.Fatalf("Path = %q, want %q", damagedErr.Path, logPath)
+	}
+	if data, err := os.ReadFile(damagedErr.Copy); err != nil || string(data) != string(damaged) {
+		t.Fatalf("copy at %s = %q, %v", damagedErr.Copy, data, err)
+	}
+	if err := s.SetItem("e", "five"); err != nil {
+		t.Fatal(err)
+	}
+	want["e"] = "five"
+	if reloaded := loadFile(t, dir); !maps.Equal(reloaded, want) {
+		t.Fatalf("reloaded entries = %v, want %v", reloaded, want)
+	}
+}
+
+func TestFileStorageReportsDamagedCopies(t *testing.T) {
+	dir := t.TempDir()
+	path, logPath := filepath.Join(dir, "storage.json"), filepath.Join(dir, "storage.log")
+	if err := os.WriteFile(path, []byte("{oops"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, []byte(`["set","a","1"]`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewStorage(&fileStorage{path: path})
+	s := graphOn(store)
+	if err := s.Err(); err != nil {
+		t.Fatalf("Err() = %v after damaged storage was set aside, want nil", err)
+	}
+	var damagedErr *core.StorageDamagedError
+	if !errors.As(s.Damaged(), &damagedErr) {
+		t.Fatalf("Damaged() = %v, want *core.StorageDamagedError", s.Damaged())
+	}
+	if damagedErr.Path != path || damagedErr.Copy != path+".corrupt" {
+		t.Fatalf("damage = %+v, want path %s and copy %s", damagedErr, path, path+".corrupt")
+	}
+	if data, err := os.ReadFile(damagedErr.Copy); err != nil || string(data) != "{oops" {
+		t.Fatalf("copy at %s = %q, %v", damagedErr.Copy, data, err)
+	}
+	if !strings.Contains(s.Damaged().Error(), logPath+".corrupt") {
+		t.Fatalf("Damaged() = %v, want the log copy path too", s.Damaged())
+	}
+	if !errors.As(store.Damaged(), &damagedErr) {
+		t.Fatalf("Store.Damaged() = %v, want *core.StorageDamagedError", store.Damaged())
+	}
+}
+
+func TestFileStorageCleansStaleTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, ".storage-123.tmp")
+	if err := os.WriteFile(stale, []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := graphOn(NewStorage(&fileStorage{path: filepath.Join(dir, "storage.json")}))
+	if err := s.SetItem("a", "1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("stale temp file still exists: %v", err)
 	}
 }
 

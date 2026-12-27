@@ -191,26 +191,46 @@ func decodeChange(line []byte) (driver.StorageChange, bool) {
 	}
 }
 
-// replayLog applies the changes log holds to entries, when not nil, up to
-// its first line that is not a whole change, such as one a crash cut short,
-// and returns the bytes of those it applied.
-func replayLog(entries map[string]string, log []byte) int64 {
-	applied := 0
+// replayLog applies the whole changes log holds to entries, when not nil,
+// skipping a complete line that is not a whole change and stopping at a
+// final line without its line feed, a torn append. It returns the bytes of
+// the log through its last complete line and whether a complete line was
+// not a whole change.
+func replayLog(entries map[string]string, log []byte) (int64, bool) {
+	var end int64
+	damaged := false
 	for {
-		end := bytes.IndexByte(log[applied:], '\n')
-		if end < 0 {
+		i := bytes.IndexByte(log[end:], '\n')
+		if i < 0 {
 			break
 		}
-		c, ok := decodeChange(log[applied : applied+end])
+		next := end + int64(i) + 1
+		c, ok := decodeChange(log[end : end+int64(i)])
 		if !ok {
-			break
-		}
-		if entries != nil {
+			damaged = true
+		} else if entries != nil {
 			applyChange(entries, c)
 		}
-		applied += end + 1
+		end = next
 	}
-	return int64(applied)
+	return end, damaged
+}
+
+// wholeLogLines returns log's complete lines that are whole changes,
+// dropping any damaged line and a trailing torn line.
+func wholeLogLines(log []byte) []byte {
+	var valid []byte
+	for start := 0; ; {
+		i := bytes.IndexByte(log[start:], '\n')
+		if i < 0 {
+			return valid
+		}
+		end := start + i + 1
+		if _, ok := decodeChange(log[start : end-1]); ok {
+			valid = append(valid, log[start:end]...)
+		}
+		start = end
+	}
 }
 
 func applyChange(entries map[string]string, c driver.StorageChange) {

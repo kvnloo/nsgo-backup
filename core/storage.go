@@ -89,6 +89,36 @@ type StorageBackendWithChanges interface {
 	Read(key string) (value string, ok bool, err error)
 }
 
+// StorageBackendWithDamage optionally reports storage files the backend set
+// aside because they were damaged. Damaged returns nil when none were.
+type StorageBackendWithDamage interface {
+	StorageBackend
+	Damaged() error
+}
+
+// StorageDamagedError reports a storage file that could not be read and was
+// set aside instead of failing the load. Path is the damaged file and Copy is
+// where it was kept. Err is why it could not be read, when known.
+type StorageDamagedError struct {
+	Path string
+	Copy string
+	Err  error
+}
+
+func (e *StorageDamagedError) Error() string {
+	if e.Copy == "" {
+		if e.Err != nil {
+			return fmt.Sprintf("%s is damaged: %v", e.Path, e.Err)
+		}
+		return fmt.Sprintf("%s is damaged", e.Path)
+	}
+	if e.Err != nil {
+		return fmt.Sprintf("%s is damaged (%v); a copy was set aside as %s", e.Path, e.Err, e.Copy)
+	}
+	return fmt.Sprintf("%s is damaged; a copy was set aside as %s", e.Path, e.Copy)
+}
+
+func (e *StorageDamagedError) Unwrap() error { return e.Err }
 // Store holds an app's entries in memory, loaded from its backend on first
 // use. Graphs given the same Store share its entries and quota, and each
 // sees the others' changes through its signals. Hosts make one per app
@@ -101,6 +131,7 @@ type Store struct {
 	quota    int
 	loadErr  error
 	writeErr error
+	damaged  error
 	watchers []*storageWatch
 
 	// stale is what the backend reported changed (StorageBackendWithChanges)
@@ -160,6 +191,7 @@ func (s *Store) load() {
 		logging.Errorf("nsgo: the app's storage could not be read: %v", err)
 		return
 	}
+	s.refreshDamaged()
 	for k, v := range entries {
 		s.entries[k] = v
 		s.bytes += len(k) + len(v)
@@ -366,12 +398,22 @@ func (s *Store) change(c StorageChange, from *runtime, part partition) (bool, []
 func (s *Store) persist(c StorageChange) error {
 	if backend, ok := s.backend.(StorageBackendWithErrors); ok {
 		s.writeErr = backend.WriteErr(c)
+		s.refreshDamaged()
 		return s.writeErr
 	}
 	if s.backend != nil {
 		s.backend.Write(c)
 	}
+	s.refreshDamaged()
 	return nil
+}
+
+// refreshDamaged takes the backend's damaged files, if it reports any. The
+// caller holds mu.
+func (s *Store) refreshDamaged() {
+	if backend, ok := s.backend.(StorageBackendWithDamage); ok {
+		s.damaged = backend.Damaged()
+	}
 }
 
 // tell reports c to the other graphs watching. The caller holds mu.
@@ -661,6 +703,22 @@ func (s Storage) GetItem(key string) (string, bool) {
 // persistence error from the most recent mutation. A load failure lasts
 // for the life of the store and prevents all mutations.
 func (s Storage) Err() error { return s.store.err() }
+
+// Damaged loads storage if necessary and reports files the backend set aside
+// because they were damaged, nil when none were. Each *StorageDamagedError in
+// the result names where its copy is. Unlike Err, damaged files do not fail
+// the load or prevent mutations.
+func (s Storage) Damaged() error { return s.store.Damaged() }
+
+// Damaged reports files the backend set aside because they were damaged, nil
+// when none were, loading the store if necessary. Unlike Err, damaged files
+// do not fail the load or prevent mutations.
+func (s *Store) Damaged() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	return s.damaged
+}
 
 // SetItem sets key to value. It fails if key contains NUL, if storage
 // could not be loaded or written, or with a *StorageFullError if it would
