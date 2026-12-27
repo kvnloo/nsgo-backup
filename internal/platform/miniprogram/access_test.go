@@ -160,3 +160,42 @@ func TestAccessibilityOrientation(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessibilityCurrent(t *testing.T) {
+	h := &fakeHost{}
+	m := newMounter(h)
+	steps := []struct {
+		cur  driver.AccessibilityCurrent
+		want any
+	}{
+		{driver.AccessibilityCurrentTrue, "true"},
+		{driver.AccessibilityCurrentPage, "page"},
+		{driver.AccessibilityCurrentStep, "step"},
+		{driver.AccessibilityCurrentLocation, "location"},
+		{driver.AccessibilityCurrentDate, "date"},
+		{driver.AccessibilityCurrentTime, "time"},
+		{driver.AccessibilityCurrentNone, nil},
+	}
+	items := []driver.MountItem{{Kind: driver.ItemCreate, ID: 1, View: driver.KindView}}
+	for _, s := range steps {
+		items = append(items, driver.MountItem{
+			Kind:      driver.ItemViewProps,
+			ID:        1,
+			ViewProps: &driver.ViewProps{Role: driver.RoleLink, Current: s.cur},
+		})
+	}
+	m.mount(&driver.MountBatch{Root: 1, Items: items})
+	axOps := h.ops("ax")
+	if len(axOps) != len(steps) {
+		t.Fatalf("ax ops = %v, want %d", axOps, len(steps))
+	}
+	for i, s := range steps {
+		var op []any
+		if err := json.Unmarshal([]byte(axOps[i]), &op); err != nil {
+			t.Fatal(err)
+		}
+		if got := op[1].(map[string]any)["cur"]; got != s.want {
+			t.Errorf("step %d (%v): cur = %v, want %v", i, s.cur, got, s.want)
+		}
+	}
+}

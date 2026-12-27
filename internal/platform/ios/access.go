@@ -420,7 +420,7 @@ func (v *view) updateAccessibility() {
 		t |= traits["NotEnabled"]
 	}
 	element := role != driver.RoleNone || v.kind == driver.KindText || pressable || p.Label != "" ||
-		p.Accessible == driver.AccessibleYes
+		p.Accessible == driver.AccessibleYes || p.Current != driver.AccessibilityCurrentNone
 	// An input's editor is its element, whatever its role (editorAccess): a combobox's field stays a text field.
 	if p.Accessible == driver.AccessibleNo || p.Role == driver.RoleTextField || v.input != nil {
 		element = false
@@ -447,7 +447,11 @@ func (v *view) updateAccessibility() {
 		v.axHint = hint
 		apple.Msg(native, selSetAccessibilityHint, uintptr(nsOrNil(hint)))
 	}
-	if val := spokenValue(p); val != v.axValue {
+	var lang string
+	if v.surface != nil {
+		lang = v.surface.language
+	}
+	if val := spokenValueIn(p, lang); val != v.axValue {
 		v.axValue = val
 		apple.Msg(native, selSetAccessibilityValue, uintptr(nsOrNil(val)))
 	}
@@ -524,7 +528,11 @@ func editorAccess() []objc.MethodDef {
 				return own
 			}
 			text := apple.GoString(own)
-			if value := editorValue(text, v.viewProps()); value != text {
+			var lang string
+			if v.surface != nil {
+				lang = v.surface.language
+			}
+			if value := editorValueIn(text, v.viewProps(), lang); value != text {
 				return apple.NSString(value)
 			}
 			return own

@@ -690,3 +690,70 @@ func probeFocusableStopsATSPI(t *testing.T, phase string) {
 		}
 	}
 }
+
+// TestAccessibilityCurrentReachesATSPI checks that AccessibilityCurrent exposes
+// its localized current-item phrase through AT-SPI's description across state
+// transitions and clearing while preserving any explicit hint.
+func TestAccessibilityCurrentReachesATSPI(t *testing.T) {
+	if _, ok := os.LookupEnv("NSGO_TEST_CURRENT_WANT"); ok {
+		node, _, _, clear := findAccessTestNode(t)
+		defer gObjectUnref(node)
+		lib, err := purego.Dlopen("libatspi.so.0", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		if err != nil {
+			t.Skip("needs libatspi: ", err)
+		}
+		var description func(uintptr, *uintptr) uintptr
+		purego.RegisterLibFunc(&description, lib, "atspi_accessible_get_description")
+		want := os.Getenv("NSGO_TEST_CURRENT_WANT")
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			clear(node)
+			raw := description(node, nil)
+			got := goString(raw)
+			gFree(raw)
+			if got == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("AT-SPI description = %q, want %q", got, want)
+			}
+		}
+	}
+	if os.Getenv("NSGO_TEST_ACCESS_PROCESS") != t.Name() {
+		bus, err := exec.LookPath("dbus-run-session")
+		if err != nil {
+			t.Skip("needs dbus-run-session")
+		}
+		cmd := exec.Command(bus, "--", os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=45s")
+		cmd.Env = append(os.Environ(), "NSGO_TEST_ACCESS_PROCESS="+t.Name(), "GTK_A11Y=atspi")
+		runAccessibilityProcess(t, cmd)
+		return
+	}
+	var setCurrent func(core.AccessibilityCurrent)
+	w := startTestWindow(t, func(cx *core.Scope) core.Node {
+		cur := core.NewSignal(cx, core.AccessibilityCurrentPage)
+		setCurrent = func(v core.AccessibilityCurrent) { cx.Post(func() { cur.Set(v) }) }
+		cx.Effect(func() { cx.SetTitle(fmt.Sprintf("access-current|%d", cur.Get())) })
+		return core.View{
+			Role:                 core.RoleLink,
+			Label:                accessTestLabel,
+			Hint:                 "Opens page",
+			AccessibilityCurrent: cur.Get,
+			Style:                core.Style{Width: core.Pt(100), Height: core.Pt(100)},
+		}
+	}, Options{Title: "access-current", Width: 150, Height: 150})
+	waitForTitle(t, w, fmt.Sprintf("access-current|%d", core.AccessibilityCurrentPage))
+	for _, step := range []struct {
+		cur  core.AccessibilityCurrent
+		want string
+	}{
+		{core.AccessibilityCurrentPage, "current page, Opens page"},
+		{core.AccessibilityCurrentStep, "current step, Opens page"},
+		{core.AccessibilityCurrentNone, "Opens page"},
+	} {
+		setCurrent(step.cur)
+		waitForTitle(t, w, fmt.Sprintf("access-current|%d", step.cur))
+		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=15s")
+		cmd.Env = append(os.Environ(), "NSGO_TEST_CURRENT_WANT="+step.want)
+		runAccessibilityProcess(t, cmd)
+	}
+}

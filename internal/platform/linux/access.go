@@ -11,6 +11,7 @@ import (
 
 	"github.com/ebitengine/purego"
 
+	"github.com/nsgo-dev/nsgo/desktop/locales"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 )
@@ -257,10 +258,26 @@ func roleNick(kind driver.ViewKind, p *driver.ViewProps, pressable bool) string 
 		return "button"
 	case kind == driver.KindImage && p.Label != "":
 		return "img"
-	case p.Label != "":
+	case p.Label != "" || p.Current != driver.AccessibilityCurrentNone:
 		return "group"
 	}
 	return "generic"
+}
+
+// accessDescription combines any localized current-item state word with p's
+// help text for GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, which AT-SPI exposes via
+// GetDescription and Orca speaks across all roles.
+func accessDescription(p *driver.ViewProps, lang string) string {
+	cur := locales.CurrentState(lang, p.Current)
+	help := p.HelpText()
+	switch {
+	case cur == "":
+		return help
+	case help == "":
+		return cur
+	default:
+		return cur + locales.In(lang).SpokenSeparator() + help
+	}
 }
 
 func pressable(m driver.EventMask) bool {
@@ -398,7 +415,7 @@ func (w *window) updateAccess(v *view) bool {
 		label = v.plain
 	}
 	old := v.access
-	n := accessState{label: label, description: p.HelpText(), valueText: p.Value.Text, level: max(p.Level, 0), position: p.Position, multiSelectable: p.MultiSelectable, orientation: p.Orientation, set: true, testID: p.TestID}
+	n := accessState{label: label, description: accessDescription(p, w.language), valueText: p.Value.Text, level: max(p.Level, 0), position: p.Position, multiSelectable: p.MultiSelectable, orientation: p.Orientation, set: true, testID: p.TestID}
 	if p.Value.IsRange() {
 		n.ranged, n.noNow, n.min, n.max, n.now = true, p.Value.NoNow, p.Value.Min, p.Value.Max, p.Value.Now
 	}

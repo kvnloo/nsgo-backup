@@ -133,6 +133,12 @@ func (s Stepper) Render(cx *core.Scope) core.Node {
 	items := make([]core.Node, 0, len(s.Steps))
 	for i, step := range s.Steps {
 		v := core.View{Style: head, Hint: step.Description, Children: s.head(cx, i, current, delay, ring),
+			AccessibilityCurrent: func() core.AccessibilityCurrent {
+				if i == current() {
+					return core.AccessibilityCurrentStep
+				}
+				return core.AccessibilityCurrentNone
+			},
 			LabelFunc: func() string {
 				if s.StatusText == nil {
 					return step.Label

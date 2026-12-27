@@ -341,7 +341,7 @@ type View struct {
 	LiveRegion LiveRegion
 	// AccessibilityOrientation is the axis the element runs along for screen readers, as a vertical slider's: AXOrientation on macOS, UI Automation's Orientation on Windows, GTK's orientation property on Linux and aria-orientation on the web and mini programs. iOS, Android and HarmonyOS have none to report.
 	AccessibilityOrientation AccessibilityOrientation
-	// AccessibilityCurrent marks the view the current item of a set while it returns one, as a pagination's page or a wizard's step: aria-current on the web; the other backends do not report it yet.
+	// AccessibilityCurrent marks the view the current item of a set while it returns one, as a pagination's page or a wizard's step: AXARIACurrent on macOS, UI Automation's AriaProperties on Windows, the spoken current state on iOS, watchOS, Android, Linux and HarmonyOS, and aria-current on the web and mini programs.
 	AccessibilityCurrent func() AccessibilityCurrent
 	// Tooltip shows above the view, 4 points away, once the pointer has
 	// rested on it for half a second on desktops, until the pointer leaves

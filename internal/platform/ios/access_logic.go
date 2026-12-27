@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo/desktop/locales"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
@@ -29,8 +30,13 @@ func editorTraits(base uint64, p *driver.ViewProps, searchField, adjustable uint
 	return base
 }
 
-// spokenValue is the value VoiceOver reads: the value's text, else a range's percentage, then the checked, expanded, invalid and level states.
+// spokenValue is the value VoiceOver reads: the value's text, else a range's percentage, then the checked, expanded, current, invalid and level states.
 func spokenValue(p *driver.ViewProps) string {
+	return spokenValueIn(p, "")
+}
+
+// spokenValueIn is spokenValue with any localized state words in lang.
+func spokenValueIn(p *driver.ViewProps, lang string) string {
 	var parts []string
 	val := p.Value
 	switch {
@@ -39,11 +45,15 @@ func spokenValue(p *driver.ViewProps) string {
 	case val.IsRange() && !val.NoNow:
 		parts = append(parts, fmt.Sprintf("%g%%", math.Round(float64((val.Now-val.Min)/(val.Max-val.Min)*100))))
 	}
-	return strings.Join(append(parts, spokenStates(p)...), ", ")
+	return strings.Join(append(parts, spokenStatesIn(p, lang)...), locales.In(lang).SpokenSeparator())
 }
 
 // spokenStates are the states VoiceOver reads after a value, which UIKit has no traits for.
 func spokenStates(p *driver.ViewProps) []string {
+	return spokenStatesIn(p, "")
+}
+
+func spokenStatesIn(p *driver.ViewProps, lang string) []string {
 	var parts []string
 	switch p.Role {
 	case driver.RoleCheckbox, driver.RoleSwitch, driver.RoleRadio, driver.RoleMenuItemCheckbox, driver.RoleMenuItemRadio:
@@ -66,6 +76,9 @@ func spokenStates(p *driver.ViewProps) []string {
 			parts = append(parts, "collapsed")
 		}
 	}
+	if cur := locales.CurrentState(lang, p.Current); cur != "" {
+		parts = append(parts, cur)
+	}
 	// UIKit has no trait for it, so it is spoken, as mixed is.
 	if p.Invalid {
 		parts = append(parts, "invalid data")
@@ -75,6 +88,10 @@ func spokenStates(p *driver.ViewProps) []string {
 
 // editorValue is what VoiceOver reads as an input's value: the editor's own, its text, then the input's value text when it differs, such as a multiple combobox's chosen items, and its states, such as a combobox's expanded state.
 func editorValue(own string, p *driver.ViewProps) string {
+	return editorValueIn(own, p, "")
+}
+
+func editorValueIn(own string, p *driver.ViewProps, lang string) string {
 	var parts []string
 	if own != "" {
 		parts = append(parts, own)
@@ -82,7 +99,7 @@ func editorValue(own string, p *driver.ViewProps) string {
 	if t := p.Value.Text; t != "" && t != own {
 		parts = append(parts, t)
 	}
-	return strings.Join(append(parts, spokenStates(p)...), ", ")
+	return strings.Join(append(parts, spokenStatesIn(p, lang)...), locales.In(lang).SpokenSeparator())
 }
 
 // activeDescendantAnnouncement returns the VoiceOver announcement text when

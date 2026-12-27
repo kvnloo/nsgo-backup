@@ -548,6 +548,8 @@ final class Protocol {
     static final int CAP_SCROLL_FADING_AND_PIN = 128;
     /** The environment's eighth capability byte's bit, written after the short date pattern, for a runtime that reads EXT_CLIPBOARD's reply flag (bit 2) with its surface and count and answers CLIPBOARD_SET in CLIPBOARD_REPLY with whether ClipboardManager.setPrimaryClip took the text (capClipboardWriteResult in protocol.go). */
     static final int CAP_CLIPBOARD_WRITE_RESULT = 1;
+    /** The environment's eighth capability byte's bit for a runtime that reads View.AccessibilityCurrent after ViewProps's wheel activation fields and reports its localized state word to TalkBack (capAccessibilityCurrent in protocol.go). */
+    static final int CAP_ACCESSIBILITY_CURRENT = 2;
     /** What follows the seventh capability byte, ending the environment: no dynamic colors, Material 3's roles in light and dark (Android 14 and later), or the five tonal palettes they come from (Android 12 and 13), as DynamicColors writes them (dynamicColors* in protocol.go). */
     static final int DYNAMIC_COLORS_NONE = 0;
     static final int DYNAMIC_COLORS_ROLES = 1;
@@ -1259,6 +1261,15 @@ final class Protocol {
     static final int ACCESSIBLE_YES = 1;
     static final int ACCESSIBLE_NO = 2;
 
+    // View.AccessibilityCurrent values, as driver.AccessibilityCurrent.
+    static final int CURRENT_NONE = 0;
+    static final int CURRENT_TRUE = 1;
+    static final int CURRENT_PAGE = 2;
+    static final int CURRENT_STEP = 3;
+    static final int CURRENT_LOCATION = 4;
+    static final int CURRENT_DATE = 5;
+    static final int CURRENT_TIME = 6;
+
     // The words ITEM_DIRECTION carries, in the language the app shows, for what TalkBack has no word of its own: roles and states, by their index, as protocol.go's spoken words.
     static final int SPOKEN_LINK = 0;
     static final int SPOKEN_TAB = 1;
@@ -1293,6 +1304,12 @@ final class Protocol {
     static final int SPOKEN_BUSY = 30;
     static final int SPOKEN_TREE_GRID = 31;
     static final int SPOKEN_ROW_HEADER = 32;
+    static final int SPOKEN_CURRENT = 33;
+    static final int SPOKEN_CURRENT_PAGE = 34;
+    static final int SPOKEN_CURRENT_STEP = 35;
+    static final int SPOKEN_CURRENT_LOCATION = 36;
+    static final int SPOKEN_CURRENT_DATE = 37;
+    static final int SPOKEN_CURRENT_TIME = 38;
 
     // Keyboard types, as in core/mount.go.
     static final int KEYBOARD_EMAIL = 1;

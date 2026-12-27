@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "Apples, $1.20 a kilo", Children: []core.Node
 - `AccessibilityValue` задаёт значение, например число ползунка.
 - `AccessibilityOrientation` сообщает направление элемента, например вертикального ползунка; `base.Slider` задаёт её сам.
 - `Checked`, `Selected`, `Expanded`, `Busy` и `Invalid` сообщают состояние элемента.
+- `AccessibilityCurrent` отмечает текущий элемент набора, например страницу пагинации или шаг мастера; `base.Pagination`, `base.Link`, `ui.Breadcrumbs` и `ui.Stepper` задают его сами.
 
 ## Видимые подписи
 

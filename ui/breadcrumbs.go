@@ -77,8 +77,13 @@ func (b Breadcrumbs) Render(cx *core.Scope) core.Node {
 					out = append(out, sep())
 				}
 				if i == len(b.Items)-1 {
-					out = append(out, core.Text{Content: b.Items[i], MaxLines: 1,
-						Style: TypeLabel.Merge(core.Style{FlexShrink: core.Shrink(1), Padding: core.Symmetric(2, breadcrumbInset), Color: core.ColorText})})
+					out = append(out, core.View{
+						Accessible:           true,
+						Label:                b.Items[i],
+						AccessibilityCurrent: func() core.AccessibilityCurrent { return core.AccessibilityCurrentPage },
+						Style:                core.Style{Padding: core.Symmetric(2, breadcrumbInset), MinWidth: core.Pt(0), FlexShrink: core.Shrink(1)},
+						Children:             []core.Node{line(b.Items[i], TypeLabel.Merge(core.Style{Color: core.ColorText}), 1)},
+					})
 					continue
 				}
 				out = append(out, crumb(i))

@@ -41,9 +41,9 @@ class ViewGroup extends View {
     int indexOfChild(View v) { return kids.indexOf(v); }
 }
 final class CanvasStub { boolean hidden; void setAccessibilityHidden(boolean h) { hidden = h; } }
-final class Protocol { static final int ACCESSIBLE_NO = 2, ACCESSIBLE_YES = 1; }
+final class Protocol { static final int ACCESSIBLE_NO = 2, ACCESSIBLE_YES = 1, CURRENT_NONE = 0, CURRENT_PAGE = 2; }
 final class Node {
-    int id, accessibleMode;
+    int id, accessibleMode, current;
     boolean hidden, accessCovered;
     CanvasStub canvas;
     ViewGroup view = new ViewGroup();

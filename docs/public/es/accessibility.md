@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "Apples, $1.20 a kilo", Children: []core.Node
 - `AccessibilityValue` da un valor, como el número de un deslizador.
 - `AccessibilityOrientation` dice en qué dirección va un control, como un deslizador vertical; `base.Slider` la fija.
 - `Checked`, `Selected`, `Expanded`, `Busy` e `Invalid` informan del estado de un control.
+- `AccessibilityCurrent` marca el elemento actual de un conjunto, como la página de una paginación o el paso de un asistente; `base.Pagination`, `base.Link`, `ui.Breadcrumbs` y `ui.Stepper` lo fijan.
 
 ## Etiquetas visibles
 

@@ -229,7 +229,13 @@ func (p Pagination) place(cx *core.Scope, at int, items *core.Memo[[]PaginationI
 	state := func() PaginationItem {
 		return PaginationItem{Kind: PaginationPage, Page: number(), Current: isCurrent(), Disabled: is(p.Disabled)}
 	}
-	page := core.View{Role: core.RoleButton, Disabled: p.Disabled, Selected: isCurrent, Class: p.ItemClass, Style: p.ItemStyle, StyleFunc: hide(pageShown),
+	currentPage := func() core.AccessibilityCurrent {
+		if isCurrent() {
+			return core.AccessibilityCurrentPage
+		}
+		return core.AccessibilityCurrentNone
+	}
+	page := core.View{Role: core.RoleButton, Disabled: p.Disabled, Selected: isCurrent, AccessibilityCurrent: currentPage, Class: p.ItemClass, Style: p.ItemStyle, StyleFunc: hide(pageShown),
 		OnPress: func(core.PressEvent) {
 			if n := core.Untracked(cx, number); n > 0 {
 				request(n)

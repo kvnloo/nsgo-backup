@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "Apples, $1.20 a kilo", Children: []core.Node
 - `AccessibilityValue` memberi nilai, seperti angka slider.
 - `AccessibilityOrientation` menyebut arah sebuah kontrol, seperti slider vertikal; `base.Slider` mengaturnya.
 - `Checked`, `Selected`, `Expanded`, `Busy`, dan `Invalid` melaporkan state kontrol.
+- `AccessibilityCurrent` menandai item saat ini dalam suatu kumpulan, seperti halaman paginasi atau langkah wizard; `base.Pagination`, `base.Link`, `ui.Breadcrumbs`, dan `ui.Stepper` mengaturnya.
 
 ## Label yang terlihat
 

@@ -112,3 +112,28 @@ func TestActiveDescendantAnnouncement(t *testing.T) {
 		t.Fatalf("distinct active = %q, want Alpine", got)
 	}
 }
+
+func TestSpokenCurrentStates(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		lang  string
+		props driver.ViewProps
+		want  string
+	}{
+		{"none", "en", driver.ViewProps{Role: driver.RoleLink}, ""},
+		{"true", "en", driver.ViewProps{Role: driver.RoleLink, Current: driver.AccessibilityCurrentTrue}, "current"},
+		{"page", "en", driver.ViewProps{Role: driver.RoleLink, Current: driver.AccessibilityCurrentPage}, "current page"},
+		{"step", "en", driver.ViewProps{Role: driver.RoleButton, Current: driver.AccessibilityCurrentStep}, "current step"},
+		{"location", "en", driver.ViewProps{Role: driver.RoleLink, Current: driver.AccessibilityCurrentLocation}, "current location"},
+		{"date", "en", driver.ViewProps{Role: driver.RoleButton, Current: driver.AccessibilityCurrentDate}, "current date"},
+		{"time", "en", driver.ViewProps{Role: driver.RoleButton, Current: driver.AccessibilityCurrentTime}, "current time"},
+		{"expanded current invalid", "en", driver.ViewProps{Role: driver.RoleButton, Expandable: true, Expanded: true, Current: driver.AccessibilityCurrentPage, Invalid: true}, "expanded, current page, invalid data"},
+		{"zh-Hans page", "zh-Hans", driver.ViewProps{Role: driver.RoleLink, Current: driver.AccessibilityCurrentPage}, "当前页面"},
+		{"zh-Hant step", "zh-TW", driver.ViewProps{Role: driver.RoleButton, Current: driver.AccessibilityCurrentStep}, "目前步驟"},
+		{"ja date", "ja", driver.ViewProps{Role: driver.RoleButton, Current: driver.AccessibilityCurrentDate}, "現在の日付"},
+	} {
+		if got := spokenValueIn(&tc.props, tc.lang); got != tc.want {
+			t.Errorf("%s: spokenValueIn(%q) = %q, want %q", tc.name, tc.lang, got, tc.want)
+		}
+	}
+}

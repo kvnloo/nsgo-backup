@@ -201,7 +201,7 @@ func TestMiniProgramTreeAccessibilityUpdates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, attr := range []string{"aria-label=", "aria-description=", "aria-disabled=", "aria-invalid=", "aria-hidden=", "aria-role="} {
+		for _, attr := range []string{"aria-label=", "aria-description=", "aria-disabled=", "aria-invalid=", "aria-current=", "aria-hidden=", "aria-role="} {
 			if !strings.Contains(string(src), attr) {
 				t.Errorf("%s missing %s", file, attr)
 			}

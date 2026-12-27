@@ -147,6 +147,9 @@ func accessJSON(kind driver.ViewKind, p *driver.ViewProps) []byte {
 	if int(p.Orientation) < len(ariaOrientations) && ariaOrientations[p.Orientation] != "" {
 		o.str("or", ariaOrientations[p.Orientation])
 	}
+	if cur := p.Current.String(); cur != "" {
+		o.str("cur", cur)
+	}
 	if len(o.b) == 0 {
 		return nil
 	}

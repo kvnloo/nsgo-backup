@@ -2601,8 +2601,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     | Protocol.CAP_IMAGE_FILE | Protocol.CAP_ALERT_INPUT | Protocol.CAP_ACCESSIBILITY_DOCUMENT | Protocol.CAP_SCROLL_FADING_AND_PIN);
             DynamicColors.write(getContext(), d);
             Protocol.writeString(d, first.shortDatePattern(formatLocale));
-            // The seventh capability byte's bits are all taken: an eighth follows the short date pattern. Its bits: Protocol.CAP_CLIPBOARD_WRITE_RESULT.
-            d.writeByte(Protocol.CAP_CLIPBOARD_WRITE_RESULT);
+            // The seventh capability byte's bits are all taken: an eighth follows the short date pattern. Its bits: Protocol.CAP_CLIPBOARD_WRITE_RESULT, Protocol.CAP_ACCESSIBILITY_CURRENT.
+            d.writeByte(Protocol.CAP_CLIPBOARD_WRITE_RESULT | Protocol.CAP_ACCESSIBILITY_CURRENT);
         } catch (IOException impossible) {
             throw new AssertionError(impossible);
         }
@@ -8295,7 +8295,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (n.canvas != null) n.canvas.setAccessibilityHidden(n.hidden || n.accessCovered);
         n.accessible().setImportantForAccessibility(n.hidden || n.accessCovered ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 : n.accessibleMode == Protocol.ACCESSIBLE_NO ? View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                : n.accessibleMode == Protocol.ACCESSIBLE_YES ? View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                : n.accessibleMode == Protocol.ACCESSIBLE_YES || n.current != Protocol.CURRENT_NONE ? View.IMPORTANT_FOR_ACCESSIBILITY_YES
                 : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
 
@@ -9835,6 +9835,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             n.wheelSource = n.wheelNotchesOnly ? WheelScroll.SOURCE_NOTCHES : WheelScroll.SOURCE_ANY;
             n.wheelMinHorizontalRatio = 0f;
         }
+        int prevCurrent = n.current;
+        n.current = in.readUnsignedByte();
         if (n.activeDescendant != prevActiveDescendant && n.activeDescendant != 0) {
             batchActiveChanged.add(n);
         }
@@ -9877,6 +9879,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         // A group is one stop for TalkBack, which reads its label.
         view.setScreenReaderFocusable(n.accessibleMode == Protocol.ACCESSIBLE_YES);
         describe(n);
+        if (n.current != prevCurrent && accessibility.isEnabled()) {
+            AccessibilityEvent changed = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+            changed.setContentChangeTypes(Build.VERSION.SDK_INT >= 30
+                    ? AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION
+                    : AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED);
+            view.sendAccessibilityEventUnchecked(changed);
+        }
         if (n.field != null && !Accessibility.Document.same(previous, document) && accessibility.isEnabled()) {
             // The field's own events tell of the few characters it holds; this has TalkBack read the document again.
             AccessibilityEvent changed = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
@@ -10006,7 +10015,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         String fieldText = n.field != null && n.field.getText() != null ? n.field.getText().toString() : null;
         Accessibility.Description d = Accessibility.describe(
                 n.role, n.field != null, fieldText, n.checked, n.mixed, n.pressed, n.busy,
-                n.expandable, n.expanded, n.level, n.valueText, spoken);
+                n.expandable, n.expanded, n.level, n.current, n.valueText, spoken);
         if (d.className != null) info.setClassName(d.className);
         if (d.heading) info.setHeading(true);
         // The key AndroidX and TalkBack read a role description under.
@@ -10028,8 +10037,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(
                     AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_FLOAT, n.min, n.max, n.now));
         }
-        if (d.stateDescription != null && Build.VERSION.SDK_INT >= 30) {
-            info.setStateDescription(d.stateDescription);
+        if (d.stateDescription != null) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                info.setStateDescription(d.stateDescription);
+            } else {
+                info.getExtras().putCharSequence("androidx.view.accessibility.AccessibilityNodeInfoCompat.STATE_DESCRIPTION_KEY", d.stateDescription);
+            }
         }
         if (n.offers("increment")) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
         if (n.offers("decrement")) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
@@ -12169,7 +12182,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         int modal = -1;
         boolean presented;
         long events;
-        int role, level;
+        int role, level, current;
         boolean disabled, selected, checked, mixed, focusable, noFocus, pressed, busy;
         boolean invalid, labelPress;
         /** Legacy bit 2 fallback for WheelNotches before FEAT_WHEEL_ACTIVATION. */

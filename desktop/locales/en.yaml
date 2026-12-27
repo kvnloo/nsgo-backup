@@ -263,6 +263,24 @@ statePressed:
 stateBusy:
   message: "busy"
   description: What Android's screen reader announces an element that is loading or busy as.
+stateCurrent:
+  message: "current"
+  description: What a screen reader without a native current-item attribute announces a current item of no particular kind as.
+stateCurrentPage:
+  message: "current page"
+  description: What a screen reader without a native current-item attribute announces a current page, such as a pagination item or breadcrumb, as.
+stateCurrentStep:
+  message: "current step"
+  description: What a screen reader without a native current-item attribute announces the current step of a process as.
+stateCurrentLocation:
+  message: "current location"
+  description: What a screen reader without a native current-item attribute announces the current place in a map or flow chart as.
+stateCurrentDate:
+  message: "current date"
+  description: What a screen reader without a native current-item attribute announces a calendar's current date as.
+stateCurrentTime:
+  message: "current time"
+  description: What a screen reader without a native current-item attribute announces a timetable's current time as.
 spokenSeparator:
   message: ", "
   description: The separator Android's screen reader reads between a node's localized state parts.

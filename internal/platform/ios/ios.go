@@ -2231,8 +2231,16 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 			continue
 		case driver.ItemDirection:
+			prevLang := s.language
 			s.rtl, s.directed, s.language = it.RTL, true, it.Language
 			s.applyDirection()
+			if it.Language != prevLang {
+				for _, v := range s.views {
+					if v != nil && v.viewProps().Current != driver.AccessibilityCurrentNone {
+						v.updateAccessibility()
+					}
+				}
+			}
 			// An embedding host owns its languages.
 			if !s.embedded {
 				pinned := ""

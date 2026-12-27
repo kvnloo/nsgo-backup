@@ -712,6 +712,142 @@ func TestInvalidAccessibility(t *testing.T) {
 	})
 }
 
+func TestAccessibilityCurrent(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		type posted struct {
+			element objc.ID
+			name    string
+		}
+		var notes []posted
+		origPost := axPost
+		realPost := origPost()
+		axPost = func() func(element, name, info objc.ID) {
+			return func(element, name, info objc.ID) {
+				notes = append(notes, posted{element: element, name: apple.GoString(name)})
+				realPost(element, name, info)
+			}
+		}
+		defer func() { axPost = origPost }()
+
+		nsStringClass := objc.ID(apple.Class("NSString"))
+		checkCurrent := func(label string, el objc.ID, wantListed bool, want string) {
+			t.Helper()
+			names := axAttrNames(el)
+			if gotListed := slices.Contains(names, axAttrARIACurrent); gotListed != wantListed {
+				t.Errorf("%s: accessibilityAttributeNames has %s = %v, want %v (names=%v)", label, axAttrARIACurrent, gotListed, wantListed, names)
+			}
+			raw := el.Send(sel("accessibilityAttributeValue:"), apple.NSString(axAttrARIACurrent))
+			if raw == 0 {
+				t.Errorf("%s: %s value is nil, want %q", label, axAttrARIACurrent, want)
+				return
+			}
+			if !objc.Send[bool](raw, sel("isKindOfClass:"), nsStringClass) {
+				t.Errorf("%s: %s value is not an NSString", label, axAttrARIACurrent)
+			}
+			if got := apple.GoString(raw); got != want {
+				t.Errorf("%s: %s = %q, want %q", label, axAttrARIACurrent, got, want)
+			}
+			if objc.Send[bool](el, sel("accessibilityIsAttributeSettable:"), apple.NSString(axAttrARIACurrent)) {
+				t.Errorf("%s: %s reported settable", label, axAttrARIACurrent)
+			}
+		}
+		checkNotes := func(label string, want ...posted) {
+			t.Helper()
+			if !slices.Equal(notes, want) {
+				t.Errorf("%s: notifications = %+v, want %+v", label, notes, want)
+			}
+			notes = nil
+		}
+
+		window := objc.ID(apple.Class("NSWindow")).Send(selAlloc).Send(sel("initWithContentRect:styleMask:backing:defer:"),
+			apple.Rect(0, 0, 320, 200), uint(0), uint(2), false)
+		window.Send(sel("setReleasedWhenClosed:"), false)
+		defer window.Send(selRelease)
+		content := window.Send(sel("contentView"))
+
+		// 1. Link cycling through all current kinds and back to none.
+		link := &view{id: 1, kind: driver.KindView, native: objc.ID(classView).Send(selNew)}
+		views[link.native] = link
+		link.native.Send(sel("setFrame:"), apple.Rect(0, 0, 120, 30))
+		content.Send(selAddSubview, link.native)
+		link.setProps(&driver.ViewProps{Role: driver.RoleLink, Label: "Page 1"})
+		checkNotes("link mount none")
+		checkCurrent("link initial", link.native, false, "false")
+
+		for _, tc := range []struct {
+			cur  driver.AccessibilityCurrent
+			want string
+		}{
+			{driver.AccessibilityCurrentTrue, "true"},
+			{driver.AccessibilityCurrentPage, "page"},
+			{driver.AccessibilityCurrentStep, "step"},
+			{driver.AccessibilityCurrentLocation, "location"},
+			{driver.AccessibilityCurrentDate, "date"},
+			{driver.AccessibilityCurrentTime, "time"},
+		} {
+			link.setProps(&driver.ViewProps{Role: driver.RoleLink, Label: "Page 1", Current: tc.cur})
+			checkCurrent("link "+tc.want, link.native, true, tc.want)
+			checkNotes("link -> "+tc.want, posted{element: link.native, name: axCurrentStateChanged})
+
+			// Unchanged Current does not re-post.
+			link.setProps(&driver.ViewProps{Role: driver.RoleLink, Label: "Page 1", Current: tc.cur})
+			checkCurrent("link "+tc.want+" unchanged", link.native, true, tc.want)
+			checkNotes("link unchanged " + tc.want)
+		}
+
+		link.setProps(&driver.ViewProps{Role: driver.RoleLink, Label: "Page 1", Current: driver.AccessibilityCurrentNone})
+		checkCurrent("link cleared", link.native, false, "false")
+		checkNotes("link -> none", posted{element: link.native, name: axCurrentStateChanged})
+		link.native.Send(sel("removeFromSuperview"))
+		delete(views, link.native)
+		link.native.Send(selRelease)
+
+		// 2. View with no explicit Role or Label still becomes an AXGroup when Current is set, without posting on mount.
+		step := &view{id: 2, kind: driver.KindView, native: objc.ID(classView).Send(selNew)}
+		views[step.native] = step
+		step.native.Send(sel("setFrame:"), apple.Rect(0, 0, 120, 30))
+		content.Send(selAddSubview, step.native)
+		step.setProps(&driver.ViewProps{Current: driver.AccessibilityCurrentStep})
+		checkNotes("step mount current")
+		if got := apple.GoString(step.native.Send(sel("accessibilityRole"))); got != "AXGroup" {
+			t.Errorf("bare current view role = %q, want AXGroup", got)
+		}
+		checkCurrent("mounted step", step.native, true, "step")
+		step.native.Send(sel("removeFromSuperview"))
+		delete(views, step.native)
+		step.native.Send(selRelease)
+
+		// 3. Hidden and AccessibleNo views neither expose AXARIACurrent nor post notifications.
+		for _, c := range []struct {
+			name  string
+			props driver.ViewProps
+		}{
+			{"accessible no", driver.ViewProps{Accessible: driver.AccessibleNo, Label: "Ignored"}},
+			{"hidden", driver.ViewProps{Role: driver.RoleLink, Label: "Hidden", ElementsHidden: true}},
+		} {
+			nv := &view{id: 3, kind: driver.KindView, native: objc.ID(classView).Send(selNew)}
+			views[nv.native] = nv
+			nv.native.Send(sel("setFrame:"), apple.Rect(0, 0, 100, 30))
+			content.Send(selAddSubview, nv.native)
+			p := c.props
+			nv.setProps(&p)
+			if names := axAttrNames(nv.native); slices.Contains(names, axAttrARIACurrent) {
+				t.Errorf("%s: non-element unexpectedly exposes %s", c.name, axAttrARIACurrent)
+			}
+			p.Current = driver.AccessibilityCurrentPage
+			nv.setProps(&p)
+			checkNotes(c.name + " none->page")
+			p.Current = driver.AccessibilityCurrentNone
+			nv.setProps(&p)
+			checkNotes(c.name + " page->none")
+			nv.native.Send(sel("removeFromSuperview"))
+			delete(views, nv.native)
+			nv.native.Send(selRelease)
+		}
+	})
+}
+
 // TestAccessibilityLevel checks, through the NSAccessibility properties VoiceOver reads, that a heading exposes ViewProps.Level as a 1-based accessibilityValue without disclosure level, that a tree item exposes it as a 0-based accessibilityDisclosureLevel, and that clearing Level removes both (#1594).
 func TestAccessibilityLevel(t *testing.T) { onMain(func() { accessibilityLevel(t) }) }
 

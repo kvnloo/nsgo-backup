@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "苹果，每公斤 12 元", Children: []core
 - `AccessibilityValue` 给出值，比如滑块的数字。
 - `AccessibilityOrientation` 说明控件的方向，比如竖直的滑块；`base.Slider` 会设置它。
 - `Checked`、`Selected`、`Expanded`、`Busy` 和 `Invalid` 报告控件的状态。
+- `AccessibilityCurrent` 标记一组项目中的当前项，比如分页的页码或向导的步骤；`base.Pagination`、`base.Link`、`ui.Breadcrumbs` 和 `ui.Stepper` 会设置它。
 
 ## 可见标签
 

@@ -33,15 +33,18 @@ import (
 // - Invalid views, switches and input editors expose AXInvalid ("true" or
 //   "false") through accessibilityAttributeNames and
 //   accessibilityAttributeValue:, posting AXInvalidStatusChanged as it
-//   changes.
+//   changes; views marking a current item expose AXARIACurrent and post
+//   AXCurrentStateChanged as it changes.
 // - An input's editor is its element and answers for the input (editorAccessMethods); one with RoleCombobox is an editable combobox, AXComboBox, where a view with RoleCombobox is a select's pop-up button, and one with RoleSpinButton an editable AXIncrementor with the input's actions, where a view with RoleSpinButton is an incrementor of its own.
 
 const (
 	appKitPath             = "/System/Library/Frameworks/AppKit.framework/AppKit"
 	axAttrInvalid          = "AXInvalid"
+	axAttrARIACurrent      = "AXARIACurrent"
 	axAttrActiveElement    = "AXActiveElement"
 	axAttrLinkedUIElements = "AXLinkedUIElements"
 	axInvalidStatusChanged = "AXInvalidStatusChanged"
+	axCurrentStateChanged  = "AXCurrentStateChanged"
 )
 
 var (
@@ -149,6 +152,9 @@ func accessMethods() []objc.MethodDef {
 					return names
 				}
 				names = axAddAttr(names, axAttrInvalid)
+				if v.viewProps().Current.String() != "" {
+					names = axAddAttr(names, axAttrARIACurrent)
+				}
 				if v.activeDescendantElement() != 0 {
 					names = axAddAttr(names, axAttrActiveElement)
 				}
@@ -164,6 +170,8 @@ func accessMethods() []objc.MethodDef {
 					switch apple.GoString(name) {
 					case axAttrInvalid:
 						return axInvalidValue(v.viewProps().Invalid)
+					case axAttrARIACurrent:
+						return axCurrentValue(v.viewProps().Current)
 					case axAttrActiveElement:
 						return v.activeDescendantElement()
 					case axAttrLinkedUIElements:
@@ -177,7 +185,7 @@ func accessMethods() []objc.MethodDef {
 			return accessOnMain(func() bool {
 				if v := views[self]; v != nil && v.axElement {
 					switch apple.GoString(name) {
-					case axAttrInvalid, axAttrActiveElement, axAttrLinkedUIElements:
+					case axAttrInvalid, axAttrARIACurrent, axAttrActiveElement, axAttrLinkedUIElements:
 						return false
 					}
 				}
@@ -341,7 +349,7 @@ func (v *view) axRole() [2]string {
 		return [2]string{}
 	case !p.LabelPress && (v.events.Has(driver.EventPress) || v.events.Has(driver.EventLongPress)):
 		return roles[driver.RoleButton]
-	case p.Label != "" || p.Accessible == driver.AccessibleYes:
+	case p.Label != "" || p.Accessible == driver.AccessibleYes || p.Current != driver.AccessibilityCurrentNone:
 		return [2]string{"AXGroup", ""}
 	}
 	return [2]string{}
@@ -356,6 +364,13 @@ func nsOrNil(s string) objc.ID { return apple.OptionalNSString(s) }
 func axInvalidValue(invalid bool) objc.ID {
 	if invalid {
 		return apple.NSString("true")
+	}
+	return apple.NSString("false")
+}
+
+func axCurrentValue(current driver.AccessibilityCurrent) objc.ID {
+	if tok := current.String(); tok != "" {
+		return apple.NSString(tok)
 	}
 	return apple.NSString("false")
 }
@@ -521,6 +536,9 @@ func (v *view) setProps(p *driver.ViewProps) {
 		if el := v.invalidElement(); el != 0 {
 			axPost()(el, apple.NSString(axInvalidStatusChanged), 0)
 		}
+	}
+	if v.propsSet && p.Current != old.Current && v.axElement {
+		axPost()(v.native, apple.NSString(axCurrentStateChanged), 0)
 	}
 	if v.propsSet && p.Label != old.Label {
 		v.announceLive(p.Label)

@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "Apples, $1.20 a kilo", Children: []core.Node
 - `AccessibilityValue` dà un valore, come il numero di un cursore.
 - `AccessibilityOrientation` dice in che direzione va un controllo, come un cursore verticale; `base.Slider` la imposta.
 - `Checked`, `Selected`, `Expanded`, `Busy` e `Invalid` riportano lo stato di un controllo.
+- `AccessibilityCurrent` segna l'elemento corrente di un insieme, come la pagina di una paginazione o il passo di una procedura guidata; `base.Pagination`, `base.Link`, `ui.Breadcrumbs` e `ui.Stepper` lo impostano.
 
 ## Etichette visibili
 

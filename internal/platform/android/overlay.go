@@ -323,8 +323,9 @@ func (s *surface) surfaceReport(r *reader) {
 		}
 		size, folds := readSize(r)
 		g := foldGeometry(size, folds)
-		env := readEnvironment(r)
+		env, eighth := readEnvironmentEighth(r)
 		s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
+		s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
 		env.Battery = readBattery()
 		fillDeviceHints(&env)
 		if id == 0 {
@@ -422,7 +423,9 @@ func (s *surface) surfaceReport(r *reader) {
 	if op == surfaceState {
 		size := driver.Size{Width: r.points(), Height: r.points()}
 		frame := driver.WindowFrame{X: r.points(), Y: r.points(), Move: true, Width: size.Width, Height: size.Height}
-		env := readEnvironment(r)
+		env, eighth := readEnvironmentEighth(r)
+		s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
+		s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
 		fillDeviceHints(&env)
 		s.omu.Lock()
 		densityChanged := o.initEnv.PixelRatio != env.PixelRatio

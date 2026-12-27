@@ -116,6 +116,7 @@ const (
 	propHeadingLevel          = 30173
 	propIsDialog              = 30174
 	propFullDescription       = 30159
+	propAriaProperties        = 30102
 	propIsDataValidForForm    = 30103
 	propControllerFor         = 30104
 	propValueValue            = 30045
@@ -394,6 +395,7 @@ type uiaSpec struct {
 	localizedType                                   string
 	description                                     string
 	valueText                                       string
+	current                                         driver.AccessibilityCurrent
 	invalid                                         bool
 	busy                                            bool
 	enabled, focusable, focused                     bool
@@ -462,7 +464,7 @@ func isElement(v *view) bool {
 	switch {
 	case p.Accessible == driver.AccessibleNo:
 		return false
-	case p.Role != driver.RoleNone, p.Label != "", v.field != nil, takesPresses(v):
+	case p.Role != driver.RoleNone, p.Label != "", p.Current != driver.AccessibilityCurrentNone, v.field != nil, takesPresses(v):
 		return true
 	case v.kind == driver.KindText:
 		return v.plain != ""
@@ -525,7 +527,7 @@ func (e *uiaElement) spec(v *view) uiaSpec {
 		return s
 	}
 	p := v.viewProps()
-	s := uiaSpec{name: p.Label, help: p.Hint, description: p.Description, invalid: p.Invalid, automationID: p.TestID, enabled: !p.Disabled, toggle: -1, live: p.LiveRegion,
+	s := uiaSpec{name: p.Label, help: p.Hint, description: p.Description, current: p.Current, invalid: p.Invalid, automationID: p.TestID, enabled: !p.Disabled, toggle: -1, live: p.LiveRegion,
 		orientation: [...]int32{driver.AccessibilityHorizontal: 1, driver.AccessibilityVertical: 2}[p.Orientation]}
 	if p.Role == driver.RoleSearchField {
 		// UIA has no search control type: an edit says what it is, as browsers name ARIA's searchbox, in the language the app shows. A status bar's own type is the system's, in its language.
@@ -839,6 +841,8 @@ func uiaGetPropertyValue(i *uiaIface, id uintptr, out *variant) uintptr {
 		out.setString(s.help)
 	case propFullDescription:
 		out.setString(s.description)
+	case propAriaProperties:
+		out.setString(uiaAriaProperties(s.current, s.invalid))
 	case propIsDataValidForForm:
 		out.setBool(!s.invalid)
 	case propAutomationID:
@@ -1433,6 +1437,15 @@ func (w *window) uiaChanged(held []uiaShown) {
 		}
 		if was.description != now.description {
 			h.e.raiseString(propFullDescription, was.description, now.description)
+		}
+		if was.invalid != now.invalid {
+			var a, b variant
+			a.setBool(!was.invalid)
+			b.setBool(!now.invalid)
+			h.e.raise(propIsDataValidForForm, &a, &b)
+		}
+		if wasAria, nowAria := uiaAriaProperties(was.current, was.invalid), uiaAriaProperties(now.current, now.invalid); wasAria != nowAria {
+			h.e.raiseString(propAriaProperties, wasAria, nowAria)
 		}
 		if h.e.part > 0 && was.valueText != now.valueText {
 			h.e.raiseString(propValueValue, was.valueText, now.valueText)

@@ -18,7 +18,9 @@ type Link struct {
 	// LinkSchemes are additional URL schemes LinkOpenSystem opens beyond
 	// http, https, mailto, tel, and the app's url_schemes.
 	LinkSchemes []string
-	Disabled    func() bool
+	// Current marks the link as the current page (core.AccessibilityCurrentPage) while it returns true.
+	Current  func() bool
+	Disabled func() bool
 	// OnOpen hears it open its Href, before OnPress.
 	OnOpen func(href string)
 	// OnPress hears the press, with the modifier keys held.
@@ -38,7 +40,7 @@ func (l Link) Render(cx *core.Scope) core.Node {
 	if l.Label != "" {
 		label = l.Label
 	}
-	return base.Link{Href: l.Href, Title: l.Title, TitleFunc: l.TitleFunc, LinkHint: linkHint, OpenWith: l.OpenWith, LinkSchemes: l.LinkSchemes, Disabled: l.Disabled, OnOpen: l.OnOpen, OnPress: l.OnPress, OnFocusIn: l.OnFocusIn, OnFocusOut: l.OnFocusOut, Label: label, TestID: l.TestID,
+	return base.Link{Href: l.Href, Title: l.Title, TitleFunc: l.TitleFunc, LinkHint: linkHint, OpenWith: l.OpenWith, LinkSchemes: l.LinkSchemes, Current: l.Current, Disabled: l.Disabled, OnOpen: l.OnOpen, OnPress: l.OnPress, OnFocusIn: l.OnFocusIn, OnFocusOut: l.OnFocusOut, Label: label, TestID: l.TestID,
 		Style: core.Style{Group: "link", AlignSelf: core.AlignStart, CornerRadius: RadiusSmall, Color: core.ColorAccent, FocusVisible: FocusRing(2), Disabled: Dimmed()}.Merge(l.Style),
 		Children: []core.Node{core.Text{Content: l.Text, Style: TypeBody.Merge(core.Style{
 			GroupStyle: &core.GroupStyle{Name: "link", Hover: &core.Style{TextDecoration: core.TextDecorationUnderline}},

@@ -180,6 +180,12 @@ const (
 	textStateCollapsed
 	textStatePressed
 	textStateBusy
+	textStateCurrent
+	textStateCurrentPage
+	textStateCurrentStep
+	textStateCurrentLocation
+	textStateCurrentDate
+	textStateCurrentTime
 	textSpokenSeparator
 	textKeyEnter
 	textKeyEscape
@@ -279,6 +285,12 @@ var keyOfText = [numTexts]string{
 	"stateCollapsed",
 	"statePressed",
 	"stateBusy",
+	"stateCurrent",
+	"stateCurrentPage",
+	"stateCurrentStep",
+	"stateCurrentLocation",
+	"stateCurrentDate",
+	"stateCurrentTime",
 	"spokenSeparator",
 	"keyEnter",
 	"keyEscape",
@@ -376,6 +388,12 @@ expanded
 collapsed
 pressed
 busy
+current
+current page
+current step
+current location
+current date
+current time
 ", "
 Enter
 Esc
@@ -473,6 +491,12 @@ Bluetooth
 折りたたみ済み
 押下状態
 処理中
+現在
+現在のページ
+現在のステップ
+現在の場所
+現在の日付
+現在の時刻
 、
 Enter
 Esc
@@ -570,6 +594,12 @@ App管理
 已收起
 已按下
 忙碌
+当前
+当前页面
+当前步骤
+当前位置
+当前日期
+当前时间
 ，
 回车
 Esc
@@ -667,6 +697,12 @@ App 管理
 已收合
 已按下
 忙碌中
+目前
+目前頁面
+目前步驟
+目前位置
+目前日期
+目前時間
 ，
 Enter
 Esc
@@ -2276,6 +2312,60 @@ func StateBusy(cx *core.Scope) string { return textFor(cx, textStateBusy) }
 
 // StateBusy is the package's StateBusy in the language of msgs.
 func (msgs Messages) StateBusy() string { return msgs.text(textStateBusy) }
+
+// StateCurrent says "current"
+// in the language the app shows under cx.
+//
+// What a screen reader without a native current-item attribute announces a current item of no particular kind as.
+func StateCurrent(cx *core.Scope) string { return textFor(cx, textStateCurrent) }
+
+// StateCurrent is the package's StateCurrent in the language of msgs.
+func (msgs Messages) StateCurrent() string { return msgs.text(textStateCurrent) }
+
+// StateCurrentPage says "current page"
+// in the language the app shows under cx.
+//
+// What a screen reader without a native current-item attribute announces a current page, such as a pagination item or breadcrumb, as.
+func StateCurrentPage(cx *core.Scope) string { return textFor(cx, textStateCurrentPage) }
+
+// StateCurrentPage is the package's StateCurrentPage in the language of msgs.
+func (msgs Messages) StateCurrentPage() string { return msgs.text(textStateCurrentPage) }
+
+// StateCurrentStep says "current step"
+// in the language the app shows under cx.
+//
+// What a screen reader without a native current-item attribute announces the current step of a process as.
+func StateCurrentStep(cx *core.Scope) string { return textFor(cx, textStateCurrentStep) }
+
+// StateCurrentStep is the package's StateCurrentStep in the language of msgs.
+func (msgs Messages) StateCurrentStep() string { return msgs.text(textStateCurrentStep) }
+
+// StateCurrentLocation says "current location"
+// in the language the app shows under cx.
+//
+// What a screen reader without a native current-item attribute announces the current place in a map or flow chart as.
+func StateCurrentLocation(cx *core.Scope) string { return textFor(cx, textStateCurrentLocation) }
+
+// StateCurrentLocation is the package's StateCurrentLocation in the language of msgs.
+func (msgs Messages) StateCurrentLocation() string { return msgs.text(textStateCurrentLocation) }
+
+// StateCurrentDate says "current date"
+// in the language the app shows under cx.
+//
+// What a screen reader without a native current-item attribute announces a calendar's current date as.
+func StateCurrentDate(cx *core.Scope) string { return textFor(cx, textStateCurrentDate) }
+
+// StateCurrentDate is the package's StateCurrentDate in the language of msgs.
+func (msgs Messages) StateCurrentDate() string { return msgs.text(textStateCurrentDate) }
+
+// StateCurrentTime says "current time"
+// in the language the app shows under cx.
+//
+// What a screen reader without a native current-item attribute announces a timetable's current time as.
+func StateCurrentTime(cx *core.Scope) string { return textFor(cx, textStateCurrentTime) }
+
+// StateCurrentTime is the package's StateCurrentTime in the language of msgs.
+func (msgs Messages) StateCurrentTime() string { return msgs.text(textStateCurrentTime) }
 
 // SpokenSeparator says ", "
 // in the language the app shows under cx.

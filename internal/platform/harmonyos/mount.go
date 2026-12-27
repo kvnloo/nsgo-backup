@@ -88,6 +88,7 @@ type view struct {
 	// style is the batch's, shared rather than copied; nil stands for the
 	// zero style (viewStyle).
 	style *driver.ViewStyle
+	props *driver.ViewProps
 	// styled says the view was given a style, which the next one
 	// transitions from; trans is the transition running, if any, and drawn
 	// is the mixed style last written while trans runs.
@@ -654,8 +655,18 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 	case driver.ItemDirection:
 		// The core mirrors the frames for a right-to-left app, so the
 		// imperative tree has no global direction to set; keep the language
-		// for fallback alert labels.
+		// for fallback alert labels and spoken accessibility states.
+		prevLang := m.language
 		m.language = it.Language
+		if it.Language != prevLang {
+			for id, v := range m.views {
+				if v != nil && v.props != nil && v.props.Current != driver.AccessibilityCurrentNone {
+					a := harmonyAccessOfIn(v.props, m.language)
+					m.o.op("vp", id).str(v.props.TestID).num(float64(v.props.PointerEvents)).
+						str(a.label).str(a.desc).boolean(a.disabled).str(a.level).boolean(a.group)
+				}
+			}
+		}
 	case driver.ItemOverflow:
 		// ArkUI hit-tests the whole node tree, so a child outside its
 		// parent's bounds still takes presses — a child of a 0x0 parent
@@ -905,8 +916,9 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 		if it.ViewProps != nil {
 			if v := m.views[it.ID]; v != nil {
 				v.disabled = it.ViewProps.Disabled
+				v.props = it.ViewProps
 			}
-			a := harmonyAccessOf(it.ViewProps)
+			a := harmonyAccessOfIn(it.ViewProps, m.language)
 			m.o.op("vp", it.ID).str(it.ViewProps.TestID).num(float64(it.ViewProps.PointerEvents)).
 				str(a.label).str(a.desc).boolean(a.disabled).str(a.level).boolean(a.group)
 		}

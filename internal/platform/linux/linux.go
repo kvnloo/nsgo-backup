@@ -2048,6 +2048,11 @@ func (w *window) apply(b *driver.MountBatch) {
 				if !w.embedded {
 					w.showMenuBar()
 				}
+				for _, v := range w.views {
+					if v != nil && !v.deleted && v.viewProps().Current != driver.AccessibilityCurrentNone {
+						w.updateAccess(v)
+					}
+				}
 			}
 			continue
 		case driver.ItemQuit:

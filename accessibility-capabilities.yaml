@@ -58,7 +58,7 @@ targets:
         notes: Maps roles/subroles, dynamic spokenLabel, accessibilityHelp (HelpText), LabelFor/LabelledBy title relations, AXLinkedUIElements (Controls), AXActiveElement (ActiveDescendant), and AccessibilityLevel (AXValue on AXHeading, AXDisclosureLevel on nested items); per-item set position remains partial (tracked in GitHub issues).
       values_and_states:
         status: supported
-        notes: Exposes numeric/range/text values, AXValueDescription, Disabled, Selected, Expanded, tri-state Checked, Busy, AXOrientation, and AXInvalid with AXInvalidStatusChanged notifications.
+        notes: Exposes numeric/range/text values, AXValueDescription, Disabled, Selected, Expanded, tri-state Checked, Busy, AXOrientation, AXARIACurrent with AXCurrentStateChanged notifications, and AXInvalid with AXInvalidStatusChanged notifications.
       focus_and_traversal:
         status: supported
         notes: Integrates with AppKit key-view loop, modal focus restoration, and ItemAccessibilityFocus.
@@ -109,7 +109,7 @@ targets:
         notes: Maps UIAccessibility traits, accessibilityLabel, accessibilityHint (HelpText), accessibilityAttributedLabel heading levels, and LabelFor/LabelledBy resolved names.
       values_and_states:
         status: supported
-        notes: Maps spoken range/text values, selected/disabled/busy traits, and spoken checkable, expandable, level, and invalid states; row/set position metadata is not exposed (tracked in GitHub issues), and UIKit has no orientation to report.
+        notes: Maps spoken range/text values, selected/disabled/busy traits, and spoken checkable, expandable, level, current, and invalid states; row/set position metadata is not exposed (tracked in GitHub issues), and UIKit has no orientation to report.
       focus_and_traversal:
         status: supported
         notes: Supports VoiceOver element order and programmatic ItemAccessibilityFocus via UIAccessibilityLayoutChangedNotification.
@@ -196,7 +196,7 @@ targets:
         notes: Maps accessibilityElement, label, hint (HelpText), hidden/modal flags, and core SwiftUI traits (button, link, header, image, staticText, selected, searchField, updatesFrequently, tabBar); table/set positions and full container roles are absent.
       values_and_states:
         status: partial
-        notes: Speaks range percentages, ValueText, disabled flag, and spoken checkable/expandable/invalid states via watchSpokenValue; Busy maps only to UpdatesFrequently trait.
+        notes: Speaks range percentages, ValueText, disabled flag, and spoken checkable/expandable/current/invalid states via watchSpokenValue; Busy maps only to UpdatesFrequently trait.
       focus_and_traversal:
         status: partial
         notes: VoiceOver traverses SwiftUI elements and TextField accepts @FocusState; ItemAccessibilityFocus is not wired in internal/platform/watchos/watchos.go.
@@ -236,7 +236,7 @@ targets:
         notes: Maps Accessibility.describe classes/localized role descriptions, contentDescription, hintText (API 26+), heading/level metadata, and LabelFor/LabelledBy refs; row/set position metadata is not yet wired (tracked in GitHub issues).
       values_and_states:
         status: supported
-        notes: Maps RangeInfo, checkable/checked/mixed, selected, disabled, expanded, busy, invalid (setContentInvalid), and localized stateDescription (API 30+); Android has no orientation to report.
+        notes: Maps RangeInfo, checkable/checked/mixed, selected, disabled, expanded, busy, current (behind CAP_ACCESSIBILITY_CURRENT), invalid (setContentInvalid), and localized stateDescription (API 30+, extras below API 30); Android has no orientation to report.
       focus_and_traversal:
         status: supported
         notes: Supports importantForAccessibility, explore-by-touch, and ItemAccessibilityFocus.
@@ -288,7 +288,7 @@ targets:
         notes: Maps UIA control types, Name, HelpText, FullDescription, AutomationId, LabeledBy, ControllerFor (Controls), HeadingLevel/Level, and PositionInSet/SizeOfSet (GridItem row pattern remains partial; tracked in GitHub issues).
       values_and_states:
         status: supported
-        notes: Maps Value, RangeValue, Toggle (tri-state), ExpandCollapse, SelectionItem, IsEnabled, IsDataValidForForm, Busy, Orientation, and property-changed notifications.
+        notes: Maps Value, RangeValue, Toggle (tri-state), ExpandCollapse, SelectionItem, IsEnabled, IsDataValidForForm, AriaProperties (current and invalid), Busy, Orientation, and property-changed notifications.
       focus_and_traversal:
         status: supported
         notes: Integrates native keyboard Tab focus and UIA SetFocus / FocusChanged events.
@@ -339,7 +339,7 @@ targets:
         notes: Maps GTK 4 roles at widget creation, label, description (HelpText), TestID name, labelled-by, controls, active-descendant, level, and row/set relations; GTK 4 has no Accessible grouping API (access.go).
       values_and_states:
         status: supported
-        notes: Maps GtkAccessible properties/states (disabled, selected, checked/mixed, expanded, busy, invalid, multiselectable, orientation) and GtkAccessibleRange numeric values.
+        notes: Maps GtkAccessible properties/states (disabled, selected, checked/mixed, expanded, busy, invalid, multiselectable, orientation, spoken current state in description) and GtkAccessibleRange numeric values.
       focus_and_traversal:
         status: supported
         notes: Keeps active Tab stops focusable in GTK/AT-SPI with modal focus restoration and ItemAccessibilityFocus.
@@ -390,7 +390,7 @@ targets:
         notes: Maps WAI-ARIA roles, h1-h6 headings, aria-label, aria-labelledby, aria-description, aria-activedescendant, aria-controls, and aria-rowindex/colindex/posinset/setsize.
       values_and_states:
         status: supported
-        notes: Maps aria-valuemin/max/now/valuetext, aria-disabled, aria-selected, aria-multiselectable, aria-checked (tri-state), aria-pressed, aria-busy, aria-invalid, aria-expanded, aria-orientation, and aria-modal.
+        notes: Maps aria-valuemin/max/now/valuetext, aria-disabled, aria-selected, aria-multiselectable, aria-checked (tri-state), aria-pressed, aria-busy, aria-invalid, aria-current, aria-expanded, aria-orientation, and aria-modal.
       focus_and_traversal:
         status: supported
         notes: Uses tabindex="0"/"-1", inert modal backgrounds, focus restoration, and focusAccessibility; browsers do not expose screen-reader presence so Env.ScreenReader() remains false.
@@ -479,7 +479,7 @@ targets:
         notes: Emits ARIA-like attributes (role, label, help/hint, heading level, hidden/presentation) via accessJSON on ItemViewProps and ItemAccessibilityLabel.
       values_and_states:
         status: partial
-        notes: Emits disabled, invalid, checked/mixed, selected, pressed, busy, expanded, and orientation attributes; numeric AccessibilityValue ranges are not yet encoded in accessJSON.
+        notes: Emits disabled, invalid, current, checked/mixed, selected, pressed, busy, expanded, and orientation attributes; numeric AccessibilityValue ranges are not yet encoded in accessJSON.
       focus_and_traversal:
         status: unsupported
         notes: Mini-program runtimes do not expose programmatic ItemAccessibilityFocus to logic-layer Wasm.
@@ -558,7 +558,7 @@ targets:
         notes: Maps label (accessibilityText), help/invalid (accessibilityDescription), hidden/accessible/grouping (accessibilityLevel, accessibilityGroup), and ItemAccessibilityLabel via harmonyAccessOf; semantic roles and heading levels are not yet wired.
       values_and_states:
         status: partial
-        notes: Maps Disabled (enabled) and Invalid (appended to accessibilityDescription); numeric ranges, checked, selected, expanded, and busy states are not yet wired.
+        notes: Maps Disabled (enabled), AccessibilityCurrent, and Invalid (appended to accessibilityDescription); numeric ranges, checked, selected, expanded, and busy states are not yet wired.
       focus_and_traversal:
         status: unsupported
         notes: ItemAccessibilityFocus is not yet wired in internal/platform/harmonyos/mount.go or the ArkTS host.
