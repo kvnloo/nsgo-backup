@@ -1123,9 +1123,16 @@ func flexDetermineContainerMainSize(available Size[AvailableSpace], lines []flex
 		switch av := available.main(dir); {
 		case av.isDefinite():
 			size := flexLongestLine(c, lines) + mainContentBoxInset
-			if len(lines) > 1 {
-				outerMain = fmax(size, av.Value+mainContentBoxInset)
-			} else {
+			// The space offered is the content's.
+			space := av.Value + mainContentBoxInset
+			switch {
+			case len(lines) > 1:
+				outerMain = fmax(size, space)
+			case c.isRow && size > space:
+				// An automatic width is fit-content: a line longer than the space offered takes that space, but no less than its items can shrink to.
+				outerMain = fmin(size, fmax(space,
+					flexIntrinsicMainSize(available.withMain(dir, MinContentSpace), lines, c)+mainContentBoxInset))
+			default:
 				outerMain = size
 			}
 		case av.isMinContent() && c.isWrap:
