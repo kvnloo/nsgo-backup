@@ -386,13 +386,8 @@ func (w *window) windowCommand(c *driver.WindowCommand) {
 				if !w.placeDockedPanel() {
 					break
 				}
-			} else if w.anchor != 0 || w.placement != driver.WindowPlaceDefault {
-				w.panelFramed = false
-				w.placePanel(w.anchor, w.anchorBounds, w.placement, w.align)
-			} else if !w.panelFramed {
-				w.placePanel(w.anchor, w.anchorBounds, w.placement, w.align)
 			} else {
-				w.cancelPanelFrame()
+				w.placeShownPanel()
 			}
 			// Placement can apply another batch through the native resize.
 			if !w.visible || w.destroying || w.hwnd == 0 {
@@ -426,13 +421,8 @@ func (w *window) windowCommand(c *driver.WindowCommand) {
 				if !w.placeDockedPanel() {
 					break
 				}
-			} else if w.anchor != 0 || w.placement != driver.WindowPlaceDefault {
-				w.panelFramed = false
-				w.placePanel(w.anchor, w.anchorBounds, w.placement, w.align)
-			} else if !w.panelFramed {
-				w.placePanel(w.anchor, w.anchorBounds, w.placement, w.align)
 			} else {
-				w.cancelPanelFrame()
+				w.placeShownPanel()
 			}
 			if !w.visible || w.destroying || w.hwnd == 0 {
 				break

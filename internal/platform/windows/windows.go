@@ -2666,14 +2666,7 @@ func (w *window) presentFirst() {
 	}
 	w.visible = true
 	if w.kind == driver.SurfacePanel {
-		if w.anchor != 0 || w.placement != driver.WindowPlaceDefault {
-			w.panelFramed = false
-			w.placePanel(w.anchor, w.anchorBounds, w.placement, w.align)
-		} else if !w.panelFramed {
-			w.placePanel(w.anchor, w.anchorBounds, w.placement, w.align)
-		} else {
-			w.cancelPanelFrame()
-		}
+		w.placeShownPanel()
 		w.orderFront()
 		return
 	}

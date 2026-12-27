@@ -1754,6 +1754,26 @@ func (w *window) raiseTopmost() {
 	setWindowPos.Call(w.hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 }
 
+// placeShownPanel places an undocked panel about to show: beside its anchor, at the frame the app or the user's drag gave it, or at the default spot. A framed panel is set to the rectangle it already has, since DWM leaves a popup's system backdrop at its opaque fallback color unless SetWindowPos places the window as it shows.
+func (w *window) placeShownPanel() {
+	if w.anchor != 0 || w.placement != driver.WindowPlaceDefault {
+		w.panelFramed = false
+	}
+	if !w.panelFramed {
+		w.placePanel(w.anchor, w.anchorBounds, w.placement, w.align)
+		return
+	}
+	w.cancelPanelFrame()
+	// A minimized panel's rectangle is where Windows parks it: orderFront restores the frame.
+	if isIconicWindow(w.hwnd) {
+		return
+	}
+	var r rect
+	if ok, _, _ := getWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r))); ok != 0 {
+		w.movePanel(r.Left, r.Top, r.Right-r.Left, r.Bottom-r.Top)
+	}
+}
+
 // placePanel moves a panel beside the rectangle beside on side aligned by align when side is set (core.Window.ShowAt), inside the work area of the monitor that holds its center, else beside tray icon anchor, else, with no anchor or none the shell places, to the upper middle of the monitor with the pointer, as macOS shows it.
 func (w *window) placePanel(anchor uint32, beside driver.Bounds, side driver.WindowPlacement, align driver.WindowAlign) {
 	w.cancelPanelFrame()
