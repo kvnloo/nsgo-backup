@@ -34,6 +34,10 @@ type SplitState struct {
 	ButtonLabel string
 	// Bars counts the navigation bars UIKit shows of its own in the split.
 	Bars int
+	// Moving is a compact stack transition under way, and Behind the color
+	// behind the columns, 0xRRGGBBAA, UIKit's own at rest and 0 for clear.
+	Moving bool
+	Behind uint32
 }
 
 // Split reads the surface's split view.
@@ -78,6 +82,8 @@ func Split() SplitState {
 			}
 		}
 		st.Reported = sp.reported
+		st.Moving = sp.compactMoving
+		st.Behind = compactNavBehind(sp)
 		var count func(objc.ID)
 		count = func(v objc.ID) {
 			if objc.Send[bool](v, sel("isKindOfClass:"), apple.Class("UINavigationBar")) && !objc.Send[bool](v, sel("isHidden")) {

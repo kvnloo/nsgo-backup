@@ -181,6 +181,12 @@ func TestSplitShowsItsColumnsAtAnyWidth(t *testing.T) {
 // pages, up to the first the visibility shows; going back from a column's
 // first page shows the column before and reports it.
 func TestSplitViewCollapsesIntoOneStack(t *testing.T) {
+	t.Run("columns", collapsedSplitShowsItsColumns)
+	t.Run("backdrop", func(t *testing.T) { collapsedSplitFillsBehind(t, true) })
+	t.Run("see-through backdrop", func(t *testing.T) { collapsedSplitFillsBehind(t, false) })
+}
+
+func collapsedSplitShowsItsColumns(t *testing.T) {
 	sa := startSplit(t, false)
 	sa.set(func() { sa.compact.Set(100000) })
 	sa.wait(t, "the split collapses onto the sidebar", func(st ios.SplitState) bool {
@@ -292,5 +298,106 @@ func TestSplitMovesItsButtonOffAPoppedPage(t *testing.T) {
 		carries("folder")
 		sa.set(func() { (*nav).Pop(1) })
 		carries("folders")
+	}
+}
+
+// UIKit rounds the corners of a collapsed split's sliding columns, so the
+// arriving one's opaque color lies behind them until they rest: the
+// sidebar's page draws its own here, the content's box, as ui.SplitView's
+// does, and the detail's a child covering its page. Columns that are not
+// opaque leave UIKit's own.
+func collapsedSplitFillsBehind(t *testing.T, opaque bool) {
+	const sidebarColor, contentColor, detailColor, recolored = 0x102030, 0x203040, 0x405060, 0x708090
+	sa := &splitApp{}
+	var detail *core.Signal[core.Color]
+	sa.app = nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		sa.env = cx.Env()
+		sa.visibility = core.NewSignal(cx, base.AllColumns)
+		detail = core.NewSignal(cx, core.RGB(detailColor))
+		column := func(title string, page base.NavPage) core.Node {
+			return base.NewNav(cx, title).Stack(core.Style{FlexGrow: 1}, func(_ *core.Scope, route string, _ func() int) base.NavPage {
+				p := page
+				p.TestID, p.Title, p.HeaderTransparent = route, route, true
+				return p
+			})
+		}
+		var sidebarPage, detailPage base.NavPage
+		sp := base.SplitView{TestID: "split", Visibility: sa.visibility.Get, CompactWidth: 100000,
+			OnVisibilityChange: sa.visibility.Set,
+			Style:              core.Style{Width: core.Pct(100), Height: core.Pct(100)}}
+		if opaque {
+			sidebarPage.StyleFunc = func() core.Style { return core.Style{Background: core.RGB(sidebarColor)} }
+			sp.ContentStyle = core.Style{Background: core.RGB(contentColor)}
+			detailPage.Children = []core.Node{core.View{Style: core.Style{FlexGrow: 1},
+				StyleFunc: func() core.Style { return core.Style{Background: detail.Get()} }}}
+		}
+		sp.Sidebar, sp.Content, sp.Detail = column("folders", sidebarPage), column("messages", base.NavPage{}), column("message", detailPage)
+		return sp
+	})
+	own := sa.wait(t, "the split collapses onto the sidebar", func(st ios.SplitState) bool {
+		return st.Found && st.Collapsed && st.Adopted && !st.Moving && st.Pages == 1
+	}).Behind
+
+	// slides checks the colors behind the columns while step slides them to
+	// a stack of pages, moving running once they do.
+	slides := func(what string, step, moving func(), pages int, want ...uint32) {
+		t.Helper()
+		stop, done := make(chan struct{}), make(chan []uint32)
+		go func() {
+			var seen []uint32
+			for {
+				select {
+				case <-stop:
+					done <- seen
+					return
+				default:
+				}
+				if st := ios.Split(); st.Moving {
+					if !slices.Contains(seen, st.Behind) {
+						seen = append(seen, st.Behind)
+					}
+					if moving != nil {
+						moving()
+						moving = nil
+					}
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
+		step()
+		deadline := time.Now().Add(5 * time.Second)
+		st := ios.Split()
+		for ; (st.Moving || st.Pages != pages) && time.Now().Before(deadline); st = ios.Split() {
+			time.Sleep(20 * time.Millisecond)
+		}
+		close(stop)
+		seen := <-done
+		if st.Moving || st.Pages != pages {
+			t.Fatalf("%s: the columns do not rest at %d pages: %+v", what, pages, st)
+		}
+		if !opaque {
+			want = []uint32{own}
+		}
+		if !slices.Equal(seen, want) {
+			t.Errorf("%s: %08x behind the columns, want %08x", what, seen, want)
+		}
+		if st.Behind != own {
+			t.Errorf("%s: %08x behind the resting column, want %08x", what, st.Behind, own)
+		}
+	}
+	show := func(v base.ColumnVisibility) func() {
+		return func() { sa.set(func() { sa.visibility.Set(v) }) }
+	}
+	slides("pushing the detail", show(base.DetailOnly), nil, 3, detailColor<<8|0xff)
+	slides("going back to the content", func() {
+		if !ios.SplitGoBack() {
+			t.Error("the detail did not go back")
+		}
+	}, nil, 2, contentColor<<8|0xff)
+	slides("popping to the sidebar", show(base.AllColumns), nil, 1, sidebarColor<<8|0xff)
+	if opaque {
+		slides("recoloring the arriving detail", show(base.DetailOnly), func() {
+			sa.app.Post(func() { detail.Set(core.RGB(recolored)) })
+		}, 3, detailColor<<8|0xff, recolored<<8|0xff)
 	}
 }
