@@ -142,6 +142,9 @@ func offscreenRefusal(it *driver.MountItem) string {
 	case driver.ItemIdleTime:
 		// Reads how long ago the user's last input was and answers with an event.
 		return ""
+	case driver.ItemAnnounce:
+		// Mount leaves an offscreen test's announcement unsaid, so a running screen reader does not speak it.
+		return ""
 	case driver.ItemAudio:
 		// Observing only registers for interruptions and route changes. The other commands stay refused: they load or play a sound, or open or change the output.
 		if r, _ := it.Payload.(*driver.AudioRequest); r != nil && r.Command == driver.AudioObserve {

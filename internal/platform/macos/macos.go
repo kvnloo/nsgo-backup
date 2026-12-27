@@ -3811,7 +3811,9 @@ func (s *surface) apply(b *driver.MountBatch) {
 				}
 				s.batchAnnounced[it.Value] = true
 			}
-			announce(it.Value)
+			if s.test == nil || s.test.offscreen == nil {
+				announce(it.Value)
+			}
 			continue
 		case driver.ItemFocusStart:
 			s.focusStart, s.focusStartIn = it.ID, it.Parent
