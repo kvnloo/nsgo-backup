@@ -540,8 +540,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** The view the root node shows in, among the accessory bar. */
     private View rootView;
     private final Set<ShaderEffect> effects = new LinkedHashSet<>();
+    private final ArrayList<ShaderPicture> sharedBackdrops = new ArrayList<>();
     private final ViewTreeObserver.OnPreDrawListener drawEffects = () -> {
-        for (ShaderEffect effect : effects) effect.capture();
+        if (!effects.isEmpty() && Build.VERSION.SDK_INT >= 29) {
+            ShaderEffect.captureAll(effects, sharedBackdrops);
+        }
         return true;
     };
     /**
@@ -590,6 +593,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             event(Protocol.EVENT_ANIMATION, 0, id, 0, 0, "", 0, 0, 0, 0, 0, 0, value, null, 0, 0, false, "",
                     finished));
     private final Choreographer.FrameCallback tick = this::tick;
+    /** Whether the window was last told to show: while the view detaches, getWindowVisibility still says it does. */
+    private boolean windowShows;
+    /** Steps the animations that end on their own while nothing they move shows, in place of display frames. */
+    private final Runnable animatorDeadline = this::onAnimatorDeadline;
+    private boolean animatorDeadlineOn;
+    private long animatorDeadlineAt;
+    private boolean batchWasSuppressed, batchPreStepped;
     private boolean measuring;
     private long perfWork;
     private boolean perfDirty;
@@ -1000,6 +1010,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 Settings.System.getUriFor("master_mono"), false, motion);
         getContext().getContentResolver().registerContentObserver(
                 Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false, motion);
+        visibilityChanged();
+        if (frameWanted || !moving.isEmpty() || !ghosts.isEmpty() || measuring) startTicking();
         if (primary != null) return;
         // Back goes to the app only while it can answer, so not on a detached view or an ended engine.
         boolean answers = attached || engine == null || engine.canStart();
@@ -1049,12 +1061,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
+        windowShows = visibility == View.VISIBLE;
         if (videoPictureInPicture != null) videoPictureInPicture.windowChanged();
         if (visibility != View.VISIBLE && hapticPatterns != null) hapticPatterns.stop();
         environment();
         if (visibility == View.VISIBLE) {
             takeFrames();
-            startTicking();
+            visibilityChanged();
+            if (frameWanted || !moving.isEmpty() || !ghosts.isEmpty() || measuring) startTicking();
+        } else {
+            visibilityChanged();
         }
         if (primary != null) primary.overlays.visibility(this, visibility);
     }
@@ -1062,10 +1078,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     @Override
     public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible);
+        visibilityChanged();
         if (!visible) {
             if (!audioInBackground()) pauseAudio();
             pauseHiddenVideos();
         } else {
+            if (frameWanted || !moving.isEmpty() || !ghosts.isEmpty() || measuring) startTicking();
             environment();
             Audio shared = (primary == null ? this : primary).audio;
             if (shared != null) shared.refreshOtherAudio();
@@ -1156,6 +1174,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         getViewTreeObserver().removeOnPreDrawListener(paintShown);
         getViewTreeObserver().removeOnGlobalFocusChangeListener(nativeFocusMoves);
         for (ShaderEffect effect : effects) effect.detach();
+        closeSharedBackdrops();
+        windowShows = false;
+        visibilityChanged();
         if (displayManager != null) {
             displayManager.unregisterDisplayListener(displayListener);
             displayManager = null;
@@ -1371,6 +1392,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         rootView = null;
         removeAllViews();
         clearingNativeTree = false;
+        closeSharedBackdrops();
+        if (!frameWanted && moving.isEmpty() && ghosts.isEmpty() && !measuring) stopTicking();
+        visibilityChanged();
     }
 
     private boolean isDebuggable() {
@@ -1960,6 +1984,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         // Overlays are the system's windows, not the activity's: nothing else removes them as the process ends, and they would stay above every app, frozen, with the service's notification.
         if (overlays != null) overlays.closeAll();
         discovery.closeSurface(surface);
+        stopTicking();
+        stopAnimatorDeadline();
+        closeSharedBackdrops();
         releaseAllBackdrops();
         destroyComponents();
     }
@@ -1994,6 +2021,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     }
 
     private void destroyNodes() {
+        stopTicking();
+        stopAnimatorDeadline();
+        closeSharedBackdrops();
         releaseAllBackdrops();
         for (int i = 0; i < nodes.size(); i++) {
             Node n = nodes.valueAt(i);
@@ -2377,6 +2407,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     if (hostStopped) return;
                     canvasImages.trim();
                     CanvasShadows.clearCaches();
+                    trimIdleSharedBackdrops();
                 });
                 break;
             case Protocol.EXT_AUDIO_OBSERVE: {
@@ -4185,6 +4216,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             backBelowBase = below.view.getTranslationX();
             backBelowVisibility = below.view.getVisibility();
             below.view.setVisibility(VISIBLE);
+            visibilityChanged();
         }
         placeBack(backDrag(backState.progress));
     }
@@ -4296,6 +4328,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     if (scrim != null && scrim.background != null) scrim.background.resetApplied();
                     // Until the app takes it away (BackOptions.Previewed).
                     v.setVisibility(GONE);
+                    visibilityChanged();
                     event(Protocol.EVENT_BACK, screen.id, 0, 0, 0, "");
                 } else {
                     restoreLook(below);
@@ -4340,11 +4373,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (below != null) {
                     below.view.setTranslationX(belowBase);
                     if (below.background != null) below.background.resetApplied();
-                    if (!pop) below.view.setVisibility(belowVisibility);
+                    if (!pop) {
+                        below.view.setVisibility(belowVisibility);
+                        visibilityChanged();
+                    }
                 }
                 if (pop) {
                     // Until the engine hides it, as it pops it.
                     screen.view.setVisibility(GONE);
+                    visibilityChanged();
                     event(Protocol.EVENT_BACK, screen.id, 0, 0, 0, "");
                 }
             }
@@ -5212,6 +5249,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
             batchAnnounced.clear();
             batchActiveChanged.clear();
+            batchWasSuppressed = animator.running() && !animatorWantsFrames();
+            batchPreStepped = false;
             for (int i = 0, count = in.readInt(); i < count; i++) {
                 int kind = in.readUnsignedByte();
                 int id = in.readInt();
@@ -5269,9 +5308,23 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         checkFocus();
         coverAccessibility();
         // Bindings and values change in batches too.
+        boolean wasSuppressed = batchWasSuppressed;
+        boolean preStepped = batchPreStepped;
+        batchWasSuppressed = false;
+        batchPreStepped = false;
+        animator.invalidateVisibility();
+        if (wasSuppressed && animatorWantsFrames()) {
+            if (!preStepped) animator.step(System.nanoTime());
+            animator.markBoundDirty();
+        }
         applyAnimated();
         setKeepScreenOn((primary != null || attached) && !displayHolds.isEmpty());
-        if (animator.running()) startTicking();
+        if (animatorWantsFrames()) {
+            startTicking();
+        } else if (ticking && !frameWanted && moving.isEmpty() && ghosts.isEmpty() && !measuring) {
+            stopTicking();
+        }
+        syncAnimatorDeadline();
         // The selection keeps to its texts, and goes with its area.
         if (selection != null) post(this::refreshSelection);
         // Views that moved, appeared, hid or opened a modal under a resting pointer.
@@ -5735,17 +5788,26 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 // inset follows (0: none), the inset start counts, and a
                 // pinned flag (1 for 2D viewport-pinned built-in bars).
                 float[] cells = new float[in.readInt() * 6];
+                int[] stickyAnimNodes = new int[cells.length / 6];
+                int stickyAnimCount = 0;
                 boolean wasStickyBound = n.stickyBound;
                 n.stickyBound = false;
                 for (int i = 0; i < cells.length; i += 6) {
                     cells[i] = in.readInt();
                     cells[i + 1] = in.readFloat();
                     cells[i + 2] = in.readFloat();
-                    cells[i + 3] = in.readInt();
+                    int animNode = in.readInt();
+                    cells[i + 3] = animNode;
                     cells[i + 4] = in.readFloat();
                     cells[i + 5] = Protocol.flag(in.readUnsignedByte(), 0) ? 1f : 0f;
-                    n.stickyBound |= cells[i + 3] != 0;
+                    if (animNode != 0) {
+                        n.stickyBound = true;
+                        stickyAnimNodes[stickyAnimCount++] = animNode;
+                    }
                 }
+                animator.bindSticky(n.id, stickyAnimCount == 0 ? null
+                        : (stickyAnimCount == stickyAnimNodes.length ? stickyAnimNodes
+                                : Arrays.copyOf(stickyAnimNodes, stickyAnimCount)));
                 if (n.stickyBound != wasStickyBound) {
                     if (n.stickyBound) stickyBoundNodes.add(n);
                     else stickyBoundNodes.remove(n);
@@ -6257,6 +6319,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 break;
             }
             case Protocol.ITEM_ANIMATION:
+                if (batchWasSuppressed && !batchPreStepped) {
+                    animator.step(System.nanoTime());
+                    batchPreStepped = true;
+                }
                 for (int i = 0, count = in.readInt(); i < count; i++) animator.apply(Animator.readOp(in));
                 break;
             case Protocol.ITEM_SCREEN:
@@ -6518,8 +6584,28 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (node.effect == null) return;
         node.effect.detach();
         effects.remove(node.effect);
-        if (effects.isEmpty() && isAttachedToWindow()) getViewTreeObserver().removeOnPreDrawListener(drawEffects);
+        if (effects.isEmpty()) {
+            if (isAttachedToWindow()) getViewTreeObserver().removeOnPreDrawListener(drawEffects);
+            closeSharedBackdrops();
+        }
         node.effect = null;
+    }
+
+    private void closeSharedBackdrops() {
+        if (!sharedBackdrops.isEmpty() && Build.VERSION.SDK_INT >= 29) {
+            ShaderEffect.closePool(sharedBackdrops);
+        }
+    }
+
+    private void trimIdleSharedBackdrops() {
+        if (sharedBackdrops.isEmpty() || Build.VERSION.SDK_INT < 29) return;
+        for (int i = sharedBackdrops.size() - 1; i >= 0; i--) {
+            ShaderPicture pic = sharedBackdrops.get(i);
+            if (!pic.isPending()) {
+                pic.close();
+                sharedBackdrops.remove(i);
+            }
+        }
     }
 
     @Override
@@ -6629,13 +6715,97 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return lastFrameSent == 0 || vsync - lastFrameSent >= requestedFramePeriod - allowance;
     }
 
-    private void startTicking() {
-        if (ticking) return;
-        // A window out of sight shows no frame: its animations wait until it shows again (onWindowVisibilityChanged), and a frame the app waits for goes to a window of the app that shows, as the engine, which does not know which of Android's surfaces show, takes it from any of them.
-        if (isAttachedToWindow() && getWindowVisibility() != View.VISIBLE) {
-            if (frameWanted) handFrame();
+    private boolean nodeVisible(int id) {
+        if (!windowShows || !isVisibleInWindow()) return false;
+        Node n = nodes.get(id);
+        if (n == null || n.view == null) return false;
+        View cur = n.view;
+        for (int steps = 0; cur != null && steps < 4096; steps++) {
+            if (cur.getVisibility() != View.VISIBLE) return false;
+            if (cur == this) return true;
+            ViewParent parent = cur.getParent();
+            if (!(parent instanceof View)) return false;
+            cur = (View) parent;
+        }
+        return false;
+    }
+
+    private boolean animatorWantsFrames() {
+        return animator.wantsFrames(this::nodeVisible);
+    }
+
+    private void stopTicking() {
+        if (!ticking) return;
+        ticking = false;
+        Choreographer.getInstance().removeFrameCallback(tick);
+    }
+
+    private void stopAnimatorDeadline() {
+        if (!animatorDeadlineOn) return;
+        animatorDeadlineOn = false;
+        animatorDeadlineAt = 0;
+        ui.removeCallbacks(animatorDeadline);
+    }
+
+    private void syncAnimatorDeadline() {
+        if (ticking || !animator.running() || animatorWantsFrames()) {
+            stopAnimatorDeadline();
             return;
         }
+        long now = System.nanoTime();
+        long at = animator.deadline(now);
+        if (at < 0) {
+            stopAnimatorDeadline();
+            return;
+        }
+        if (animatorDeadlineOn && at >= animatorDeadlineAt && at - animatorDeadlineAt < 2_000_000L) {
+            return;
+        }
+        stopAnimatorDeadline();
+        long delayMs = Math.max((at - now + 999_999L) / 1_000_000L, 1L);
+        animatorDeadlineOn = true;
+        animatorDeadlineAt = at;
+        ui.postDelayed(animatorDeadline, delayMs);
+    }
+
+    private void onAnimatorDeadline() {
+        animatorDeadlineOn = false;
+        animatorDeadlineAt = 0;
+        if (animator.running()) {
+            animator.step(System.nanoTime());
+            applyAnimated();
+        }
+        if (animatorWantsFrames()) {
+            startTicking();
+        }
+        syncAnimatorDeadline();
+    }
+
+    private void visibilityChanged() {
+        boolean wasSuppressed = animator.running() && !animatorWantsFrames();
+        animator.invalidateVisibility();
+        if (animatorWantsFrames()) {
+            if (wasSuppressed) {
+                animator.step(System.nanoTime());
+                animator.markBoundDirty();
+                applyAnimated();
+            }
+            startTicking();
+        } else if (ticking && !frameWanted && moving.isEmpty() && ghosts.isEmpty() && !measuring) {
+            stopTicking();
+        }
+        syncAnimatorDeadline();
+    }
+
+    private void startTicking() {
+        if (ticking) return;
+        // A window out of sight shows no frame: its animations take no frames until it shows again (onWindowVisibilityChanged), those that end on their own ending at their deadline, and a frame the app waits for goes to a window of the app that shows, as the engine, which does not know which of Android's surfaces show, takes it from any of them.
+        if (isAttachedToWindow() && getWindowVisibility() != View.VISIBLE) {
+            if (frameWanted) handFrame();
+            syncAnimatorDeadline();
+            return;
+        }
+        stopAnimatorDeadline();
         ticking = true;
         Choreographer.getInstance().postFrameCallback(tick);
     }
@@ -6697,10 +6867,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         long begin = measuring ? System.nanoTime() : 0;
         boolean animating = animator.running();
-        boolean changed = measuring && (!moving.isEmpty() || !ghosts.isEmpty());
-        if (animating) animator.step(now);
+        boolean changed = measuring && (!moving.isEmpty() || !ghosts.isEmpty() || animatorWantsFrames());
+        if (animating) animator.stepFrame(now);
         applyAnimated();
-        boolean more = animator.running();
+        boolean more = animatorWantsFrames();
         if (!moving.isEmpty()) {
             for (Node n : new ArrayList<>(moving)) {
                 if (nodes.get(n.id) != n) {
@@ -6742,7 +6912,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             sampleFrame(now, begin, changed);
             more = true;
         }
-        if (more || frameWanted) startTicking();
+        if (more || frameWanted) {
+            startTicking();
+        } else {
+            syncAnimatorDeadline();
+        }
     }
 
     /**
@@ -11858,7 +12032,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (kind == Protocol.EVENT_SCROLL_END) {
                     // At rest: the values that snap as a scroll ends settle.
                     animator.settle(n.id);
-                    if (animator.running()) startTicking();
+                    if (animatorWantsFrames()) startTicking();
+                    syncAnimatorDeadline();
                 }
                 if (n.has(kind)) event(kind, n.id, n.applied, x, y, "", 0, 0, 0, 0, 0, 0, zoom, null);
             }

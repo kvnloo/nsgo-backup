@@ -2,7 +2,9 @@ package android
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -118,6 +120,76 @@ func TestBackdropWatchOnJVM(t *testing.T) {
 	out := runJavaAlgorithm(t, "backdropwatch", "BackdropWatchCheck", nil, "BackdropWatch")
 	if strings.TrimSpace(string(out)) != "ok" {
 		t.Fatalf("BackdropWatchCheck output = %q, want ok", out)
+	}
+}
+
+// TestAnimatorFramesOnJVM runs Animator.java on the host JVM to verify that
+// runs whose consumers are hidden ask for no frames and end at their deadlines.
+func TestAnimatorFramesOnJVM(t *testing.T) {
+	out := runJavaAlgorithm(t, "animatorframes", "AnimatorFramesCheck", nil, "Animator", "Protocol")
+	if strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("AnimatorFramesCheck output = %q, want ok", out)
+	}
+}
+
+// TestBackdropShareOnJVM holds BackdropShare.java's clusters and cuts to
+// driver's over random areas, then counts the captures ShaderEffect.java takes
+// for readers that can share one and readers that cannot.
+func TestBackdropShareOnJVM(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(5411, 1))
+	var input writer
+	var want []string
+	shared := 0
+	const cases = 400
+	input.u32(cases)
+	for range cases {
+		scale, maxSide := []float64{1, 1.5, 2, 3}[rnd.IntN(4)], []int{0, 600, 4096}[rnd.IntN(3)]
+		areas := make([]driver.BackdropArea, rnd.IntN(7))
+		for i := range areas {
+			// Mostly whole pixels, some off by a fraction.
+			at := func(n int) float64 { return float64(rnd.IntN(n)) / scale }
+			r := driver.BackdropRect{X: at(500), Y: at(200), W: at(200), H: at(200)}
+			if rnd.IntN(8) == 0 {
+				r.X += 0.3
+			}
+			areas[i] = driver.BackdropArea{Rect: r, PW: int(math.Ceil(r.W * scale)), PH: int(math.Ceil(r.H * scale))}
+		}
+		input.u64(math.Float64bits(scale))
+		input.u32(uint32(maxSide))
+		input.u32(uint32(len(areas)))
+		for _, a := range areas {
+			for _, v := range []float64{a.Rect.X, a.Rect.Y, a.Rect.W, a.Rect.H} {
+				input.u64(math.Float64bits(v))
+			}
+			input.u32(uint32(a.PW))
+			input.u32(uint32(a.PH))
+		}
+		line := "clusters"
+		for _, c := range driver.ClusterBackdrops(areas, scale, maxSide) {
+			line += fmt.Sprintf(" %v", c)
+			shared++
+		}
+		line += " cut"
+		if cut, ok := driver.CutBackdrops(areas, scale, maxSide); ok {
+			line += fmt.Sprintf(" %d %d %v", cut.PW, cut.PH, driver.FitsBackdropSlack(areas, cut.PW, cut.PH))
+			for _, o := range cut.Offsets {
+				line += fmt.Sprintf(" %d %d", o[0], o[1])
+			}
+		}
+		want = append(want, line)
+	}
+	if shared < cases/8 {
+		t.Fatalf("only %d clusters over %d cases", shared, cases)
+	}
+	want = append(want, "ok")
+	got := strings.Split(strings.TrimSpace(string(runJavaAlgorithm(t, "backdropshare", "BackdropShareCheck", input.buf, "BackdropShare", "ShaderEffect"))), "\n")
+	if len(got) != len(want) {
+		t.Fatalf("Java printed %d lines, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("case %d: Java %q, driver %q", i, got[i], want[i])
+		}
 	}
 }
 

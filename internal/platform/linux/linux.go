@@ -305,10 +305,19 @@ type window struct {
 	// effects are the views with an effect, a transition or a navigation
 	// shader (effect.go).
 	effects map[*view]bool
-	// backdropStop is the effect host being pictured for sample_backdrop, backdropPath maps each ancestor from root down to the child leading to it, and backdropStopped marks that snapshotView reached it.
-	backdropStop    *view
-	backdropPath    map[*view]*view
-	backdropStopped bool
+	// backdropStop is the effect host being pictured for sample_backdrop (or a
+	// non-nil sentinel during a shared multi-host backdrop pass), backdropPath
+	// maps each ancestor from root down to the child leading to a single host,
+	// backdropTargets and backdropSubtree track unreached hosts during a shared
+	// multi-host backdrop pass, and backdropStopped marks that snapshotView
+	// reached every target host.
+	backdropStop        *view
+	backdropPath        map[*view]*view
+	backdropTargets     map[*view]bool
+	backdropSubtree     map[*view]int
+	backdropStopped     bool
+	sharedBackdrop      []byte
+	backdropRenderCount uint64
 	// backdrops are the views drawn with backdrop filters, each with what
 	// it last drew behind it, and backdropClock the frame clock that
 	// redraws them (backdrop.go).
@@ -2104,6 +2113,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			imageload.Trim()
 			pictures.evict(0)
 			w.releaseRasterCache()
+			w.sharedBackdrop = nil
 			if fn, ok := linuxCanvasTrim.Get(); ok {
 				fn(w)
 			}

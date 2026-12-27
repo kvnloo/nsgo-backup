@@ -87,7 +87,7 @@ func (*window) EnableShaders() {
 			staleEffects:    (*window).staleEffects,
 			snapshotEffect: func(w *window, v *view, cur uintptr) bool {
 				e := w.effectOn(v)
-				return e != nil && (w.backdropStop == nil || w.backdropPath[v] == nil) && w.snapshotEffect(e, v, cur)
+				return e != nil && (w.backdropStop == nil || !w.isBackdropAncestor(v)) && w.snapshotEffect(e, v, cur)
 			},
 			effectArea: (*window).effectArea,
 			release: func(w *window, v *view) {

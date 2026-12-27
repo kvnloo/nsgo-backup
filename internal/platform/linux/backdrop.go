@@ -191,6 +191,127 @@ func (w *window) snapshotBehind(host *view, snap uintptr, reach float32) bool {
 	return true
 }
 
+// isBackdropAncestor reports whether v lies strictly above an unreached
+// backdrop capture target during snapshotBehind or snapshotBehindCluster.
+func (w *window) isBackdropAncestor(v *view) bool {
+	if v == nil {
+		return false
+	}
+	if w.backdropTargets != nil {
+		return w.backdropSubtree[v] > 0
+	}
+	return w.backdropPath[v] != nil
+}
+
+// hitBackdropStop reports whether child is a target backdrop host under parent,
+// marking it reached and reporting whether parent has no remaining unreached
+// backdrop targets in its subtree.
+func (w *window) hitBackdropStop(parent, child *view) (hit, parentDone bool) {
+	if child == nil {
+		return false, false
+	}
+	if w.backdropTargets != nil {
+		if !w.backdropTargets[child] {
+			return false, false
+		}
+		delete(w.backdropTargets, child)
+		for a := parent; a != nil; a = a.parent {
+			n, ok := w.backdropSubtree[a]
+			if !ok {
+				break
+			}
+			if n <= 1 {
+				delete(w.backdropSubtree, a)
+			} else {
+				w.backdropSubtree[a] = n - 1
+			}
+		}
+		if len(w.backdropTargets) == 0 {
+			w.backdropStopped = true
+		}
+		return true, w.backdropSubtree[parent] <= 0
+	}
+	if w.backdropStop != nil && child == w.backdropStop {
+		w.backdropStopped = true
+		return true, true
+	}
+	return false, false
+}
+
+// hitBackdropStopWidget is hitBackdropStop for a child GtkWidget handle c.
+func (w *window) hitBackdropStopWidget(parent *view, c uintptr) (hit, parentDone bool) {
+	if w.backdropTargets != nil {
+		if r, ok := lookupWidget(c); ok && r.v != nil && !r.scrollContent {
+			return w.hitBackdropStop(parent, r.v)
+		}
+		return false, false
+	}
+	if w.backdropStop != nil && c == w.backdropStop.widget {
+		w.backdropStopped = true
+		return true, true
+	}
+	return false, false
+}
+
+// snapshotBehindCluster draws container (either the surface root or an overlay
+// popup root) once into snap, stopping each target branch at its host in hosts
+// and ending as soon as all hosts have been reached. snap's coordinate space is
+// container's parent/surface space (before container.placedMatrix).
+func (w *window) snapshotBehindCluster(container *view, isPopup bool, hosts []*view, snap uintptr) bool {
+	if container == nil || container.widget == 0 || len(hosts) < 2 {
+		return false
+	}
+	if !isPopup && w.surface == 0 {
+		return false
+	}
+	targets := make(map[*view]bool, len(hosts))
+	subtree := make(map[*view]int, len(hosts)*4)
+	for _, h := range hosts {
+		if h == nil || h == container || targets[h] {
+			return false
+		}
+		targets[h] = true
+		found := false
+		for p := h.parent; p != nil; p = p.parent {
+			subtree[p]++
+			if p == container {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	prevStop, prevPath, prevStopped := w.backdropStop, w.backdropPath, w.backdropStopped
+	prevTargets, prevSubtree := w.backdropTargets, w.backdropSubtree
+	w.backdropStop = hosts[0]
+	w.backdropPath = nil
+	w.backdropTargets = targets
+	w.backdropSubtree = subtree
+	w.backdropStopped = false
+	defer func() {
+		w.backdropStop, w.backdropPath, w.backdropStopped = prevStop, prevPath, prevStopped
+		w.backdropTargets, w.backdropSubtree = prevTargets, prevSubtree
+	}()
+	if !isPopup {
+		rect := grapheneRect{0, 0, float32(gtkWidgetGetWidth(w.surface)), float32(gtkWidgetGetHeight(w.surface))}
+		c := rgba(background(container))
+		gtkSnapshotAppendColor(snap, &c, &rect)
+		if gtkWidgetGetParent(container.widget) != w.surface {
+			return true
+		}
+	}
+	gtkSnapshotSave(snap)
+	if t := gskMatrixTransform(0, container.placedMatrix(0, 0)); t != 0 {
+		gtkSnapshotTransform(snap, t)
+		gskTransformUnref(t)
+	}
+	w.snapshotView(container, snap)
+	gtkSnapshotRestore(snap)
+	return true
+}
+
 // releaseBackdrop drops v's cached backdrop render node, if any.
 func (w *window) releaseBackdrop(v *view) {
 	if node, ok := w.backdrops[v]; ok {
