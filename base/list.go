@@ -55,6 +55,9 @@ type List struct {
 	// OnLoadMore runs as the end of the rows comes near, for the next page,
 	// and as the keys reach the last row.
 	OnLoadMore func()
+	// OnRefresh and Refreshing are core.Scroll's: pulling the rows down past their top calls OnRefresh, and the platform's spinner shows while Refreshing returns true.
+	OnRefresh  func()
+	Refreshing func() bool
 	// Label names the list for assistive technology.
 	Label     string
 	LabelFunc func() string
@@ -440,7 +443,7 @@ func (l List) Render(cx *core.Scope) core.Node {
 		return v
 	}
 	list := core.List{Count: count, Key: l.Key, Row: cell, EstimatedSize: cmp.Or(l.EstimatedSize, 20), NumColumns: columns, Gap: l.Gap, ColumnGap: l.Gap,
-		Header: l.Header, Footer: l.Footer, Empty: l.Empty, OnLoadMore: l.OnLoadMore, Ref: ref,
+		Header: l.Header, Footer: l.Footer, Empty: l.Empty, OnLoadMore: l.OnLoadMore, OnRefresh: l.OnRefresh, Refreshing: l.Refreshing, Ref: ref,
 		ViewabilityConfig: core.ViewabilityConfig{ItemVisiblePercentThreshold: 100},
 		OnViewableItemsChange: func(v core.ViewableItems) {
 			k.first, k.last = -1, -1
