@@ -30,6 +30,8 @@ type splitApp struct {
 	reported   []base.ColumnVisibility
 	keep       bool
 	env        *core.Env
+	// remove deletes the split, fading it out.
+	remove func()
 }
 
 // reports are what the split reported.
@@ -59,7 +61,15 @@ func startSplit(t *testing.T, keep bool) *splitApp {
 		sa.env = cx.Env()
 		sa.visibility = core.NewSignal(cx, base.AllColumns)
 		sa.compact = core.NewSignal(cx, core.Points(0))
+		removed := core.NewSignal(cx, false)
+		sa.remove = func() {
+			cx.AnimateLayout(core.LayoutAnimation{Delete: &core.LayoutTransition{Duration: 10 * time.Second}})
+			removed.Set(true)
+		}
 		return core.Dynamic(func(cx *core.Scope) core.Node {
+			if removed.Get() {
+				return core.View{}
+			}
 			return base.SplitView{TestID: "split", Visibility: sa.visibility.Get, CompactWidth: sa.compact.Get(),
 				OnVisibilityChange: func(v base.ColumnVisibility) {
 					sa.reported = append(sa.reported, v)
@@ -177,12 +187,30 @@ func TestSplitShowsItsColumnsAtAnyWidth(t *testing.T) {
 	}
 }
 
+// A split that fades out keeps its columns until it is gone.
+func TestSplitFadesOutWithItsColumns(t *testing.T) {
+	sa := startSplit(t, false)
+	sa.wait(t, "the split shows its columns", func(st ios.SplitState) bool { return st.Found && st.Adopted })
+	columns, release := ios.SplitColumnsInWindow()
+	defer release()
+	sa.app.Post(sa.remove)
+	for deadline := time.Now().Add(5 * time.Second); ios.Split().Found; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the split did not close")
+		}
+	}
+	if n := columns(); n != 3 {
+		t.Errorf("%d columns fade out with the split, want 3", n)
+	}
+}
+
 // Below CompactWidth the split collapses into one stack of the columns'
 // pages, up to the first the visibility shows; going back from a column's
 // first page shows the column before and reports it.
 func TestSplitViewCollapsesIntoOneStack(t *testing.T) {
 	t.Run("columns", collapsedSplitShowsItsColumns)
 	t.Run("backdrop", func(t *testing.T) { collapsedSplitFillsBehind(t, true) })
+	t.Run("backdrop of each column", ios.CollapsedSplitBackdropFollowsColumn)
 	t.Run("see-through backdrop", func(t *testing.T) { collapsedSplitFillsBehind(t, false) })
 }
 

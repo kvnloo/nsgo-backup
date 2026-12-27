@@ -233,3 +233,20 @@ func TestVoiceOverTreeOrderUnderZIndexAndListRecycling(t *testing.T) {
 		return strings.Contains(joined, "Row-11,Row-12,Row-13,Row-14")
 	})
 }
+
+// VoiceOver still reaches a screen's header where a ZIndex beside the screen stacks its siblings in another order.
+func TestVoiceOverReachesTheHeaderBesideAZIndex(t *testing.T) {
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return core.View{TestID: "around", Style: core.Style{FlexGrow: 1}, Children: []core.Node{
+			base.Button{TestID: "float", Label: "Float",
+				Style: core.Style{Position: core.Absolute, Bottom: core.Pt(60), Left: core.Pt(20), Width: core.Pt(100), Height: core.Pt(36), ZIndex: 1}},
+			core.Screen{Title: "Inbox", Children: []core.Node{
+				base.Button{TestID: "inside", Label: "Inside", Style: core.Style{Width: core.Pt(100), Height: core.Pt(36)}},
+			}},
+		}}
+	})
+	app.WaitUntil(5*time.Second, func() bool {
+		got, custom, ok := ios.AccessibilityOrderForTest("around")
+		return ok && custom && len(got) > 0 && got[0] == "Float" && slices.Contains(got, "Inside") && ios.HeaderAccessibleForTest("around")
+	})
+}

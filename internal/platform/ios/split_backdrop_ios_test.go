@@ -1,4 +1,4 @@
-//go:build ios
+//go:build ios && !tvos && nsgotest
 
 package ios
 
@@ -29,10 +29,8 @@ func compactNavBehind(sp *splitView) uint32 {
 	return out
 }
 
-func TestCollapsedSplitCompactNavBackdropFollowsArrivingColumn(t *testing.T) {
-	if onTV() {
-		t.Skip("SplitView is not native on tvOS")
-	}
+// CollapsedSplitBackdropFollowsColumn is a case of TestSplitViewCollapsesIntoOneStack: compactNav's backdrop takes the arriving column's color while the columns slide.
+func CollapsedSplitBackdropFollowsColumn(t *testing.T) {
 	apple.OnMainSync(func() {
 		const (
 			sidebarHex   = 0x182028

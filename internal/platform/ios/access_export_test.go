@@ -134,3 +134,21 @@ func AccessibilityOrderForTest(testID string) (labels []string, customElements, 
 	})
 	return
 }
+
+// HeaderAccessibleForTest reports whether the accessibilityElements of the view with testID hold the surface's navigation bar.
+func HeaderAccessibleForTest(testID string) (ok bool) {
+	onMainSync(func() {
+		v := viewForTest(testID)
+		if v == nil {
+			return
+		}
+		els := v.native.Send(sel("accessibilityElements"))
+		for i := range objc.Send[uint](els, sel("count")) {
+			el := els.Send(sel("objectAtIndex:"), i)
+			for _, st := range runner.navs {
+				ok = ok || objc.Send[bool](st.bar, selIsDescendant, el)
+			}
+		}
+	})
+	return
+}

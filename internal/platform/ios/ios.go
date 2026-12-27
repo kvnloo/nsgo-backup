@@ -2361,11 +2361,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 				old.kids = slices.DeleteFunc(old.kids, func(c *view) bool { return c == v })
 				v.up = nil
 			}
-			for _, c := range v.kids {
-				if c.up == v {
-					c.up = nil
-				}
-			}
+			// The children keep up: a split gives its columns back to v as it closes, to fade out with it.
 			v.kids = nil
 			delete(s.treeOrders, v)
 			s.delete(v, s.leaves(v.native) || s.vanish(v, lb))

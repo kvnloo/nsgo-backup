@@ -102,6 +102,38 @@ func Split() SplitState {
 	return st
 }
 
+// SplitColumnsInWindow returns how many of the split's three column boxes are in a window, also once the split closed, until release.
+func SplitColumnsInWindow() (columns func() int, release func()) {
+	var boxes []objc.ID
+	onMainSync(func() {
+		for _, sp := range splitsOf {
+			for _, id := range sp.boxes {
+				if v := sp.s.viewOf(id); v != nil {
+					boxes = append(boxes, v.native.Send(sel("retain")))
+				}
+			}
+			return
+		}
+	})
+	columns = func() (n int) {
+		onMainSync(func() {
+			for _, b := range boxes {
+				if b.Send(sel("window")) != 0 {
+					n++
+				}
+			}
+		})
+		return n
+	}
+	return columns, func() {
+		onMainSync(func() {
+			for _, b := range boxes {
+				b.Send(selRelease)
+			}
+		})
+	}
+}
+
 // SplitToggleSidebar presses the expanded split's sidebar button.
 func SplitToggleSidebar() {
 	onMainSync(func() {

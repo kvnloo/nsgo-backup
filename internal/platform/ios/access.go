@@ -236,13 +236,18 @@ func accessibilityElements(self objc.ID, cmd objc.SEL) objc.ID {
 		if c == nil {
 			continue
 		}
-		vis := c.native != 0 && !c.axHidden && c.sheet == nil && c.split == nil &&
-			!objc.Send[bool](c.native, sel("isHidden")) &&
-			!objc.Send[bool](c.native, sel("accessibilityElementsHidden")) &&
-			objc.Send[bool](c.native, sel("isDescendantOfView:"), self)
+		element, vis := c.native, !c.axHidden && c.sheet == nil && c.split == nil
+		if c.bar != nil && c.bar.stack != nil {
+			// The stack's holder has the header beside its top screen.
+			element, vis = c.bar.stack.holder, c == c.bar.stack.top()
+		}
+		vis = vis && element != 0 &&
+			!objc.Send[bool](element, sel("isHidden")) &&
+			!objc.Send[bool](element, sel("accessibilityElementsHidden")) &&
+			objc.Send[bool](element, sel("isDescendantOfView:"), self)
 		candidates[i] = treeOrderedChild[objc.ID]{
 			nodeID:  c.id,
-			element: c.native,
+			element: element,
 			visible: vis,
 		}
 	}
