@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
 // TestWebSnapshotRendersThePage snapshots a page taller than its view, whole and as its viewport, from a view in the window and from one placed outside it, and compares the pixels with the page's red top and blue bottom. One more page is taller than the 14400 points of the largest PDF page. Run ends a process's app for good, so the test runs in a process of its own.
@@ -33,6 +34,8 @@ func TestWebSnapshotRendersThePage(t *testing.T) {
 		err  error
 	}
 	var shots []shot
+	var pdf []byte
+	var pdfErr error
 	var inside, outside, tall core.Ref
 	app := func(cx *core.Scope) core.Node {
 		loaded := 0
@@ -58,6 +61,13 @@ func TestWebSnapshotRendersThePage(t *testing.T) {
 			take("inside, full page", &inside, true)
 			take("outside, full page", &outside, true)
 			take("tall, full page", &tall, true)
+			pending++
+			outside.Snapshot(core.WebSnapshot{PDF: true}, func(data []byte, err error) {
+				pdf, pdfErr = data, err
+				if pending--; pending == 0 {
+					cx.Quit()
+				}
+			})
 		}
 		size := core.Style{Width: core.Pt(200), Height: core.Pt(150)}
 		far := size
@@ -73,6 +83,12 @@ func TestWebSnapshotRendersThePage(t *testing.T) {
 	onMain(func() { Run(app, Options{Title: "Web snapshot", Width: 400, Height: 300}) })
 	if len(shots) != 4 {
 		t.Fatalf("%d snapshots answered, want 4", len(shots))
+	}
+	if pdfErr != nil {
+		t.Fatalf("PDF: %v", pdfErr)
+	}
+	if pages, width, height, err := testhost.PDFPages(pdf); err != nil || pages != 1 || width > 201 || width < 180 || height < 3999 || height > 4001 {
+		t.Errorf("the PDF has %d pages, the first %gx%g points (%v), want one of 200x4000", pages, width, height, err)
 	}
 	// The viewport shot is the view's whole width, so it gives the backing scale. A full-page shot is the document's width, which is narrower by the vertical scroll bar when the system shows legacy scroll bars, as it does on a Mac without a trackpad.
 	scale := 0.0

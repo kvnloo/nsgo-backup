@@ -87,15 +87,15 @@ A `WebView` captures as what covers its rectangle in the window: a view outside 
 
 ### Snapshotting a web view
 
-`Ref.Snapshot` has the web view render its page instead, through `ItemWebCommand` with `WebSnapshotPage` and a `WebSnapshot` in `Data`, answered as `ItemCapture` is (`CaptureResult`), and refused under `Access` or confinement as capture is. `FullPage` renders the whole document, else the viewport, both at the surface's pixel scale.
+`Ref.Snapshot` has the web view render its page instead, through `ItemWebCommand` with `WebSnapshotPage` and a `WebSnapshot` in `Data`, answered as `ItemCapture` is (`CaptureResult`), and refused under `Access` or confinement as capture is. `FullPage` renders the whole document, else the viewport, both at the surface's pixel scale. `PDF` answers with a PDF instead, the whole document on one page of its size, so text stays text.
 
-| Target | Viewport | Whole document | A view outside the window or covered |
-| --- | --- | --- | --- |
-| macOS, iOS | `WKWebView takeSnapshotWithConfiguration:` | `createPDFWithConfiguration:`, one page as tall as the document, drawn with Core Graphics | Renders, in WebKit's web process |
-| Windows | DevTools `Page.captureScreenshot` | The same with `captureBeyondViewport` and a clip of `Page.getLayoutMetrics`'s `cssContentSize` | Covered renders; WebView2 paints only a shown controller, so a view NSGo hides, sized zero or outside the window's visible part fails |
-| Linux | `webkit_web_view_get_snapshot` with `WEBKIT_SNAPSHOT_REGION_VISIBLE` | `WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT` | Renders, in WebKit's web process |
-| Android | The `WebView` drawn into a bitmap of its size, encoded off the UI thread | `CodeUnavailable`: drawing beyond the viewport needs `WebView.enableSlowWholeDocumentDraw`, which slows every web view of the process and must precede the first | Renders while it has a size |
-| Web, mini programs, HarmonyOS, tvOS, watchOS, terminals | `CodeUnavailable` | `CodeUnavailable` | |
+| Target | Viewport | Whole document | PDF | A view outside the window or covered |
+| --- | --- | --- | --- | --- |
+| macOS, iOS | `WKWebView takeSnapshotWithConfiguration:` | `createPDFWithConfiguration:`, one page as tall as the document, drawn with Core Graphics | That page itself | Renders, in WebKit's web process |
+| Windows | DevTools `Page.captureScreenshot` | The same with `captureBeyondViewport` and a clip of `Page.getLayoutMetrics`'s `cssContentSize` | `Page.printToPDF` with the document's size as the paper and `Emulation.setEmulatedMedia` for the screen's styles | Covered renders; WebView2 paints only a shown controller, so a view NSGo hides, sized zero or outside the window's visible part fails |
+| Linux | `webkit_web_view_get_snapshot` with `WEBKIT_SNAPSHOT_REGION_VISIBLE` | `WEBKIT_SNAPSHOT_REGION_FULL_DOCUMENT` | `WebKitPrintOperation` to GTK's printer that writes files, with the page's styles for paper | Renders, in WebKit's web process |
+| Android | The `WebView` drawn into a bitmap of its size, encoded off the UI thread | `CodeUnavailable`: drawing beyond the viewport needs `WebView.enableSlowWholeDocumentDraw`, which slows every web view of the process and must precede the first | `CodeUnavailable`: an app cannot create `PrintDocumentAdapter`'s callbacks, so only the system's print dialog prints a `WebView` | Renders while it has a size |
+| Web, mini programs, HarmonyOS, tvOS, watchOS, terminals | `CodeUnavailable` | `CodeUnavailable` | `CodeUnavailable` | |
 
 The web cannot read a cross-origin frame's pixels, and HarmonyOS's ArkWeb snapshot is not bridged yet. Android needs a runtime that sets `capWebSnapshot` in the environment's fifth capability byte; Go answers an older runtime's snapshots unavailable. Headless `nsgotest` answers through `App.SnapshotWeb`.
 

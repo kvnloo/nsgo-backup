@@ -839,7 +839,7 @@ const (
 	WebSendInput
 	// WebLoad loads the WebSource in Data, even when it equals the current source. The current WebConfig's request headers still apply.
 	WebLoad
-	// WebSnapshotPage renders the page to a PNG, as Data, a *WebSnapshot, asks, and answers Count with EventFiles (CaptureResult), or with NoWebSnapshot where the platform cannot.
+	// WebSnapshotPage renders the page to a PNG or a PDF, as Data, a *WebSnapshot, asks, and answers Count with EventFiles (CaptureResult), or with NoWebSnapshot where the platform cannot.
 	WebSnapshotPage
 	// WebDecideDownload answers an EventWebDownloadStart request with Data, a *WebDownloadDecision, naming the destination file path or "" to cancel before writing the body.
 	WebDecideDownload
@@ -849,9 +849,10 @@ const (
 	WebFindText
 )
 
-// WebSnapshot is what a WebSnapshot command renders: the page's whole document when FullPage is set, else its viewport, either at the surface's pixel scale.
+// WebSnapshot is what a WebSnapshot command renders: a PNG of the page's whole document when FullPage is set, else of its viewport, either at the surface's pixel scale. PDF asks for a PDF of the whole document instead, one page as large as the document, whose text stays text.
 type WebSnapshot struct {
 	FullPage bool
+	PDF      bool
 }
 
 // NoWebSnapshot is how a platform that cannot render a web view's page reports it.

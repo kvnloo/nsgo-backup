@@ -86,6 +86,9 @@ var (
 	cbWebDownloadFinished    uintptr
 	cbWebDownloadFailed      uintptr
 	cbWebScheme              uintptr
+	cbWebPrinter             uintptr
+	cbWebPrintFinished       uintptr
+	cbWebPrintFailed         uintptr
 
 	cbShield               uintptr
 	cbTouch                uintptr

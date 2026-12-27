@@ -35,7 +35,7 @@ func loadPDF() {
 	})
 }
 
-// Snapshot renders the page to a PNG and calls done on the main thread, or on a worker once it has the pixels: its viewport through takeSnapshotWithConfiguration, or its whole document through createPDFWithConfiguration, whose pages are put together again and drawn at scale pixels a point. WebKit renders the page in its own process, so neither needs the view on screen. Call it on the main thread.
+// Snapshot renders the page to a PNG and calls done on the main thread, or on a worker once it has the pixels: its viewport through takeSnapshotWithConfiguration, or its whole document through createPDFWithConfiguration, whose pages are put together again and drawn at scale pixels a point. A PDF is that document itself. WebKit renders the page in its own process, so neither needs the view on screen. Call it on the main thread.
 func (w *Web) Snapshot(opts driver.WebSnapshot, scale float64, done func([]byte, error)) {
 	if w.web == 0 {
 		done(nil, errors.New("apple: the web view has no page"))
@@ -43,6 +43,10 @@ func (w *Web) Snapshot(opts driver.WebSnapshot, scale float64, done func([]byte,
 	}
 	if scale <= 0 {
 		scale = 1
+	}
+	if opts.PDF {
+		w.pdf(done)
+		return
 	}
 	if opts.FullPage {
 		w.snapshotDocument(scale, done)
@@ -80,13 +84,25 @@ func (w *Web) Snapshot(opts driver.WebSnapshot, scale float64, done func([]byte,
 	w.web.Send(sel("takeSnapshotWithConfiguration:completionHandler:"), objc.ID(0), answer)
 }
 
-func (w *Web) snapshotDocument(scale float64, done func([]byte, error)) {
+// pdf calls done on the main thread with the whole document as one PDF page.
+func (w *Web) pdf(done func([]byte, error)) {
 	answer := objcblock.New(func(_ objc.Block, pdf, failure objc.ID) {
 		if pdf == 0 {
 			done(nil, snapshotError(failure))
 			return
 		}
-		data := Bytes(pdf)
+		done(Bytes(pdf), nil)
+	})
+	defer answer.Release()
+	w.web.Send(sel("createPDFWithConfiguration:completionHandler:"), objc.ID(0), answer)
+}
+
+func (w *Web) snapshotDocument(scale float64, done func([]byte, error)) {
+	w.pdf(func(data []byte, err error) {
+		if err != nil {
+			done(nil, err)
+			return
+		}
 		go func() {
 			var (
 				pngData []byte
@@ -98,8 +114,6 @@ func (w *Web) snapshotDocument(scale float64, done func([]byte, error)) {
 			done(pngData, err)
 		}()
 	})
-	defer answer.Release()
-	w.web.Send(sel("createPDFWithConfiguration:completionHandler:"), objc.ID(0), answer)
 }
 
 func snapshotError(failure objc.ID) error {
