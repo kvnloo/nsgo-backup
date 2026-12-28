@@ -770,6 +770,7 @@ func (w *window) startEngine(app engine.App, opts Options, size driver.Size) {
 	eopts := engine.Options{
 		ReadAsset:         imageload.ReadAsset,
 		ReadAssetProgress: imageload.ReadAssetProgress,
+		OpenAsset:         imageload.OpenAsset,
 		Updater:           opts.Updates.State(false),
 		Size:              size,
 		Environment:       w.env,

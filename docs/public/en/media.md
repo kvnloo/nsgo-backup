@@ -35,7 +35,7 @@ audio.LoadSound(cx, audio.Source{URI: "asset:sounds/click.wav"}, func(click *aud
 
 ### Authenticated and seekable streams
 
-On native targets, `stream.Open` from `github.com/nsgo-dev/nsgo/audio/stream` provides an `Input.Source` for `audio.NewPlayer`. Give it an HTTP `URI` with `Headers` or an `OpenReader` that opens a new seekable reader for each request. When using a reader, set `Name` to include the audio extension and let reads observe their context. Close the input after the player closes or cancel its context. On Android enable `android.loopback_cleartext: true`. The web and mini programs return `stream.ErrUnsupported`.
+On native targets, `stream.Open` from `github.com/nsgo-dev/nsgo/audio/stream` provides an `Input.Source` for `audio.NewPlayer`. Give it an HTTP `URI` with `Headers` or an `OpenReader` that opens a new seekable reader for each request, such as [`cx.OpenAsset`](files.md#bundled-assets) for a bundled file. When using a reader, set `Name` to include the audio extension and let reads observe their context. Close the input after the player closes or cancel its context. On Android enable `android.loopback_cleartext: true`. The web and mini programs return `stream.ErrUnsupported`.
 
 ## Looping audio
 

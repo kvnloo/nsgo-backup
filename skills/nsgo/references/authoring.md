@@ -41,7 +41,7 @@ These are the rules NSGo's own `base` and `ui` follow, for components other apps
 
 ## Files and packages
 
-- Ship data files under `resources/` and read them with `cx.ReadAsset` or `cx.ReadAssetWith` (with `core.ReadAssetOptions.OnProgress` for byte progress) from Go; callbacks run on the engine while the owner is active. Use `nsgotest.AssetReader` to simulate chunked progress in headless tests. See [Bundled assets](https://nsgo.dev/docs/files.md#bundled-assets).
+- Ship data files under `resources/` and read them with `cx.ReadAsset` or `cx.ReadAssetWith` (with `core.ReadAssetOptions.OnProgress` for byte progress) from Go; callbacks run on the engine while the owner is active. Read long media in parts with `cx.OpenAsset(ctx, uri)`, a seekable `core.AssetFile` for `sequence.WAV` or `stream.Source.OpenReader`; call and read it off the engine goroutine, and close it. Use `nsgotest.AssetReader` to simulate chunked progress in headless tests. See [Bundled assets](https://nsgo.dev/docs/files.md#bundled-assets).
 - One component to a file, named after it (`iconbutton.go`), with the types only it uses; what several share gets a file of its own.
 - A complex component gets a package of its own whose API drops its name (`dock.Area`, not `dock.DockArea`).
 - Keep unstyled and styled forms in separate packages when both exist, so apps with their own look import no styles.

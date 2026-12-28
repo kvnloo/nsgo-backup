@@ -37,6 +37,21 @@ cx.PickImages(core.PickOptions{Limit: 1, MaxDimension: 2048}, func(files []core.
 
 `resources/` 下的文件随应用发布。用 `cx.ReadAsset("asset:maps/level.bin", done)` 读取；文件不存在时返回 `core.ErrAssetNotFound`。
 
+大文件（例如由应用自己解码的音乐）可用 `cx.OpenAsset` 分段读取。它返回的 `core.AssetFile` 可读取、可寻址，并能通过 `Size` 给出大小，内存中只保留一小块数据：
+
+```go
+open := func(ctx context.Context) (io.ReadSeekCloser, error) {
+	return cx.OpenAsset(ctx, "asset:music/level1.wav")
+}
+source, err := sequence.WAV(ctx, open, 48000)
+```
+
+- 打开和读取都可能阻塞，请在引擎 goroutine 之外进行；任何 goroutine 都可以调用。
+- 取消上下文或关闭文件会结束正在进行的读取。
+- 失败时与 `cx.ReadAsset` 一致，文件不存在时返回 `core.ErrAssetNotFound`。
+- 在 Android 上，音频和视频文件打包时不压缩；其他类型会压缩，因此向前回退时会从头重新解压。
+- 在 Web 上通过 HTTP Range 读取。服务器不支持时会把整个文件读入内存，HarmonyOS 和小程序始终如此。
+
 打包时会拒绝点文件和看起来像凭据的文件，比如 `*.pem` 或 `credentials.json`。安全的文件可以明确列出：
 
 ```yaml

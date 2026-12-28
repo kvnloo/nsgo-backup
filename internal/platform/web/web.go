@@ -610,6 +610,7 @@ func open(app engine.App, opts Options, test *testOpen) *surface {
 		Updater:           s.initUpdates(opts),
 		ReadAsset:         readAsset,
 		ReadAssetProgress: readAssetProgress,
+		OpenAsset:         openAsset,
 		Size:              s.size(),
 		Environment:       s.env,
 		NetworkWatcher:    networkWatcher{},

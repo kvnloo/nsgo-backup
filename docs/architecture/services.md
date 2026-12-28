@@ -141,6 +141,13 @@ NSH serves bundled assets through `fetch`. NSGo's `Scope.ReadAsset` and `Scope.R
 
 Apple reads from bundle resources and Windows and Linux read beside the executable, reporting chunk progress through `driver.ReadAssetFileProgress`. Android's runtime opens the asset with `AssetManager` and sends 64 KiB chunks from a worker, reporting chunk progress as they arrive. The web and HarmonyOS stream `fetch` `ReadableStream` chunks (using `Content-Length` when uncompressed and known, falling back to `arrayBuffer` when no stream body is exposed). Mini programs read through `FileSystemManager.readFile` and report completion once. Headless tests use the project's resource directory or `nsgotest.AssetReader`.
 
+`Scope.OpenAsset` opens the same files as a seekable `core.AssetFile`, for decoders that run off the engine goroutine. It is a `Scope` method because each engine has its own reader, but like `Post` it may be called from any goroutine, and its context, not the owner, ends it. `AssetFile` keeps one 128 KiB block and asks the host's `driver.AssetFile` for ranges; confinement and errors are `ReadAsset`'s, whose `driver` helper opens the file for both.
+
+- Apple, Windows and Linux read ranges of the file on disk.
+- Android's app process reads its own APK, so ranges need no runtime message: an uncompressed entry in place, a compressed one by inflating up to the range, from the start again when seeking back. The tool stores sound and video uncompressed, as aapt2 does. An asset the base APK lacks, such as one in a split APK or any under `-android-host`, is read whole through `AssetManager`.
+- The web sends `Range` requests and reads the file whole when the server ignores them or gives no size.
+- HarmonyOS's page host answers every range with the whole file, and mini programs have only whole reads, so both hold it in memory.
+
 ## Files
 
 `PickFiles` and `SaveFile` move files of any type in and out of the app. As in NSH, the system dialog lets the user choose a path. NSGo's save request also carries the file source, which the backend writes after the user chooses. `PickFilesOptions.Types` offers media types (`application/pdf`), families (`image/*`) and extensions (`.zip`). A picker that filters only by one kind gets the other through `driver`'s table of common types and offers every file when a type has no counterpart. Android's documents UI filters by the types its own table gives extensions, which differ from the registered ones (`text/comma-separated-values` for `.csv`) and between versions, so Go sends each type with its extensions and `FileTypes.java` adds the device's names for them, or `application/octet-stream` where it has none.

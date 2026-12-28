@@ -78,7 +78,8 @@ func Storage(entries map[string]string) Option {
 // function receives the validated slash-separated resource path and a progress
 // callback (nil when the caller did not pass OnProgress), and may call progress
 // incrementally before returning the asset's bytes or an error (fs.ErrNotExist
-// becomes core.ErrAssetNotFound).
+// becomes core.ErrAssetNotFound). core.Scope.OpenAsset serves its bytes from
+// memory.
 func AssetReader(read func(ctx context.Context, path string, progress func(loaded, total int64)) ([]byte, error)) Option {
 	return func(a *App) { a.readAsset = read }
 }
@@ -1104,12 +1105,14 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	}
 	readAsset := assetReader()
 	readAssetProgress := assetReaderProgress()
+	openAsset := assetOpener()
 	if a.readAsset != nil {
 		custom := a.readAsset
 		readAsset = func(ctx context.Context, path string) ([]byte, error) {
 			return custom(ctx, path, nil)
 		}
 		readAssetProgress = custom
+		openAsset = nil // core opens what custom reads
 	}
 	a.dataDir = data
 	a.root = core.NewRoot(core.RootOptions{
@@ -1133,6 +1136,7 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 		Storage:           a.store,
 		ReadAsset:         readAsset,
 		ReadAssetProgress: readAssetProgress,
+		OpenAsset:         openAsset,
 		DataDir:           data, CacheDir: cache, LogsDir: logs, ConfigDir: config,
 		UserDir:        userDirFn,
 		Secrets:        a.Secrets,

@@ -57,3 +57,14 @@ func assetReaderProgress() func(context.Context, string, func(loaded, total int6
 		return driver.ReadAssetFileProgress(ctx, root, path, progress)
 	}
 }
+
+// assetOpener locates the project resources for a headless app's Scope.OpenAsset.
+func assetOpener() func(context.Context, string) (driver.AssetFile, error) {
+	root, ok := assetRoot()
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context, path string) (driver.AssetFile, error) {
+		return driver.OpenAssetFile(ctx, root, path)
+	}
+}

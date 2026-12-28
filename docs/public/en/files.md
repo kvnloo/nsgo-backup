@@ -37,6 +37,21 @@ Tests answer pickers in place of the system UI, through `app.PickImages`, `app.P
 
 Files under `resources/` ship with the app. Read one with `cx.ReadAsset("asset:maps/level.bin", done)`; a missing file gives `core.ErrAssetNotFound`. Use `cx.ReadAssetWith` with `core.ReadAssetOptions{OnProgress: ...}` to receive loaded and total bytes (`0` when unknown) on the engine goroutine as large assets arrive, with a completion update before `done`. In headless tests, `nsgotest.AssetReader` simulates bundled asset reads and chunked progress.
 
+Read a large file in parts, such as music your app decodes, with `cx.OpenAsset`. It returns a `core.AssetFile` that reads, seeks and knows its `Size`, holding only a small block in memory:
+
+```go
+open := func(ctx context.Context) (io.ReadSeekCloser, error) {
+	return cx.OpenAsset(ctx, "asset:music/level1.wav")
+}
+source, err := sequence.WAV(ctx, open, 48000)
+```
+
+- Call it, and read the file, off the engine goroutine: both can block. Any goroutine may call it.
+- Cancelling the context, or closing the file, ends a read in progress.
+- It fails as `cx.ReadAsset` does, with `core.ErrAssetNotFound` for a missing file.
+- On Android, sound and video files are packaged uncompressed. Other types are compressed, so seeking back in one unpacks it again from the start.
+- On the web, reads use HTTP ranges. A server without them has the whole file read into memory, as HarmonyOS and mini programs always do.
+
 Dotfiles and files that look like credentials, such as `*.pem` or `credentials.json`, are refused when packaging. List a safe one explicitly:
 
 ```yaml

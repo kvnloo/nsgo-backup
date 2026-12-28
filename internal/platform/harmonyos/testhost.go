@@ -56,6 +56,7 @@ func (host) Open(app func(cx *core.Scope) core.Node, o testhost.Options) (testho
 	engineOpts := engine.Options{
 		ReadAsset:         readAsset,
 		ReadAssetProgress: readAssetProgress,
+		OpenAsset:         openAsset,
 		CheckCommits:      o.CheckCommits,
 		TestCleanup:       o.Cleanup,
 		Size:              s.size0, Environment: s.env, Pin: t.pin.Apply, Clock: o.Clock, Storage: o.Storage,
