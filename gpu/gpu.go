@@ -143,21 +143,43 @@ func DownsampleRGBA2x(src *image.RGBA) *image.RGBA {
 	dw := max(sw/2, 1)
 	dh := max(sh/2, 1)
 	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	srcStride := src.Stride
+	dstStride := dst.Stride
+	baseOff := src.PixOffset(b.Min.X, b.Min.Y)
+	if sw == 1 {
+		for dy := range dh {
+			sy0 := dy * 2
+			sy1 := min(sy0+1, sh-1)
+			r0 := src.Pix[baseOff+sy0*srcStride : baseOff+sy0*srcStride+4 : baseOff+sy0*srcStride+4]
+			r1 := src.Pix[baseOff+sy1*srcStride : baseOff+sy1*srcStride+4 : baseOff+sy1*srcStride+4]
+			d := dst.Pix[dy*dstStride : dy*dstStride+4 : dy*dstStride+4]
+			d[0] = byte((uint32(r0[0]) + uint32(r1[0]) + 1) >> 1)
+			d[1] = byte((uint32(r0[1]) + uint32(r1[1]) + 1) >> 1)
+			d[2] = byte((uint32(r0[2]) + uint32(r1[2]) + 1) >> 1)
+			d[3] = byte((uint32(r0[3]) + uint32(r1[3]) + 1) >> 1)
+		}
+		return dst
+	}
+	rowBytes := dw * 8
+	dRowBytes := dw * 4
 	for dy := range dh {
-		sy0 := min(dy*2, sh-1)
+		sy0 := dy * 2
 		sy1 := min(sy0+1, sh-1)
-		for dx := range dw {
-			sx0 := min(dx*2, sw-1)
-			sx1 := min(sx0+1, sw-1)
-			i00 := src.PixOffset(b.Min.X+sx0, b.Min.Y+sy0)
-			i10 := src.PixOffset(b.Min.X+sx1, b.Min.Y+sy0)
-			i01 := src.PixOffset(b.Min.X+sx0, b.Min.Y+sy1)
-			i11 := src.PixOffset(b.Min.X+sx1, b.Min.Y+sy1)
-			di := dst.PixOffset(dx, dy)
-			for ch := range 4 {
-				sum := int(src.Pix[i00+ch]) + int(src.Pix[i10+ch]) + int(src.Pix[i01+ch]) + int(src.Pix[i11+ch])
-				dst.Pix[di+ch] = byte((sum + 2) / 4)
-			}
+		o0 := baseOff + sy0*srcStride
+		o1 := baseOff + sy1*srcStride
+		r0 := src.Pix[o0 : o0+rowBytes : o0+rowBytes]
+		r1 := src.Pix[o1 : o1+rowBytes : o1+rowBytes]
+		drow := dst.Pix[dy*dstStride : dy*dstStride+dRowBytes : dy*dstStride+dRowBytes]
+		si := 0
+		for di := 0; di < dRowBytes; di += 4 {
+			s0 := r0[si : si+8 : si+8]
+			s1 := r1[si : si+8 : si+8]
+			d := drow[di : di+4 : di+4]
+			d[0] = byte((uint32(s0[0]) + uint32(s0[4]) + uint32(s1[0]) + uint32(s1[4]) + 2) >> 2)
+			d[1] = byte((uint32(s0[1]) + uint32(s0[5]) + uint32(s1[1]) + uint32(s1[5]) + 2) >> 2)
+			d[2] = byte((uint32(s0[2]) + uint32(s0[6]) + uint32(s1[2]) + uint32(s1[6]) + 2) >> 2)
+			d[3] = byte((uint32(s0[3]) + uint32(s0[7]) + uint32(s1[3]) + uint32(s1[7]) + 2) >> 2)
+			si += 8
 		}
 	}
 	return dst

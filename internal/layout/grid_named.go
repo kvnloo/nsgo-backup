@@ -45,7 +45,7 @@ func (a *areaLines) line(axis gridAreaAxis, end gridAreaEnd) *uint32 {
 }
 
 // gridAreasMap maps area names to their lines.
-type gridAreasMap map[string]*areaLines
+type gridAreasMap map[string]areaLines
 
 // namedLinesMap maps line names to the sorted 1-based lines with that name.
 type namedLinesMap map[string][]uint32
@@ -68,11 +68,7 @@ func upsertLineName(lines namedLinesMap, areas gridAreasMap, axis gridAreaAxis, 
 	// generated also has this name.
 	var areaLine uint32
 	if area, end, ok := splitAreaEdgeName(key); ok {
-		a, exists := areas[area]
-		if !exists {
-			a = &areaLines{}
-			areas[area] = a
-		}
+		a := areas[area]
 		edge := a.line(axis, end)
 		areaLine = *edge
 		if *edge == 0 {
@@ -80,6 +76,7 @@ func upsertLineName(lines namedLinesMap, areas gridAreasMap, axis gridAreaAxis, 
 		} else {
 			*edge = min(*edge, value)
 		}
+		areas[area] = a
 	}
 
 	if existing, ok := lines[key]; ok {
@@ -282,11 +279,11 @@ func newNamedLineResolver(style *Style, columnAutoRepetitions, rowAutoRepetition
 	if !styleHasNamedLinesOrAreas(style) {
 		return r
 	}
-	r.rowLines = namedLinesMap{}
-	r.columnLines = namedLinesMap{}
-	r.areas = gridAreasMap{}
+	r.rowLines = make(namedLinesMap, len(style.GridTemplateRowNames))
+	r.columnLines = make(namedLinesMap, len(style.GridTemplateColumnNames))
+	r.areas = make(gridAreasMap, len(style.GridTemplateAreas.Areas))
 	for _, area := range style.GridTemplateAreas.Areas {
-		r.areas[area.Name] = &areaLines{
+		r.areas[area.Name] = areaLines{
 			rowStart:    uint32(area.RowStart),
 			rowEnd:      uint32(area.RowEnd),
 			columnStart: uint32(area.ColumnStart),
@@ -384,17 +381,20 @@ func (r *namedLineResolver) detailedLineNames(axis AbsoluteAxis) gridLineNames {
 	}
 
 	// A stable sort by line keeps the source order of each line's names.
-	sorted := slices.Clone(pairs)
-	slices.SortStableFunc(sorted, func(a, b lineNamePair) int { return cmp.Compare(a.line, b.line) })
+	// pairs is consumed once per axis here, so sorting in place avoids cloning.
+	slices.SortStableFunc(pairs, func(a, b lineNamePair) int { return cmp.Compare(a.line, b.line) })
 
 	lineCount := int(explicitTrackCount) + 1
-	names := gridLineNames{offsets: make([]uint32, 1, lineCount+2)}
+	names := gridLineNames{
+		names:   make([]string, 0, len(pairs)),
+		offsets: make([]uint32, 1, lineCount+2),
+	}
 	k := 0
 	for line := uint32(1); line <= uint32(lineCount); line++ {
 		names.startLine()
-		for k < len(sorted) && sorted[k].line == line {
-			if !names.currentLineContains(sorted[k].name) {
-				names.pushName(sorted[k].name)
+		for k < len(pairs) && pairs[k].line == line {
+			if !names.currentLineContains(pairs[k].name) {
+				names.pushName(pairs[k].name)
 			}
 			k++
 		}
