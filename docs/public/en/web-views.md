@@ -46,7 +46,7 @@ page.Find(core.WebFind{Text: query, Backward: previous}, func(found core.WebFind
 - Each call goes on from the match selected last, and at the other end of the page past the last one. While the text grows, the search stays at its match as long as that still fits.
 - `MatchCase` tells upper and lower case apart.
 - `core.WebFind{}`, with no `Text`, ends the search: the marks go and the match stays selected.
-- It moves no focus, so the user goes on typing in the app's field. Call `Focus` on the web view's `Ref` as the search closes.
+- It moves no focus, so the user goes on typing in the app's field. On macOS, Windows and Linux, `Focus` on the web view's `Ref` gives the page the keyboard as the search closes.
 - `Matches` counts up to 1,000 on macOS and Linux, where the page marks them all. It is 0 on Windows, iOS and in a Mac App Store build, whose engines tell only `Found`.
 - Android, HarmonyOS, the web, tvOS, watchOS, mini programs and terminals answer `core.CodeUnavailable`.
 - In headless tests, answer it with `App.FindWeb`.

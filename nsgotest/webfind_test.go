@@ -15,7 +15,7 @@ func TestHeadlessWebFind(t *testing.T) {
 	app := Start(t, func(cx *core.Scope) core.Node {
 		return core.WebView{Ref: &page, TestID: "page", Source: core.WebHTML("<p>hi</p>", ""),
 			Style: core.Style{Width: core.Pt(100), Height: core.Pt(100)}}
-	})
+	}, Environment(core.Environment{OS: core.OSMacOS, HasWebView: true}))
 	var got core.WebFindResult
 	var gotErr error
 	find := func(f core.WebFind) {
@@ -42,6 +42,11 @@ func TestHeadlessWebFind(t *testing.T) {
 	find(asked[1])
 	if !slices.Equal(seen, asked) {
 		t.Errorf("FindWeb saw %+v, want %+v", seen, asked)
+	}
+	app.Post(page.Focus)
+	app.Settle()
+	if !app.Find("id:page").Focused {
+		t.Error("Focus did not give the page the keyboard")
 	}
 	commands := app.Find("id:page").WebCommands
 	if n := len(commands); n == 0 || commands[n-1].Command != WebFind {

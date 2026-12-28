@@ -477,6 +477,12 @@ func (v *view) focus() {
 		}
 		return
 	}
+	if v.web != nil {
+		if !v.isDisabledInTree() {
+			v.surface.makeFirstResponder(v.web.View())
+		}
+		return
+	}
 	if !v.focusable() {
 		return
 	}

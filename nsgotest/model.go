@@ -1990,7 +1990,16 @@ func (a *App) canFocus(v *View) bool {
 	if v == nil || v.disabled(nil) {
 		return false
 	}
-	if v.Kind != KindInput && (a.env == nil || !a.env.FocusesViews() || !v.Props.FocusStop(v.Events)) {
+	switch {
+	case v.Kind == KindInput:
+	case a.env == nil || !a.env.FocusesViews():
+		return false
+	case v.Kind == KindWeb:
+		// The keyboard goes into its page.
+		if a.env.OS != core.OSMacOS && a.env.OS != core.OSWindows && a.env.OS != core.OSLinux {
+			return false
+		}
+	case !v.Props.FocusStop(v.Events):
 		return false
 	}
 	for p := v; p != nil; p = p.Parent {

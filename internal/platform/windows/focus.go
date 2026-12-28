@@ -21,6 +21,17 @@ func (w *window) focusableView(v *view) bool { return w.focusableIn(v, w.focusSc
 
 // focusableIn is focusableView for a focus scope the caller found once, as Tab does for every view.
 func (w *window) focusableIn(v, scope *view) bool {
+	if !w.reachableIn(v, scope) {
+		return false
+	}
+	if v.field != nil {
+		return v.field.focusable()
+	}
+	return v.viewProps().FocusStop(v.events)
+}
+
+// reachableIn reports whether v shows in the window, in no disabled view, within scope or above it.
+func (w *window) reachableIn(v, scope *view) bool {
 	if v == nil || v.deleted || !w.shown(v) || !reaches(scope, v) {
 		return false
 	}
@@ -29,10 +40,7 @@ func (w *window) focusableIn(v, scope *view) bool {
 			return false
 		}
 	}
-	if v.field != nil {
-		return v.field.focusable()
-	}
-	return v.viewProps().FocusStop(v.events)
+	return true
 }
 
 // reaches reports whether the focus may go to v while scope is the newest modal: v is in it or above it.
@@ -40,7 +48,21 @@ func reaches(scope, v *view) bool { return isAncestor(scope, v) || above(v, scop
 
 // focusView handles Ref.Focus and accessibility focus for either kind of stop, without moving to an invalid target or through a modal.
 func (w *window) focusView(v *view) {
-	if !w.focusableView(v) || w.focusedView() == v {
+	if v != nil && v.web != nil {
+		if !v.web.focused && w.reachableIn(v, w.focusScope()) {
+			w.setFocus(nil)
+			v.web.takeFocus()
+		}
+		return
+	}
+	if !w.focusableView(v) {
+		return
+	}
+	// A page keeps the keyboard until the window takes it back.
+	if wh := webViews.Load(); wh != nil {
+		wh.blurFocused(w)
+	}
+	if w.focusedView() == v {
 		return
 	}
 	if v.field != nil {
