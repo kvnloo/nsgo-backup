@@ -217,12 +217,15 @@ func (w *window) editState() *menutext.EditState {
 	return st
 }
 
-// menuEditor is the input or web view with the keyboard focus, or that had it before a menu took it, nil for none.
+// menuEditor is the input or web view with the keyboard focus, or that had it before a menu took it, nil for none. In an inactive window, where no input has the focus, it is the input the window's focus is in, which gets it back from the menu.
 func (w *window) menuEditor() *view {
 	if w.focus != nil {
 		return w.focus
 	}
 	if !w.menuFocusPending {
+		if v := w.editorWith(w.lastFocus); v != nil {
+			return v
+		}
 		return w.focusedWeb()
 	}
 	if w.menuFocus == 0 {
