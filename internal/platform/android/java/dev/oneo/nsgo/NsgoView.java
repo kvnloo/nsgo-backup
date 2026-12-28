@@ -494,6 +494,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private boolean statusBarHidden, immersive, wasImmersive;
     /** The WebNode whose page currently holds HTML fullscreen (`element.requestFullscreen()`), or null. */
     private WebNode fullScreenWeb;
+    private final WebFiles webFiles = new WebFiles();
     /** The pan, pinch and rotation of the touch in progress, on the UI thread. */
     private final Gestures gestures;
     /** Mouse hover and button-down move tracker, on the UI thread. */
@@ -1054,6 +1055,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             activationKeys.clear();
             keyMatcher.reset();
         }
+        webFiles.focusChanged(hasFocus);
         environment();
         videoPictureInPicture.windowChanged();
         if (hasFocus && overlays != null) overlays.returned();
@@ -2888,10 +2890,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /**
      * Hears the activity's results: the photo picker's images, the camera
-     * app's photo, and the documents UI's files, folders and saves.
+     * app's photo, the documents UI's files, folders and saves, and the files
+     * chosen for a web page.
      */
     public void activityResult(int request, int result, android.content.Intent data) {
         (primary == null ? this : primary).playUpdates.activityResult(request);
+        if (request == WebFiles.REQUEST) {
+            webFiles.result(getContext(), result, data);
+            return;
+        }
         if (request == Services.PHOTO_REQUEST) {
             photoResult(result);
             return;
@@ -9344,6 +9351,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
                     @Override public void askPermissions(String[] permissions, java.util.function.Consumer<Boolean> answer) {
                         askMediaPermissions(permissions, answer);
+                    }
+
+                    @Override public void chooseFiles(android.webkit.WebChromeClient.FileChooserParams params,
+                            java.util.function.Consumer<android.net.Uri[]> answer) {
+                        webFiles.choose(activity(), params, answer);
                     }
 
                     @Override public void fullScreen(boolean active) {

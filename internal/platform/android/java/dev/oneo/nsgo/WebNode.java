@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -107,6 +108,9 @@ final class WebNode {
         /** Asks the user for the system's permissions, answering whether all were granted; false at once where no activity can ask. */
         void askPermissions(String[] permissions, java.util.function.Consumer<Boolean> answer);
 
+        /** Opens the system's picker for a file input, answering with the files chosen, or null for none; null at once where no activity can hear the picker. */
+        default void chooseFiles(WebChromeClient.FileChooserParams params, Consumer<Uri[]> answer) { answer.accept(null); }
+
         /** Reports that this web view's page entered or left HTML fullscreen (`element.requestFullscreen()`). */
         default void fullScreen(boolean active) {}
 
@@ -201,7 +205,7 @@ final class WebNode {
         this.reporter = reporter;
         themed = new ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_NoActionBar);
         media = new WebMedia(p -> themed.checkSelfPermission(p)
-                == PackageManager.PERMISSION_GRANTED, reporter::askPermissions) {
+                == PackageManager.PERMISSION_GRANTED, reporter::askPermissions, reporter::chooseFiles) {
             @Override
             public void onShowCustomView(View customView, CustomViewCallback callback) {
                 enterFullScreen(customView, callback);
