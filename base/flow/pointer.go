@@ -1,6 +1,10 @@
 package flow
 
-import "github.com/nsgo-dev/nsgo/core"
+import (
+	"slices"
+
+	"github.com/nsgo-dev/nsgo/core"
+)
 
 // hit returns the node at a point of the diagram, or -1.
 func (v *view) hit(p core.Point) int {
@@ -30,8 +34,7 @@ func (v *view) hit(p core.Point) int {
 			return -1
 		}
 		nodes := v.result.rankNodes[v.result.rankOff[lo]:v.result.rankOff[lo+1]]
-		for k := len(nodes) - 1; k >= 0; k-- {
-			i := nodes[k]
+		for _, i := range slices.Backward(nodes) {
 			if i >= len(v.nodes) || i >= len(v.result.x) || !v.nodes[i].measured {
 				continue
 			}
@@ -42,7 +45,7 @@ func (v *view) hit(p core.Point) int {
 		}
 		return -1
 	}
-	for i := len(v.nodes) - 1; i >= 0; i-- {
+	for i := range slices.Backward(v.nodes) {
 		if i >= len(v.result.x) || !v.nodes[i].measured {
 			continue
 		}
