@@ -59,9 +59,12 @@ func (w *window) canSetWorkspaces() bool {
 	return w.win != 0 && !w.embedded && !w.unmanaged && !(w.primary && w.opts.Hidden) && w.kind != driver.SurfaceTrayIcon && desktopScreen() != 0
 }
 
-// windowMappedCallback runs after GtkWindow has presented its toplevel: it asks again for the X11 workspaces the window manager forgot as the window unmapped, and starts the Wayland xdg-foreign export for Window.PortalParent.
+// windowMappedCallback runs after GtkWindow has presented its toplevel: it watches the state of a GdkSurface made anew as the window hid (releaseServerDecorations), asks again for the X11 workspaces the window manager forgot as the window unmapped, and starts the Wayland xdg-foreign export for Window.PortalParent.
 func windowMappedCallback(widget, data uintptr) {
 	if w := windowOf(data); w != nil && !w.closing.Load() {
+		if native := gtkNativeGetSurface(w.win); native != 0 {
+			w.rewatchToplevel(native)
+		}
 		w.applyWorkspaces()
 		w.exportWaylandParent()
 	}
