@@ -434,6 +434,16 @@ func (t *Tree) setText(cx *Scope, n *node, v Text) {
 	if p.Role == RoleNone {
 		p.Role = RoleText
 	}
+	switch v.ImportantForAccessibility {
+	case ImportantNo, ImportantNoHideDescendants:
+		p.Accessible = driver.AccessibleNo
+	case ImportantYes:
+		p.Accessible = driver.AccessibleYes
+		t.hasGroups = true
+	}
+	if v.ImportantForAccessibility == ImportantNoHideDescendants {
+		p.ElementsHidden = true
+	}
 	n.setProps(p)
 	setSelectionBlock(n, v.SelectionBlock, v.SelectionBlockFunc)
 	t.setRef(n, v.Ref)

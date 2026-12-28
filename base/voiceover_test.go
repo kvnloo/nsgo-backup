@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
+	"github.com/nsgo-dev/nsgo/base/editor"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -89,5 +90,96 @@ func TestSheetContentsAreAccessibilityElements(t *testing.T) {
 				t.Errorf("the panel has label %q and accessible %v, want %q announced", p.Props.Label, p.Props.Accessible, tt.label)
 			}
 		})
+	}
+}
+
+func voiceOverTreeLeaves(v *nsgotest.View) []*nsgotest.View {
+	if v.Style.Hidden || v.Props.ElementsHidden {
+		return nil
+	}
+	if voiceOverLeaf(v) {
+		return []*nsgotest.View{v}
+	}
+	var out []*nsgotest.View
+	for _, c := range v.Children {
+		out = append(out, voiceOverTreeLeaves(c)...)
+	}
+	return out
+}
+
+func voiceOverRoot(v *nsgotest.View) *nsgotest.View {
+	for v.Parent != nil {
+		v = v.Parent
+	}
+	return v
+}
+
+// A token input exposes its text field and a token's rendered control, not the drawn text or the press that places the caret.
+func TestTokenInputVoiceOverElements(t *testing.T) {
+	env := nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone})
+	const controlLabel = "Remove FILE"
+	t.Run("rendered token control", func(t *testing.T) {
+		var pressed bool
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			d := core.NewSignalFunc(cx, base.TokenDraft{Runs: []base.TokenRun{{Text: "Review "}, {Token: &base.InlineToken{ID: "f", Label: "FILE"}}}}, base.TokenDraft.Equal)
+			return base.TokenInput{Value: d.Get, OnChange: d.Set, TestID: "tok", Label: "M",
+				RenderToken: func(*core.Scope, base.InlineToken, bool) core.Node {
+					return core.View{Role: core.RoleButton, Label: controlLabel, Style: core.Style{Width: core.Pt(24), Height: core.Pt(24)},
+						OnPress: func(core.PressEvent) { pressed = true }}
+				}}
+		}, env, nsgotest.Size(390, 200))
+		field := app.Find("id:tok")
+		checkVoiceOverReaches(t, "the field", field)
+		control := app.Find("label:" + controlLabel)
+		checkVoiceOverReaches(t, "the token control", control)
+		for _, leaf := range voiceOverTreeLeaves(voiceOverRoot(field)) {
+			if leaf.Kind == nsgotest.KindText {
+				t.Errorf("drawn text %q is read again", leaf.Text)
+			}
+		}
+		if leaves := voiceOverTreeLeaves(voiceOverRoot(field)); len(leaves) != 2 {
+			t.Fatalf("VoiceOver finds %d elements, want the field and the token control", len(leaves))
+		}
+		app.Press("label:" + controlLabel)
+		if !pressed {
+			t.Error("pressing the token control did nothing")
+		}
+	})
+	t.Run("plain token", func(t *testing.T) {
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			d := core.NewSignalFunc(cx, base.TokenDraft{Runs: []base.TokenRun{{Text: "Review "}, {Token: &base.InlineToken{ID: "f", Label: "FILE"}}}}, base.TokenDraft.Equal)
+			return base.TokenInput{Value: d.Get, OnChange: d.Set, TestID: "tok", Label: "M"}
+		}, env, nsgotest.Size(390, 200))
+		field := app.Find("id:tok")
+		checkVoiceOverReaches(t, "the field", field)
+		token := app.Find("label:FILE")
+		checkVoiceOverReaches(t, "the token", token)
+		for _, leaf := range voiceOverTreeLeaves(voiceOverRoot(field)) {
+			if leaf.Kind == nsgotest.KindText {
+				t.Errorf("drawn text %q is read again", leaf.Text)
+			}
+		}
+	})
+}
+
+// The code editor exposes its text field and fold controls, not the press over its rows or its drawn text.
+func TestEditorVoiceOverElements(t *testing.T) {
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return editor.Editor{TestID: "editor", Label: "Code", Language: "go",
+			DefaultValue: "package main\n\nfunc main() {\n\tprintln(1)\n}\n",
+			Style:        core.Style{Width: core.Pt(360), Height: core.Pt(300)}}
+	}, nsgotest.Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}), nsgotest.Size(390, 400))
+	field := app.Find("label:Code")
+	checkVoiceOverReaches(t, "the field", field)
+	fold := app.Find("label:Fold line 3")
+	checkVoiceOverReaches(t, "the fold button", fold)
+	leaves := voiceOverTreeLeaves(voiceOverRoot(field))
+	if len(leaves) != 2 {
+		t.Fatalf("VoiceOver finds %d elements, want the field and the fold button", len(leaves))
+	}
+	for _, leaf := range leaves {
+		if leaf.Kind == nsgotest.KindText {
+			t.Errorf("drawn text %q is read again", leaf.Text)
+		}
 	}
 }

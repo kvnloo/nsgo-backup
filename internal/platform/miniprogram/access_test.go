@@ -136,6 +136,33 @@ func TestAccessibilityHiddenAndNonAccessibleNodes(t *testing.T) {
 	}
 }
 
+// A text marked not accessible hides its drawn text without hiding its attachment children.
+func TestAccessibilityNonAccessibleText(t *testing.T) {
+	h := &fakeHost{}
+	m := newMounter(h)
+	m.mount(&driver.MountBatch{Root: 1, Items: []driver.MountItem{
+		{Kind: driver.ItemCreate, ID: 1, View: driver.KindView},
+		{Kind: driver.ItemCreate, ID: 2, View: driver.KindText},
+		{Kind: driver.ItemInsert, ID: 2, Parent: 1},
+		{Kind: driver.ItemViewProps, ID: 2, ViewProps: &driver.ViewProps{
+			Role:       driver.RoleText,
+			Accessible: driver.AccessibleNo,
+		}},
+	}})
+	axOps := h.ops("ax")
+	if len(axOps) != 1 {
+		t.Fatalf("ax ops = %v, want 1", axOps)
+	}
+	var op []any
+	if err := json.Unmarshal([]byte(axOps[0]), &op); err != nil {
+		t.Fatal(err)
+	}
+	props := op[1].(map[string]any)
+	if props["nt"] != true || props["hd"] != nil || props["r"] != nil {
+		t.Fatalf("non-accessible text ax = %v", props)
+	}
+}
+
 // TestAccessibilityOrientation sends a view's orientation for its
 // aria-orientation, and nothing without one.
 func TestAccessibilityOrientation(t *testing.T) {

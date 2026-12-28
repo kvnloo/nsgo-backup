@@ -3484,7 +3484,7 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 	n.setProps(driver.ViewProps{Role: role, Label: v.Label, Hint: v.Hint, LiveRegion: liveRegion(v.Role, v.LiveRegion), TestID: v.TestID,
 		Selectable: v.Selectable, ContinuesText: v.ContinuesText, PointerEvents: v.PointerEvents})
 	n.ownPointer = v.PointerEvents
-	t.bindAccessibility(cx, n, a11y{labelFunc: v.LabelFunc, hintFunc: v.HintFunc})
+	t.bindAccessibility(cx, n, a11y{labelFunc: v.LabelFunc, hintFunc: v.HintFunc, important: v.ImportantForAccessibility})
 	if v.TestIDFunc != nil {
 		t.bindAccessibilityText(cx, n, &n.ownProps().TestID, v.TestIDFunc)
 	}

@@ -207,7 +207,7 @@
     class="line"
     lang="{{node.t.l ? node.t.l[r[4]] : ''}}"
     style="{{m.run(node.t, r)}}"
-    aria-hidden="{{node.ax && (node.ax.l || node.ax.hd) ? 'true' : ''}}"
+    aria-hidden="{{node.ax && (node.ax.l || node.ax.hd || node.ax.nt) ? 'true' : ''}}"
   >{{r[0]}}</text>
   <nsgo-node wx:for="{{node.c}}" wx:key="id" node="{{item}}" />
   <block wx:if="{{node.sh}}">

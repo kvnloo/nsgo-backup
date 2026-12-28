@@ -3354,6 +3354,10 @@ func setViewProps(v *view, p *driver.ViewProps) {
 	} else {
 		v.hideFromReaders()
 	}
+	if v.kind == driver.KindText {
+		// Hide the drawn text alone; its attachment children stay reachable.
+		setAttr(v.inner, "aria-hidden", map[bool]string{true: "true"}[p.Accessible == driver.AccessibleNo])
+	}
 	setAttr(el, "data-testid", p.TestID)
 	v.el.Get("style").Set("colorScheme", colorSchemes[p.Appearance])
 	v.grouped = grouped

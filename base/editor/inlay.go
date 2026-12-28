@@ -371,7 +371,8 @@ func (e *ed) inlayLayer() core.Node {
 					core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter})
 			},
 			Children: []core.Node{core.Text{
-				MaxLines: 1,
+				ImportantForAccessibility: core.ImportantNo,
+				MaxLines:                  1,
 				ContentFunc: func() string {
 					b, _ := item(i())
 					if b.deco == nil {
