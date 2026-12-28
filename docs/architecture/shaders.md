@@ -15,6 +15,7 @@ The 64 KiB source limit applies to view shaders and effects. Full WGSL [GPU pipe
 
 The WGSL front end is NSGo's own, not naga: a lexer, a parser and a checker that writes `shaderir` as it checks, with WGSL's abstract numbers and constant folding.
 
+- The parser refuses the binary operators WGSL's grammar does not let stand beside each other without parentheses, such as `&&` beside `||`, and a `<` and `>` that WGSL reads as a template list, as in `f(a < b, c > d)`: only a browser would refuse them otherwise.
 - `vec<bool>` is a float vector of 0 and 1 in the IR, which has no boolean vectors; component-wise comparisons, `select`, `any` and `all` work on it.
 - A `for` loop over a counter the body does not assign, to a bound by a constant step, is the IR's loop; `while`, `loop` with `continuing` and `break if`, and other `for` loops are a loop only `break` ends, with a one-pass loop around a body whose `continue` must still run `continuing`. A `switch` is an `if` chain, in a one-pass loop when a case breaks.
 - Dynamic indices are clamped into range, as WGSL's runtimes read them. Float `%` truncates, as WGSL's does.
