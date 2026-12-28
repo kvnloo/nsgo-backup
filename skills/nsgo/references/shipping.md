@@ -39,6 +39,7 @@ build:
 # commands: [{ name: hello-cli, package: ./cmd/hello-cli }]  # command-line programs the desktop packages ship beside the app; windows: { path: true } puts them on Path
 # windows: { before_uninstall: [--restore] }  # the uninstaller runs <name>.exe --restore before it removes the app
 # windows: { remove_on_uninstall: [cache/pages] }  # opt in to deleting named files or subtrees under %APPDATA%\<id> on uninstall
+# windows: { remove_cache_on_uninstall: [games, WebView2] }  # opt in to deleting named files or subtrees under %LOCALAPPDATA%\<id> on uninstall
 # windows: { portable: true }  # also release <name>-<version>-windows-<arch>.exe alone, which updates itself in place; the package must hold nothing else
 # release: { github: me/hello, tag_prefix: v }
 # updates: { key: <public key from nsgo keygen> }
