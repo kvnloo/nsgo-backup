@@ -42,6 +42,8 @@ return terminal.View{
 - `Search(text)` 高亮忽略 ASCII 大小写的字面量匹配项，`SearchWith(query, opts)` 通过 `SearchOptions`（`CaseSensitive`、`Regex`、`WholeWord`）支持区分大小写、正则表达式和全词匹配，并在正则表达式无效时返回编译错误且不改变现有搜索状态；`SearchNext` 和 `SearchPrevious` 逐个跳转，`SearchStatus` 读取进度和计数，`EndSearch` 清除。
 - 当 shell 输出 OSC 133 集成标记时，`Options.OnCommandMark` 会以结构化的 `CommandMark` 事件报告提示符开始（`A`）、输入开始（`B`）、输出开始（`C`）和命令结束（`D`），包含可用的命令文本和退出状态。
 - `Terminal.CommandMarks` 返回当前回滚区和屏幕中的命令标记；`Terminal.PreviousCommandMark` 和 `Terminal.NextCommandMark`（以及 `Keybinds` / `Ref.Perform` 中的同名 `Action`）可在回滚区中跳转到上一个或下一个命令提示符。
+- `CommandMark.ID` 标识一个命令块，在标记和回调中相同。只要提示符所在的行仍在屏幕或回滚区中，滚动和重排后它都保持不变，且不会被重复使用。
+- `Terminal.CommandRows(id)` 返回命令块的提示符和命令按原样绘制的快照，供应用制作自己的标题栏或列表：每行由带列位置、软换行和样式的片段组成。颜色只标明来源（默认、调色板索引或 RGB），因此会随绘制所用的主题变化。命令块消失后返回 false。
 
 ## 快捷键与缩放
 

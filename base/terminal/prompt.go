@@ -23,8 +23,22 @@ const (
 	CommandEnd
 )
 
+// CommandID identifies a command block of a Terminal: a prompt, the command
+// entered at it and its output. The terminal never uses one again; 0 is none.
+//
+// It lasts while the row the prompt starts on is on the screen or in the
+// scrollback, through scrolling, reflow and the alternate screen, and a prompt
+// drawn again on its row keeps it. It ends when that row is trimmed, cleared,
+// deleted or reset, or scrolls within left and right margins. A prompt that
+// follows text on its line has no mark while a reflow keeps it on that text's
+// row, and none after another prompt is drawn there.
+type CommandID uint64
+
 // CommandMark is an OSC 133 prompt or command boundary reported by the shell.
 type CommandMark struct {
+	// ID is the mark's command block, 0 when the shell reported no prompt
+	// start before it, or none since the terminal was reset.
+	ID CommandID
 	// Kind is the OSC 133 boundary (prompt start, input start, output start, or command end).
 	Kind CommandMarkKind
 	// Command is the command text when available: from OSC 133;C's cmdline
@@ -65,6 +79,7 @@ type commandTracker struct {
 	pastRows int // from past[0] to blocks[0]
 	pastCols int // the columns the rows of past are counted for
 
+	lastID   CommandID
 	active   *commandBlock // the newest primary one
 	inputRow int
 	hasInput bool
@@ -84,7 +99,7 @@ func (t *Terminal) clearMarks() {
 	for _, b := range t.marks.blocks {
 		t.untrack(b)
 	}
-	t.marks = commandTracker{}
+	t.marks = commandTracker{lastID: t.marks.lastID}
 }
 
 // startBlock adds the block of the prompt that starts on row, unless it is the
@@ -339,6 +354,10 @@ func (t *Terminal) handleSemanticPrompt(sp vt.SemanticPrompt) {
 	_, y := t.term.Cursor()
 	row := t.term.ScrollbackRows() + y
 	tr := &t.marks
+	var id CommandID
+	if tr.active != nil {
+		id = tr.active.mark.ID
+	}
 	switch sp.Kind {
 	case vt.SemanticPromptStart:
 		if sp.PromptKind != vt.SemanticPromptPrimary {
@@ -348,7 +367,11 @@ func (t *Terminal) handleSemanticPrompt(sp vt.SemanticPrompt) {
 			return
 		}
 		b := t.startBlock(row, true)
-		b.mark = CommandMark{Kind: CommandPromptStart, Row: row}
+		if b.mark.ID == 0 {
+			tr.lastID++
+			b.mark.ID = tr.lastID
+		}
+		b.mark = CommandMark{ID: b.mark.ID, Kind: CommandPromptStart, Row: row}
 		tr.active, tr.hasInput = b, false
 		t.events.marks = append(t.events.marks, b.mark)
 	case vt.SemanticInputStart:
@@ -359,7 +382,7 @@ func (t *Terminal) handleSemanticPrompt(sp vt.SemanticPrompt) {
 		if tr.active != nil {
 			tr.active.mark.Kind = CommandInputStart
 		}
-		t.events.marks = append(t.events.marks, CommandMark{Kind: CommandInputStart, Row: row})
+		t.events.marks = append(t.events.marks, CommandMark{ID: id, Kind: CommandInputStart, Row: row})
 	case vt.SemanticOutputStart:
 		cmd := sp.Command
 		if cmd == "" && tr.hasInput {
@@ -383,7 +406,7 @@ func (t *Terminal) handleSemanticPrompt(sp vt.SemanticPrompt) {
 			tr.active.mark.Kind = CommandOutputStart
 			tr.active.mark.Command = cmd
 		}
-		t.events.marks = append(t.events.marks, CommandMark{Kind: CommandOutputStart, Command: cmd, Row: row})
+		t.events.marks = append(t.events.marks, CommandMark{ID: id, Kind: CommandOutputStart, Command: cmd, Row: row})
 	case vt.SemanticCommandEnd:
 		cmd := sp.Command
 		if cmd == "" && tr.active != nil {
@@ -395,6 +418,7 @@ func (t *Terminal) handleSemanticPrompt(sp vt.SemanticPrompt) {
 			m.Kind, m.Command, m.ExitCode, m.HasExitCode = CommandEnd, cmd, sp.ExitCode, sp.HasExitCode
 		}
 		t.events.marks = append(t.events.marks, CommandMark{
+			ID:          id,
 			Kind:        CommandEnd,
 			Command:     cmd,
 			ExitCode:    sp.ExitCode,
