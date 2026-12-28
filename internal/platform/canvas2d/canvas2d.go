@@ -67,6 +67,8 @@ type Player struct {
 	saved        []*driver.CanvasGradient
 	width        float64
 	widths       []float64
+	// reach follows the pixels the ops can reach, for meshes.
+	reach reach
 	// tints keeps the tinted copies of offscreen drawings for this play only (tintsOf).
 	tints tintCache
 	// lang is the language the text ops gave the context.
@@ -76,7 +78,7 @@ type Player struct {
 // NewPlayer returns a player into ctx, whose canvas has ratio pixels per
 // point and a diagonal of size points.
 func NewPlayer(ctx js.Value, ratio, size float64) *Player {
-	return &Player{Ctx: ctx, Ratio: ratio, Size: size, width: 1}
+	return &Player{Ctx: ctx, Ratio: ratio, Size: size, width: 1, reach: newReach()}
 }
 
 // Depth is how many saves the ops played so far left unrestored.
@@ -86,6 +88,9 @@ func (p *Player) Depth() int { return len(p.saved) / 2 }
 func (p *Player) Play(op *driver.DrawOp) {
 	ctx := p.Ctx
 	f := func(x float32) float64 { return float64(x) }
+	if len(p.Drawing.Vertices) > 0 {
+		p.reach.play(ctx, op)
+	}
 	switch op.Kind {
 	case driver.DrawSave:
 		ctx.Call("save")
