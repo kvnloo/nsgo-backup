@@ -3,6 +3,11 @@
 package ios_test
 
 import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"slices"
 	"testing"
 	"time"
@@ -45,6 +50,41 @@ func TestMenuButtonOpensTheSystemMenuInOrder(t *testing.T) {
 	})
 	if want := []string{"Name", "Date", "Size"}; !slices.Equal(shown, want) {
 		t.Fatalf("the menu opening upward shows %q, want %q", shown, want)
+	}
+}
+
+// TestMenuButtonShowsItsIcons checks that a base.MenuButton's menu has its items' icons at one size, submenus' included, a vector or template tinted by the menu and any other in its own colors, and that a symbol iOS does not have falls back to the icon.
+func TestMenuButtonShowsItsIcons(t *testing.T) {
+	none := func() {}
+	img := image.NewNRGBA(image.Rect(0, 0, 200, 200))
+	draw.Draw(img, img.Rect, image.NewUniform(color.NRGBA{0xff, 0, 0, 0xff}), image.Point{}, draw.Src)
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	vector := core.MenuIcon{SVG: core.MustParseSVG([]byte(`<svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" fill="currentColor"/></svg>`))}
+	nsgotest.Start(t, func(*core.Scope) core.Node {
+		return core.View{Style: core.Style{Padding: core.All(80)}, Children: []core.Node{base.MenuButton{
+			TestID: "icons", Style: core.Style{Width: core.Pt(120), Height: core.Pt(44)},
+			Items: func() []core.MenuItem {
+				return []core.MenuItem{
+					{Label: "Vector", Icon: vector, OnSelect: none},
+					{Label: "Colored", Icon: core.MenuIcon{Data: buf.Bytes()}, OnSelect: none},
+					{Label: "Template", Icon: core.MenuIcon{Data: buf.Bytes(), Template: true}, OnSelect: none},
+					{Label: "Fallback", Symbol: "no.such.symbol", Icon: vector, OnSelect: none},
+					{Label: "None", OnSelect: none},
+					{Label: "More", Icon: vector, Items: []core.MenuItem{{Label: "Inside", Icon: vector, OnSelect: none}}},
+				}
+			},
+		}}}
+	})
+	const side = 22
+	want := []ios.MenuImage{
+		{"Vector", side, side, true}, {"Colored", side, side, false}, {"Template", side, side, true}, {"Fallback", side, side, true},
+		{Title: "None"}, {"More", side, side, true}, {"Inside", side, side, true},
+	}
+	if got := ios.MenuButtonImagesForTest("icons"); !slices.Equal(got, want) {
+		t.Errorf("the menu's images are\n%+v, want\n%+v", got, want)
 	}
 }
 

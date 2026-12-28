@@ -48,6 +48,45 @@ func MenuButtonForTest(testID string) (titles []string, primary, fixed, front, o
 	return
 }
 
+// MenuImage is an entry's image in a menu button's menu: its size in points and whether the menu tints it.
+type MenuImage struct {
+	Title         string
+	Width, Height float64
+	Template      bool
+}
+
+// MenuButtonImagesForTest returns the images of the menu of the view testID names, submenus' included, in order, each entry without one with no size.
+func MenuButtonImagesForTest(testID string) (images []MenuImage) {
+	onMainSync(func() {
+		for _, v := range runner.views {
+			if v == nil || v.menuButton == 0 || v.viewProps().TestID != testID {
+				continue
+			}
+			var walk func(menu objc.ID)
+			walk = func(menu objc.ID) {
+				apple.ForEach(menu.Send(sel("children")), func(el objc.ID) {
+					submenu := objc.Send[bool](el, sel("isKindOfClass:"), apple.Class("UIMenu"))
+					if !submenu || objc.Send[uint](el, sel("options"))&menuOptionsDisplayInline == 0 {
+						m := MenuImage{Title: apple.GoString(el.Send(sel("title")))}
+						if img := el.Send(sel("image")); img != 0 {
+							size := objc.Send[apple.CGSize](img, sel("size"))
+							m.Width, m.Height = size.Width, size.Height
+							m.Template = objc.Send[int](img, sel("renderingMode")) == uiImageRenderingModeAlwaysTemplate
+						}
+						images = append(images, m)
+					}
+					if submenu {
+						walk(el)
+					}
+				})
+			}
+			walk(v.menuButton.Send(sel("menu")))
+			return
+		}
+	})
+	return
+}
+
 // HasLiquidGlassForTest reports whether UIKit has Liquid Glass (iOS 26 and later), loading UIKit, which a test's app has not done before it starts.
 func HasLiquidGlassForTest() bool {
 	if _, err := purego.Dlopen(uikitPath, purego.RTLD_NOW|purego.RTLD_GLOBAL); err != nil {

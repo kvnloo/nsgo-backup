@@ -488,7 +488,7 @@ final class Notifications {
         return sample;
     }
 
-    private static Bitmap decodeBitmap(byte[] data, int maxSide) {
+    static Bitmap decodeBitmap(byte[] data, int maxSide) {
         if (data == null || data.length == 0) return null;
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();

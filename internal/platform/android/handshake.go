@@ -87,6 +87,8 @@ const (
 	featPopupAnchor uint64 = 1 << 33
 	// featLineBreak marks a runtime that reads where a text's lines break at the end of textPrepare (TextCache.prepare); without it they break where Android breaks them.
 	featLineBreak uint64 = 1 << 34
+	// featMenuIcons marks a runtime that reads each entry's icon after its flags in ITEM_POPUP_MENU (NsgoView.readMenu); without it a menu shows none.
+	featMenuIcons uint64 = 1 << 38
 
 	supportedProtocolFeatures uint64 = featExtendedMessages |
 		featBulkTransfer |
@@ -123,6 +125,7 @@ const (
 		featTextLoupe |
 		featCompositionDetail |
 		featPopupAnchor |
+		featMenuIcons |
 		featLineBreak
 )
 
@@ -251,7 +254,7 @@ func negotiateHandshake(localVersion, localMinVersion uint32, localFeatures uint
 	features := localFeatures & req.Features
 	if negotiated < 2 {
 		// Legacy v1 protocol does not negotiate v2 extensions.
-		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe | featCompositionDetail | featPopupAnchor | featLineBreak
+		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe | featCompositionDetail | featPopupAnchor | featMenuIcons | featLineBreak
 	}
 	reply.Status = handshakeAccepted
 	reply.NegotiatedVersion = negotiated

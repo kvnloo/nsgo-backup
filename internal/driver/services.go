@@ -864,7 +864,7 @@ func (r MenuRole) HoldsMenu() bool {
 	return r == MenuServices || r == MenuWindowMenu || r == MenuHelpMenu
 }
 
-// MenuIcon is an icon shown beside a native menu item on macOS, Windows and Linux. Data holds encoded image bytes (PNG, JPEG, GIF, WebP or SVG), as TrayConfig.Icon takes; Source holds any ImageSource (asset, file or data URI, bytes or Pixels); SVG holds a parsed vector icon such as lucide.Folder(). When more than one is set, SVG takes precedence over Data, and Data over Source. Template draws a monochrome icon in the menu's text color, adapting to light and dark appearance (and selection on macOS); a monochrome SVG icon is treated as a template by default.
+// MenuIcon is an icon shown beside a native menu item on macOS, Windows, Linux, iOS and Android 10 and later. Data holds encoded image bytes (PNG, JPEG, GIF, WebP or SVG), as TrayConfig.Icon takes; Source holds any ImageSource (asset, file or data URI, bytes or Pixels); SVG holds a parsed vector icon such as lucide.Folder(). When more than one is set, SVG takes precedence over Data, and Data over Source. Template draws a monochrome icon in the menu's text color, adapting to light and dark appearance (and selection on macOS); a monochrome SVG icon is treated as a template by default.
 type MenuIcon struct {
 	// Data is encoded image bytes (PNG, JPEG, GIF, WebP or SVG).
 	Data []byte
