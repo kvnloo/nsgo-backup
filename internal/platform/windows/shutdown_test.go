@@ -253,8 +253,8 @@ func TestPrimaryOnDestroyReentrancyAndOwnedCascade(t *testing.T) {
 	primary := &window{hwnd: 100, primary: true, closed: make(chan struct{})}
 	owner := &window{hwnd: 200, hostWindow: primary, kind: driver.SurfaceWindow, closed: make(chan struct{})}
 	ownedChild := &window{hwnd: 201, hostWindow: primary, parentWindow: owner, kind: driver.SurfaceWindow, closed: make(chan struct{})}
-	// asyncClosing simulates a secondary that received WindowClose (destroying=true)
-	// before primary shutdown began, but whose posted WM_CLOSE has not run yet.
+	// asyncClosing is a secondary marked as closing before primary shutdown began
+	// whose HWND is not destroyed yet.
 	asyncClosing := &window{hwnd: 202, hostWindow: primary, kind: driver.SurfacePanel, destroying: true, closed: make(chan struct{})}
 	alreadyDestroyed := &window{hwnd: 203, hostWindow: primary, kind: driver.SurfacePanel, destroying: true, destroyed: true}
 

@@ -318,15 +318,15 @@ func (w *window) chromeChanged() {
 
 // windowCommand carries out an ItemWindow.
 func (w *window) windowCommand(c *driver.WindowCommand) {
-	if w.primary && w.opts.PlatformMain {
-		if w.opts.Hidden && c.Action != driver.WindowDestroy {
-			return
-		}
-		if c.Action == driver.WindowClose {
-			// Like the close button, this can be canceled, including before first show.
+	if w.primary && w.opts.PlatformMain && w.opts.Hidden && c.Action != driver.WindowDestroy {
+		return
+	}
+	if c.Action == driver.WindowClose && !w.embedded && (!w.primary || w.opts.PlatformMain) {
+		// Like the close button, this can be canceled, including before first show: only the app's answer, WindowDestroy, ends the window.
+		if !w.destroying {
 			w.engine.Dispatch(driver.Event{Kind: driver.EventWindowClose})
-			return
 		}
+		return
 	}
 	if w.showFirst.pending {
 		// Whether it opens with the keyboard may change with it (opensForeground).
