@@ -188,14 +188,15 @@ type Finger struct {
 	matrix driver.Matrix3D
 }
 
-// ID returns the finger's Touch.ID.
+// ID returns the finger's Touch.ID. On a target it is the lowest number free, as the platform numbers its fingers.
 func (g *Finger) ID() int { return g.f.id }
 
 // Touch puts a finger down at at, in the coordinates of the view selector
 // names, and reports it there. Each finger receives a fresh incrementing ID,
 // reports pointer modality, and stays active alongside other held fingers
 // until lifted or cancelled. It is a finger in every environment, a desktop's
-// included, where Press and Drag report the mouse.
+// included, where Press and Drag report the mouse. On Android it is a finger of
+// the platform's, which the app hears as a user's; the other targets skip there.
 func (a *App) Touch(selector string, at driver.Point) *Finger {
 	a.t.Helper()
 	return a.TouchWith(selector, at, pointerState(driver.PointerTouch, true))
@@ -208,7 +209,15 @@ func (a *App) TouchWith(selector string, at driver.Point, device core.PointerSta
 	a.t.Helper()
 	a.step("touch(%s, %v, %+v)", selector, at, device)
 	v := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
-	start := v.pagePoint(at)
+	start := a.pointIn(v, at)
+	if a.target != nil {
+		if device != pointerState(driver.PointerTouch, true) {
+			a.t.Skipf("nsgotest: %s: a target's finger is a plain one: a pen or its pressure runs headless only", a.stepName)
+		}
+		f := &finger{start: start, at: start}
+		a.target.touchDown(f)
+		return &Finger{a: a, f: f, view: v, matrix: v.pageMatrix()}
+	}
 	a.inputBy(driver.ModalityPointer)
 	a.nextFingerID++
 	f := &finger{start: start, at: start, last: start, reporting: a.listensToTouches(), id: a.nextFingerID, pointer: driver.PointerTouch, downAt: a.Clock.Now(),
@@ -241,6 +250,9 @@ func (a *App) TouchWith(selector string, at driver.Point, device core.PointerSta
 // SetDevice changes what the finger's next reports say of its device, as
 // a pen pressing harder, tilting or holding its barrel button does.
 func (g *Finger) SetDevice(device core.PointerState) {
+	if g.a.target != nil {
+		g.a.t.Skip("nsgotest: SetDevice: a target's finger is a plain one: a pen or its pressure runs headless only")
+	}
 	g.f.device = device
 }
 
@@ -250,6 +262,11 @@ func (g *Finger) Move(at driver.Point) {
 	g.a.t.Helper()
 	g.a.step("move(%v)", at)
 	g.a.frame(g.f)
+	if t := g.a.target; t != nil {
+		g.f.at = g.pagePoint(at)
+		t.touched(driver.GestureChanged, g.f)
+		return
+	}
 	g.a.fingerMoved(g.f, g.pagePoint(at))
 	g.a.done()
 }
@@ -259,6 +276,10 @@ func (g *Finger) Hold(d time.Duration) {
 	g.a.t.Helper()
 	g.a.step("hold(%v)", d)
 	f := g.f
+	if t := g.a.target; t != nil {
+		t.holdFinger(f, d)
+		return
+	}
 	g.a.elapse(d)
 	f.elapsed += d
 	if f.pressed && !f.cancelled && !f.moved && !f.longPressed {
@@ -289,6 +310,10 @@ func (g *Finger) Lift() {
 	g.a.t.Helper()
 	g.a.step("lift")
 	g.a.frame(g.f)
+	if t := g.a.target; t != nil {
+		t.touched(driver.GestureEnded, g.f)
+		return
+	}
 	g.a.fingerLifted(g.f)
 	g.a.done()
 }
@@ -301,6 +326,10 @@ func (g *Finger) LiftAt(at driver.Point) {
 	g.a.frame(g.f)
 	f := g.f
 	f.last, f.at = f.at, g.pagePoint(at)
+	if t := g.a.target; t != nil {
+		t.touched(driver.GestureEnded, f)
+		return
+	}
 	g.a.fingerLifted(f)
 	g.a.done()
 }
@@ -310,6 +339,10 @@ func (g *Finger) Cancel() {
 	g.a.t.Helper()
 	g.a.step("cancel")
 	f := g.f
+	if t := g.a.target; t != nil {
+		t.touched(driver.GestureCancelled, f)
+		return
+	}
 	if f.reporting {
 		g.a.touchFinger(f, driver.GestureCancelled, 0)
 		f.reporting = false

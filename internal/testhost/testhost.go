@@ -235,6 +235,24 @@ type PressHoldSurface interface {
 	PressWhile(at driver.Point, hold time.Duration, mods driver.Modifiers, during func()) error
 }
 
+// Finger is one of the fingers of a touch: its Touch.ID and where it is on the surface.
+type Finger struct {
+	ID   int
+	X, Y driver.Points
+}
+
+// FingerSurface is a surface that puts fingers down and holds them there from one step to the next.
+type FingerSurface interface {
+	// Finger sends one event of a touch: fingers[index] lands (GestureBegan), moves (GestureChanged) or lifts (GestureEnded), with fingers all that are down, that one included. GestureCancelled takes every finger, as the system taking a touch does. The event is stamped after the touch's last one, however long the steps between them took, and what it had the platform report has reached the engine as Finger returns.
+	Finger(phase driver.GesturePhase, index int, fingers []Finger, after time.Duration) error
+}
+
+// EditMenuSurface is a surface that chooses an item of the system's touch edit menu an input opened with Ref.OpenEditMenu.
+type EditMenuSurface interface {
+	// ChooseEditAction chooses the item of action; for EditPaste it first puts clip on the system's clipboard.
+	ChooseEditAction(action driver.EditAction, clip driver.PasteEvent) error
+}
+
 // BlurWindowSurface is a surface whose window can lose focus in a test, releasing held keys and mouse buttons as the platform does on focus loss.
 type BlurWindowSurface interface {
 	BlurWindow() error

@@ -724,7 +724,7 @@ func (a *App) EditMenuItems() []string {
 	return out
 }
 
-// ChooseEditAction chooses action from the touch edit menu an input opened with Ref.OpenEditMenu and closes the menu: EditPaste pastes the model's clipboard into the input (EventPaste), while EditCut, EditCopy and EditSelectAll report EventEditAction to it.
+// ChooseEditAction chooses action from the touch edit menu an input opened with Ref.OpenEditMenu and closes the menu: EditPaste pastes the model's clipboard into the input (EventPaste), while EditCut, EditCopy and EditSelectAll report EventEditAction to it. On Android it chooses in the system's own menu, with the clipboard's text put on the system's clipboard for EditPaste; the other targets skip there.
 func (a *App) ChooseEditAction(action core.EditAction) {
 	a.t.Helper()
 	a.step("chooseEditAction(%d)", action)
@@ -737,16 +737,28 @@ func (a *App) ChooseEditAction(action core.EditAction) {
 	}
 	v := m.Input
 	a.EditMenu = nil
+	var clip driver.PasteEvent
 	if action == core.EditPaste {
 		hasClip := a.Clipboard != "" || len(a.ClipboardImage) > 0 || len(a.ClipboardFiles) > 0
 		if !hasClip {
 			a.t.Fatalf("nsgotest: edit menu Paste is hidden while clipboard is empty")
 		}
-		p := driver.PasteEvent{Text: a.Clipboard, HTML: a.clipboardHTML(), URIs: slices.Clone(a.ClipboardFiles)}
+		clip = driver.PasteEvent{Text: a.Clipboard, HTML: a.clipboardHTML(), URIs: slices.Clone(a.ClipboardFiles)}
 		if len(a.ClipboardImage) > 0 {
-			p.Files = []driver.PastedFile{{MIME: "image/png", Data: bytes.Clone(a.ClipboardImage)}}
+			clip.Files = []driver.PastedFile{{MIME: "image/png", Data: bytes.Clone(a.ClipboardImage)}}
 		}
-		a.dispatch(driver.Event{Kind: driver.EventPaste, ID: v.ID, Data: &p})
+	}
+	if a.target != nil {
+		s, ok := a.target.surface.(testhost.EditMenuSurface)
+		if !ok {
+			a.t.Skipf("nsgotest: %s: the test cannot choose in the system's edit menu on this platform yet", a.stepName)
+		}
+		a.target.check(s.ChooseEditAction(action, clip))
+		a.done()
+		return
+	}
+	if action == core.EditPaste {
+		a.dispatch(driver.Event{Kind: driver.EventPaste, ID: v.ID, Data: &clip})
 		a.Settle()
 		return
 	}

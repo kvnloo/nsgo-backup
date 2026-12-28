@@ -2,6 +2,7 @@ package dev.oneo.nsgo;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.Bitmap;
@@ -494,6 +495,12 @@ final class TestAgent {
             case "edit-menu-choose": {
                 ActionMode mode = editMenu(activity().getWindow().getDecorView());
                 if (mode == null) throw new IllegalStateException("no edit menu is open");
+                if (op.has("clip")) {
+                    String failed = Clipboard.setText(view.getContext().getSystemService(ClipboardManager.class),
+                            op.getString("clip"), op.has("html") ? op.getString("html") : null, false);
+                    if (!failed.isEmpty()) throw new IllegalStateException(failed);
+                    mode.invalidate(); // Paste shows with something to paste
+                }
                 Menu menu = mode.getMenu();
                 MenuItem chosen = null;
                 for (int i = 0; i < menu.size(); i++) {

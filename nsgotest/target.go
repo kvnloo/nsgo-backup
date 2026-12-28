@@ -112,6 +112,9 @@ type target struct {
 	held map[string]string
 	// heldCodes are the physical positions KeyCodeDown holds, with the key name each was pressed with, so KeyCodeUp of a position not held fails and cleanup releases them.
 	heldCodes map[string]string
+	// fingers are those Touch put down on the surface, in the order they landed, and fingerAt when the last event of theirs came on the test's clock.
+	fingers  []*finger
+	fingerAt time.Time
 	// heldButtons are the mouse buttons MouseDown holds on the surface, with the last point pressed, so MouseUp of a button not held fails and cleanup releases them.
 	heldButtons map[driver.MouseButton]driver.Point
 	// answered are the permissions the test answers in the platform's place, as syncAnswers last read them from the model, and taken the requests take took for them, each with the dispatch of the surface asking, until the model applying it claims it; mu guards both. applying is the surface whose batch drain applies.
@@ -1704,6 +1707,10 @@ func (t *target) releaseHeld() {
 		}
 	}
 	t.heldButtons = nil
+	if len(t.fingers) > 0 {
+		_ = t.sendFinger(driver.GestureCancelled, nil)
+		released = true
+	}
 	names := slices.Sorted(maps.Keys(t.held))
 	codes := slices.Sorted(maps.Keys(t.heldCodes))
 	byName, _ := t.surface.(testhost.KeyHoldSurface)
@@ -1777,6 +1784,60 @@ func (t *target) mouseButton(at driver.Point, button driver.MouseButton, mods dr
 	}
 	t.heldButtons[button] = at
 	t.check(s.MouseDown(at, button, mods))
+}
+
+// touchDown puts a finger down on the surface and holds it there, where the surface holds fingers (testhost.FingerSurface); elsewhere the test skips.
+func (t *target) touchDown(f *finger) {
+	t.a.t.Helper()
+	if _, ok := t.surface.(testhost.FingerSurface); !ok {
+		t.a.t.Skipf("nsgotest: %s: the test cannot hold a finger down on this platform yet", t.a.stepName)
+	}
+	for slices.ContainsFunc(t.fingers, func(o *finger) bool { return o.id == f.id }) {
+		f.id++ // the lowest number free, as platforms give theirs
+	}
+	t.fingers = append(t.fingers, f)
+	t.check(t.sendFinger(driver.GestureBegan, f))
+	// The commit alone, as settling takes long enough for a tap to become a long press.
+	t.syncSurface()
+	t.drain()
+}
+
+// touched sends the event of a finger down on the surface, and settles.
+func (t *target) touched(phase driver.GesturePhase, f *finger) {
+	t.a.t.Helper()
+	if !slices.Contains(t.fingers, f) {
+		t.a.failf("nsgotest: %s: the finger is no longer down", t.a.stepName)
+	}
+	t.check(t.sendFinger(phase, f))
+	t.a.done()
+}
+
+func (t *target) sendFinger(phase driver.GesturePhase, f *finger) error {
+	fingers := make([]testhost.Finger, len(t.fingers))
+	for i, o := range t.fingers {
+		fingers[i] = testhost.Finger{ID: o.id, X: o.at.X, Y: o.at.Y}
+	}
+	i, now := slices.Index(t.fingers, f), t.a.Clock.Now()
+	after := now.Sub(t.fingerAt)
+	t.fingerAt = now
+	switch phase {
+	case driver.GestureEnded:
+		t.fingers = slices.Delete(t.fingers, i, i+1)
+	case driver.GestureCancelled:
+		t.fingers = nil // the system takes the whole touch
+	}
+	return t.surface.(testhost.FingerSurface).Finger(phase, i, fingers, after)
+}
+
+// holdFinger rests f where it is for d. One held for a long press rests a little longer, as LongPress does, for the platform's timer to come first.
+func (t *target) holdFinger(f *finger, d time.Duration) {
+	t.a.t.Helper()
+	if f.elapsed < defaultLongPress && f.elapsed+d >= defaultLongPress {
+		d += 200 * time.Millisecond
+	}
+	f.elapsed += d
+	t.rest(d)
+	t.a.done()
 }
 
 // blurWindow simulates window focus loss on the target where it implements testhost.BlurWindowSurface.

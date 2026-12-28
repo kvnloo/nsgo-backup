@@ -610,28 +610,34 @@ func TestTouchConfinedEditorFocusesOnLongPressOfBlankSpace(t *testing.T) {
 	})
 }
 
-func TestTouchBubbleMenuLeavesTheHandlesFree(t *testing.T) {
+func TestTouchBubbleMenuAboveLeavesTheHandlesFree(t *testing.T) {
+	bubbleMenuLeavesTheHandlesFree(t, core.PlaceTop)
+}
+
+func TestTouchBubbleMenuBelowLeavesTheHandlesFree(t *testing.T) {
+	bubbleMenuLeavesTheHandlesFree(t, core.PlaceBottom)
+}
+
+func bubbleMenuLeavesTheHandlesFree(t *testing.T, place core.Placement) {
 	s := session(t, "above\n\nquick brown fox\n\nbelow\n")
-	for _, place := range []core.Placement{core.PlaceTop, core.PlaceBottom} {
-		app := nsgotest.Start(t, func(*core.Scope) core.Node {
-			return core.View{Style: core.Style{Padding: core.All(80)}, Children: []core.Node{richeditor.View{Editor: s, BubbleMenuPlacement: place, BubbleMenu: func() core.Node {
-				return core.View{Style: core.Style{Width: core.Pt(60), Height: core.Pt(20)}}
-			}}}}
-		}, phone(t, core.OSIOS))
-		app.Settle()
-		at := contentPoint(t, app, s, 15)
-		app.PressAt("id:rich-editor-content", at)
-		app.PressAt("id:rich-editor-content", at)
-		app.Settle()
-		line, ok := richeditor.PageCoordsIn(app, s, 15, 1)
-		if !ok || !app.Exists("id:rich-editor-selection-handle-start") {
-			t.Fatal("no touch selection")
-		}
-		menu := app.Find("id:rich-editor-bubble-menu")
-		top := float64(pageOrigin(menu).Y)
-		if bottom := top + float64(menu.Frame.Size.Height); bottom > line.Y-10 && top < line.Y+line.Height+10 {
-			t.Errorf("the menu at %v to %v covers a handle of the line at %v", top, bottom, line)
-		}
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return core.View{Style: core.Style{Padding: core.All(80)}, Children: []core.Node{richeditor.View{Editor: s, BubbleMenuPlacement: place, BubbleMenu: func() core.Node {
+			return core.View{Style: core.Style{Width: core.Pt(60), Height: core.Pt(20)}}
+		}}}}
+	}, phone(t, core.OSIOS))
+	app.Settle()
+	at := contentPoint(t, app, s, 15)
+	app.PressAt("id:rich-editor-content", at)
+	app.PressAt("id:rich-editor-content", at)
+	app.Settle()
+	line, ok := richeditor.PageCoordsIn(app, s, 15, 1)
+	if !ok || !app.Exists("id:rich-editor-selection-handle-start") {
+		t.Fatal("no touch selection")
+	}
+	menu := app.Find("id:rich-editor-bubble-menu")
+	top := float64(pageOrigin(menu).Y)
+	if bottom := top + float64(menu.Frame.Size.Height); bottom > line.Y-10 && top < line.Y+line.Height+10 {
+		t.Errorf("the menu at %v to %v covers a handle of the line at %v", top, bottom, line)
 	}
 }
 
@@ -730,29 +736,31 @@ func TestTouchLongPressAndSweepShowsTextLoupe(t *testing.T) {
 }
 
 // Around a short word the handles overlap, the end's on top: a finger takes the one whose middle is nearer.
-func TestTouchHandlesOfAShortWord(t *testing.T) {
-	for _, edge := range []string{"start", "end"} {
-		s := session(t, "one hi two\n")
-		app := nsgotest.Start(t, view(s), phone(t, core.OSIOS))
-		app.Settle()
-		app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 6))
-		if got := selected(s); got != "hi" {
-			t.Fatalf("long press selected %q, want hi", got)
-		}
-		top := app.Find("id:rich-editor-selection-handle-end")
-		at := pageOrigin(app.Find("id:rich-editor-selection-handle-" + edge))
-		at.X += top.Frame.Size.Width/2 - pageOrigin(top).X
-		at.Y += top.Frame.Size.Height/2 - pageOrigin(top).Y
-		to, want := core.Points(-60), "one hi"
-		if edge == "end" {
-			to, want = 60, "hi two"
-		}
-		finger := app.Touch("id:rich-editor-selection-handle-end", at)
-		finger.Move(core.Point{X: at.X + to, Y: at.Y})
-		finger.Lift()
-		if got := selected(s); got != want {
-			t.Errorf("the finger on the %s dragged to %q, want %q", edge, got, want)
-		}
+func TestTouchStartHandleOfAShortWord(t *testing.T) { dragHandleOfAShortWord(t, "start") }
+
+func TestTouchEndHandleOfAShortWord(t *testing.T) { dragHandleOfAShortWord(t, "end") }
+
+func dragHandleOfAShortWord(t *testing.T, edge string) {
+	s := session(t, "one hi two\n")
+	app := nsgotest.Start(t, view(s), phone(t, core.OSIOS))
+	app.Settle()
+	app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 6))
+	if got := selected(s); got != "hi" {
+		t.Fatalf("long press selected %q, want hi", got)
+	}
+	top := app.Find("id:rich-editor-selection-handle-end")
+	at := pageOrigin(app.Find("id:rich-editor-selection-handle-" + edge))
+	at.X += top.Frame.Size.Width/2 - pageOrigin(top).X
+	at.Y += top.Frame.Size.Height/2 - pageOrigin(top).Y
+	to, want := core.Points(-60), "one hi"
+	if edge == "end" {
+		to, want = 60, "hi two"
+	}
+	finger := app.Touch("id:rich-editor-selection-handle-end", at)
+	finger.Move(core.Point{X: at.X + to, Y: at.Y})
+	finger.Lift()
+	if got := selected(s); got != want {
+		t.Errorf("the finger on the %s dragged to %q, want %q", edge, got, want)
 	}
 }
 

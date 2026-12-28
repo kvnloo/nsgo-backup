@@ -112,9 +112,14 @@ func TestHTMLKeepsMentions(t *testing.T) {
 	}
 }
 
-// TestEveryCopyWritesHTMLBesideText copies and cuts by the keys, the edit
-// menu and the right-click menu, and pastes back.
-func TestEveryCopyWritesHTMLBesideText(t *testing.T) {
+// TestEveryCopyWritesHTMLBesideText copies by the keys, the edit menu and
+// the right-click menu.
+func TestEveryCopyWritesHTMLBesideText(t *testing.T) { writesHTMLBesideText(t, false) }
+
+// TestEveryCutWritesHTMLBesideText cuts by them. A phone target shows one app a test, so it is one of its own.
+func TestEveryCutWritesHTMLBesideText(t *testing.T) { writesHTMLBesideText(t, true) }
+
+func writesHTMLBesideText(t *testing.T, cut bool) {
 	mac := core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}
 	phone := core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone}
 	for name, tc := range map[string]struct {
@@ -145,6 +150,9 @@ func TestEveryCopyWritesHTMLBesideText(t *testing.T) {
 			app.ChooseEditAction(core.EditCut)
 		}},
 	} {
+		if tc.cut != cut {
+			continue
+		}
 		t.Run(name, func(t *testing.T) {
 			if tc.env.Idiom == core.IdiomPhone {
 				NeedsPhone(t)
