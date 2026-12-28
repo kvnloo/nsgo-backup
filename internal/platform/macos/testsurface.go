@@ -155,6 +155,25 @@ func (t *testSurface) windowPoint(p driver.Point) apple.CGPoint {
 	return objc.Send[apple.CGPoint](t.s.native, sel("convertPoint:toView:"), apple.CGPoint{X: float64(p.X), Y: float64(p.Y)}, objc.ID(0))
 }
 
+// inPlace returns where the point p of the surface now shows is from then on, in the surface's points: the pointer of a press stays in place on the screen while the hover or the press moves or resizes the window under it.
+func (t *testSurface) inPlace(p driver.Point) func() driver.Point {
+	if t.s.closed {
+		return func() driver.Point { return p }
+	}
+	window := t.s.window
+	onScreen := func() apple.CGPoint {
+		return objc.Send[apple.CGPoint](window, sel("convertPointToScreen:"), t.windowPoint(p))
+	}
+	start := onScreen()
+	return func() driver.Point {
+		if t.s.closed || t.s.window != window {
+			return p
+		}
+		now := onScreen()
+		return driver.Point{X: p.X + driver.Points(start.X-now.X), Y: p.Y - driver.Points(start.Y-now.Y)}
+	}
+}
+
 // mouse sends a mouse event of kind at p to the test window.
 func (t *testSurface) mouse(kind uint, p driver.Point, clicks int) {
 	t.mouseWith(kind, p, clicks, driver.Modifiers{})
@@ -185,7 +204,7 @@ func (t *testSurface) postMouse(kind uint, p driver.Point, clicks int, mods driv
 		flags |= flagCommand
 	}
 	if t.s.testPointer != nil {
-		*t.s.testPointer = t.windowPoint(p)
+		t.s.setTestPointer(t.windowPoint(p))
 	}
 	// Over an overlay's panel, the panel's, as the system delivers it.
 	window, at := t.s.windowAt(t.windowPoint(p))
@@ -243,8 +262,10 @@ func (t *testSurface) press(at driver.Point, hold time.Duration, mods driver.Mod
 	t.catchUp()
 	// The view the window's hit testing finds there: a press of another one starts a new click sequence.
 	var target any
+	var held func() driver.Point
 	onMainSync(func() {
 		t.s.commitPending()
+		held = t.inPlace(at)
 		if n := t.hit(at); n != 0 {
 			target = n
 			if v := views[n]; v != nil {
@@ -255,9 +276,10 @@ func (t *testSurface) press(at driver.Point, hold time.Duration, mods driver.Mod
 	interval := time.Duration(objc.Send[float64](objc.ID(apple.Class("NSEvent")), sel("doubleClickInterval")) * float64(time.Second))
 	clicks := t.clicks.Press(at, target, time.Now(), interval)
 	t.mouseWith(evMoved, at, 0, mods)
+	t.hoverPanel()
 	var downMarker int64
 	onMainSync(func() {
-		t.postMouse(evLeftDown, at, clicks, mods)
+		t.postMouse(evLeftDown, held(), clicks, mods)
 		if during != nil && !t.s.closed {
 			t.markPress()
 			downMarker = int64(t.pressID)
@@ -277,12 +299,34 @@ func (t *testSurface) press(at driver.Point, hold time.Duration, mods driver.Mod
 		}
 	}
 	onMainSync(func() {
-		t.postMouse(evLeftUp, at, clicks, mods)
+		t.postMouse(evLeftUp, held(), clicks, mods)
 		if hold == 0 && !t.s.closed {
 			t.markPress()
 		}
 	})
 	return nil
+}
+
+// hoverPanel waits, in a panel, for the app to show what the pointer coming over it changed. A panel sized by its content may move its window then, and AppKit takes a posted press where the window was as it was posted.
+func (t *testSurface) hoverPanel() {
+	if t.offscreen() {
+		return
+	}
+	var marker int64
+	onMainSync(func() {
+		if t.s.kind == driver.SurfacePanel && !t.s.closed {
+			t.markPress()
+			marker = int64(t.pressID)
+		}
+	})
+	if marker == 0 {
+		return
+	}
+	t.waitPressMarker(marker)
+	t.Sync()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = t.WaitApplied(ctx)
 }
 
 func (t *testSurface) waitPressMarker(id int64) {
@@ -480,7 +524,7 @@ func (t *testSurface) mouseButtonStep(at driver.Point, button driver.MouseButton
 			}
 			t.s.commitPending()
 			if t.s.testPointer != nil {
-				*t.s.testPointer = t.windowPoint(at)
+				t.s.setTestPointer(t.windowPoint(at))
 			}
 			cgType := uint32(evOtherUp)
 			if down {
@@ -587,7 +631,7 @@ func (t *testSurface) Pinch(at driver.Point, scales []float32) error {
 		t.s.commitPending()
 		location := t.windowPoint(at)
 		if t.s.testPointer != nil {
-			*t.s.testPointer = location
+			t.s.setTestPointer(location)
 		}
 		hit := t.hit(at)
 		for hit != 0 && views[hit] == nil {
@@ -680,7 +724,7 @@ func (t *testSurface) Scroll(at driver.Point, delta driver.Point) error {
 	// The gesture finds its view with AppKit's geometry, as the window's monitor has it do. A trackpad scrolls under the pointer, so the hover pick after the scroll is made there too.
 	onMainSync(func() {
 		if t.s.testPointer != nil {
-			*t.s.testPointer = t.windowPoint(at)
+			t.s.setTestPointer(t.windowPoint(at))
 		}
 		t.s.commitPending()
 	})
@@ -740,7 +784,7 @@ func (t *testSurface) Wheel(at, delta driver.Point, mods driver.Modifiers) error
 			return
 		}
 		if t.s.testPointer != nil {
-			*t.s.testPointer = t.windowPoint(at)
+			t.s.setTestPointer(t.windowPoint(at))
 		}
 		t.s.commitPending()
 		ev := cgEventCreateScrollWheelEvent2(0, line, 2, linesY, linesX, 0)
@@ -825,7 +869,7 @@ func (t *testSurface) Hover(at driver.Point) error {
 	t.catchUp()
 	onMainSync(func() {
 		if t.s.testPointer != nil {
-			*t.s.testPointer = t.windowPoint(at)
+			t.s.setTestPointer(t.windowPoint(at))
 		}
 		t.s.commitPending()
 		under := t.trackHover(at)
