@@ -87,14 +87,15 @@ func (sc *shownScanner) accessElements() *[]*uiaElement { return &sc.uia }
 
 func (sc *shownScanner) accessID() [2]int32 { return [2]int32{1, int32(sc.id)} }
 
-// accessParts names the card, which shows no title, as macOS and Linux title their camera windows. Its default button, which Return presses, has the keys; Escape presses Cancel.
+// accessParts names the card, which shows no title, as macOS and Linux title their camera windows. The shutter, the default button, has the keys from the start, though it takes no photo before a frame shows.
 func (sc *shownScanner) accessParts() dialogParts {
 	msgs, cancel := locales.In(sc.w.language), scanCancelLabel(sc.w.language)
 	if sc.photo == nil {
-		return dialogParts{name: msgs.ScanCode(), buttons: []dialogButton{{label: cancel, focusable: true}}, focus: scanCancelButton}
+		return dialogParts{name: msgs.ScanCode(), buttons: []dialogButton{{label: cancel, focusable: true}}, focus: sc.focus}
 	}
-	return dialogParts{name: msgs.TakePhoto(), focus: scanShutterButton,
-		buttons: []dialogButton{{label: cancel}, {label: msgs.TakePhoto(), focusable: true, disabled: !sc.hasFrame()}}}
+	ready := sc.hasFrame()
+	return dialogParts{name: msgs.TakePhoto(), focus: sc.focus,
+		buttons: []dialogButton{{label: cancel, focusable: true}, {label: msgs.TakePhoto(), focusable: ready || sc.focus == scanShutterButton, disabled: !ready}}}
 }
 
 func (sc *shownScanner) accessBoxes(_ *window, size driver.Size) dialogBoxes {
@@ -114,8 +115,14 @@ func (sc *shownScanner) pressButton(w *window, i int) {
 	w.finishScanner(sc, nil, "")
 }
 
-// focusButton does nothing: the default button keeps the keys.
-func (sc *shownScanner) focusButton(*window, int) {}
+func (sc *shownScanner) focusButton(w *window, i int) {
+	if i == sc.focus || i == scanShutterButton && !sc.hasFrame() {
+		return
+	}
+	sc.focus = i
+	w.dialogFocusChanged(sc)
+	w.redrawAll()
+}
 
 // shutterEnabled tells clients the shutter takes a photo now, as the first frame shows.
 func (sc *shownScanner) shutterEnabled() {

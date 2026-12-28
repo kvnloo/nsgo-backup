@@ -5,6 +5,7 @@ package windows
 import (
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop/locales"
@@ -37,7 +38,7 @@ func showCameraFrame(t *testing.T, hwnd uintptr) {
 	})
 }
 
-// TestUIACamera reads the code scanner and TakePhoto's camera as Narrator does, with a camera that is not there: while one shows, a dialog with its buttons is all the window has, the focus is on the button Return presses, and Invoke cancels or takes the photo, which it does only once a frame shows. Once it closes, the views are back and the focus is on the one that had it, a button or a field.
+// TestUIACamera reads the code scanner and TakePhoto's camera as Narrator does, with a camera that is not there: while one shows, a dialog with its buttons is all the window has, the focus is on the button Return presses and moves with Tab and SetFocus, and Invoke cancels or takes the photo, which it does only once a frame shows. Once it closes, the views are back and the focus is on the one that had it, a button or a field.
 func TestUIACamera(t *testing.T) {
 	if testing.Short() {
 		t.Skip("opens a window")
@@ -159,6 +160,16 @@ func TestUIACamera(t *testing.T) {
 	if got := c.enabled.events(); got[0] != (propertyEvent{propIsEnabled, "-1"}) {
 		t.Errorf("the client heard %v, want the shutter enabled", got)
 	}
+	postMessageW.Call(hwnd, wmKeyDown, vkTab, 1)
+	c.waitForFocus(cancel)
+	c.waitForTree("50032 "+photo+" dialog", "50000 "+cancel+" focused", "50000 "+photo)
+	c.do(func() {
+		if hr := shown[2].el.call(uiaElementSetFocus); failed(hr) {
+			t.Error(hresultError("SetFocus", hr))
+		}
+	})
+	c.waitForFocus(photo)
+	c.waitForTree("50032 "+photo+" dialog", "50000 "+cancel, "50000 "+photo+" focused")
 	if hr := c.invoke(shown[2]); failed(hr) {
 		t.Fatal(hresultError("Invoke", hr))
 	}
@@ -170,4 +181,48 @@ func TestUIACamera(t *testing.T) {
 	// The window closes while the camera shows.
 	press("mod+p")
 	c.waitForTree("50032 "+photo+" dialog", "50000 "+cancel, "50000 "+photo+" focused disabled")
+}
+
+// TestCameraFocusIsDrawn draws the photo camera over a white window and checks that the ring is around the button that has the keys, as an alert's is, and leaves the other as the focus moves.
+func TestCameraFocusIsDrawn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("opens a window")
+	}
+	stubCamera(t)
+	hwnd := startApp(t, "nsgo-camera-focus", func(*core.Scope) core.Node {
+		return core.View{Style: core.Style{FlexGrow: 1, Background: driver.RGB(0xffffff)}}
+	}, 600, 500)
+	var ring [2]point // on each button's ring, at the middle of its left side
+	var card point    // on the band under the preview, away from the buttons
+	band, focused := uint32(0xf3f3f3), uint32(0)
+	onMain(t, hwnd, func(w *window) {
+		w.EnableCamera()
+		w.takePhoto(driver.PickRequest{Limit: 1}, 1)
+		var client rect
+		getClientRect.Call(hwnd, uintptr(unsafe.Pointer(&client)))
+		size := w.point(client.Right, client.Bottom)
+		w.scanner.layout(driver.Size{Width: size.X, Height: size.Y})
+		for i, r := range []rectF{w.scanner.cancelBtn, w.scanner.shutterBtn} {
+			ring[i] = point{int32(float64(r.left-3) * w.scale), int32(float64((r.top+r.bottom)/2) * w.scale)}
+		}
+		card = point{int32(float64(w.scanner.band.left+20) * w.scale), ring[0].Y}
+		if w.env.Dark {
+			band, focused = 0x202020, 0xffffff
+		}
+	})
+	if c, ok := waitForPixel(t, hwnd, card.X, card.Y, band, 5*time.Second); !ok {
+		t.Fatalf("the camera's card is %06x, want %06x", c, band)
+	}
+	check := func(on int) {
+		t.Helper()
+		if c, ok := waitForPixel(t, hwnd, ring[on].X, ring[on].Y, focused, 3*time.Second); !ok {
+			t.Errorf("the ring around button %d is %06x, want %06x", on, c, focused)
+		}
+		if c, ok := waitForPixel(t, hwnd, ring[1-on].X, ring[1-on].Y, focused, 0); ok {
+			t.Errorf("button %d, which has no focus, has a ring of %06x", 1-on, c)
+		}
+	}
+	check(scanShutterButton)
+	postMessageW.Call(hwnd, wmKeyDown, vkTab, 1)
+	check(scanCancelButton)
 }

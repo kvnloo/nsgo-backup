@@ -239,6 +239,7 @@ type shownScanner struct {
 	pressed       bool
 	// shutterHover and shutterPressed are hover and pressed for TakePhoto's shutter.
 	shutterHover, shutterPressed bool
+	focus                        int // the index of the button that has the keys: scanCancelButton or scanShutterButton
 	restore                      *textInput
 	ownWindow                    bool
 	shown                        bool          // whether a frame has shown
@@ -278,7 +279,7 @@ func (w *window) takePhoto(r driver.PickRequest, id uint32) {
 		fail("camera access denied")
 		return
 	}
-	w.openCamera(&shownScanner{w: w, id: id, photo: &r})
+	w.openCamera(&shownScanner{w: w, id: id, photo: &r, focus: scanShutterButton})
 }
 
 // openCamera shows sc's card over the window and starts its capture, ending a camera already showing.
@@ -831,6 +832,11 @@ func (p *painter) drawScanner(size driver.Size) {
 		}
 	}
 	drawButton(sc.cancelBtn, sc.labelLayout, sc.hover, sc.pressed, text)
+	focused := sc.cancelBtn
+	if sc.focus == scanShutterButton {
+		focused = sc.shutterBtn
+	}
+	p.drawDialogFocus(focused)
 	if sc.photo != nil {
 		// The shutter is dimmed until a frame shows.
 		shutterText := text
@@ -928,18 +934,20 @@ func (w *window) scannerMouse(message uint32, at driver.Point) bool {
 	return true
 }
 
-// scannerKey handles keyboard input while a scanner overlay shows.
+// scannerKey handles keyboard input while a scanner overlay shows: the keys that move an alert's focus move it between TakePhoto's buttons, Return and Space press the focused one, and Escape cancels.
 func (w *window) scannerKey(vk uintptr) bool {
 	sc := w.scanner
 	if sc == nil {
 		return false
 	}
-	switch {
-	case sc.photo != nil && (vk == vkReturn || vk == vkSpace):
-		// The shutter is TakePhoto's default button.
-		w.shootPhoto(sc)
-	case vk == vkEscape || vk == vkReturn || vk == vkSpace:
+	switch vk {
+	case vkEscape:
 		w.finishScanner(sc, nil, "")
+	case vkReturn, vkSpace:
+		sc.pressButton(w, sc.focus)
+	default:
+		// The layout keeps Cancel on the left in both directions.
+		sc.focusButton(w, dialogFocusMoved(vk, sc.focus, len(sc.accessParts().buttons), false))
 	}
 	return true
 }

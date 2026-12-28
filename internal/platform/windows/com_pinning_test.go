@@ -441,7 +441,7 @@ func TestCameraCardIsTheOnlyUIADialog(t *testing.T) {
 		want  []string
 	}{
 		{&shownScanner{w: w, id: 1}, nil, []string{"Scan Code", cancel + " focused"}},
-		{&shownScanner{w: w, id: 2, photo: &driver.PickRequest{}}, &shownAlert{config: driver.AlertConfig{ID: 2, Title: "Alert"}, labels: []string{"OK"}},
+		{&shownScanner{w: w, id: 2, photo: &driver.PickRequest{}, focus: scanShutterButton}, &shownAlert{config: driver.AlertConfig{ID: 2, Title: "Alert"}, labels: []string{"OK"}},
 			[]string{"Take Photo", cancel, "Take Photo focused disabled"}},
 	} {
 		w.scanner, w.alert = tc.sc, tc.alert
