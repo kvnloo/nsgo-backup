@@ -68,6 +68,7 @@ type view struct {
 	access          accessState
 	accessCovered   bool // a modal covers it: assistive technology does not see it
 	parts           []canvasPart
+	menuAction      bool // widget has the menu.popup action (syncMenuAction)
 	focusable       bool
 	editorFocusable bool
 

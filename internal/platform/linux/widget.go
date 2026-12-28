@@ -350,6 +350,7 @@ func (w *window) dropWidget(v *view) {
 	forgetWidget(v.widget)
 	gObjectUnref(v.widget)
 	v.widget = 0
+	v.menuAction = false
 	v.allocated = false
 }
 
