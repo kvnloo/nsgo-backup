@@ -57,6 +57,8 @@ type webInput struct {
 	scrollReported bool
 	// quiet is where scrollInputTo put the textarea.
 	quiet *[2]float64
+	// glide is the wheel's over the textarea (wheel.go).
+	glide *glide
 	// inserting suppresses the synchronous DOM input event during ItemInsertText
 	// so insertInput reports one change and selection update after any fallback.
 	inserting bool
@@ -90,6 +92,7 @@ func (s *surface) setFieldElement(v *view, tag string) {
 		if in.fs.Composing() {
 			s.compose(v, false, "")
 		}
+		s.dropGlide(v)
 		value = v.inner.Get("value").String()
 		focused = v.inner.Equal(s.doc.Get("activeElement"))
 		selection = [3]any{v.inner.Get("selectionStart"), v.inner.Get("selectionEnd"), v.inner.Get("selectionDirection")}
@@ -124,6 +127,10 @@ func (s *surface) setFieldElement(v *view, tag string) {
 		setViewProps(v, in.props)
 	}
 	on := func(name string, fn func(e js.Value)) { in.listeners.on(el, name, fn) }
+	// Typing and selecting take over from the wheel's glide, whose next frame would scroll the caret away again.
+	for _, kind := range []string{"keydown", "pointerdown"} {
+		on(kind, func(js.Value) { s.dropGlide(v) })
+	}
 	on("input", func(js.Value) {
 		if in.inserting {
 			return
@@ -748,6 +755,7 @@ func (s *surface) scrollInputTo(v *view, to driver.Point, animated bool) {
 	if in == nil || in.config == nil || !in.config.Multiline || v.inner.IsUndefined() || v.inner.IsNull() {
 		return
 	}
+	s.dropGlide(v)
 	el := v.inner
 	_, maxY := s.inputScrollMetrics(v)
 	y := min(max(float64(to.Y), 0), float64(maxY))

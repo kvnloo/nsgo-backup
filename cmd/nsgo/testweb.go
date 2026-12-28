@@ -522,6 +522,24 @@ type webModifiers struct {
 	Control, Alt, Shift, Platform bool
 }
 
+// flags is m as the DevTools protocol's input events take it.
+func (m webModifiers) flags() int {
+	flags := 0
+	if m.Alt {
+		flags |= 1
+	}
+	if m.Control {
+		flags |= 2
+	}
+	if m.Platform {
+		flags |= 4
+	}
+	if m.Shift {
+		flags |= 8
+	}
+	return flags
+}
+
 // webOp is what the page asks the tool to do.
 type webOp struct {
 	ID        int          `json:"id"`
@@ -838,20 +856,7 @@ func (p *webPage) mouse(kind string, x, y float64, button string, buttons, click
 }
 
 func (p *webPage) mouseWith(kind string, x, y float64, button string, buttons, clicks int, mods webModifiers) error {
-	var flags int
-	if mods.Alt {
-		flags |= 1
-	}
-	if mods.Control {
-		flags |= 2
-	}
-	if mods.Platform {
-		flags |= 4
-	}
-	if mods.Shift {
-		flags |= 8
-	}
-	params := map[string]any{"type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": clicks, "modifiers": flags}
+	params := map[string]any{"type": kind, "x": x, "y": y, "button": button, "buttons": buttons, "clickCount": clicks, "modifiers": mods.flags()}
 	_, err := p.call("Input.dispatchMouseEvent", params)
 	return err
 }
@@ -1038,6 +1043,11 @@ func (p *webPage) do(op webOp, data *any) error {
 			time.Sleep(16 * time.Millisecond)
 		}
 		return nil
+	case "wheel":
+		// One turn of a mouse's wheel, as large as asked.
+		_, err := p.call("Input.dispatchMouseEvent", map[string]any{"type": "mouseWheel", "x": op.X, "y": op.Y,
+			"deltaX": op.DX, "deltaY": op.DY, "modifiers": op.Modifiers.flags()})
+		return err
 	case "type":
 		for _, r := range op.Text {
 			if r == '\n' {

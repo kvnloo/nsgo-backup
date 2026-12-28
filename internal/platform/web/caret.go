@@ -36,6 +36,7 @@ func (s *surface) revealInputCaret(v *view) {
 	if !el.Equal(s.doc.Get("activeElement")) || el.Get("selectionEnd").IsNull() {
 		return
 	}
+	s.dropGlide(v) // the wheel's next frame would scroll the caret away again
 	at := s.fieldCaret(v)
 	left, top := driver.Points(el.Get("clientLeft").Float()), driver.Points(el.Get("clientTop").Float())
 	right, bottom := left+driver.Points(el.Get("clientWidth").Float()), top+driver.Points(el.Get("clientHeight").Float())

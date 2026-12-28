@@ -2424,6 +2424,9 @@ func (s *surface) mount(b *driver.MountBatch) {
 				s.dropEase(v)
 				s.dropGlide(v)
 			}
+			if v.input != nil {
+				s.dropGlide(v)
+			}
 			if !vanishing { // a fading element keeps its rules until it is gone (vanish)
 				s.freeClasses(v)
 			}
@@ -4224,6 +4227,9 @@ func (s *surface) releaseView(v *view) {
 		v.sc.stopRaster()
 		v.sc.stopZoom()
 		s.dropEase(v)
+		s.dropGlide(v)
+	}
+	if v.input != nil {
 		s.dropGlide(v)
 	}
 	if v.bar != nil {
