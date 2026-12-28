@@ -409,6 +409,7 @@ type dv struct {
 	rowGeo          rowGeometry
 	geo             *core.Signal[int]
 	geoPending      bool
+	boxRef          core.Ref // on the box of the rows, mounted as long as the view
 	geoBumpCount    int
 	layoutRowsCount int
 	spanBuildCount  int
@@ -2104,14 +2105,13 @@ func (v *dv) relayout() {
 	v.geo.Update(func(n int) int { return n + 1 })
 }
 
-// scheduleGeoBump coalesces incremental annotation height updates within one
-// layout pass into a single geo signal bump.
+// scheduleGeoBump coalesces incremental annotation height updates within one layout pass into a single geo signal bump, once the pass's reports are all in. The bump is in the same commit, so the rows move with the annotation that grew, not a commit behind it.
 func (v *dv) scheduleGeoBump() {
 	if v.geoPending {
 		return
 	}
 	v.geoPending = true
-	v.cx.Post(func() {
+	v.boxRef.Measure(func(_, _ core.Bounds, _ bool) {
 		if !v.geoPending {
 			return
 		}
@@ -2134,6 +2134,7 @@ func (v *dv) box() core.Node {
 		},
 	}
 	return core.View{
+		Ref: &v.boxRef,
 		StyleFunc: func() core.Style {
 			v.rev.Get()
 			v.geo.Get()
