@@ -1061,6 +1061,12 @@ func (p *canvasPlayer) image(op *driver.DrawOp) {
 // drawImage draws surf, picWidth pixels wide and nat points in size, as op
 // places it.
 func (p *canvasPlayer) drawImage(op *driver.DrawOp, surf uintptr, picWidth int, nat driver.Size) {
+	p.drawImagePart(op, surf, picWidth, nat, 0, 0)
+}
+
+// drawImagePart draws as drawImage does a picture of which surf holds only
+// the pixels from column left, row top on.
+func (p *canvasPlayer) drawImagePart(op *driver.DrawOp, surf uintptr, picWidth int, nat driver.Size, left, top int) {
 	if surf == 0 || picWidth <= 0 {
 		return
 	}
@@ -1089,7 +1095,7 @@ func (p *canvasPlayer) drawImage(op *driver.DrawOp, surf uintptr, picWidth int, 
 		// The picture's pixels in the image's points.
 		k := float64(nat.Width) / float64(picWidth)
 		cairoScale(cr, k, k)
-		setPictureSource(cr, surf, op.Sampling())
+		setPictureSourceAt(cr, surf, op.Sampling(), float64(left), float64(top))
 		// Pad edge texels so bilinear scaling does not blend with transparent
 		// pixels outside the source surface; the clip above bounds the draw.
 		cairoPatternSetExtend(cairoGetSource(cr), 3) // CAIRO_EXTEND_PAD
