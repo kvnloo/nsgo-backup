@@ -2354,6 +2354,9 @@ func (s *surface) filterEvent(event objc.ID) objc.ID {
 	if !inputAllowed(event) {
 		return 0
 	}
+	if testInputFilter != nil {
+		event = scripted.place(event)
+	}
 	if s.window == 0 || s.engine == nil {
 		return event
 	}
