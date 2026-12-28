@@ -232,6 +232,23 @@ func TestScrollBetweenRowsCursor(t *testing.T) {
 	if !found {
 		t.Fatal("the composition is not drawn on the row past the viewport")
 	}
+	// The input method's caret, between the two letters: a bar as high as the row.
+	s.app.Post(func() {
+		v.sinkView().(core.Input).OnCompositionChange(core.Composition{Composing: true, Text: "ni", HasSelection: true, Selection: core.TextRange{Start: 1, End: 1}})
+	})
+	s.app.Settle()
+	s.between(s.end()-1, 5)
+	x, y := float32(v.caret.GetUntracked().Origin.X)+v.cellW, float32(caret.Origin.Y)
+	found = false
+	for _, c := range allTerminalCanvases(t, s.app) {
+		for i := range c.Ops {
+			op := &c.Ops[i]
+			found = found || op.Kind == driver.DrawRect && max(op.X-x, x-op.X, op.Y-y, y-op.Y, op.W-max(1, v.cellW/8), op.H-v.cellH, v.cellH-op.H) < 0.01
+		}
+	}
+	if !found {
+		t.Fatal("the composition's caret is not drawn on the row past the viewport")
+	}
 }
 
 // TestScrollRestsBetweenRows checks that the view stays between rows as the

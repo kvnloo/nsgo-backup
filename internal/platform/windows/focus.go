@@ -170,7 +170,16 @@ func (w *window) focusOnTyping(vk, lParam uintptr) bool {
 		return false
 	}
 	w.setFocus(v.field)
-	return vk != processKey && tsfKeyDown(w.originalVirtualKey(vk, lParam), lParam)
+	if vk == processKey {
+		return false
+	}
+	vk = w.originalVirtualKey(vk, lParam)
+	v.field.keyPressed(vk) // TSF tells only of the keys the loop takes
+	if !tsfKeyDown(vk, lParam) {
+		v.field.endKeyWait()
+		return false
+	}
+	return true
 }
 
 // typingField returns the view of the field that a key message starts typing into while nothing has the focus, nil when it starts none.

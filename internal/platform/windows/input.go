@@ -185,6 +185,8 @@ type textInput struct {
 	reTried bool
 	// reBaseline is RichEdit's text as last set or reported. RichEdit normalizes a value it is given (CRLF to LF), so comparing with field.State's text would report that as the user's edit.
 	reBaseline string
+	// wait is the key an input method has, and what waits for it.
+	wait keyWait
 }
 
 func newTextInput(w *window, v *view) *textInput {
@@ -315,6 +317,9 @@ func (in *textInput) reportRichEditText() bool {
 	}
 	if !reportRichEditChange(&in.fs, &in.reBaseline, in.model.text, in.re.isComposing()) {
 		return false
+	}
+	if !in.fs.Composing() {
+		in.endKeyWait() // the key's own edit, not a composition's end ahead of the next key
 	}
 	in.w.uiaValueChanged(in)
 	return true
@@ -1877,6 +1882,10 @@ func (in *textInput) insert(text string) {
 
 // selectRange is ItemSelection: start to end in UTF-16 units, clamped.
 func (in *textInput) selectRange(r driver.TextRange) {
+	if in.waitsForKey() {
+		in.wait.selection = &r
+		return
+	}
 	defer in.uiaSelectionMoved()
 	if re := in.ensureRichEdit(); re != nil {
 		in.syncFromRichEdit()
@@ -1943,6 +1952,7 @@ func (in *textInput) insertText(text string) {
 	if in == nil || !in.editable() {
 		return
 	}
+	in.endKeyWait()
 	in.endComposition(cpsComplete)
 	if re := in.ensureRichEdit(); re != nil {
 		in.syncFromRichEdit()
@@ -2044,6 +2054,9 @@ func (in *textInput) compose() {
 	if value, apply := in.fs.Compose(composing, text, sel, clauses, m.text); apply {
 		in.setText(value)
 	}
+	if composing {
+		in.endKeyWait()
+	}
 }
 
 // selectionColor, placeholderColor and caretColor are the config's, or
@@ -2136,8 +2149,17 @@ func (in *textInput) configure(c *driver.InputConfig) {
 }
 
 // setValue applies the engine's text unless the user edited it after
-// edit count; while the IME composes it waits for the composition's end.
+// edit count; while the IME composes it waits for the composition's end,
+// and while the IME has a key, for what the key does.
 func (in *textInput) setValue(text string, count uint32) {
+	if in.re != nil && in.re.tsfChanged {
+		// The value came ahead of wmTSFComposition: the composition it reports would lose its text to the value.
+		in.applyTSFComposition(false)
+	}
+	if in.waitsForKey() {
+		in.wait.value, in.wait.selection = &waitingValue{text, count}, nil
+		return
+	}
 	if in.fs.Value(text, count) {
 		in.setText(text)
 	}

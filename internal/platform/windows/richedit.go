@@ -143,6 +143,8 @@ type richEditHost struct {
 	tsfComposing          bool
 	tsfCurrent            *tsfComposition
 	tsfChanged, tsfPosted bool
+	// tsfKeys hears of the keys the input method gets.
+	tsfKeys *tsfKeySink
 
 	// suppressNotify silences re-entrant TxNotify callbacks while NSGo applies programmatic text/selection/config updates to RichEdit.
 	suppressNotify int
@@ -450,6 +452,7 @@ func (h *richEditHost) focusGain(imeEnabled bool) {
 		h.imeActive = true
 	}
 	h.adviseTSF()
+	h.adviseKeys()
 }
 
 // focusLose deactivates the windowless RichEdit's TSF focus, IME context,
@@ -467,6 +470,7 @@ func (h *richEditHost) focusLose() {
 	// the field to apply, before RichEdit gives up TSF's focus.
 	h.terminateTSFComposition()
 	h.unadviseTSF()
+	h.unadviseKeys()
 	h.sendMessage(wmKillFocus, 0, 0)
 	if h.imeActive {
 		h.sendMessage(wmImeSetContext, 0, iscShowUIAll&^iscShowUIComposit)
