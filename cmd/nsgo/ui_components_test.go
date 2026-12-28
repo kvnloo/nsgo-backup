@@ -286,6 +286,8 @@ func TestUISubpackageComponentsCopyIntoScratchModule(t *testing.T) {
 		"locales/zh-Hant.yaml",
 		"native_test.go",
 		"nsgo-copy.yaml",
+		"perf_bench_test.go",
+		"perf_parity_test.go",
 		"reasoning.go",
 		"reasoning_test.go",
 		"submit_test.go",
@@ -302,8 +304,8 @@ func TestUISubpackageComponentsCopyIntoScratchModule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse chat %s: %v", copyRecordName, err)
 	}
-	if len(chatRec.Files) != 25 || !slices.Equal(chatRec.Generated, []string{"locales/catalog_gen.go"}) {
-		t.Fatalf("chat %s files=%d generated=%v, want 25 files and [locales/catalog_gen.go]", copyRecordName, len(chatRec.Files), chatRec.Generated)
+	if len(chatRec.Files) != 27 || !slices.Equal(chatRec.Generated, []string{"locales/catalog_gen.go"}) {
+		t.Fatalf("chat %s files=%d generated=%v, want 27 files and [locales/catalog_gen.go]", copyRecordName, len(chatRec.Files), chatRec.Generated)
 	}
 
 	// Run the copied chat tests with nsgo test completely offline.
