@@ -1563,6 +1563,8 @@ type scrollNode struct {
 	appDragging   bool
 	hasAppDragEnd bool
 	appDragEndSeq uint32
+	// anchorPastStart is Scroll.AnchorContentPastStart.
+	anchorPastStart bool
 	// edge pins a vertical scroll view to start or end while estimated content
 	// settles after a jump or desktop Home/End key (edgepin.go).
 	edge              *edgePin
@@ -3894,7 +3896,7 @@ func (t *Tree) mountScroll(cx *Scope, parent *node, v Scroll) {
 	t.setRef(n, v.Ref)
 	t.scrolls = append(t.scrolls, n)
 	sc := &scrollNode{config: driver.ScrollConfig{Horizontal: v.Horizontal, HideIndicator: v.HideIndicator}, effects: v.EdgeEffects,
-		ownBar: v.Bar, hideIndicator: v.HideIndicator, flexContent: v.FlexContent}
+		ownBar: v.Bar, hideIndicator: v.HideIndicator, flexContent: v.FlexContent, anchorPastStart: v.AnchorContentPastStart}
 	sc.Epoch = &t.pageEpoch
 	n.ownExtra().scroll = sc
 	t.bindScrollSpec(cx, n, scrollSpec{behavior: v.Behavior, behaviorFunc: v.BehaviorFunc, offset: v.ContentOffset,

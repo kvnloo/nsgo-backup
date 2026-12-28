@@ -162,6 +162,7 @@ const (
 	epScrollBehavior
 	epContentOffset
 	epAnchorContent
+	epAnchorContentPastStart
 	epEdgeEffects
 	epRefreshing
 	epMinZoomScale
@@ -527,6 +528,9 @@ func PropScrollBehavior(b ScrollBehavior) ElementProp {
 func PropContentOffset(pt Point) ElementProp { return ElementProp{kind: epContentOffset, val: pt} }
 func PropAnchorContent(v bool) ElementProp {
 	return ElementProp{kind: epAnchorContent, num: boolNum(v)}
+}
+func PropAnchorContentPastStart(v bool) ElementProp {
+	return ElementProp{kind: epAnchorContentPastStart, num: boolNum(v)}
 }
 func PropEdgeEffects(e EdgeEffects) ElementProp {
 	return ElementProp{kind: epEdgeEffects, val: e}
@@ -1998,6 +2002,12 @@ func (t *Tree) applyElementProp(cx *Scope, n *node, prop ElementProp) elemDirty 
 				}
 			}
 		}
+		return 0
+	case epAnchorContentPastStart:
+		if n.kind != driver.KindScroll {
+			return 0
+		}
+		n.scroll.anchorPastStart = prop.num != 0
 		return 0
 	case epEdgeEffects:
 		if n.kind != driver.KindScroll {
