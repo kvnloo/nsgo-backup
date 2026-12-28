@@ -208,23 +208,37 @@ func ReleaseBatchDrawings(b *MountBatch) {
 // internal stacks) so subsequent frames record without heap allocations. A
 // drawing handed to a platform must not be reset while the platform still reads it.
 func (d *Drawing) Reset() {
-	clear(d.Ops)
+	if d.shaded {
+		clear(d.Ops)
+	}
 	d.Ops = d.Ops[:0]
-	clear(d.Images)
-	d.Images = d.Images[:0]
+	if len(d.Images) > 0 {
+		clear(d.Images)
+		d.Images = d.Images[:0]
+	}
 	d.Sprites = d.Sprites[:0]
 	d.Vertices = d.Vertices[:0]
 	d.Slots = d.Slots[:0]
-	clear(d.Nodes)
-	d.Nodes = d.Nodes[:0]
-	clear(d.ViewPaints)
-	d.ViewPaints = d.ViewPaints[:0]
-	clear(d.texts)
-	d.texts = d.texts[:0]
-	clear(d.gradients)
-	d.gradients = d.gradients[:0]
-	clear(d.dashes)
-	d.dashes = d.dashes[:0]
+	if len(d.Nodes) > 0 {
+		clear(d.Nodes)
+		d.Nodes = d.Nodes[:0]
+	}
+	if len(d.ViewPaints) > 0 {
+		clear(d.ViewPaints)
+		d.ViewPaints = d.ViewPaints[:0]
+	}
+	if len(d.texts) > 0 {
+		clear(d.texts)
+		d.texts = d.texts[:0]
+	}
+	if len(d.gradients) > 0 {
+		clear(d.gradients)
+		d.gradients = d.gradients[:0]
+	}
+	if len(d.dashes) > 0 {
+		clear(d.dashes)
+		d.dashes = d.dashes[:0]
+	}
 	d.spans = d.spans[:0]
 	d.Resolution = 0
 	d.Upscale = 0
@@ -242,10 +256,14 @@ func (d *Drawing) Reset() {
 	d.textAlign = 0
 	d.textAlignSet = false
 	d.textBaseline = BaselineAlphabetic
-	clear(d.saved)
-	d.saved = d.saved[:0]
-	clear(d.fontFamilies)
-	d.fontFamilies = d.fontFamilies[:0]
+	if len(d.saved) > 0 {
+		clear(d.saved)
+		d.saved = d.saved[:0]
+	}
+	if len(d.fontFamilies) > 0 {
+		clear(d.fontFamilies)
+		d.fontFamilies = d.fontFamilies[:0]
+	}
 	d.usesCurrent = false
 	d.usesPalette = false
 }
@@ -1647,9 +1665,17 @@ func (d *Drawing) pathOp(o DrawOp) *Drawing {
 	return d
 }
 
+// stateOp records a state-only op that never touches the current path, never
+// paints, and carries no colors, images, gradients, shaders, or text.
+func (d *Drawing) stateOp(o DrawOp) *Drawing {
+	d.noBind = false
+	d.Ops = append(d.Ops, o)
+	return d
+}
+
 func (d *Drawing) Save() *Drawing {
 	d.saved = append(d.saved, savedDrawing{d.sampling, d.colorSpace, d.shader, d.textRendering, d.dither, d.textAlign, d.textAlignSet, d.textBaseline})
-	return d.op(DrawOp{Kind: DrawSave})
+	return d.stateOp(DrawOp{Kind: DrawSave})
 }
 
 func (d *Drawing) Restore() *Drawing {
@@ -1659,7 +1685,7 @@ func (d *Drawing) Restore() *Drawing {
 		d.saved = d.saved[:n-1]
 		d.sampling, d.colorSpace, d.shader, d.textRendering, d.dither, d.textAlign, d.textAlignSet, d.textBaseline = s.sampling, s.colorSpace, s.shader, s.textRendering, s.dither, s.textAlign, s.textAlignSet, s.textBaseline
 	}
-	return d.op(DrawOp{Kind: DrawRestore})
+	return d.stateOp(DrawOp{Kind: DrawRestore})
 }
 
 // SetImageSmoothing selects how subsequent image draws scale raster images.
@@ -1682,25 +1708,25 @@ func (d *Drawing) SetColorSpace(cs ImageColorSpace) *Drawing {
 }
 
 func (d *Drawing) Translate(x, y float32) *Drawing {
-	return d.op(DrawOp{Kind: DrawTranslate, X: x, Y: y})
+	return d.stateOp(DrawOp{Kind: DrawTranslate, X: x, Y: y})
 }
 
-func (d *Drawing) Scale(x, y float32) *Drawing { return d.op(DrawOp{Kind: DrawScale, X: x, Y: y}) }
+func (d *Drawing) Scale(x, y float32) *Drawing { return d.stateOp(DrawOp{Kind: DrawScale, X: x, Y: y}) }
 
 func (d *Drawing) Rotate(radians float32) *Drawing {
-	return d.op(DrawOp{Kind: DrawRotate, X1: radians})
+	return d.stateOp(DrawOp{Kind: DrawRotate, X1: radians})
 }
 
 // Transform multiplies the transform by the matrix that maps (x, y) to
 // (a*x + c*y + e, b*x + d*y + f), as the web's transform.
 func (d *Drawing) Transform(a, b, c, dd, e, f float32) *Drawing {
-	return d.op(DrawOp{Kind: DrawTransform, X1: a, Y1: b, X2: c, Y2: dd, X: e, Y: f})
+	return d.stateOp(DrawOp{Kind: DrawTransform, X1: a, Y1: b, X2: c, Y2: dd, X: e, Y: f})
 }
 
 // SetTransform replaces the transform with that matrix, as the web's
 // setTransform.
 func (d *Drawing) SetTransform(a, b, c, dd, e, f float32) *Drawing {
-	return d.op(DrawOp{Kind: DrawSetTransform, X1: a, Y1: b, X2: c, Y2: dd, X: e, Y: f})
+	return d.stateOp(DrawOp{Kind: DrawSetTransform, X1: a, Y1: b, X2: c, Y2: dd, X: e, Y: f})
 }
 
 // ResetTransform goes back to the canvas's own coordinates.
@@ -1911,10 +1937,18 @@ func (d *Drawing) restorePath() {
 	d.Restore()
 }
 
-func (d *Drawing) SetFillColor(c Color) *Drawing { return d.op(DrawOp{Kind: DrawFillColor, Color: c}) }
+func (d *Drawing) SetFillColor(c Color) *Drawing {
+	if c.IsDeferred() {
+		d.noteColor(c)
+	}
+	return d.stateOp(DrawOp{Kind: DrawFillColor, Color: c})
+}
 
 func (d *Drawing) SetStrokeColor(c Color) *Drawing {
-	return d.op(DrawOp{Kind: DrawStrokeColor, Color: c})
+	if c.IsDeferred() {
+		d.noteColor(c)
+	}
+	return d.stateOp(DrawOp{Kind: DrawStrokeColor, Color: c})
 }
 
 // FillFromView fills with the canvas view's Fill style, inherited as CSS
@@ -1982,20 +2016,22 @@ func (g *CanvasGradient) first() Color {
 	return g.Stops[0].Color
 }
 
-func (d *Drawing) SetLineWidth(w float32) *Drawing { return d.op(DrawOp{Kind: DrawLineWidth, W: w}) }
+func (d *Drawing) SetLineWidth(w float32) *Drawing {
+	return d.stateOp(DrawOp{Kind: DrawLineWidth, W: w})
+}
 
 func (d *Drawing) SetLineCap(c LineCap) *Drawing {
-	return d.op(DrawOp{Kind: DrawLineCap, attr: uint8(c)})
+	return d.stateOp(DrawOp{Kind: DrawLineCap, attr: uint8(c)})
 }
 
 func (d *Drawing) SetLineJoin(j LineJoin) *Drawing {
-	return d.op(DrawOp{Kind: DrawLineJoin, attr: uint8(j)})
+	return d.stateOp(DrawOp{Kind: DrawLineJoin, attr: uint8(j)})
 }
 
 // SetMiterLimit sets how far miter joins reach, in line widths; 10 by
 // default.
 func (d *Drawing) SetMiterLimit(limit float32) *Drawing {
-	return d.op(DrawOp{Kind: DrawMiterLimit, W: limit})
+	return d.stateOp(DrawOp{Kind: DrawMiterLimit, W: limit})
 }
 
 // SetLineDash dashes strokes with lengths of dash and gap in turn, an odd
@@ -2007,36 +2043,41 @@ func (d *Drawing) SetLineDash(lengths ...float32) *Drawing {
 		}
 	}
 	if len(lengths) == 0 {
-		return d.op(DrawOp{Kind: DrawLineDash})
+		return d.stateOp(DrawOp{Kind: DrawLineDash})
 	}
 	dash := LineDash(slices.Clone(lengths))
 	if len(dash)%2 == 1 {
 		dash = append(dash, dash...)
 	}
-	return d.op(DrawOp{Kind: DrawLineDash, data: d.addDash(&dash)})
+	return d.stateOp(DrawOp{Kind: DrawLineDash, data: d.addDash(&dash)})
 }
 
 // SetLineDashOffset starts the dashes offset into their pattern.
 func (d *Drawing) SetLineDashOffset(offset float32) *Drawing {
-	return d.op(DrawOp{Kind: DrawLineDashOffset, W: offset})
+	return d.stateOp(DrawOp{Kind: DrawLineDashOffset, W: offset})
 }
 
 // SetAlpha sets the global alpha applied to later drawing until the next
 // SetAlpha or Restore, as the web's globalAlpha: calling it again replaces
 // the current alpha rather than multiplying it. Alpha starts at 1, and Save
 // and Restore keep this setting.
-func (d *Drawing) SetAlpha(alpha float32) *Drawing { return d.op(DrawOp{Kind: DrawAlpha, X1: alpha}) }
+func (d *Drawing) SetAlpha(alpha float32) *Drawing {
+	return d.stateOp(DrawOp{Kind: DrawAlpha, X1: alpha})
+}
 
 // SetComposite sets how later drawing mixes with the canvas.
 func (d *Drawing) SetComposite(c CompositeOp) *Drawing {
-	return d.op(DrawOp{Kind: DrawComposite, attr: uint8(c)})
+	return d.stateOp(DrawOp{Kind: DrawComposite, attr: uint8(c)})
 }
 
 // SetShadow shadows later drawing in color, offset by dx, dy and blurred
 // by blur (twice the Gaussian's deviation), in the canvas's own points
 // whatever the transform. A transparent color draws none.
 func (d *Drawing) SetShadow(color Color, dx, dy, blur float32) *Drawing {
-	return d.op(DrawOp{Kind: DrawShadow, Color: color, X: dx, Y: dy, X1: max(blur, 0)})
+	if color.IsDeferred() {
+		d.noteColor(color)
+	}
+	return d.stateOp(DrawOp{Kind: DrawShadow, Color: color, X: dx, Y: dy, X1: max(blur, 0)})
 }
 
 // SetTextAlign sets where later texts sit along the point they are drawn
@@ -2045,7 +2086,7 @@ func (d *Drawing) SetShadow(color Color, dx, dy, blur float32) *Drawing {
 func (d *Drawing) SetTextAlign(a TextAlign) *Drawing {
 	d.textAlign = a
 	d.textAlignSet = true
-	return d.op(DrawOp{Kind: DrawTextAlign, attr: uint8(a)})
+	return d.stateOp(DrawOp{Kind: DrawTextAlign, attr: uint8(a)})
 }
 
 // SetTextRendering sets how later texts' glyphs are placed, as the web's
@@ -2072,7 +2113,7 @@ func (d *Drawing) SetDither(on bool) *Drawing {
 // drawn at sits on.
 func (d *Drawing) SetTextBaseline(b TextBaseline) *Drawing {
 	d.textBaseline = b
-	return d.op(DrawOp{Kind: DrawTextBaseline, attr2: uint8(b)})
+	return d.stateOp(DrawOp{Kind: DrawTextBaseline, attr2: uint8(b)})
 }
 
 // FillText draws text at (x, y), placed by the text alignment and

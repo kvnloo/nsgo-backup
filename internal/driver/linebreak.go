@@ -30,6 +30,9 @@ const (
 
 // BreakingSpace reports whether a line may break after r under LineBreakSpaces: white space but the no-break spaces, and the zero width space, which is there to break lines.
 func BreakingSpace(r rune) bool {
+	if r < 0x80 {
+		return r == ' ' || (r >= '\t' && r <= '\r')
+	}
 	switch r {
 	case '\u00a0', '\u2007', '\u202f':
 		return false
@@ -44,6 +47,14 @@ func lineGlue(r rune) bool { return r == '\u2060' || r == '\ufeff' }
 
 // nextCluster returns the end of the cluster of text that starts at byte i: a grapheme cluster, with those a word joiner ties to it.
 func nextCluster(text string, i int) int {
+	// ASCII fast path: under UAX #29, two consecutive ASCII bytes never combine
+	// except CR+LF, and neither can be a word joiner or combining mark.
+	if i < len(text) {
+		b0 := text[i]
+		if b0 < 0x80 && b0 != '\r' && (i+1 == len(text) || text[i+1] < 0x80) {
+			return i + 1
+		}
+	}
 	for {
 		it := graphemes.FromString(text[i:])
 		if !it.Next() {
@@ -63,9 +74,10 @@ func nextCluster(text string, i int) int {
 
 // clusterEnds returns where the clusters of text[start:end] end.
 func clusterEnds(text string, start, end int) []int {
-	var ends []int
+	ends := make([]int, 0, end-start)
+	sub := text[:end]
 	for i := start; i < end; {
-		i = nextCluster(text[:end], i)
+		i = nextCluster(sub, i)
 		ends = append(ends, i)
 	}
 	return ends
@@ -159,20 +171,41 @@ func wrapParagraph(b LineBreak, out []WrappedLine, text string, start, end int, 
 	// before it.
 	var stops []int
 	if b == LineBreakAnywhere {
-		for _, e := range clusterEnds(para, start, end) {
-			if r, _ := utf8.DecodeRuneInString(para[e:]); e == end || !BreakingSpace(r) {
+		stops = make([]int, 0, end-start)
+		for i := start; i < end; {
+			e := nextCluster(para, i)
+			if e == end {
+				stops = append(stops, e)
+			} else if para[e] < 0x80 {
+				if !BreakingSpace(rune(para[e])) {
+					stops = append(stops, e)
+				}
+			} else if r, _ := utf8.DecodeRuneInString(para[e:]); !BreakingSpace(r) {
 				stops = append(stops, e)
 			}
+			i = e
 		}
 	} else {
+		stops = make([]int, 0, max((end-start)/6, 8))
 		space := false
-		for i, r := range para[start:] {
-			if s := BreakingSpace(r); s != space {
+		for i := start; i < end; {
+			var s bool
+			var n int
+			if para[i] < 0x80 {
+				s = BreakingSpace(rune(para[i]))
+				n = 1
+			} else {
+				var r rune
+				r, n = utf8.DecodeRuneInString(para[i:])
+				s = BreakingSpace(r)
+			}
+			if s != space {
 				if space {
-					stops = append(stops, start+i)
+					stops = append(stops, i)
 				}
 				space = s
 			}
+			i += n
 		}
 		stops = append(stops, end)
 	}
@@ -230,7 +263,14 @@ func WrapText(b LineBreak, text string, advances []Points, limit, indent, tab Po
 	if limit.IsAuto() {
 		return WrapLines(b, text, func(int, int, bool) bool { return true })
 	}
-	sums := make([]float64, len(advances)+1)
+	var sumBuf [256]float64
+	var sums []float64
+	if len(advances) < len(sumBuf) {
+		sums = sumBuf[:len(advances)+1]
+		sums[0] = 0
+	} else {
+		sums = make([]float64, len(advances)+1)
+	}
 	for i, w := range advances {
 		sums[i+1] = sums[i] + float64(w)
 	}
