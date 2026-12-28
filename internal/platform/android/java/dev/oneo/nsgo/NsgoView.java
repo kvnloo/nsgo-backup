@@ -10453,7 +10453,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         info.getExtras().putParcelableArray(AccessibilityNodeInfo.EXTRA_DATA_TEXT_CHARACTER_LOCATION_KEY, boxes);
     }
 
-    private void orderAccessibilityChildren(ViewGroup container, Node parent, ArrayList<View> outChildren,
+    private void orderAccessibilityChildren(View container, Node parent, ArrayList<View> outChildren,
             java.util.function.Consumer<ArrayList<View>> superAdd) {
         if (parent == null || parent.treeOrder == null || parent.treeOrder.length == 0) {
             superAdd.accept(outChildren);
