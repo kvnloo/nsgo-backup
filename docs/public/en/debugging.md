@@ -140,6 +140,8 @@ profile hello "/home/me/hello/build/**" flags=(unconfined) {
 
 For local development with trusted pages only, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` turns the sandbox off.
 
+A container under Docker's default seccomp profile, or a system with user namespaces turned off, stops the sandbox the same way.
+
 ## DevTools
 
 ```sh
