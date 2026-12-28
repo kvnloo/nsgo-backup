@@ -670,6 +670,8 @@ type writer struct {
 	popupAnchor bool
 	// layoutContinue is set for a runtime that negotiated featLayoutContinue (ItemFrame).
 	layoutContinue bool
+	// imageSize is set for a runtime that negotiated featImageSize (writeDrawImageFlags).
+	imageSize bool
 }
 
 func (w *writer) byte(b byte)            { w.buf = append(w.buf, b) }

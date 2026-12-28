@@ -89,6 +89,8 @@ const (
 	featLineBreak uint64 = 1 << 34
 	// featLayoutContinue marks a runtime that reads frameContinues for a frame's transition and turns the motion the view is in toward the frame (NsgoView.setFrame); without it the frame ends the motion.
 	featLayoutContinue uint64 = 1 << 36
+	// featImageSize marks a runtime that reads the size in points a canvas image declares, after the flags of DrawImage, DrawVertices and DrawAtlas when drawImageSized is set in them (CanvasNode.Picture.at); without it the image's pixels and the density its name gives measure it.
+	featImageSize uint64 = 1 << 42
 
 	supportedProtocolFeatures uint64 = featExtendedMessages |
 		featBulkTransfer |
@@ -126,7 +128,8 @@ const (
 		featCompositionDetail |
 		featPopupAnchor |
 		featLineBreak |
-		featLayoutContinue
+		featLayoutContinue |
+		featImageSize
 )
 
 // errIncompatibleProtocol wraps protocol version negotiation failures so callers
@@ -254,7 +257,7 @@ func negotiateHandshake(localVersion, localMinVersion uint32, localFeatures uint
 	features := localFeatures & req.Features
 	if negotiated < 2 {
 		// Legacy v1 protocol does not negotiate v2 extensions.
-		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe | featCompositionDetail | featPopupAnchor | featLineBreak | featLayoutContinue
+		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe | featCompositionDetail | featPopupAnchor | featLineBreak | featLayoutContinue | featImageSize
 	}
 	reply.Status = handshakeAccepted
 	reply.NegotiatedVersion = negotiated
