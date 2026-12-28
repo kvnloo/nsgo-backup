@@ -3,6 +3,7 @@ package flow
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -31,8 +32,8 @@ func TestHitSpatialIndexMatchesLinearScan(t *testing.T) {
 
 		linearHit := func(p core.Point) int {
 			gx, gy := float64(p.X), float64(p.Y)
-			for i := len(v.nodes) - 1; i >= 0; i-- {
-				w, h := v.nodes[i].width, v.nodes[i].height
+			for i, v0 := range slices.Backward(v.nodes) {
+				w, h := v0.width, v0.height
 				if x, y := v.result.x[i], v.result.y[i]; gx >= x && gx <= x+w && gy >= y && gy <= y+h {
 					return i
 				}
