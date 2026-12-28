@@ -748,3 +748,56 @@ func TestTouchLongPressAndSweepShowsTextLoupe(t *testing.T) {
 		t.Fatalf("loupe stayed open after releasing rich editor long-press sweep: %+v", app.TextLoupe)
 	}
 }
+
+// Around a short word the handles overlap, the end's on top: a finger takes the one whose middle is nearer.
+func TestTouchHandlesOfAShortWord(t *testing.T) {
+	for _, edge := range []string{"start", "end"} {
+		s := session(t, "one hi two\n")
+		app := nsgotest.Start(t, view(s), phone(core.OSIOS))
+		app.Settle()
+		app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 6))
+		if got := selected(s); got != "hi" {
+			t.Fatalf("long press selected %q, want hi", got)
+		}
+		top := app.Find("id:rich-editor-selection-handle-end")
+		at := pageOrigin(app.Find("id:rich-editor-selection-handle-" + edge))
+		at.X += top.Frame.Size.Width/2 - pageOrigin(top).X
+		at.Y += top.Frame.Size.Height/2 - pageOrigin(top).Y
+		to, want := core.Points(-60), "one hi"
+		if edge == "end" {
+			to, want = 60, "hi two"
+		}
+		finger := app.Touch("id:rich-editor-selection-handle-end", at)
+		finger.Move(core.Point{X: at.X + to, Y: at.Y})
+		finger.Lift()
+		if got := selected(s); got != want {
+			t.Errorf("the finger on the %s dragged to %q, want %q", edge, got, want)
+		}
+	}
+}
+
+// The handles a double tap brings up cover a short word: the third tap, which lands on one, still selects the paragraph, and a later one reopens the edit menu.
+func TestTouchTapOnAHandleIsATapOfTheText(t *testing.T) {
+	s := session(t, "one hi two\n")
+	app := nsgotest.Start(t, view(s), phone(core.OSAndroid))
+	app.Settle()
+	at := contentPoint(t, app, s, 6)
+	app.PressAt("id:rich-editor-content", at)
+	app.PressAt("id:rich-editor-content", at)
+	if got := selected(s); got != "hi" {
+		t.Fatalf("double tap selected %q, want hi", got)
+	}
+	handle := "id:rich-editor-selection-handle-start"
+	size := app.Find(handle).Frame.Size
+	middle := core.Point{X: size.Width / 2, Y: size.Height / 2}
+	app.Touch(handle, middle).Lift()
+	if got := selected(s); got != "one hi two" {
+		t.Fatalf("triple tap ending on a handle selected %q, want the paragraph", got)
+	}
+	app.CloseEditMenu()
+	app.Advance(time.Second)
+	app.Touch(handle, middle).Lift()
+	if got := selected(s); got != "one hi two" || app.EditMenu == nil {
+		t.Fatalf("a tap on a handle left %q selected, its menu open: %v", got, app.EditMenu != nil)
+	}
+}
