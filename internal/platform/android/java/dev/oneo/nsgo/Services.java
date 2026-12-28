@@ -972,17 +972,61 @@ final class Services {
         return files;
     }
 
+    /**
+     * Copies what another app dropped into a directory of its own in the cache, on a worker thread while the drop's
+     * permissions last, and returns the copies' paths. What cannot be read, such as a folder, is left out.
+     */
+    static List<String> copyDropped(Context context, List<Uri> uris) {
+        List<String> paths = new ArrayList<>();
+        ContentResolver resolver = context.getContentResolver();
+        File dir = null;
+        for (Uri uri : uris) {
+            File to = null;
+            try {
+                if (!IncomingShare.granted(context, uri)) continue;
+                if (dir == null) dir = filesDir(context, "drop");
+                String mime = resolver.getType(uri);
+                String name = Protocol.fileName(rawName(resolver, uri),
+                        mime == null ? null : android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime));
+                to = new File(dir, name);
+                for (int n = 2; to.exists(); n++) to = new File(dir, n + " " + name);
+                copy(resolver, uri, to);
+                paths.add(to.getAbsolutePath());
+            } catch (IOException | RuntimeException e) {
+                android.util.Log.w("NsgoFileDrop", "cannot read a dropped file", e);
+                if (to != null) to.delete();
+            }
+        }
+        if (dir != null && paths.isEmpty()) remove(dir);
+        return paths;
+    }
+
+    /** Deletes what copyDropped copied. */
+    static void discardDropped(List<String> paths) {
+        for (String path : paths) {
+            File file = new File(path);
+            file.delete();
+            // Fails until the last one is deleted.
+            file.getParentFile().delete();
+        }
+    }
+
     /** A document's name as the user saw it, safe as a file name. */
     private static String displayName(ContentResolver resolver, Uri uri) {
+        String name = rawName(resolver, uri);
+        if (name != null) name = Protocol.sanitizeField(name.replace('/', '_').replace('\0', '_')).trim();
+        return name == null || name.isEmpty() || name.equals(".") || name.equals("..") ? "file" : name;
+    }
+
+    /** A document's name as its provider gives it, or the URI's last segment. */
+    private static String rawName(ContentResolver resolver, Uri uri) {
         String name = null;
         try (Cursor c = resolver.query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst() && !c.isNull(0)) name = c.getString(0);
         } catch (RuntimeException e) {
             // A provider without the column leaves the URI's last segment.
         }
-        if (name == null) name = uri.getLastPathSegment();
-        if (name != null) name = Protocol.sanitizeField(name.replace('/', '_').replace('\0', '_')).trim();
-        return name == null || name.isEmpty() || name.equals(".") || name.equals("..") ? "file" : name;
+        return name == null ? uri.getLastPathSegment() : name;
     }
 
     /**

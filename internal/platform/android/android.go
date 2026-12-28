@@ -803,6 +803,8 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 				ev.Data, ev.Text = readPaste(ev.Text, data), ""
 			case driver.EventClipboard:
 				readClipboard(&ev, data)
+			case driver.EventFileDrop:
+				ev.URIs, ev.Text = readDropped(ev.Text, s.pickCacheDir()), ""
 			case driver.EventPick:
 				ev.Data, ev.Index = readPicked(data, s.pickCacheDir(), ev.Index), 0
 			case driver.EventSpeak:

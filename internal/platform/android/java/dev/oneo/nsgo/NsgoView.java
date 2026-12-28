@@ -5107,6 +5107,53 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return true;
     }
 
+    /** Files dragged in from other apps, over what in the surface takes no drag itself. */
+    private final FileDrop fileDrop = new FileDrop(new FileDrop.Host() {
+        @Override public boolean listens() {
+            for (int i = 0; i < nodes.size(); i++) {
+                if (nodes.valueAt(i).has(Protocol.EVENT_FILE_DROP)) return true;
+            }
+            return false;
+        }
+
+        @Override public View target(float x, float y) {
+            for (Node n = touchHit(NsgoView.this, x, y); n != null; n = n.up) {
+                if (n.has(Protocol.EVENT_FILE_DROP)) return n.disabled || coveredByModal(n.view) ? null : n.view;
+                if (n.view instanceof Layer) return null;
+            }
+            return null;
+        }
+
+        @Override public boolean report(View target, int kind, String data) {
+            Node n = byView.get(target);
+            if (n == null || nodes.get(n.id) != n || !n.has(Protocol.EVENT_FILE_DROP)) return false;
+            NsgoView.this.report(n, kind, 0, 0, data);
+            return true;
+        }
+
+        @Override public android.view.DragAndDropPermissions permissions(android.view.DragEvent e) {
+            Activity activity = activity();
+            return activity == null ? null : activity.requestDragAndDropPermissions(e);
+        }
+
+        @Override public List<String> copy(List<android.net.Uri> uris) {
+            return Services.copyDropped(getContext().getApplicationContext(), uris);
+        }
+
+        @Override public void discard(List<String> copies) {
+            Services.discardDropped(copies);
+        }
+
+        @Override public void post(Runnable r) {
+            // Unlike the view's own post, this runs while it is out of its window too.
+            new Handler(Looper.getMainLooper()).post(r);
+        }
+    });
+
+    @Override public boolean onDragEvent(android.view.DragEvent e) {
+        return fileDrop.onDrag(e);
+    }
+
     /** The frontmost node hit on the current ACTION_DOWN / ACTION_POINTER_DOWN while dispatching it. */
     private Node downHit;
     private boolean checkingDownHit;

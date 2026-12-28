@@ -22,13 +22,13 @@ import (
 // disable or read-only (#1563), in-place focused setValue, and native
 // Editable.replace selection replacement (InputField.insertText, #4599).
 func TestInputFieldCompositionEndsBeforeBlur(t *testing.T) {
-	runJavaAlgorithm(t, "inputfield", "InputFieldCheck", nil, "Protocol", "HardwareKeys", "InputField", "SelectionColors", "NumberKeys", "NumericChars")
+	runJavaAlgorithm(t, "inputfield", "InputFieldCheck", nil, "Protocol", "HardwareKeys", "InputField", "SelectionColors", "NumberKeys", "NumericChars", "FileDrop")
 }
 
 // TestInputFieldEdits runs InputEditsCheck: the edits InputField takes, the
 // keys and pastes it reports, and props that go back to the theme's.
 func TestInputFieldEdits(t *testing.T) {
-	runJavaAlgorithm(t, "inputfield", "InputEditsCheck", nil, "Protocol", "HardwareKeys", "InputField", "SelectionColors", "NumberKeys", "NumericChars")
+	runJavaAlgorithm(t, "inputfield", "InputEditsCheck", nil, "Protocol", "HardwareKeys", "InputField", "SelectionColors", "NumberKeys", "NumericChars", "FileDrop")
 }
 
 // TestCaretAfterMatchesDriver runs InputField.caretAfter over every caret in
@@ -70,7 +70,7 @@ func TestCaretAfterMatchesDriver(t *testing.T) {
 		}
 	}
 	input := append(binary.BigEndian.AppendUint32(nil, count), in.Bytes()...)
-	got := strings.Fields(string(runJavaAlgorithm(t, "inputfield", "CaretCheck", input, "Protocol", "HardwareKeys", "InputField", "SelectionColors", "NumberKeys", "NumericChars")))
+	got := strings.Fields(string(runJavaAlgorithm(t, "inputfield", "CaretCheck", input, "Protocol", "HardwareKeys", "InputField", "SelectionColors", "NumberKeys", "NumericChars", "FileDrop")))
 	if len(got) != len(want) {
 		t.Fatalf("Java answered %d of %d cases", len(got), len(want))
 	}

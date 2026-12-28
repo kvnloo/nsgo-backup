@@ -1631,9 +1631,28 @@ func readPicked(data, cacheDir string, maxFiles int) []driver.PickedFile {
 	return files
 }
 
+// readDropped reads the file: URLs of what an EventFileDrop drops from the
+// paths of the copies Java made, one per line. A path outside
+// <cacheDir>/nsgo-files/drop* is dropped.
+func readDropped(data, cacheDir string) []string {
+	var uris []string
+	for line := range strings.SplitSeq(data, "\n") {
+		if p, ok := copiedPath(cacheDir, "drop", line); ok {
+			uris = append(uris, (&url.URL{Scheme: "file", Path: p}).String())
+		}
+	}
+	return uris
+}
+
 // pickedCachePath verifies that p names a file directly inside Java's pick
 // cache (<cacheDir>/nsgo-files/pick*/*) and returns its cleaned POSIX path.
 func pickedCachePath(cacheDir, p string) (string, bool) {
+	return copiedPath(cacheDir, "pick", p)
+}
+
+// copiedPath is p's cleaned path where it names a file directly inside a
+// directory Java made for copies (<cacheDir>/nsgo-files/<prefix>*/*).
+func copiedPath(cacheDir, prefix, p string) (string, bool) {
 	if cacheDir == "" || p == "" || strings.ContainsAny(p, "\x00\r\n\t") || strings.ContainsAny(cacheDir, "\x00\r\n\t") {
 		return "", false
 	}
@@ -1642,13 +1661,12 @@ func pickedCachePath(cacheDir, p string) (string, bool) {
 	}
 	base := path.Join(path.Clean(cacheDir), "nsgo-files")
 	clean := path.Clean(p)
-	prefix := base + "/"
-	if !strings.HasPrefix(clean, prefix) {
+	rel, ok := strings.CutPrefix(clean, base+"/")
+	if !ok {
 		return "", false
 	}
-	rel := strings.TrimPrefix(clean, prefix)
 	sub, name, ok := strings.Cut(rel, "/")
-	if !ok || !strings.HasPrefix(sub, "pick") || name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
+	if !ok || !strings.HasPrefix(sub, prefix) || name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return "", false
 	}
 	return clean, true

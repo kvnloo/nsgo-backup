@@ -1550,6 +1550,27 @@ final class Protocol {
                 .append('\n');
     }
 
+    /**
+     * The name a file from another app gets in a directory of ours: name, with no separators, control characters or
+     * special names that would leave it, an extension if it has none and no longer than file systems take.
+     */
+    static String fileName(String name, String extension) {
+        String clean = name == null ? "" : name.replaceAll("[/\\\\\\p{Cntrl}]", "_").trim();
+        if (clean.isEmpty() || clean.equals(".") || clean.equals("..")) clean = "file";
+        if (extension != null && !extension.isEmpty() && clean.lastIndexOf('.') <= 0) clean += '.' + extension;
+        // 255 bytes is the most a name takes; leave some for a number that tells two of one name apart.
+        int dot = clean.lastIndexOf('.');
+        String end = dot > 0 && clean.length() - dot <= 16 ? clean.substring(dot) : "";
+        String stem = clean.substring(0, Math.min(clean.length() - end.length(), 240));
+        // Half a surrogate pair has no UTF-8, which would name another file to Go.
+        stem = new String(stem.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+        end = new String(end.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
+        while ((stem + end).getBytes(StandardCharsets.UTF_8).length > 240) {
+            stem = stem.substring(0, stem.offsetByCodePoints(stem.length(), -1));
+        }
+        return stem + end;
+    }
+
     /** Replaces tab and line-break characters so an untrusted field cannot split or forge records. */
     static String sanitizeField(String s) {
         if (s == null) return "";
