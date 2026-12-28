@@ -1259,7 +1259,7 @@ func (c *canvasPlayer) image(op *driver.DrawOp) {
 		return
 	}
 	if imgSrc.Offscreen != nil {
-		e := c.p.offscreenBitmap(c.v, imgSrc.Offscreen)
+		e := c.offscreen(imgSrc.Offscreen)
 		if e == nil || e.bitmap == nil {
 			return
 		}

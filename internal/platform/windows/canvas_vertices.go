@@ -30,7 +30,7 @@ func (c *canvasPlayer) vertices(op *driver.DrawOp) {
 	case src.Pixels != nil:
 		texture = canvasmesh.RGBA(src.Pixels, src.Size)
 	case src.Offscreen != nil:
-		e := c.p.offscreenBitmap(c.v, src.Offscreen)
+		e := c.offscreen(src.Offscreen)
 		if e == nil || e.bitmap == nil {
 			return
 		}
