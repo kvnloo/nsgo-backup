@@ -146,6 +146,11 @@ func TestEveryCopyWritesHTMLBesideText(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			if tc.env.Idiom == core.IdiomPhone {
+				NeedsPhone(t)
+			} else {
+				NeedsDesktop(t)
+			}
 			s := testFullSession(t, "one **two**\n")
 			app := nsgotest.Start(t, func(*core.Scope) core.Node {
 				return View{Editor: s, AutoFocus: true, Style: core.Style{Width: core.Pt(400), Height: core.Pt(300)}}

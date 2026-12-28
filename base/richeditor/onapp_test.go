@@ -1,6 +1,47 @@
 package richeditor
 
-import "github.com/nsgo-dev/nsgo/nsgotest"
+import (
+	"strings"
+	"testing"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+// targetPhone is the OS of the phone target the tests run on; ok is false on others and headless.
+func targetPhone() (os core.OS, ok bool) {
+	switch target := nsgotest.Target(); {
+	case target == "android":
+		return core.OSAndroid, true
+	case strings.HasPrefix(target, "ios"):
+		return core.OSIOS, true
+	}
+	return "", false
+}
+
+// NeedsPhone skips t on a target that is no phone: a test's environment leaves a target its OS and idiom, and touch selection, its handles and the system's edit menu are a phone's.
+func NeedsPhone(t testing.TB) {
+	t.Helper()
+	if _, ok := targetPhone(); nsgotest.Target() != "" && !ok {
+		t.Skipf("touch selection and the edit menu are a phone's: %s has none", nsgotest.Target())
+	}
+}
+
+// NeedsDesktop skips t on a phone target, which has no right clicks and no context menu of the app's.
+func NeedsDesktop(t testing.TB) {
+	t.Helper()
+	if _, ok := targetPhone(); ok {
+		t.Skipf("a desktop's mouse and keyboard: %s has none", nsgotest.Target())
+	}
+}
+
+// NeedsOS skips t, a case of os, on the target of another phone.
+func NeedsOS(t testing.TB, os core.OS) {
+	t.Helper()
+	if target, ok := targetPhone(); ok && target != os {
+		t.Skipf("another phone's case: the target is %s", nsgotest.Target())
+	}
+}
 
 // OnApp returns what read returns on app's goroutine: a session a view shows
 // belongs to the app's graph, which on a target the platform's engine owns.

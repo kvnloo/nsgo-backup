@@ -399,8 +399,14 @@ func TestInputAccessoryAndFileDrops(t *testing.T) {
 }
 
 func TestTableGripPressReachesTheApp(t *testing.T) {
-	for name, env := range map[string]nsgotest.Option{"desktop": desktop(), "phone": phone(core.OSIOS)} {
+	for _, name := range []string{"desktop", "phone"} {
 		t.Run(name, func(t *testing.T) {
+			env := desktop()
+			if name == "phone" {
+				env = phone(t, core.OSIOS)
+			} else {
+				richeditor.NeedsDesktop(t)
+			}
 			s := session(t, "Before\n\n| a | b |\n| --- | --- |\n| c | d |\n")
 			var got []richeditor.TableMenu
 			app := nsgotest.Start(t, view(s, func(v *richeditor.View) {
@@ -515,7 +521,7 @@ func TestWideTableBordersReachItsLastColumn(t *testing.T) {
 
 func TestTouchHandleFollowsTheFingerAsThePageScrolls(t *testing.T) {
 	s := session(t, lines(20))
-	app := nsgotest.Start(t, inPage(sized(s, "rich", core.Style{})), phone(core.OSAndroid))
+	app := nsgotest.Start(t, inPage(sized(s, "rich", core.Style{})), phone(t, core.OSAndroid))
 	app.Settle()
 	app.LongPressAt("id:rich-editor-content", core.Point{X: 5, Y: 10})
 	caret, _ := richeditor.PageCoordsIn(app, s, s.State().Selection.To(), 1)

@@ -11,7 +11,10 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func phone(os core.OS) nsgotest.Option {
+// phone is os's phone. A target keeps its own OS and idiom, and a desktop has no touch selection, handles or edit menu to test.
+func phone(t *testing.T, os core.OS) nsgotest.Option {
+	t.Helper()
+	richeditor.NeedsPhone(t)
 	return nsgotest.Environment(core.Environment{OS: os, Idiom: core.IdiomPhone})
 }
 
@@ -44,7 +47,7 @@ func pageOrigin(v *nsgotest.View) core.Point {
 
 func TestTouchTapCaretAndEditMenuToggle(t *testing.T) {
 	s := session(t, "hello world\n")
-	app := nsgotest.Start(t, view(s), phone(core.OSIOS))
+	app := nsgotest.Start(t, view(s), phone(t, core.OSIOS))
 	app.Settle()
 
 	// First tap places the caret without handles or edit menu.
@@ -100,8 +103,9 @@ func TestTouchDoubleAndTripleTapSelectWithHandlesAndMenu(t *testing.T) {
 		{"Android", core.OSAndroid, "Select all"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			richeditor.NeedsOS(t, tc.os)
 			s := session(t, "quick brown fox\n\nsecond paragraph\n")
-			app := nsgotest.Start(t, view(s), phone(tc.os))
+			app := nsgotest.Start(t, view(s), phone(t, tc.os))
 			app.Clipboard = "clip"
 			app.Settle()
 
@@ -148,7 +152,7 @@ func TestTouchDoubleAndTripleTapSelectWithHandlesAndMenu(t *testing.T) {
 
 func TestTouchLongPressWordBlankAndSweep(t *testing.T) {
 	s := session(t, "quick brown fox\n")
-	app := nsgotest.Start(t, view(s), phone(core.OSIOS))
+	app := nsgotest.Start(t, view(s), phone(t, core.OSIOS))
 	app.Settle()
 
 	// Long press on "brown" selects it, shows handles, and opens menu on lift.
@@ -164,7 +168,7 @@ func TestTouchLongPressWordBlankAndSweep(t *testing.T) {
 	}
 
 	// Long press on blank space far right of the line places caret with no handles.
-	blankPt := core.Point{X: 450, Y: brownPt.Y}
+	blankPt := core.Point{X: 300, Y: brownPt.Y}
 	app.LongPressAt("id:rich-editor-content", blankPt)
 	if !s.State().Selection.Empty() {
 		t.Fatalf("long press on blank space selected %q, want caret", selected(s))
@@ -208,7 +212,7 @@ func TestTouchLongPressWordBlankAndSweep(t *testing.T) {
 
 func TestTouchDragHandlesAcrossBlocksAndCrossing(t *testing.T) {
 	s := session(t, "alpha beta gamma\n\ndelta epsilon\n")
-	app := nsgotest.Start(t, view(s), phone(core.OSAndroid))
+	app := nsgotest.Start(t, view(s), phone(t, core.OSAndroid))
 	app.Settle()
 
 	// Select "beta" via long press.
@@ -273,7 +277,7 @@ func TestTouchDragHandleAcrossInlineLeaf(t *testing.T) {
 					Children: []core.Node{core.Text{ContentFunc: func() string { return p.Node().AttrStr("label") }}}}
 			},
 		}
-	}), phone(core.OSIOS))
+	}), phone(t, core.OSIOS))
 	app.Settle()
 
 	// Long press "hi" (after the mention + space: pos 3..5).
@@ -307,7 +311,7 @@ func TestTouchDragHandleAcrossInlineLeaf(t *testing.T) {
 
 func TestTouchEditMenuActionsAndReadOnly(t *testing.T) {
 	s := session(t, "one two three\n")
-	app := nsgotest.Start(t, view(s), phone(core.OSIOS))
+	app := nsgotest.Start(t, view(s), phone(t, core.OSIOS))
 	app.Settle()
 
 	// Select "two" via double tap.
@@ -342,7 +346,7 @@ func TestTouchEditMenuActionsAndReadOnly(t *testing.T) {
 	if app.Exists("id:rich-editor-selection-handle-start") {
 		t.Fatal("handles stayed after Cut")
 	}
-	if !s.Run(richeditor.Undo) || s.Text() != "one two three" {
+	if !richeditor.OnApp(app, func() bool { return s.Run(richeditor.Undo) }) || s.Text() != "one two three" {
 		t.Fatalf("undo after Cut left %q", s.Text())
 	}
 
@@ -372,10 +376,11 @@ func TestTouchEditMenuActionsAndReadOnly(t *testing.T) {
 	}
 
 	// Read-only editor: offers Copy and Select All, never Cut or Paste.
-	s.SetEditable(false)
-	app.Settle()
 	app.Clipboard = "something"
-	s.Dispatch(s.State().Tr().SetSelection(richeditor.TextSelectionAt(s.State().Doc, 1, 1)))
+	app.Post(func() {
+		s.SetEditable(false)
+		s.Dispatch(s.State().Tr().SetSelection(richeditor.TextSelectionAt(s.State().Doc, 1, 1)))
+	})
 	app.Settle()
 	app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 3))
 	if app.EditMenu == nil {
@@ -391,7 +396,7 @@ func TestTouchEditMenuActionsAndReadOnly(t *testing.T) {
 
 func TestTouchEditMenuFollowsEditableChanges(t *testing.T) {
 	s := session(t, "one two three\n")
-	app := nsgotest.Start(t, view(s), phone(core.OSIOS))
+	app := nsgotest.Start(t, view(s), phone(t, core.OSIOS))
 	app.Settle()
 	app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 6))
 	for _, editable := range []bool{false, true, false} {
@@ -416,7 +421,7 @@ func TestTouchEditMenuFollowsEditableChanges(t *testing.T) {
 func TestTouchSelectionDropsOnEditProgrammaticMoveAndBlur(t *testing.T) {
 	s := session(t, "hello world\n")
 	var ref richeditor.Ref
-	app := nsgotest.Start(t, view(s, func(v *richeditor.View) { v.Ref = &ref }), phone(core.OSIOS))
+	app := nsgotest.Start(t, view(s, func(v *richeditor.View) { v.Ref = &ref }), phone(t, core.OSIOS))
 	app.Settle()
 
 	pt := contentPoint(t, app, s, 3)
@@ -463,6 +468,7 @@ func TestDesktopDoesNotOpenTouchHandlesOrEditMenu(t *testing.T) {
 }
 
 func TestTouchTapInsideEditorKeepsFocusWithoutBlur(t *testing.T) {
+	richeditor.NeedsPhone(t)
 	s := session(t, "hello world\n")
 	focuses, blurs := 0, 0
 	app := nsgotest.Start(t, view(s, func(v *richeditor.View) {
@@ -516,7 +522,7 @@ func TestTouchLongPressKeepsItsWordWhileTheContentMovesUnderIt(t *testing.T) {
 		// The page around the editor scrolls, as when a keyboard the press brings up moves it.
 		return core.Scroll{Ref: &page, Style: core.Style{Height: core.Pt(320)}, Children: []core.Node{
 			editor(cx), core.View{Style: core.Style{Height: core.Pt(400)}}}}
-	}, phone(core.OSAndroid))
+	}, phone(t, core.OSAndroid))
 	app.Settle()
 
 	at := contentPoint(t, app, s, 9)
@@ -525,7 +531,7 @@ func TestTouchLongPressKeepsItsWordWhileTheContentMovesUnderIt(t *testing.T) {
 	if got := selected(s); got != "bravo" {
 		t.Fatalf("hold selected %q, want bravo", got)
 	}
-	page.ScrollTo(core.Point{Y: 60}, false)
+	app.Post(func() { page.ScrollTo(core.Point{Y: 60}, false) })
 	app.Settle()
 	// The finger stays where it pressed: its small moves sweep nothing.
 	finger.Move(core.Point{X: at.X + 2, Y: at.Y + 1})
@@ -538,96 +544,70 @@ func TestTouchLongPressKeepsItsWordWhileTheContentMovesUnderIt(t *testing.T) {
 	}
 }
 
-func TestTouchConfinedEditorFocusesOnTapAndLongPress(t *testing.T) {
-	confined := func(s *richeditor.Session, ref *richeditor.Ref) func(*core.Scope) core.Node {
-		return func(cx *core.Scope) core.Node {
-			return core.View{Style: core.Style{Width: core.Pt(500), Height: core.Pt(300)}, Children: []core.Node{
-				core.Func(func(cx *core.Scope) core.Node {
-					cx.Confine()
-					return richeditor.View{Editor: s, Ref: ref, TestID: "rich", Label: "Doc",
-						Style: core.Style{Width: core.Pt(500), Height: core.Pt(300)}}
-				}),
-			}}
+// confinedApp runs check on each phone with an editor in a confined view, which a Focus of the app's without the user's input does not reach. A phone target shows one app a test, so each check is a test of its own.
+func confinedApp(t *testing.T, check func(t *testing.T, app *nsgotest.App, s *richeditor.Session)) {
+	for name, os := range map[string]core.OS{"iOS": core.OSIOS, "Android": core.OSAndroid} {
+		t.Run(name, func(t *testing.T) {
+			richeditor.NeedsOS(t, os)
+			s := session(t, "quick brown fox\n")
+			var ref richeditor.Ref
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				return core.View{Style: core.Style{Width: core.Pt(500), Height: core.Pt(300)}, Children: []core.Node{
+					core.Func(func(cx *core.Scope) core.Node {
+						cx.Confine()
+						return richeditor.View{Editor: s, Ref: &ref, TestID: "rich", Label: "Doc",
+							Style: core.Style{Width: core.Pt(500), Height: core.Pt(300)}}
+					}),
+				}}
+			}, phone(t, os))
+			app.Settle()
+			app.Post(func() { ref.Focus() })
+			app.Settle()
+			if app.Find("role:textbox").Focused {
+				t.Fatal("programmatic Focus focused a confined editor without user activation")
+			}
+			check(t, app, s)
+		})
+	}
+}
+
+func TestTouchConfinedEditorFocusesOnTap(t *testing.T) {
+	confinedApp(t, func(t *testing.T, app *nsgotest.App, s *richeditor.Session) {
+		app.PressAt("id:rich-editor-content", contentPoint(t, app, s, 9))
+		if !app.Find("role:textbox").Focused {
+			t.Fatal("first tap did not focus confined editor")
 		}
-	}
+		if !s.State().Selection.Empty() || s.State().Selection.Head() != 9 {
+			t.Fatalf("selection %+v, want caret at 9", s.State().Selection)
+		}
+	})
+}
 
-	for _, tc := range []struct {
-		name string
-		os   core.OS
-	}{
-		{"iOS", core.OSIOS},
-		{"Android", core.OSAndroid},
-	} {
-		t.Run(tc.name+"/tap", func(t *testing.T) {
-			s := session(t, "quick brown fox\n")
-			var ref richeditor.Ref
-			app := nsgotest.Start(t, confined(s, &ref), phone(tc.os))
-			app.Settle()
+func TestTouchConfinedEditorFocusesOnLongPress(t *testing.T) {
+	confinedApp(t, func(t *testing.T, app *nsgotest.App, s *richeditor.Session) {
+		app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 9))
+		if !app.Find("role:textbox").Focused {
+			t.Fatal("first long press did not focus confined editor")
+		}
+		if got := selected(s); got != "brown" {
+			t.Fatalf("long press selected %q, want brown", got)
+		}
+		if app.EditMenu == nil {
+			t.Fatal("long press did not open edit menu")
+		}
+	})
+}
 
-			app.Post(func() { ref.Focus() })
-			app.Settle()
-			if app.Find("role:textbox").Focused {
-				t.Fatal("programmatic Focus focused a confined editor without user activation")
-			}
-
-			pt := contentPoint(t, app, s, 9)
-			app.PressAt("id:rich-editor-content", pt)
-			if !app.Find("role:textbox").Focused {
-				t.Fatal("first tap did not focus confined editor")
-			}
-			if !s.State().Selection.Empty() || s.State().Selection.Head() != 9 {
-				t.Fatalf("selection %+v, want caret at 9", s.State().Selection)
-			}
-		})
-
-		t.Run(tc.name+"/longPressWord", func(t *testing.T) {
-			s := session(t, "quick brown fox\n")
-			var ref richeditor.Ref
-			app := nsgotest.Start(t, confined(s, &ref), phone(tc.os))
-			app.Settle()
-
-			app.Post(func() { ref.Focus() })
-			app.Settle()
-			if app.Find("role:textbox").Focused {
-				t.Fatal("programmatic Focus focused a confined editor without user activation")
-			}
-
-			pt := contentPoint(t, app, s, 9)
-			app.LongPressAt("id:rich-editor-content", pt)
-			if !app.Find("role:textbox").Focused {
-				t.Fatal("first long press did not focus confined editor")
-			}
-			if got := selected(s); got != "brown" {
-				t.Fatalf("long press selected %q, want brown", got)
-			}
-			if app.EditMenu == nil {
-				t.Fatal("long press did not open edit menu")
-			}
-		})
-
-		t.Run(tc.name+"/longPressBlank", func(t *testing.T) {
-			s := session(t, "quick brown fox\n")
-			var ref richeditor.Ref
-			app := nsgotest.Start(t, confined(s, &ref), phone(tc.os))
-			app.Settle()
-
-			app.Post(func() { ref.Focus() })
-			app.Settle()
-			if app.Find("role:textbox").Focused {
-				t.Fatal("programmatic Focus focused a confined editor without user activation")
-			}
-
-			pt := contentPoint(t, app, s, 9)
-			blankPt := core.Point{X: 450, Y: pt.Y}
-			app.LongPressAt("id:rich-editor-content", blankPt)
-			if !app.Find("role:textbox").Focused {
-				t.Fatal("blank-space long press did not focus confined editor")
-			}
-			if !s.State().Selection.Empty() {
-				t.Fatalf("blank-space long press selected %q, want caret", selected(s))
-			}
-		})
-	}
+func TestTouchConfinedEditorFocusesOnLongPressOfBlankSpace(t *testing.T) {
+	confinedApp(t, func(t *testing.T, app *nsgotest.App, s *richeditor.Session) {
+		app.LongPressAt("id:rich-editor-content", core.Point{X: 300, Y: contentPoint(t, app, s, 9).Y})
+		if !app.Find("role:textbox").Focused {
+			t.Fatal("blank-space long press did not focus confined editor")
+		}
+		if !s.State().Selection.Empty() {
+			t.Fatalf("blank-space long press selected %q, want caret", selected(s))
+		}
+	})
 }
 
 func TestTouchBubbleMenuLeavesTheHandlesFree(t *testing.T) {
@@ -637,7 +617,7 @@ func TestTouchBubbleMenuLeavesTheHandlesFree(t *testing.T) {
 			return core.View{Style: core.Style{Padding: core.All(80)}, Children: []core.Node{richeditor.View{Editor: s, BubbleMenuPlacement: place, BubbleMenu: func() core.Node {
 				return core.View{Style: core.Style{Width: core.Pt(60), Height: core.Pt(20)}}
 			}}}}
-		}, phone(core.OSIOS))
+		}, phone(t, core.OSIOS))
 		app.Settle()
 		at := contentPoint(t, app, s, 15)
 		app.PressAt("id:rich-editor-content", at)
@@ -661,7 +641,7 @@ func TestTouchHandleDragShowsAndHidesTextLoupe(t *testing.T) {
 		return core.View{Style: core.Style{Padding: core.All(40)}, Children: []core.Node{
 			richeditor.View{Editor: s, Style: core.Style{Width: core.Pt(320), Height: core.Pt(160), FontSize: 16}},
 		}}
-	}, phone(core.OSIOS))
+	}, phone(t, core.OSIOS))
 	app.Settle()
 
 	at := contentPoint(t, app, s, 8) // inside "beta"
@@ -710,7 +690,7 @@ func TestTouchLongPressAndSweepShowsTextLoupe(t *testing.T) {
 		return core.View{Style: core.Style{Padding: core.All(40)}, Children: []core.Node{
 			richeditor.View{Editor: s, Style: core.Style{Width: core.Pt(320), Height: core.Pt(160), FontSize: 16}},
 		}}
-	}, phone(core.OSIOS))
+	}, phone(t, core.OSIOS))
 	app.Settle()
 
 	atBeta := contentPoint(t, app, s, 8)
@@ -753,7 +733,7 @@ func TestTouchLongPressAndSweepShowsTextLoupe(t *testing.T) {
 func TestTouchHandlesOfAShortWord(t *testing.T) {
 	for _, edge := range []string{"start", "end"} {
 		s := session(t, "one hi two\n")
-		app := nsgotest.Start(t, view(s), phone(core.OSIOS))
+		app := nsgotest.Start(t, view(s), phone(t, core.OSIOS))
 		app.Settle()
 		app.LongPressAt("id:rich-editor-content", contentPoint(t, app, s, 6))
 		if got := selected(s); got != "hi" {
@@ -779,7 +759,7 @@ func TestTouchHandlesOfAShortWord(t *testing.T) {
 // The handles a double tap brings up cover a short word: the third tap, which lands on one, still selects the paragraph, and a later one reopens the edit menu.
 func TestTouchTapOnAHandleIsATapOfTheText(t *testing.T) {
 	s := session(t, "one hi two\n")
-	app := nsgotest.Start(t, view(s), phone(core.OSAndroid))
+	app := nsgotest.Start(t, view(s), phone(t, core.OSAndroid))
 	app.Settle()
 	at := contentPoint(t, app, s, 6)
 	app.PressAt("id:rich-editor-content", at)
