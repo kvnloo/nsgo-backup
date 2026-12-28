@@ -1028,7 +1028,7 @@ final class Text {
                 paint.setFlags(paint.getFlags() & ~(Paint.UNDERLINE_TEXT_FLAG | Paint.STRIKE_THRU_TEXT_FLAG));
                 return;
             }
-            paint.setColor(style.color);
+            paint.setColor(opaque ? style.color | 0xff000000 : style.color);
             paint.setFlags(style.paintFlags(paint.getFlags()));
         }
     }
@@ -1038,6 +1038,9 @@ final class Text {
      * black, without decoration lines, whatever its color.
      */
     static boolean coverage;
+
+    /** Set while TextNode draws text an animated color fills: every run draws opaque, as the fill keeps only the alpha it finds. */
+    static boolean opaque;
 
     /**
      * Marks a hidden span in the laid-out text: measured in its own font metrics so wrapping, alignment and hit testing match visible text, skipped as TextNode draws (drawLines), and left out of copies.
