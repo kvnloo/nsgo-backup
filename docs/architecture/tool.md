@@ -433,4 +433,4 @@ Errors classify by Go type (`*googlePlayError`, `*appStoreError`, `*oauthTokenEr
 
 ## Verification
 
-`go test ./cmd/nsgo/apk` checks the APK and, when `apksigner` is installed, its signature.
+`go test ./cmd/nsgo/apk` checks the APK and, when `apksigner` is installed, its signature. The package also packs an app of its own Java, without NSGo's runtime: a manifest that declares no `NsgoActivity` gains no `SensorRegionReceiver`, and a `<provider>` keeps the authority it sets, `<package>.nsgo.files` going to the first that sets none, as the runtime's does.

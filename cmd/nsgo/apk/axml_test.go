@@ -559,6 +559,7 @@ func TestFrameworkAttributeIDs(t *testing.T) {
 		"shortcutShortLabel":          0x01010529,
 		"shortcutLongLabel":           0x0101052a,
 		"action":                      0x0101002d,
+		"targetActivity":              0x01010202,
 		"targetPackage":               0x01010021,
 		"targetClass":                 0x0101002f,
 		"data":                        0x0101002e,

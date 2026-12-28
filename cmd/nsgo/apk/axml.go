@@ -150,8 +150,9 @@ type attrSpec struct {
 	parse func(string) (uint32, error)
 }
 
-// androidAttrs are the attributes the runtime's manifest uses. An
-// attribute missing here fails the build instead of being dropped.
+// androidAttrs are the attributes the runtime's manifest uses, and those
+// a manifest without the runtime needs besides. An attribute missing here
+// fails the build instead of being dropped.
 var androidAttrs = map[string]attrSpec{
 	"includeFontPadding":  {16843103, typeBool, parseBool},
 	"appComponentFactory": {16844154, typeString, nil},
@@ -214,6 +215,7 @@ var androidAttrs = map[string]attrSpec{
 	"shortcutShortLabel":          {0x01010529, typeReference, parseResourceID},
 	"shortcutLongLabel":           {0x0101052a, typeReference, parseResourceID},
 	"action":                      {0x0101002d, typeString, nil},
+	"targetActivity":              {0x01010202, typeString, nil},
 	"targetPackage":               {0x01010021, typeString, nil},
 	"targetClass":                 {0x0101002f, typeString, nil},
 	"data":                        {0x0101002e, typeString, nil},
@@ -301,8 +303,11 @@ var softInputModes = map[string]uint32{
 	"adjustNothing":      0x30,
 }
 
-// EncodeManifest turns the runtime's readable manifest into the binary XML
-// an APK carries, with the app's package, version and label set.
+// EncodeManifest turns a readable manifest, the runtime's or that of an app
+// without NSGo's runtime, into the binary XML an APK carries, with the app's
+// package, version and label set. Only a manifest that declares the runtime's
+// NsgoActivity gains the runtime's SensorRegionReceiver, and a provider keeps
+// the authority it names: the first that names none gets <package>.nsgo.files.
 func EncodeManifest(template []byte, m Manifest) ([]byte, error) {
 	root, err := appManifest(template, m)
 	if err != nil {
@@ -351,7 +356,7 @@ func encodeXML(root *node, icon bool) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// appManifest is the runtime's manifest with m filled in.
+// appManifest is template, the runtime's manifest or an app's own, with m filled in.
 func appManifest(template []byte, m Manifest) (*node, error) {
 	if err := validPackage(m.Package); err != nil {
 		return nil, err
@@ -413,9 +418,13 @@ func appManifest(template []byte, m Manifest) (*node, error) {
 		setAttr(meta, androidNS, "value", m.PlayGamesServerClientID)
 		app.kids = append(app.kids, meta)
 	}
-	if p := child(app, "provider"); p != nil {
-		// Each app's provider needs an authority of its own.
-		setAttr(p, androidNS, "authorities", m.Package+".nsgo.files")
+	for _, p := range app.kids {
+		if p.name.Local == "provider" && !hasAttr(p, androidNS, "authorities") {
+			// Each app's provider needs an authority of its own. It follows the provider's name, as an App Bundle keeps the attributes' order.
+			authority := xml.Attr{Name: xml.Name{Space: androidNS, Local: "authorities"}, Value: m.Package + ".nsgo.files"}
+			p.attrs = slices.Insert(p.attrs, min(1, len(p.attrs)), authority)
+			break
+		}
 	}
 	if m.Icon != nil {
 		setAttr(app, androidNS, "icon", iconResource)
@@ -555,10 +564,13 @@ func appManifest(template []byte, m Manifest) (*node, error) {
 		}
 		app.kids = append(app.kids, job)
 	}
-	receiver := &node{name: xml.Name{Local: "receiver"}}
-	setAttr(receiver, androidNS, "name", SensorRegionReceiver)
-	setAttr(receiver, androidNS, "exported", "false")
-	app.kids = append(app.kids, receiver)
+	if slices.ContainsFunc(app.kids, func(n *node) bool { return n.name.Local == "activity" && slices.Contains(n.attrs, launcher) }) {
+		// A manifest without NsgoActivity is of an app without the runtime, whose dex has no such class.
+		receiver := &node{name: xml.Name{Local: "receiver"}}
+		setAttr(receiver, androidNS, "name", SensorRegionReceiver)
+		setAttr(receiver, androidNS, "exported", "false")
+		app.kids = append(app.kids, receiver)
+	}
 	if m.Overlay {
 		service := foregroundService(OverlayService, "specialUse")
 		property := &node{name: xml.Name{Local: "property"}}
@@ -1109,6 +1121,10 @@ func child(n *node, name string) *node {
 		}
 	}
 	return nil
+}
+
+func hasAttr(n *node, space, name string) bool {
+	return slices.ContainsFunc(n.attrs, func(a xml.Attr) bool { return a.Name.Space == space && a.Name.Local == name })
 }
 
 // setAttr replaces an attribute's value, or adds the attribute.
