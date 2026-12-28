@@ -156,7 +156,7 @@ type Tree struct {
 	orientationErrors []*screenErrorHandler
 	anim              animations
 	layoutAnim        *LayoutAnimation
-	layoutAnimOwner   *Scope
+	layoutAnimEnds    []layoutAnimEnd
 	layoutEnds        map[uint64]func() bool
 	layoutEndSeq      uint64
 	fontScale         float32

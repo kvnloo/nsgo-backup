@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -201,5 +202,63 @@ func TestAnimateLayoutOnEndAccountsForPhaseDelaysAndDurations(t *testing.T) {
 	h.drain()
 	if len(ended) != 1 || ended[0] != 0 {
 		t.Fatalf("reduced-motion OnEnd = %v, want [0]", ended)
+	}
+}
+
+func TestAnimateLayoutRunsEveryOnEnd(t *testing.T) {
+	var wide *Signal[bool]
+	var root, inner *Scope
+	var ended []string
+	var start time.Time
+	h := newHost(t, Size{Width: 200, Height: 200}, func(s *Scope) Node {
+		root = s
+		wide = NewSignal(s, false)
+		return View{
+			StyleFunc: func() Style {
+				if wide.Get() {
+					return Style{Width: Pt(120)}
+				}
+				return Style{Width: Pt(40)}
+			},
+			Children: []Node{Show{When: func() bool { return true }, Then: func(s *Scope) Node {
+				inner = s
+				return View{}
+			}}},
+		}
+	})
+	h.commit()
+	animate := func(s *Scope, name string, d time.Duration) {
+		s.AnimateLayout(LayoutAnimation{
+			Update: &LayoutTransition{Curve: LayoutLinear, Duration: d},
+			OnEnd:  func() { ended = append(ended, name+" "+h.clock.Now().Sub(start).String()) },
+		})
+	}
+	start = h.clock.Now()
+	animate(inner, "first", 500*time.Millisecond)
+	animate(root, "second", 200*time.Millisecond)
+	// One without OnEnd takes over the phases and drops nobody's end.
+	root.AnimateLayout(LayoutAnimation{Update: &LayoutTransition{Curve: LayoutLinear, Duration: 300 * time.Millisecond}})
+	wide.Set(true)
+	h.commit()
+	h.clock.Advance(299 * time.Millisecond)
+	h.drain()
+	if len(ended) != 0 {
+		t.Fatalf("OnEnd ran early: %v", ended)
+	}
+	h.clock.Advance(time.Millisecond)
+	h.drain()
+	if want := []string{"first 300ms", "second 300ms"}; !slices.Equal(ended, want) {
+		t.Fatalf("OnEnd = %v, want %v", ended, want)
+	}
+	// The next commit's animation runs its own end alone.
+	ended = nil
+	start = h.clock.Now()
+	animate(root, "third", 100*time.Millisecond)
+	wide.Set(false)
+	h.commit()
+	h.clock.Advance(time.Second)
+	h.drain()
+	if want := []string{"third 1s"}; !slices.Equal(ended, want) {
+		t.Fatalf("OnEnd = %v, want %v", ended, want)
 	}
 }

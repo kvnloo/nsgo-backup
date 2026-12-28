@@ -251,7 +251,9 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		cp := *t.layoutAnim
 		cp.OnEnd = nil
 		batchLA = &cp
-		t.scheduleLayoutEnd(t.layoutAnimOwner, t.layoutAnim)
+		for _, e := range t.layoutAnimEnds {
+			t.scheduleLayoutEnd(e, t.layoutAnim.End())
+		}
 	}
 	var b *driver.MountBatch
 	if shared {
@@ -268,7 +270,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		t.devNative.pending = false
 	}
 	t.layoutAnim = nil
-	t.layoutAnimOwner = nil
+	t.layoutAnimEnds = nil
 	if t.rt.checkCommits {
 		validateCommitBatch(b)
 	}
@@ -302,17 +304,14 @@ func styleSettleTime(s *Style) time.Duration {
 	return max(trDur, s.Animation.TotalDuration())
 }
 
-// scheduleLayoutEnd schedules la.OnEnd on owner once la's longest configured
-// phase finishes (immediately under reduced motion or when no phase has a
-// positive duration).
-func (t *Tree) scheduleLayoutEnd(owner *Scope, la *LayoutAnimation) {
-	if la == nil || la.OnEnd == nil || owner == nil || owner.Disposed() {
+// scheduleLayoutEnd runs e in d, the longest configured phase of the commit's layout animation (immediately under reduced motion or when no phase has a positive duration).
+func (t *Tree) scheduleLayoutEnd(e layoutAnimEnd, d time.Duration) {
+	owner := e.owner
+	if owner == nil || owner.Disposed() {
 		return
 	}
-	onEnd := la.OnEnd
-	var d time.Duration
-	if !t.root.Env().reduce.GetUntracked() {
-		d = la.End()
+	if t.root.Env().reduce.GetUntracked() {
+		d = 0
 	}
 	t.layoutEndSeq++
 	id := t.layoutEndSeq
@@ -327,7 +326,7 @@ func (t *Tree) scheduleLayoutEnd(owner *Scope, la *LayoutAnimation) {
 				cl.remove()
 				cl = nil
 			}
-			onEnd()
+			e.fn()
 		})
 		t.layoutEnds[id] = stop
 		cl = owner.addCleanup(func() {
