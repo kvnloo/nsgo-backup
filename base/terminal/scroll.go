@@ -332,6 +332,7 @@ func (v *view) drawNext(d *core.Drawing, size core.Size) {
 		v.addSelectionRectsPath(d, sel)
 		d.SetFillColor(selection).Fill()
 	}
+	v.paintInkAbove(d, y, float32(size.Width), top, float32(size.Height))
 	v.paintRowText(d, v.lastTheme, &l.next, y, v.lastMetrics, v.lastFonts, false)
 	v.paintGraphicsTo(d, 2, y, y+1)
 	if sel != nil && v.selMode != selInline {
@@ -341,7 +342,8 @@ func (v *view) drawNext(d *core.Drawing, size core.Size) {
 			d.SetFillColor(selection).Fill()
 		} else {
 			d.Clip()
-			v.paintSelectedScreen(d, v.lastSize, y, y)
+			// From the row above, for its ink that reaches into this one.
+			v.paintSelectedScreen(d, v.lastSize, y-1, y)
 		}
 		d.Restore()
 	}
@@ -354,4 +356,28 @@ func (v *view) drawNext(d *core.Drawing, size core.Size) {
 	if next > 0 && v.p.Style.Visibility != core.VisibilityHidden && !v.cx.Env().Minimized() {
 		v.cx.AfterFunc(max(next, time.Millisecond), v.redrawNext)
 	}
+}
+
+// paintInkAbove draws again what the text of the row above y reaches into it,
+// as tall glyphs do, where the backgrounds of row y cover it.
+func (v *view) paintInkAbove(d *core.Drawing, y int, width, top, height float32) {
+	if y == 0 {
+		return
+	}
+	above := v.cachedRow(y - 1)
+	if !above.valid {
+		return
+	}
+	d.Save()
+	d.BeginPath()
+	if v.p.Transparent {
+		for _, sp := range v.layer.next.bgSpans {
+			d.Rect(v.padX+float32(sp.x0)*v.cellW, top, float32(sp.x1-sp.x0)*v.cellW, height)
+		}
+	} else {
+		d.Rect(0, top, width, height)
+	}
+	d.Clip()
+	v.paintRowText(d, v.lastTheme, above, y-1, v.lastMetrics, v.lastFonts, false)
+	d.Restore()
 }
