@@ -3676,7 +3676,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     void endTestWebProcess(int id) {
         Node n = nodes.get(id);
         if (n == null || n.web == null) throw new IllegalArgumentException("view " + id + " is no web view");
-        android.webkit.WebViewRenderProcess process = Build.VERSION.SDK_INT >= 29 ? n.web.view.getWebViewRenderProcess() : null;
+        android.webkit.WebViewRenderProcess process = Build.VERSION.SDK_INT >= 29 && n.web.view != null ? n.web.view.getWebViewRenderProcess() : null;
         if (process == null || !process.terminate()) {
             throw new IllegalStateException("the web view's renderer process cannot be ended here");
         }
@@ -7164,7 +7164,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         int left = px(f[0]), top = px(f[1]);
         int width = px(f[0] + f[2]) - left, height = px(f[1] + f[3]) - top;
-        if (n.web != null) fitUnshown(n.web.view, width, height);
+        if (n.web != null) fitUnshown(n.web.content(), width, height);
         ViewGroup.LayoutParams existing = n.view.getLayoutParams();
         if (existing instanceof LayoutParams) {
             LayoutParams lp = (LayoutParams) existing;
@@ -9356,7 +9356,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 });
                 n.web.appearance(dark(), appearance != 0 || hostAppearance != 0);
                 n.children = (ViewGroup) view;
-                n.children.addView(n.web.view, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                n.children.addView(n.web.content(), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
                 break;
             case Protocol.KIND_VIDEO:
                 // The player fills the node's view, which draws its style

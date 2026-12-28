@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -30,6 +31,9 @@ const maxMessage = 64 << 20
 
 // webProcessGoneDomain is the domain WebNode.java reports a web view's renderer process being gone under (WebNode.GONE_DOMAIN).
 const webProcessGoneDomain = "android.webkit.RenderProcessGoneDetail"
+
+// webEngineMissingDomain is the domain WebNode.java reports a system without a WebView provider under, with what it lacks as the text (WebNode.MISSING_DOMAIN).
+const webEngineMissingDomain = "android.webkit.WebViewFactory"
 
 // checkMessage reports an error for a message of kind whose payload is n bytes, more than Java reads.
 func checkMessage(kind byte, n int) error {
@@ -1374,6 +1378,8 @@ func readEvent(r *reader, ids *eventIDs) (uint32, driver.Event, string, uint64) 
 		// A web view whose renderer process is gone carries why in text, "crashed" or "killed", and RenderProcessGoneDetail.didCrash in index.
 		gone := driver.WebProcessGoneEvent(ev.Navigation.URL, data, ev.Index, ev.Text)
 		ev.Text, ev.Data, ev.Index, data = gone.Text, gone.Data, 0, ""
+	} else if ev.Kind == driver.EventError && ev.Navigation != nil && data == webEngineMissingDomain {
+		ev.Data, data = &driver.WebFailure{Err: driver.WebEngineMissing(errors.New(ev.Text))}, ""
 	} else if ev.Kind == driver.EventError && ev.Navigation != nil && data != "" {
 		// A web view's platform failure carries its domain in data and its code in index.
 		ev.Data, ev.Index, data = &driver.WebFailure{Domain: data, Code: ev.Index}, 0, ""

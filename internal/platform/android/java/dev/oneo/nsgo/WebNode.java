@@ -2,6 +2,7 @@ package dev.oneo.nsgo;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Build;
@@ -9,6 +10,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.ContextThemeWrapper;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,6 +30,7 @@ import android.webkit.CookieManager;
 import android.webkit.MimeTypeMap;
 import android.webkit.URLUtil;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.DataInputStream;
@@ -59,6 +62,8 @@ final class WebNode {
     static final String ERROR_DOMAIN = "android.webkit.WebViewClient";
     /** The WebError.Domain of a renderer process that is gone, whose code is 1 when it crashed and 0 when the system killed it (RenderProcessGoneDetail.didCrash). */
     static final String GONE_DOMAIN = "android.webkit.RenderProcessGoneDetail";
+    /** The domain of the error for a system without the engine, whose text says what it lacks (driver.ErrWebEngineMissing). */
+    static final String MISSING_DOMAIN = "android.webkit.WebViewFactory";
     /** The JavaScript interface a page hands the bytes of a blob: download to, under the token Java gave it. */
     private static final String BLOBS = "nsgoBlobs";
 
@@ -133,8 +138,12 @@ final class WebNode {
         }
     }
 
-    /** The WebView, which a new one replaces when its renderer process is gone. UI thread writes; volatile for background shouldInterceptRequest checks. */
+    /** The WebView, which a new one replaces when its renderer process is gone, or null where the system has none and the placeholder shows. UI thread writes; volatile for background shouldInterceptRequest checks. */
     volatile WebView view;
+    /** What shows in the WebView's place where the system has none; null otherwise. It stays until the app starts again. */
+    private TextView placeholder;
+    /** What the system lacks, once a WebView could not be made for want of it. */
+    private String missing = "";
     private final Reporter reporter;
     /** Whether the view loaded its page again after its renderer process was gone, and that page has not finished loading since, as driver.WebRecovery. */
     private boolean recovering;
@@ -191,8 +200,8 @@ final class WebNode {
     WebNode(Context context, Reporter reporter) {
         this.reporter = reporter;
         themed = new ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_NoActionBar);
-        media = new WebMedia(p -> view.getContext().checkSelfPermission(p)
-                == android.content.pm.PackageManager.PERMISSION_GRANTED, reporter::askPermissions) {
+        media = new WebMedia(p -> themed.checkSelfPermission(p)
+                == PackageManager.PERMISSION_GRANTED, reporter::askPermissions) {
             @Override
             public void onShowCustomView(View customView, CustomViewCallback callback) {
                 enterFullScreen(customView, callback);
@@ -204,12 +213,57 @@ final class WebNode {
             }
         };
         view = makeView();
-        view.getSettings().setDomStorageEnabled(true);
+        if (view != null) {
+            view.getSettings().setDomStorageEnabled(true);
+        } else {
+            placeholder = makePlaceholder();
+        }
     }
 
-    /** Makes a WebView with the node's interfaces, clients and listeners. */
+    /** What fills the node's view: the WebView, or the placeholder where the system has none. */
+    View content() {
+        return view != null ? view : placeholder;
+    }
+
+    /** What the system lacks when making a WebView failed with e, or null for another failure. WebViewFactory finds no provider on a device where the user disabled it, or where it is being updated, and its exception has no public type. */
+    private String missing(RuntimeException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t.getClass().getName().endsWith("MissingWebViewPackageException") || t instanceof ClassNotFoundException) {
+                return "Android has no usable WebView provider: " + t.getMessage();
+            }
+        }
+        // Some devices, such as watches, never have one.
+        if (themed.getPackageManager().hasSystemFeature(PackageManager.FEATURE_WEBVIEW)) return null;
+        return "this device has no Android System WebView";
+    }
+
+    /** What a web view shows without its engine, as on Windows and Linux: gray, which reads on light and dark apps alike. */
+    private TextView makePlaceholder() {
+        TextView label = new TextView(themed);
+        label.setText("WebView is not available on this system");
+        label.setTextColor(0xff8c8c8c);
+        label.setGravity(Gravity.CENTER);
+        int inset = Math.round(8 * themed.getResources().getDisplayMetrics().density);
+        label.setPadding(inset, 0, inset, 0);
+        return label;
+    }
+
+    /** Reports, as what the view showing url cannot show it for, that the system lacks the engine. */
+    private void reportMissing(String url) {
+        reporter.error(missing, new Navigation(url, "", false, false, false), MISSING_DOMAIN, 0);
+    }
+
+    /** Makes a WebView with the node's interfaces, clients and listeners, or returns null, noting what is missing, where the system has none. */
     private WebView makeView() {
-        WebView view = new WebView(themed);
+        WebView view;
+        try {
+            view = new WebView(themed);
+        } catch (RuntimeException e) {
+            String lacks = missing(e);
+            if (lacks == null) throw e;
+            missing = lacks;
+            return null;
+        }
         view.addJavascriptInterface(new Bridge(), INTERFACE);
         view.addJavascriptInterface(new Blobs(), BLOBS);
         view.setWebViewClient(new Client());
@@ -227,7 +281,7 @@ final class WebNode {
     }
 
     /**
-     * Replaces the WebView whose renderer process is gone, which can show nothing again, with a new one with its settings in its place, reports it as driver.WebProcessGoneEvent does, and loads the page it showed again, unless the page is one that loaded again after the renderer was last gone and has not finished loading since.
+     * Replaces the WebView whose renderer process is gone, which can show nothing again, with a new one with its settings in its place, reports it as driver.WebProcessGoneEvent does, and loads the page it showed again, unless the page is one that loaded again after the renderer was last gone and has not finished loading since. Where the system has no engine anymore, the placeholder takes the place instead, which is reported too.
      */
     @SuppressWarnings("deprecation")
     private void gone(WebView dead, boolean crashed) {
@@ -239,18 +293,22 @@ final class WebNode {
         }
         String reportUrl = !shown.isEmpty() ? shown : (!loadedSrc.isEmpty() ? loadedSrc : loadedBaseURL);
         WebView fresh = makeView();
-        WebSettings was = dead.getSettings(), now = fresh.getSettings();
-        now.setCacheMode(was.getCacheMode());
-        now.setSaveFormData(was.getSaveFormData());
-        now.setDomStorageEnabled(was.getDomStorageEnabled());
-        now.setJavaScriptEnabled(was.getJavaScriptEnabled());
-        now.setBuiltInZoomControls(was.getBuiltInZoomControls());
-        now.setDisplayZoomControls(false);
-        now.setAllowFileAccess(was.getAllowFileAccess());
-        if (!userAgent.isEmpty()) now.setUserAgentString(userAgent);
-        if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 33) now.setForceDark(was.getForceDark());
-        fresh.setVerticalScrollBarEnabled(!noScroll);
-        fresh.setHorizontalScrollBarEnabled(!noScroll);
+        if (fresh != null) {
+            WebSettings was = dead.getSettings(), now = fresh.getSettings();
+            now.setCacheMode(was.getCacheMode());
+            now.setSaveFormData(was.getSaveFormData());
+            now.setDomStorageEnabled(was.getDomStorageEnabled());
+            now.setJavaScriptEnabled(was.getJavaScriptEnabled());
+            now.setBuiltInZoomControls(was.getBuiltInZoomControls());
+            now.setDisplayZoomControls(false);
+            now.setAllowFileAccess(was.getAllowFileAccess());
+            if (!userAgent.isEmpty()) now.setUserAgentString(userAgent);
+            if (Build.VERSION.SDK_INT >= 29 && Build.VERSION.SDK_INT < 33) now.setForceDark(was.getForceDark());
+            fresh.setVerticalScrollBarEnabled(!noScroll);
+            fresh.setHorizontalScrollBarEnabled(!noScroll);
+        } else {
+            placeholder = makePlaceholder();
+        }
         terminated = true;
         generation++;
         endFullScreen();
@@ -268,7 +326,7 @@ final class WebNode {
             int index = parent.indexOfChild(dead);
             ViewGroup.LayoutParams params = dead.getLayoutParams();
             parent.removeView(dead);
-            parent.addView(fresh, index, params);
+            parent.addView(fresh != null ? fresh : placeholder, index, params);
         }
         view = fresh;
         dead.setWebViewClient(new WebViewClient());
@@ -279,7 +337,12 @@ final class WebNode {
         dead.removeJavascriptInterface(BLOBS);
         dead.destroy();
         reporter.error(crashed ? "crashed" : "killed", new Navigation(reportUrl, "", false, false, false), GONE_DOMAIN, crashed ? 1 : 0);
-        if (recovering || destroyed) return;
+        if (destroyed) return;
+        if (fresh == null) {
+            reportMissing(reportUrl);
+            return;
+        }
+        if (recovering) return;
         recovering = true;
         reloadShown(shown);
     }
@@ -309,6 +372,7 @@ final class WebNode {
         int theme = dark ? android.R.style.Theme_DeviceDefault_NoActionBar
                 : android.R.style.Theme_DeviceDefault_Light_NoActionBar;
         themed.getTheme().applyStyle(theme, true);
+        if (view == null) return;
         if (Build.VERSION.SDK_INT >= 33) {
             // The page reads the theme again as the configuration changes.
             view.dispatchConfigurationChanged(view.getResources().getConfiguration());
@@ -793,6 +857,12 @@ final class WebNode {
         }
         int moreFlags = readCheckpoint ? in.readUnsignedByte() : 0;
         boolean preserveState = Protocol.flag(moreFlags, 0);
+        if (view == null) {
+            // Nothing can show the source, which the app hears once, as the view is made.
+            if (!configured) reportMissing(src);
+            configured = true;
+            return;
+        }
         // It holds for the whole process, so another view that does not ask for it never turns it off.
         if (Protocol.flag(moreFlags, 1)) WebView.setWebContentsDebuggingEnabled(true);
         downloadStart = Protocol.flag(moreFlags, 2);
@@ -854,7 +924,7 @@ final class WebNode {
      * Form data is explicitly cleared so sensitive input values are never persisted.
      */
     NativeStateStore.WebCheckpoint checkpoint(boolean storeEnabled) {
-        if (!storeEnabled || !preserveState || incognito || destroyed || !configured) return null;
+        if (!storeEnabled || !preserveState || incognito || destroyed || !configured || view == null) return null;
         try {
             view.clearFormData();
         } catch (RuntimeException ignored) {
@@ -999,6 +1069,7 @@ final class WebNode {
 
     /** Does a core.WebCommand, with value for messages and scripts, and for WebLoad the source's URL, with its HTML and base URL. */
     void command(int command, String value, String loadHTML, String loadBaseURL) {
+        if (view == null) return; // the placeholder has no page
         switch (command) {
             case Protocol.WEB_RELOAD: reload(); break;
             case Protocol.WEB_GO_BACK: step(-1); break;
@@ -1020,6 +1091,10 @@ final class WebNode {
     void snapshot(boolean full, BiConsumer<byte[], String> done) {
         if (full) {
             done.accept(null, Protocol.NO_WEB_SNAPSHOT);
+            return;
+        }
+        if (view == null) {
+            done.accept(null, missing);
             return;
         }
         if (destroyed || view.getWidth() <= 0 || view.getHeight() <= 0) {
@@ -1133,6 +1208,7 @@ final class WebNode {
         pendingDownloadNames = false;
         blobs.clear();
         undecided.clear();
+        if (view == null) return;
         // Detach clients and interfaces before stopLoading so teardown never emits
         // late error, navigation, or render-process-gone callbacks.
         view.setWebViewClient(new WebViewClient());
