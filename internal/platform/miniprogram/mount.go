@@ -162,8 +162,10 @@ type view struct {
 	// style, props and scroll are the batch's, shared rather than copied;
 	// nil stands for the zero value (viewStyle, viewProps, scrollConfig),
 	// and ownProps copies them before a change in place.
-	style    *driver.ViewStyle
-	css      string // as last sent
+	style *driver.ViewStyle
+	css   string // as last sent
+	// trans is the in-flight style transition the render layer draws.
+	trans    *driver.StyleTransition
 	animated driver.AnimatedValues
 	acss     string // as last sent
 	// shift is a sticky cell's from its frame.
@@ -623,7 +625,9 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 		old := v.border()
 		oldTint := v.viewStyle().TintColor
 		anim := v.viewStyle().Animation
+		prev := *v.viewStyle()
 		v.style = it.ViewStyle
+		m.startStyleTransition(v, prev)
 		m.sendStyle(v)
 		if v.viewStyle().TintColor != oldTint {
 			if v.pixelImage != nil {
@@ -1104,6 +1108,25 @@ func (m *mounter) sendContentSize(v *view) {
 	}
 	b := v.border()
 	m.o.op("ss", v.id).pt(v.contentSize.Width - b.Left - b.Right).pt(v.contentSize.Height - b.Top - b.Bottom)
+}
+
+// startStyleTransition starts or retargets the transition the render layer's
+// CSS transition runs, from the style v showed before its change.
+func (m *mounter) startStyleTransition(v *view, from driver.ViewStyle) {
+	// A mini game's screen painter draws no style transitions.
+	if !m.emitOps {
+		v.trans = nil
+		return
+	}
+	next := *v.viewStyle()
+	vt := webstyle.ViewTransition(&next)
+	props := vt.Properties & driver.TransitionDrawn
+	if vt.Properties == 0 && next.Transition.Properties == 0 {
+		props = driver.TransitionDrawn
+	}
+	anim, _ := m.animator.Values(v.id)
+	start, _ := m.startTime()
+	v.trans = driver.StartStyleTransition(v.trans, from, next, start, props, anim)
 }
 
 func (m *mounter) sendStyle(v *view) {
