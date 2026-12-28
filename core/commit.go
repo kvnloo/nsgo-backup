@@ -1266,6 +1266,8 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 					start := b.Len()
 					if w := sp.attach; w != nil {
 						b.WriteRune(driver.AttachmentRune)
+						tn.spans[k].end = b.Len()
+						tn.spans[k].hidden = sp.style.Visibility == VisibilityHidden
 						at.Attachments = append(at.Attachments, driver.TextAttachment{Offset: start,
 							Size: w.attach.size, Align: w.attach.align, Descent: w.attach.descent})
 						var copyItem *driver.ClipboardItem
@@ -1307,7 +1309,11 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 					spanStyle.BaselineShift = spanBaselineShift(sp.style, ts.Font.Size, spanStyle)
 					spanStyle.RTL = ts.RTL
 					spanStyle.Align = sidedAlign(spanStyle.Align, ts.RTL)
-					span := driver.TextSpan{Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text), Cursor: sp.style.Cursor, Link: sp.press != nil, ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
+					tn.spans[k].end = b.Len()
+					span := driver.TextSpan{
+						Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text),
+						Cursor: sp.style.Cursor, Link: sp.press != nil, TextPress: tn.ownPress,
+						ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
 						Background: driver.TextBackground{
 							Color: sp.style.resolveBackground(spanStyle.Color, pal), Radius: sp.style.CornerRadius,
 							Top: sp.style.BackgroundInsetTop, Bottom: sp.style.BackgroundInsetBottom,
@@ -1321,6 +1327,7 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 					} else {
 						driver.SetSpanMenu(&span, sp.menu)
 					}
+					tn.spans[k].hidden = span.Hidden
 					at.Spans = append(at.Spans, span)
 				}
 				at.Text = b.String()
