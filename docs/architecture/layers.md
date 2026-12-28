@@ -76,7 +76,7 @@ nsgo
 │   │   ├── scrollbar, textselect        Shared scrolling and selection
 │   │   ├── speechd                      speech-dispatcher's protocol, Linux's speaking
 │   │   ├── mp3tag                       Shared fix of the encoder name in an MP3's header, by which decoders trim its delay
-│   │   ├── pcmoutput                    Shared pull-based PCM output loop and timing
+│   │   ├── pcmoutput                    Shared pull-based PCM output loop and timing, and the limit on opening one
 │   │   ├── webpcm                       Shared Web Audio PCM output state of the web and mini games
 │   │   ├── webstorage                   Shared Web Storage (localStorage) backend of the web and HarmonyOS fallback
 │   │   ├── imagedecode, imageload, svgdecode  Shared images and SVG rasterizer

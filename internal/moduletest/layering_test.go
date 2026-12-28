@@ -141,7 +141,7 @@ var layers = []struct {
 	{"internal/platform/menutext", []string{"internal/driver", "desktop/locales"}},
 	{"internal/platform/mp3tag", nil},
 	{"internal/platform/objcblock", nil},
-	{"internal/platform/pcmoutput", []string{"internal/driver"}},
+	{"internal/platform/pcmoutput", []string{"internal/driver", "internal/syswait"}},
 	{"internal/platform/webpcm", nil},
 	{"internal/platform/perfhud", []string{"internal/driver", "internal/engine", "internal/platform/apple"}},
 	{"internal/platform/picked", []string{"internal/driver", "internal/platform/imagedecode"}},
