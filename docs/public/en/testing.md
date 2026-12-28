@@ -164,6 +164,7 @@ Targets include `macos`, `windows`, `linux`, `tui`, `web`, `ios`, `ios_simulator
 - When a simulator app crashes in a test, the failure shows why and the crashed thread's native frames, from the crash report macOS writes.
 - `-timeout` sets each test's deadline, three minutes by default.
 - `-env KEY=VALUE` passes a variable to the tests, even on a phone.
+- `NSGO_TEST_TIMEOUT_SCALE=4 nsgo test` gives `WaitFor`, `WaitForGone`, `WaitUntil` and the other real-time limits of `nsgotest` four times as long, for a slow machine such as a CI runner. It works headless and on every target. A wait still returns as soon as its condition holds, and the app's clock behaves the same. `go test` and `-timeout` keep their own deadlines, so raise those too when waits are long.
 - `nsgotest.Measure()` runs on the real clock, to measure speed; `app.Mark` labels readings and `nsgotest.ProcessMemory()` reads memory.
 - Inside a web view, `page.SendInput(core.WebClick(...))` sends real clicks and keys; `Env.CanSendWebInput` says what the platform supports.
 - On the web, the test browser has fake microphones and cameras and allows them without asking.

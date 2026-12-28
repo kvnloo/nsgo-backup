@@ -427,7 +427,7 @@ func (a *App) startTarget(view func(cx *core.Scope) core.Node, fn func(app *core
 	})
 	// The first batch can take longer than a step's quiet time to come,
 	// as on Windows, where the window opens first; with windows, the main window's first, which comes once the platform opened it, unless the app's own surface opened none.
-	for deadline := time.Now().Add(settleWait); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(t.a.realTime(settleWait)); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		t.mu.Lock()
 		came := slices.ContainsFunc(t.updates, func(u targetUpdate) bool { return u.batch != nil && (!u.aside || t.main == 0) })
 		t.mu.Unlock()
@@ -769,7 +769,7 @@ func (t *target) sync(deadline time.Time) bool {
 
 // settle waits for the engine to commit, then for no non-progress batch or finite animation for quietFor, settleWait at most, applying what came.
 func (t *target) settle() {
-	t.settleUntil(time.Now().Add(settleWait))
+	t.settleUntil(time.Now().Add(t.a.realTime(settleWait)))
 }
 
 func (t *target) settleUntil(deadline time.Time) {
@@ -955,7 +955,7 @@ func (t *target) pixelRatio() float32 {
 	select {
 	case r := <-ratio:
 		return r
-	case <-time.After(10 * time.Second):
+	case <-time.After(t.a.realTime(10 * time.Second)):
 		t.a.failf("nsgotest: the engine did not report its pixel ratio")
 		return 0
 	}
@@ -1278,7 +1278,7 @@ func (t *target) endPending() {
 		return
 	}
 	t.runPosts()
-	if !t.sync(time.Now().Add(settleWait)) {
+	if !t.sync(time.Now().Add(t.a.realTime(settleWait))) {
 		return
 	}
 	t.drain()
@@ -1840,7 +1840,7 @@ func (t *target) fling(v *View, d driver.Points) bool {
 	}
 	const flingStep driver.Points = 40 // ~2,500 pt/s at 16 ms touch cadence
 	t.check(s.Swipe([]driver.Point{from, to}, flingStep))
-	t.sync(time.Now().Add(settleWait))
+	t.sync(time.Now().Add(t.a.realTime(settleWait)))
 	t.drain()
 	return true
 }

@@ -141,19 +141,7 @@ func runTargetTests(ctx context.Context, p *project, opts testOptions) error {
 	savedPaths := map[string]bool{}
 	repeated := hosted && (flags.count > 1 || len(flags.cpus) > 1)
 	// A package that links no platform, as a library's, runs headless in the target's runtime, the web's engine say, but for the targets needsTestHost names, which refused it above.
-	env := slices.Clone(opts.env)
-	if hosted {
-		env = append(env, "NSGO_TEST_TARGET="+opts.target)
-	}
-	if opts.activate {
-		env = append(env, "NSGO_TEST_ACTIVATE=1")
-	}
-	if opts.trace {
-		env = append(env, "NSGO_TEST_TRACE=1")
-	}
-	if opts.fps {
-		env = append(env, "NSGO_TEST_FPS=1")
-	}
+	env := targetTestEnv(opts, hosted)
 	var events *targetJSON
 	if opts.jsonOutput {
 		events = newTargetJSON(testPackageName(p), os.Stdout)
@@ -179,6 +167,32 @@ func runTargetTests(ctx context.Context, p *project, opts testOptions) error {
 	}
 	return runTargetJobs(ctx, p, opts, flags, runner, jobs, repeated, shots, env, depth, r, savedPaths, events, finish)
 }
+
+// targetTestEnv is the environment the tool passes a target's tests, hosted when they link the platform.
+func targetTestEnv(opts testOptions, hosted bool) []string {
+	var env []string
+	// A browser, an emulator or a device does not see the shell's environment; -env's value comes after it and wins.
+	if scale := os.Getenv(testTimeoutScaleEnv); scale != "" {
+		env = append(env, testTimeoutScaleEnv+"="+scale)
+	}
+	env = append(env, opts.env...)
+	if hosted {
+		env = append(env, "NSGO_TEST_TARGET="+opts.target)
+	}
+	if opts.activate {
+		env = append(env, "NSGO_TEST_ACTIVATE=1")
+	}
+	if opts.trace {
+		env = append(env, "NSGO_TEST_TRACE=1")
+	}
+	if opts.fps {
+		env = append(env, "NSGO_TEST_FPS=1")
+	}
+	return env
+}
+
+// testTimeoutScaleEnv is nsgotest's: it multiplies the real-time limits of its waits.
+const testTimeoutScaleEnv = "NSGO_TEST_TIMEOUT_SCALE"
 
 type targetJob struct {
 	name      string

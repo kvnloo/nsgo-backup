@@ -810,6 +810,8 @@ type App struct {
 	target *target
 	// manualFrames keeps steps from waiting for animations.
 	manualFrames bool
+	// timeoutScale multiplies the real-time limits (realTime).
+	timeoutScale float64
 	// endless is set while style transitions that settleLimit did not see the end of wait for it, as an OnTransitionEnd that starts the next one leaves them: a step does not wait for them before it acts.
 	endless bool
 	// viewPacing keeps lazy rows and native view culling active in headless tests.
@@ -897,14 +899,19 @@ func StartApp(t testing.TB, app func(app *core.Scope), opts ...Option) *App {
 // start starts a root view, view, or an app's function, fn.
 func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.Scope), opts []Option) *App {
 	t.Helper()
+	timeoutScale, err := readTimeoutScale()
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := &App{
-		updater:  core.UpdaterState{Managed: core.UpdaterSelf, AutomaticChecks: true},
-		t:        t,
-		size:     driver.Size{Width: 390, Height: 844},
-		Clock:    core.NewManualClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
-		views:    map[driver.NodeID]*View{},
-		edits:    map[driver.NodeID]uint32{},
-		surfaces: map[uint32]bool{},
+		timeoutScale: timeoutScale,
+		updater:      core.UpdaterState{Managed: core.UpdaterSelf, AutomaticChecks: true},
+		t:            t,
+		size:         driver.Size{Width: 390, Height: 844},
+		Clock:        core.NewManualClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
+		views:        map[driver.NodeID]*View{},
+		edits:        map[driver.NodeID]uint32{},
+		surfaces:     map[uint32]bool{},
 
 		Permissions:       map[core.Permission]core.PermissionStatus{},
 		PermissionAnswers: map[core.Permission]core.PermissionStatus{},
@@ -1908,10 +1915,10 @@ func (a *App) WaitFor(selector string, timeout time.Duration) *View {
 	a.t.Helper()
 	if !a.waitUntil(timeout, func() bool { return len(a.Query(selector)) == 1 }) {
 		if n := len(a.Query(selector)); n > 1 {
-			a.failWithDumpf("nsgotest: %q still matches %d views after %v: WaitFor waits for one, so say which (%q), or look inside a view around it (\"id:list >> %s\")",
-				selector, n, timeout, selector+" >> nth=0", selector)
+			a.failWithDumpf("nsgotest: %q still matches %d views after %s: WaitFor waits for one, so say which (%q), or look inside a view around it (\"id:list >> %s\")",
+				selector, n, a.waited(timeout), selector+" >> nth=0", selector)
 		}
-		a.failWithDumpf("nsgotest: no view matches %q after %v", selector, timeout)
+		a.failWithDumpf("nsgotest: no view matches %q after %s", selector, a.waited(timeout))
 	}
 	return a.Find(selector)
 }
@@ -1925,10 +1932,11 @@ func (a *App) WaitForGone(selector string, timeout time.Duration) {
 
 // WaitUntil settles until cond holds, failing the test after timeout. Headless it budgets up to timeout of virtual time independently of CPU speed (unless ManualFrames was set) and waits up to timeout of real time for work on other goroutines. Frames, posts, finite animations, audio, notifications and surface work advance immediately. When only future timers or endless animations remain, the clock follows real time so a background result can still start a timer or transition, as it does once a result was posted and the budget is used up.
 // On a target it waits up to timeout of real time and takes a step's frames between checks, moving the clock only while a style transition waits for its OnTransitionEnd.
+// NSGO_TEST_TIMEOUT_SCALE multiplies the real time of every wait, not the virtual time.
 func (a *App) WaitUntil(timeout time.Duration, cond func() bool) {
 	a.t.Helper()
 	if !a.waitUntil(timeout, cond) {
-		a.failWithDumpf("nsgotest: the condition did not hold after %v", timeout)
+		a.failWithDumpf("nsgotest: the condition did not hold after %s", a.waited(timeout))
 	}
 }
 
@@ -1942,7 +1950,7 @@ func (a *App) waitUntil(timeout time.Duration, cond func() bool) bool {
 	posted := clockApp.posted
 	a.Settle()
 	if a.target != nil || clockApp.manualFrames {
-		deadline := time.Now().Add(timeout)
+		deadline := time.Now().Add(a.realTime(timeout))
 		for !cond() {
 			a.checkRefused("wait")
 			if time.Now().After(deadline) {
@@ -1959,7 +1967,7 @@ func (a *App) waitUntil(timeout time.Duration, cond func() bool) bool {
 	}
 	frame := clockApp.frameInterval()
 	start := time.Now()
-	wallDeadline := start.Add(timeout)
+	wallDeadline := start.Add(a.realTime(timeout))
 	var virtualElapsed time.Duration
 	// late is the real time the clock has followed since the budget was used up.
 	var late time.Time

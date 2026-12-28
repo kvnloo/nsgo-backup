@@ -149,6 +149,7 @@ macOS 默认显示测试窗口。用 `nsgo test -target macos -offscreen` 可以
 - 在手机上，测试安装在你的应用旁边，结束后移除。
 - `-timeout` 设置每个测试的时限，默认三分钟。
 - `-env KEY=VALUE` 向测试传递环境变量，手机上也可以。
+- `NSGO_TEST_TIMEOUT_SCALE=4 nsgo test` 把 `WaitFor`、`WaitForGone`、`WaitUntil` 和 `nsgotest` 其他真实时间的上限延长到四倍，适合 CI 等较慢的机器，无窗口运行和所有目标都支持。条件一满足，等待仍会立即返回，应用的时钟也不受影响。`go test` 和 `-timeout` 各自的时限不变，等待较长时请一并调大。
 - `nsgotest.Measure()` 使用真实时钟以测量性能；`app.Mark` 标注读数，`nsgotest.ProcessMemory()` 读取内存。
 - 在网页视图中，`page.SendInput(core.WebClick(...))` 发送真实的点击和按键；`Env.CanSendWebInput` 说明平台支持哪些。
 - 在 Web 上，测试浏览器有假的麦克风和摄像头，并且不询问就允许。
