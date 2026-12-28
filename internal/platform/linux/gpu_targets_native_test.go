@@ -22,7 +22,7 @@ func TestLinuxOpenGLColorTargetsKeepTheirOwnState(t *testing.T) {
 	}{{"opengl", false}, {"opengles", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events []*driver.GPUEvent
-			h, err := newGPUHeadlessWithOptions(driver.GPUViewConfig{SampleCount: 1}, 4, 4, func(ev *driver.GPUEvent) { events = append(events, ev) }, headlessOptions{allowSoftware: true, forceES: tc.forceES})
+			h, err := newAnyGPUHeadless(driver.GPUViewConfig{SampleCount: 1}, 4, 4, func(ev *driver.GPUEvent) { events = append(events, ev) }, tc.forceES)
 			if err != nil {
 				t.Skipf("EGL context unavailable: %v", err)
 			}
@@ -52,7 +52,7 @@ func TestLinuxOpenGLFloatTexturesKeepTheirBits(t *testing.T) {
 	}{{"opengl", false}, {"opengles", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events []*driver.GPUEvent
-			h, err := newGPUHeadlessWithOptions(driver.GPUViewConfig{SampleCount: 1}, 4, 4, func(ev *driver.GPUEvent) { events = append(events, ev) }, headlessOptions{allowSoftware: true, forceES: tc.forceES})
+			h, err := newAnyGPUHeadless(driver.GPUViewConfig{SampleCount: 1}, 4, 4, func(ev *driver.GPUEvent) { events = append(events, ev) }, tc.forceES)
 			if err != nil {
 				t.Skipf("EGL context unavailable: %v", err)
 			}
@@ -79,7 +79,7 @@ func TestLinuxOpenGLSamplesTexels(t *testing.T) {
 	}{{"opengl", false}, {"opengles", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events []*driver.GPUEvent
-			h, err := newGPUHeadlessWithOptions(driver.GPUViewConfig{SampleCount: 1}, 4, 4, func(ev *driver.GPUEvent) { events = append(events, ev) }, headlessOptions{allowSoftware: true, forceES: tc.forceES})
+			h, err := newAnyGPUHeadless(driver.GPUViewConfig{SampleCount: 1}, 4, 4, func(ev *driver.GPUEvent) { events = append(events, ev) }, tc.forceES)
 			if err != nil {
 				t.Skipf("EGL context unavailable: %v", err)
 			}
@@ -107,7 +107,7 @@ func TestLinuxOpenGLDrawsAddTheirBases(t *testing.T) {
 	}{{"opengl", false}, {"opengles", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var events []*driver.GPUEvent
-			h, err := newGPUHeadlessWithOptions(driver.GPUViewConfig{SampleCount: 1}, 4, 4, func(ev *driver.GPUEvent) { events = append(events, ev) }, headlessOptions{allowSoftware: true, forceES: tc.forceES})
+			h, err := newAnyGPUHeadless(driver.GPUViewConfig{SampleCount: 1}, 4, 4, func(ev *driver.GPUEvent) { events = append(events, ev) }, tc.forceES)
 			if err != nil {
 				t.Skipf("EGL context unavailable: %v", err)
 			}

@@ -151,15 +151,11 @@ type cmdSlot struct {
 	destroys []func()
 }
 
-// NewHeadless initializes a hardware Vulkan 1.2+ compute device (preferring a
-// discrete GPU with VK_KHR_ray_query + VK_KHR_acceleration_structure) and
-// skips CPU/software implementations such as lavapipe or SwiftShader.
-func NewHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent)) (*Headless, error) {
-	return newHeadless(cfg, width, height, emit, false)
-}
-
-// newHeadless is NewHeadless, which with allowSoftware also takes a software implementation, for tests to run on lavapipe.
-func newHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent), allowSoftware bool) (*Headless, error) {
+// NewHeadless initializes a Vulkan 1.2+ compute device: a hardware one
+// (preferring a discrete GPU with VK_KHR_ray_query +
+// VK_KHR_acceleration_structure), or with software an implementation that
+// computes on the CPU, such as lavapipe or SwiftShader.
+func NewHeadless(cfg driver.GPUViewConfig, width, height int, software bool, emit func(*driver.GPUEvent)) (*Headless, error) {
 	if width <= 0 {
 		width = 1
 	}
@@ -279,7 +275,7 @@ func newHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.
 		var props vkPhysicalDeviceProperties
 		vkCall(getProps, pd, uintptr(unsafe.Pointer(&props)))
 		devName := cstrToGo(props.deviceName[:])
-		if !allowSoftware && isSoftwareVulkanDevice(props.deviceType, devName) {
+		if isSoftwareVulkanDevice(props.deviceType, devName) != software {
 			continue
 		}
 		if props.apiVersion < vkAPI11 {
@@ -389,6 +385,9 @@ func newHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.
 
 	if best == nil {
 		cleanupInst()
+		if software {
+			return nil, errors.New("no software Vulkan compute device available")
+		}
 		return nil, errors.New("no hardware Vulkan compute device available")
 	}
 
@@ -725,6 +724,8 @@ func (h *Headless) buildReadyEvent(cfg driver.GPUViewConfig) *driver.GPUEvent {
 		lim.MaxTLASInstances = clampU32(h.accelProps.maxInstanceCount, 1<<20)
 	}
 
+	name := cstrToGo(h.props.deviceName[:])
+	software := isSoftwareVulkanDevice(h.props.deviceType, name)
 	feat := driver.GPUFeatures{
 		ComputeOnly:            true,
 		StorageBuffers:         true,
@@ -735,7 +736,7 @@ func (h *Headless) buildReadyEvent(cfg driver.GPUViewConfig) *driver.GPUEvent {
 		FormatUsages:           h.formatUsages,
 		Texture3D:              true,
 		RayQuery:               h.hasRayQuery,
-		RayQueryHardware:       h.hasRayQuery,
+		RayQueryHardware:       h.hasRayQuery && !software,
 		TextureCompressionBC:   h.compression.TextureCompressionBC,
 		TextureCompressionETC2: h.compression.TextureCompressionETC2,
 		TextureCompressionASTC: h.compression.TextureCompressionASTC,
@@ -755,7 +756,8 @@ func (h *Headless) buildReadyEvent(cfg driver.GPUViewConfig) *driver.GPUEvent {
 		Adapter: driver.GPUAdapterInfo{
 			API:         driver.GPUAPIVulkan,
 			Vendor:      vkVendorName(h.props.vendorID),
-			Description: cstrToGo(h.props.deviceName[:]),
+			Description: name,
+			Software:    software,
 		},
 	}
 }

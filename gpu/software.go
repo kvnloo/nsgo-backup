@@ -101,7 +101,7 @@ func NewSoftwareRendererFromConfig(width, height int, cfg SoftwareRendererConfig
 		limitsFromDriver(driver.DefaultSoftwareGPULimits()),
 		features,
 		compressedFormatsFromFeatures(features),
-		AdapterInfo{API: APISoftware, Vendor: "nsgo", Architecture: "software", Description: "NSGo Software Renderer"},
+		AdapterInfo{API: APISoftware, Vendor: "nsgo", Architecture: "software", Description: "NSGo Software Renderer", Software: true},
 	)
 	dev.directMapped = true
 	dev.formatUsages = usages

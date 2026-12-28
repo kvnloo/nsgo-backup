@@ -1128,6 +1128,8 @@ type AdapterInfo struct {
 	Vendor       string
 	Architecture string
 	Description  string
+	// Software reports that the CPU draws, as in NSGo's own software GPU and in drivers such as Mesa's llvmpipe and lavapipe, WARP and SwiftShader. A browser may not say that it does.
+	Software bool
 }
 
 // GraphicsAPI names the graphics API a Device runs on, as AdapterInfo.API reports it. Its values are stable strings, fit for render manifests and bug reports.
@@ -1158,6 +1160,7 @@ func adapterFromDriver(a driver.GPUAdapterInfo) AdapterInfo {
 		Vendor:       a.Vendor,
 		Architecture: a.Architecture,
 		Description:  a.Description,
+		Software:     a.Software,
 	}
 }
 

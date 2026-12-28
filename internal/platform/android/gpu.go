@@ -926,6 +926,7 @@ func readGPUEvent(r *reader, features uint64) (uint32, driver.Event) {
 		if len(r.buf) > 0 {
 			ge.Adapter.Vendor = r.str()
 			ge.Adapter.Description = r.str()
+			ge.Adapter.Software = driver.IsSoftwareGPU(ge.Adapter.Description)
 		}
 		if len(r.buf) >= 1 {
 			feats2 := r.byte()

@@ -1,8 +1,6 @@
 package glgpu
 
 import (
-	"strings"
-
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
@@ -270,18 +268,4 @@ func ProbeCompressionFeatures(exts map[string]bool, major, minor int32, es bool)
 		}
 	}
 	return bc, etc2, astc, formats
-}
-
-// softwareRenderers names CPU OpenGL rasterizers that are not hardware GPUs.
-var softwareRenderers = []string{"llvmpipe", "softpipe", "swrast", "software rasterizer", "swiftshader", "gdi generic", "microsoft basic render"}
-
-// IsSoftwareRenderer reports whether GL_RENDERER describes a software rasterizer rather than a hardware GPU.
-func IsSoftwareRenderer(renderer string) bool {
-	low := strings.ToLower(renderer)
-	for _, name := range softwareRenderers {
-		if strings.Contains(low, name) {
-			return true
-		}
-	}
-	return false
 }

@@ -62,7 +62,7 @@ func TestVulkanSamples16BitTexels(t *testing.T) {
 // TestVulkanReads16BitTexturesBack reads an upload of each 16-bit format back as it was.
 func TestVulkanReads16BitTexturesBack(t *testing.T) {
 	var events []*driver.GPUEvent
-	h, err := newHeadless(driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm}, 1, 1, func(ev *driver.GPUEvent) { events = append(events, ev) }, true)
+	h, err := newTestHeadless(true, func(ev *driver.GPUEvent) { events = append(events, ev) })
 	if err != nil {
 		t.Skipf("no Vulkan compute device: %v", err)
 	}

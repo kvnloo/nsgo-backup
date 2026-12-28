@@ -2,7 +2,8 @@ package vkgpu
 
 import (
 	"slices"
-	"strings"
+
+	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
 // Vulkan 1.2 + VK_KHR_acceleration_structure + VK_KHR_ray_query ABI constants
@@ -1034,23 +1035,7 @@ func cstrToGo(b []byte) string {
 }
 
 func isSoftwareVulkanDevice(deviceType uint32, name string) bool {
-	if deviceType == vkPhysDevCPU {
-		return true
-	}
-	low := strings.ToLower(name)
-	for _, needle := range []string{
-		"llvmpipe",
-		"lavapipe",
-		"swiftshader",
-		"softpipe",
-		"swrast",
-		"microsoft basic render driver",
-	} {
-		if strings.Contains(low, needle) {
-			return true
-		}
-	}
-	return false
+	return deviceType == vkPhysDevCPU || driver.IsSoftwareGPU(name)
 }
 
 func vkVendorName(vendorID uint32) string {

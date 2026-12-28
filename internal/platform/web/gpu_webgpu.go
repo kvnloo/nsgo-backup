@@ -394,10 +394,13 @@ func readWebGPUAdapterInfo(adapter js.Value) driver.GPUAdapterInfo {
 	if desc == "" {
 		desc = str("device")
 	}
+	arch := str("architecture")
 	return driver.GPUAdapterInfo{
 		Vendor:       str("vendor"),
-		Architecture: str("architecture"),
+		Architecture: arch,
 		Description:  desc,
+		// Browsers moved isFallbackAdapter from the adapter to its info.
+		Software: info.Get("isFallbackAdapter").Truthy() || adapter.Get("isFallbackAdapter").Truthy() || driver.IsSoftwareGPU(arch) || driver.IsSoftwareGPU(desc),
 	}
 }
 

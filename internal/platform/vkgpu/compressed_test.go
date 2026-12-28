@@ -157,19 +157,29 @@ type compressedLevel struct {
 	bytesPerRow uint32
 }
 
+// newTestHeadless makes a compute device on the machine's Vulkan GPU or, with allowSoftware, on a software implementation where it has none.
+func newTestHeadless(allowSoftware bool, emit func(*driver.GPUEvent)) (*Headless, error) {
+	cfg := driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm}
+	h, err := NewHeadless(cfg, 1, 1, false, emit)
+	if err != nil && allowSoftware {
+		return NewHeadless(cfg, 1, 1, true, emit)
+	}
+	return h, err
+}
+
 // readCompressedTexels uploads an 8x8 texture of format with three levels, the last of them 2x2 and so smaller than its block, and returns the 64 texels of level 0, the 16 of level 1 and the 4 of level 2, read with textureLoad in a compute pass. It skips when the device, a software one only with allowSoftware, lacks the format.
 func readCompressedTexels(t *testing.T, format driver.GPUTextureFormat, levels [3]compressedLevel, allowSoftware bool) [][4]float32 {
 	t.Helper()
 	var errs []*driver.GPUEvent
 	readbacks := map[uint64]*driver.GPUEvent{}
-	h, err := newHeadless(driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm}, 1, 1, func(ev *driver.GPUEvent) {
+	h, err := newTestHeadless(allowSoftware, func(ev *driver.GPUEvent) {
 		switch ev.Kind {
 		case driver.GPUEventError:
 			errs = append(errs, ev)
 		case driver.GPUEventReadback:
 			readbacks[ev.ReadbackID] = ev
 		}
-	}, allowSoftware)
+	})
 	if err != nil {
 		t.Skipf("no hardware Vulkan compute device: %v", err)
 	}

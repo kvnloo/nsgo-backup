@@ -427,6 +427,7 @@ func (b *Backend) readAdapterInfo() driver.GPUAdapterInfo {
 	if info.Description == "" {
 		info.Description = strParam(glRenderer)
 	}
+	info.Software = driver.IsSoftwareGPU(info.Description)
 	return info
 }
 

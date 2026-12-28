@@ -3,6 +3,7 @@ package driver
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/internal/shaderir"
@@ -1775,6 +1776,17 @@ type GPUAdapterInfo struct {
 	Vendor       string
 	Architecture string
 	Description  string
+	// Software reports that the driver draws on the CPU (IsSoftwareGPU).
+	Software bool
+}
+
+// softwareGPUs are substrings of the lowercase names of drivers that draw on the CPU.
+var softwareGPUs = []string{"llvmpipe", "lavapipe", "softpipe", "swrast", "software rasterizer", "swiftshader", "gdi generic", "microsoft basic render"}
+
+// IsSoftwareGPU reports whether name, as a graphics API gives an adapter's, is a software rasterizer's rather than a GPU's.
+func IsSoftwareGPU(name string) bool {
+	name = strings.ToLower(name)
+	return slices.ContainsFunc(softwareGPUs, func(s string) bool { return strings.Contains(name, s) })
 }
 
 // The graphics APIs a GPUAdapterInfo names, which gpu.GraphicsAPI's constants repeat.
@@ -1838,17 +1850,17 @@ type GPUImageLoader interface {
 // GPUSoftwareImageLoader is optionally set by a host test or backend package to decode images for GPUSoftwareDevice without linking image codecs or HTTP clients into minimal apps.
 var GPUSoftwareImageLoader any
 
-// GPUHeadlessHost is set by the host's backend when the program links it, as NSGo apps and nsgotest do (internal/platform/apple, windows or linux), to a value implementing GPUHeadlessMaker, GPUHeadlessComputeMaker or both; it stays nil elsewhere. gpu.NewHardwareRenderer and gpu.NewComputeRenderer type-assert it and call their one method, so, as with the feature enablers (features.go), a program that makes neither renderer links none of its device's code.
+// GPUHeadlessHost is set by the host's backend when the program links it, as NSGo apps and nsgotest do (internal/platform/apple, windows or linux), to a value implementing GPUHeadlessMaker, GPUHeadlessComputeMaker or both; it stays nil elsewhere. gpu.NewHardwareRenderer and gpu.NewComputeRenderer, or the FromConfig forms of either, type-assert it and call their one method, so, as with the feature enablers (features.go), a program that makes neither renderer links none of its device's code.
 var GPUHeadlessHost any
 
-// GPUHeadlessMaker makes a hardware GPU device of no view whose surface is width by height pixels of cfg's depth and sample count, reporting its events through emit, from any goroutine.
+// GPUHeadlessMaker makes a GPU device of no view whose surface is width by height pixels of cfg's depth and sample count, reporting its events through emit, from any goroutine. It runs on a hardware adapter alone, or with software on one that draws on the CPU alone, failing where there is none.
 type GPUHeadlessMaker interface {
-	NewGPUHeadless(cfg GPUViewConfig, width, height int, emit func(*GPUEvent)) (GPUHeadless, error)
+	NewGPUHeadless(cfg GPUViewConfig, width, height int, software bool, emit func(*GPUEvent)) (GPUHeadless, error)
 }
 
-// GPUHeadlessComputeMaker makes a hardware GPU device of no view for compute passes and ray queries, reporting its events through emit, from any goroutine. Its GPUFeatures.ComputeOnly tells whether it runs render passes too; its surface is a pixel nothing needs.
+// GPUHeadlessComputeMaker makes a GPU device of no view for compute passes and ray queries, on the adapters GPUHeadlessMaker says, reporting its events through emit, from any goroutine. Its GPUFeatures.ComputeOnly tells whether it runs render passes too; its surface is a pixel nothing needs.
 type GPUHeadlessComputeMaker interface {
-	NewGPUHeadlessCompute(cfg GPUViewConfig, emit func(*GPUEvent)) (GPUHeadless, error)
+	NewGPUHeadlessCompute(cfg GPUViewConfig, software bool, emit func(*GPUEvent)) (GPUHeadless, error)
 }
 
 // GPUHeadless is a hardware GPU device of no view, which gpu.HardwareRenderer draws with: Metal on macOS and iOS, OpenGL 4.3+ (falling back to Direct3D 11) on Windows, OpenGL on Linux, and Vulkan for compute alone on Windows, Linux and Android. Its surface is a texture of the size it was made with. It reports what GPUEvent a view would, readbacks and errors among them, through the emit function it was made with, from any goroutine.
