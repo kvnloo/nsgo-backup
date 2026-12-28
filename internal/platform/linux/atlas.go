@@ -108,7 +108,7 @@ func (p *canvasPlayer) atlas(op *driver.DrawOp) {
 			cairoSave(cr)
 			cairoClip(cr)
 			cairoSetSource(cr, pat)
-			cairoPaintWithAlpha(cr, p.st.alpha*spriteAlpha)
+			p.paintClipped(cr, p.st.alpha*spriteAlpha)
 			cairoRestore(cr)
 		})
 		cairoRestore(cr)

@@ -209,6 +209,7 @@ type canvasState struct {
 	dash                 []float64
 	dashOffset           float64
 	alpha                float64
+	composite            driver.CompositeOp
 	shadow               driver.DrawOp // DrawShadow, or zero for none
 }
 
@@ -321,8 +322,16 @@ func (w *window) playCanvasOps(v *view, d *driver.Drawing, cr uintptr, r rect, o
 }
 
 func (p *canvasPlayer) play(op *driver.DrawOp) {
-	cr := p.cr
 	p.dither = op.Dither()
+	if p.misreadsSource() && p.drawsPicture(op) && !p.clipsToRegion() {
+		p.unclipped(func() { p.playOp(op) })
+		return
+	}
+	p.playOp(op)
+}
+
+func (p *canvasPlayer) playOp(op *driver.DrawOp) {
+	cr := p.cr
 	f := func(v float32) float64 { return float64(v) }
 	switch op.Kind {
 	case driver.DrawSave:
@@ -462,6 +471,7 @@ func (p *canvasPlayer) play(op *driver.DrawOp) {
 	case driver.DrawComposite:
 		if c := op.Composite(); int(c) < len(cairoOperators) {
 			cairoSetOperator(cr, cairoOperators[c])
+			p.st.composite = c
 		}
 	case driver.DrawShadow:
 		p.st.shadow = *op
@@ -1098,7 +1108,7 @@ func (p *canvasPlayer) drawImagePart(op *driver.DrawOp, surf uintptr, pw, ph int
 		// Pad edge texels so bilinear scaling does not blend with transparent
 		// pixels outside the source surface; the clip above bounds the draw.
 		cairoPatternSetExtend(cairoGetSource(cr), 3) // CAIRO_EXTEND_PAD
-		cairoPaintWithAlpha(cr, p.st.alpha)
+		p.paintClipped(cr, p.st.alpha)
 		cairoRestore(cr)
 	})
 	cairoNewPath(cr)
