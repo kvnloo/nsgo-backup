@@ -1640,7 +1640,7 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 }
 
 func gpuUnrealizeCallback(area, data uintptr) {
-	w, v := nativeOf(data, area)
+	w, v := nativeOwner(data, area)
 	if v == nil || v.gpu == nil || v.gpu.area != area {
 		return
 	}

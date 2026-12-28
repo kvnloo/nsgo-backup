@@ -120,6 +120,15 @@ func nativeOf(data, p uintptr) (*window, *view) {
 	return w, v
 }
 
+// nativeOwner is nativeOf for the signals that free what a view holds. They come for the views of a closing window too, and for a view fading out, whose widget goes with that of a view around it before the view does.
+func nativeOwner(data, p uintptr) (*window, *view) {
+	w := windowOf(data)
+	if w == nil {
+		return nil, nil
+	}
+	return w, w.natives[p]
+}
+
 // controlAt returns the view whose hosted control (a page, a video with
 // GTK's controls or a native component) is or holds widget, or nil.
 func (w *window) controlAt(widget uintptr) *view {

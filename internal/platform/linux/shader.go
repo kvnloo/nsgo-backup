@@ -385,7 +385,7 @@ func shaderRenderCallback(area, context, data uintptr) uintptr {
 
 // shaderUnrealizeCallback deletes the area's GL objects with its context.
 func shaderUnrealizeCallback(area, data uintptr) {
-	_, v := nativeOf(data, area)
+	_, v := nativeOwner(data, area)
 	if v == nil {
 		return
 	}
@@ -394,6 +394,14 @@ func shaderUnrealizeCallback(area, data uintptr) {
 		v.fx.gl.deleteGL()
 	} else if v.shader != nil {
 		v.shader.deleteGL()
+	}
+}
+
+// free deletes g's GL objects before its area goes, whose signals its view no longer follows. An area without a context has none (shaderUnrealizeCallback).
+func (g *glShaderView) free() {
+	if g.prog != 0 || g.ubo != 0 || g.vao != 0 {
+		gtkGLAreaMakeCurrent(g.area)
+		g.deleteGL()
 	}
 }
 
