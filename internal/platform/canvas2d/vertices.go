@@ -20,13 +20,6 @@ func (p *Player) vertices(op *driver.DrawOp) {
 		p.image(&draw)
 		return
 	}
-	if p.MeshCanvas == nil || p.Texture == nil {
-		return
-	}
-	tex := p.Texture(*imgSrc)
-	if len(tex.Pix) == 0 {
-		return
-	}
 	m, ok := transformOf(p.Ctx)
 	view := canvasmesh.Everywhere()
 	if ok {
@@ -34,6 +27,18 @@ func (p *Player) vertices(op *driver.DrawOp) {
 	} else {
 		// A scale alone, as nothing tells where the pixels land.
 		m = [6]float64{p.Ratio, 0, 0, p.Ratio, math.NaN(), math.NaN()}
+	}
+	// A pixel more, for the edges the browser smooths.
+	shown := canvasmesh.Map(m, canvasmesh.Rect{X0: float64(op.X), Y0: float64(op.Y), X1: float64(op.X) + float64(op.W), Y1: float64(op.Y) + float64(op.H)}).Grow(1).Intersect(view)
+	if ok && shown.Empty() && !p.clearsAround() {
+		return
+	}
+	if p.quads(op, *imgSrc, m, ok, shown) || p.MeshCanvas == nil || p.Texture == nil {
+		return
+	}
+	tex := p.Texture(*imgSrc)
+	if len(tex.Pix) == 0 {
+		return
 	}
 	// Without rotation or skew, the raster's pixels are the canvas's, so compositing it copies them rather than resampling them.
 	dst, aligned := canvasmesh.Visible(p.Drawing, op, tex, m, view)

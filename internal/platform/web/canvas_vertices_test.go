@@ -209,11 +209,16 @@ func TestMeshesRasterOnlyWhatShows(t *testing.T) {
 		})
 	}
 	// Such a mode clears the canvas wherever the image does not show, so a mesh beside it empties it.
-	img, _ := play(func(d *driver.Drawing) {
-		d.SetComposite(driver.CompositeSourceIn).Translate(-3000, 0).DrawVertices(src, pair)
-	})
-	if c := img.RGBAAt(300, 300); c != (color.RGBA{}) {
-		t.Errorf("source-in of a mesh beside the canvas left %v, want it cleared", c)
+	for name, v := range map[string][]driver.CanvasVertex{
+		"a mesh": pair,
+		"quads":  append(spriteQuad(turned(20, 20, 16, 16, .3), 0, 0, 16, 16, 0), spriteQuad(turned(60, 20, 16, 16, .3), 0, 0, 16, 16, 0)...),
+	} {
+		img, _ := play(func(d *driver.Drawing) {
+			d.SetComposite(driver.CompositeSourceIn).Translate(-3000, 0).DrawVertices(src, v)
+		})
+		if c := img.RGBAAt(300, 300); c != (color.RGBA{}) {
+			t.Errorf("source-in of %s beside the canvas left %v, want it cleared", name, c)
+		}
 	}
 }
 
