@@ -140,6 +140,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 			}
 		}
 	}
+	t.endTransits()
 	// Commands and late culling/reclaim may have queued parent overflow updates.
 	t.flushOverflow()
 	t.emitKeyEdgeScrolls()
@@ -302,6 +303,18 @@ func styleSettleTime(s *Style) time.Duration {
 		trDur = max(tr.Delay, 0) + tr.Duration
 	}
 	return max(trDur, s.Animation.TotalDuration())
+}
+
+// endTransits ends the moves this commit's own changes gave views once its rounds are over: a later round may correct a frame an earlier one sent, and that frame must move as the first did.
+func (t *Tree) endTransits() {
+	for _, n := range t.transits {
+		n.transit = false
+	}
+	clear(t.transits)
+	t.transits = t.transits[:0]
+	for _, n := range t.followers {
+		n.follow.moved = nil
+	}
 }
 
 // scheduleLayoutEnd runs e in d, the longest configured phase of the commit's layout animation (immediately under reduced motion or when no phase has a positive duration).
@@ -770,11 +783,6 @@ func (t *Tree) commitRound(last bool) {
 	if revealed > 0 && (last || !t.cull.reflow || !t.changed) {
 		t.reveals = slices.Delete(t.reveals, 0, revealed)
 	}
-	for _, n := range t.transits {
-		n.transit = false
-	}
-	clear(t.transits)
-	t.transits = t.transits[:0]
 	t.emitAnimation()
 	t.lap(phaseMount)
 	if t.typingMoved() {
@@ -1836,7 +1844,6 @@ func (t *Tree) emit(n *node) bool {
 			if f.moved != nil && !first && !t.root.Env().reduce.GetUntracked() {
 				it.Payload = f.moved
 			}
-			f.moved = nil
 		}
 		t.items = append(t.items, it)
 		t.topBgDirty = true

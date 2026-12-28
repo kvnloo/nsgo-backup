@@ -756,7 +756,8 @@ func (j Justify) layout() layout.AlignContent {
 // layout lays the root view out at the surface size, then the overlays
 // and modals it hosts, then those its frames host.
 func (t *Tree) layout() {
-	if relaid := t.relayoutBoundaries(); relaid {
+	relaid := t.relayoutBoundaries()
+	if relaid {
 		t.layoutRuns++
 		t.cull.dirty = true
 		clear(t.cull.cols)
@@ -771,7 +772,7 @@ func (t *Tree) layout() {
 		}
 	}
 	if !t.view.layoutDirty {
-		t.placeFollowers(false)
+		t.placeFollowers(relaid)
 		t.layoutPictureInPictures()
 		t.layoutAccessories()
 		if t.nav != nil {

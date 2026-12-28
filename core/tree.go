@@ -82,7 +82,7 @@ type Tree struct {
 	checkFrames     []Bounds
 	layoutRuns      int
 	laidOut         []*node
-	transits        []*node // nodes whose next frame their layout transition moves
+	transits        []*node // nodes whose frames in this commit their layout transition moves
 	ending          []*node // nodes with OnTransitionEnd restyled since the last commit
 	reports         []report
 	stacks          []*node
