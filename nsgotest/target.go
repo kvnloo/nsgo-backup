@@ -1134,7 +1134,7 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 			if p.Scroll.Horizontal && !p.Scroll.Zooms() {
 				out.Y = 0
 			}
-			if out == (driver.Point{}) {
+			if out == (driver.Point{}) || p.showsDrawn(at) {
 				continue
 			}
 			toMid := driver.Point{X: at.X - (b.Origin.X + b.Size.Width/2), Y: at.Y - (b.Origin.Y + b.Size.Height/2)}

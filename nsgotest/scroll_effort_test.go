@@ -133,6 +133,26 @@ func TestTargetRevealInAModalLeavesThePage(t *testing.T) {
 	(&target{a: app, surface: revealSurface{scroll: func(at, d driver.Point) { t.Fatalf("scrolled at %v by %v", at, d) }}}).reveal(app.Find("id:ok"))
 }
 
+// A point that a scroll view shows where a transform draws it needs no scrolling, though the view's layout is elsewhere (#7101).
+func TestTargetRevealInATurnedScrollView(t *testing.T) {
+	for name, transform := range map[string]core.Transform{"turned": {Rotate: 90}, "scaled": {Scale: 2}} {
+		t.Run(name, func(t *testing.T) {
+			app := Start(t, func(*core.Scope) core.Node {
+				return core.Scroll{Style: core.Style{Position: core.Absolute, Left: core.Pt(180), Top: core.Pt(130), Width: core.Pt(120), Height: core.Pt(100), Transform: transform}, Children: []core.Node{
+					core.View{TestID: "row", Style: core.Style{Height: core.Pt(20)}},
+					core.View{Style: core.Style{Height: core.Pt(800)}},
+				}}
+			}, Size(500, 400))
+			row := app.Find("id:row")
+			want := row.pagePoint(driver.Point{X: 4, Y: 10})
+			tg := &target{a: app, surface: revealSurface{scroll: func(at, d driver.Point) { t.Fatalf("scrolled at %v by %v", at, d) }}}
+			if at := tg.revealPoint(row, func() driver.Point { return row.pagePoint(driver.Point{X: 4, Y: 10}) }); at != want {
+				t.Errorf("the point is at %v, want %v", at, want)
+			}
+		})
+	}
+}
+
 // tapSurface scrolls as revealSurface does, and records where presses land.
 type tapSurface struct {
 	revealSurface

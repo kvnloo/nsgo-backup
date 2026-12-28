@@ -3048,6 +3048,15 @@ func (v *View) zoomedFrame() driver.Bounds {
 	return b
 }
 
+// showsDrawn reports whether v shows the surface point at where a transform, its own or that of a view around it, draws it. It is false without one, where zoomedFrame says as much.
+func (v *View) showsDrawn(at driver.Point) bool {
+	moved := false
+	for p := v; p != nil && !moved; p = p.Parent {
+		moved = p.pointerMatrix() != driver.Identity3D
+	}
+	return moved && outsideBy(v.localPoint(at), driver.Bounds{Size: v.Frame.Size}) == (driver.Point{})
+}
+
 func (v *View) pageMatrix() driver.Matrix3D {
 	o := v.placed().Origin
 	m := driver.Translate3D(float64(o.X), float64(o.Y), 0).Mul(v.pointerMatrix())
