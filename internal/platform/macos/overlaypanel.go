@@ -772,6 +772,10 @@ func followOverlayPanels() {
 		local.Release()
 		followPointer()
 	}
+	if testInputFilter != nil {
+		// A test's overlays hear its own presses, not the user's in another app.
+		return
+	}
 	var lastPress objc.ID
 	var lastTime float64
 	global := objcblock.New(func(_ objc.Block, event objc.ID) {

@@ -253,3 +253,39 @@ func TestMouseUpAfterViewRemoval(t *testing.T) {
 		}
 	})
 }
+
+// The user goes on clicking in other apps while a test runs. Those clicks neither close the test's popups nor hide its HideOnBlur panels.
+func TestInputIsolationIgnoresClicksInOtherApps(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		filter  func(objc.ID) bool
+		watched bool
+	}{
+		{"app", nil, true},
+		{"test", (&scriptedInputs{}).contains, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			onMain(func() {
+				loadAppKit()
+				before := testInputFilter
+				testInputFilter = tc.filter
+				s := &surface{}
+				defer func() {
+					s.stopOutsideClicks()
+					delete(waitingOutside, s)
+					followOverlayPanels()
+					testInputFilter = before
+				}()
+				waitingOutside[s] = true
+				followOverlayPanels()
+				if got := len(overlayMonitors) != 0; got != tc.watched {
+					t.Errorf("an overlay watches other apps' clicks: %v, want %v", got, tc.watched)
+				}
+				s.watchOutsideClicks()
+				if got := s.outsideClicks != 0; got != tc.watched {
+					t.Errorf("a HideOnBlur panel watches other apps' clicks: %v, want %v", got, tc.watched)
+				}
+			})
+		})
+	}
+}
