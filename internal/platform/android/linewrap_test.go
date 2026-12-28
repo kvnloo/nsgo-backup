@@ -86,11 +86,16 @@ func TestLineWrapMatchesGo(t *testing.T) {
 		}
 	}
 	reply := reader{runJavaAlgorithm(t, "linewrap", "LineWrapCheck", input.buf, "LineWrap", "Protocol")}
+	// Android's BreakIterator is ICU's and keeps joined emoji whole. The JDK's does so since Java 20, so an older one leaves those texts out.
+	joins := reply.byte() != 0
 	failed := 0
 	for _, c := range cases {
 		var got []line
 		for range reply.u32() {
 			got = append(got, line{int(reply.u32()), int(reply.u32()), int(reply.u32()), reply.byte() != 0})
+		}
+		if !joins && strings.Contains(c.text, "\u200d") {
+			continue
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%q, line break %d in %v less %v: lines %v, want %v", c.text, c.b, c.limit, c.ind, got, c.want)
