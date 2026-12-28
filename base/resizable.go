@@ -173,7 +173,11 @@ type ResizablePanel struct {
 	Visible func() bool
 	// OnResize receives its size after a drag, a step or a double click
 	// on a handle beside it changed it.
-	OnResize  func(size core.Points)
+	OnResize func(size core.Points)
+	// OnReset hears a double click on a handle beside the panel before the
+	// panel takes its Size again. An app whose Size returns what OnResize
+	// stored puts its default back there.
+	OnReset   func()
 	Class     string
 	Style     core.Style
 	StyleFunc func() core.Style
@@ -398,25 +402,28 @@ func (g ResizablePanelGroup) Render(cx *core.Scope) core.Node {
 			return
 		}
 		pair := vis[h : h+2]
-		changed := false
-		for _, i := range pair {
-			u := user[i].GetUntracked()
-			if isNaN(u) {
-				continue
+		want := func() (sizes [2]core.Points) {
+			for k, i := range pair {
+				if u := user[i].GetUntracked(); !isNaN(u) {
+					sizes[k] = u
+				} else if f := g.Panels[i].Size; f != nil {
+					sizes[k] = core.Untracked(cx, f)
+				}
 			}
-			if f := g.Panels[i].Size; f == nil || core.Untracked(cx, f) != u {
-				changed = true
-			}
+			return sizes
 		}
-		if !changed {
-			return
-		}
-		resetFrom = start()
+		before, from := want(), start()
 		cx.Batch(func() {
 			for _, i := range pair {
+				if f := g.Panels[i].OnReset; f != nil {
+					f()
+				}
 				user[i].Set(core.Points(math.NaN()))
 			}
 		})
+		if want() != before {
+			resetFrom = from
+		}
 	}
 	// laidOut reports a reset once the panels it moved are laid out.
 	laidOut := func() {

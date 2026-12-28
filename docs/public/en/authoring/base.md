@@ -204,4 +204,4 @@ dock.Area{
 }
 ```
 
-`HandleStyleOf`, `HandleThumbStyleOf`, `RenderHandle` and `OnHandleStateChange` follow each divider's `base.ResizeHandleState` (`HandleIdle`, `HandleHovered`, `HandlePressed`, `HandleDragging`) so a dragged divider stays highlighted outside its 3-point band, while `OnDividerDrag` reports live sizes.
+`HandleStyleOf`, `HandleThumbStyleOf`, `RenderHandle` and `OnHandleStateChange` follow each divider's `base.ResizeHandleState` (`HandleIdle`, `HandleHovered`, `HandlePressed`, `HandleDragging`) so a dragged divider stays highlighted outside its 3-point band, while `OnDividerDrag` reports live sizes. A double click on a `ResizablePanelGroup` handle gives the two panels beside it their `Size` again; an app whose `Size` returns what `OnResize` stored puts its default back in `OnReset`.
