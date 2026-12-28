@@ -869,6 +869,21 @@ func (r *Ref) placed() bool {
 	return r != nil && r.n != nil && !r.n.deleted && !r.t.detached(r.n)
 }
 
+// Displayed reports whether the view is in the tree and neither it nor a
+// view around it is hidden after the last commit. It is not tracked.
+func (r *Ref) Displayed() bool {
+	if !r.placed() {
+		return false
+	}
+	for n := r.n; n != nil; n = n.parent {
+		if n.hidden || n.style.Display == DisplayNone || n.style.Visibility == VisibilityHidden ||
+			n.attach != nil && n.attach.cut {
+			return false
+		}
+	}
+	return true
+}
+
 // PointerLocked reports whether this view currently holds the pointer lock.
 // It is tracked when read inside a computation.
 func (r *Ref) PointerLocked() bool {
