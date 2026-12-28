@@ -36,7 +36,6 @@ var (
 
 	findWindowW         = user32.NewProc("FindWindowW")
 	sendMessageTimeoutW = user32.NewProc("SendMessageTimeoutW")
-	findWindowExW       = user32.NewProc("FindWindowExW")
 	printWindow         = user32.NewProc("PrintWindow")
 )
 

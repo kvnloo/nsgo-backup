@@ -525,6 +525,7 @@ func (t *testSurface) Type(text string) error {
 var (
 	immSetCompositionStringW = imm32.NewProc("ImmSetCompositionStringW")
 	immSetOpenStatus         = imm32.NewProc("ImmSetOpenStatus")
+	immIsIME                 = imm32.NewProc("ImmIsIME")
 )
 
 const scsSetStr = 0x0009 // SCS_SETSTR: GCS_COMPREAD | GCS_COMPSTR

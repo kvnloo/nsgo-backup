@@ -1494,6 +1494,7 @@ func (w *window) updateIME() bool {
 	if w.hwnd == 0 {
 		return false
 	}
+	defer w.followRawKeys()
 	in := w.focus
 	want := in != nil && (in.v == nil || !in.v.deleted) && in.editable() && !in.masked()
 	if !w.imeState.sync(want) {

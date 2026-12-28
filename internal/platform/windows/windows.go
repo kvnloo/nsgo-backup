@@ -823,10 +823,14 @@ type window struct {
 	keysHeld  map[uint32]heldKey
 	// typing is ItemKeymap's text field that takes typed text while nothing has the focus (driver.MountItem.Field).
 	typing driver.NodeID
-	// imeClosed is set once the keys waited for an input method that stayed closed (awaitIME).
-	imeClosed bool
+	// imeWaited is set once the keys waited for the window's input method (awaitIME).
+	imeWaited bool
 	// typed is the key message that gave that field the focus while still in the queue (typeInto).
 	typed msg
+	// rawKeys is set while an embedded view hears the keyboard's raw input (followRawKeys).
+	rawKeys bool
+	// imeAhead is set once an embedded view opened its input method before any field had the focus (openIMEAhead).
+	imeAhead bool
 	// heldMouse is ItemKeymap's ask for every mouse button's down and up (driver.MountItem.HeldMouseButtons); mouseHeld the buttons reported going down and not yet up.
 	heldMouse bool
 	mouseHeld map[driver.MouseButton]heldMouseButton
@@ -2237,6 +2241,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			started := it.HeldKeys && !w.heldKeys
 			w.setKeymap(it.Keys(), it.HeldKeys, it.HeldMouseButtons)
 			w.typing = it.Field
+			w.followRawKeys()
 			if started {
 				w.updateEnvironment()
 			}
@@ -3761,9 +3766,6 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 	case wmImeSetContext, wmImeStartComposition, wmImeComposition, wmImeEndComposition, wmImeChar, wmImeNotify, wmImeRequest:
-		if message == wmImeNotify && wParam == imnSetOpenStatus {
-			w.imeSettled()
-		}
 		if r, ok := w.ime(message, wParam, lParam); ok {
 			return r
 		}
@@ -3917,6 +3919,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			w.post(w.reportFrameWindow)
 		}
 	case wmRawInput:
+		w.rawKey(lParam)
 		if fn, ok := winPointerMotion.Get(); ok {
 			fn(w, lParam)
 		}
@@ -4276,6 +4279,10 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			w.passAround()
 		case deviceLostTimer:
 			w.onDeviceLostTimer()
+		case imeSwitchTimer:
+			if imeSwitch.w == w {
+				w.imeReady()
+			}
 		case animDeadlineTimer:
 			w.onAnimDeadline()
 		case swapRetryTimer:
@@ -4290,7 +4297,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		}
 		// The host's loop translated the key before it came here; Run's
 		// loop asks the shortcuts first.
-		if w.embedded && (w.keyDown(wParam, lParam) || w.shortcut(wParam, lParam)) {
+		if !w.typedRaw(lParam) && w.embedded && (w.keyDown(wParam, lParam) || w.shortcut(wParam, lParam)) {
 			w.skipChar = true
 			return 0
 		}
@@ -4333,6 +4340,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 		w.windowFocus(message == wmSetFocus)
+		w.followRawKeys()
 	case wmSysKeyDown:
 		if !repeated(lParam) {
 			w.modifierKey(wParam)
@@ -4485,6 +4493,7 @@ func (w *window) onDestroy(hwnd uintptr) {
 	w.destroyed = true
 	w.destroying = true
 	w.imeSettled()
+	w.followRawKeys()
 	w.clearEmojiPending()
 	if w.focus != nil && w.focus.isComposing() {
 		w.notifyComposition(cpsCancel)
