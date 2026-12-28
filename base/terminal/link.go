@@ -393,9 +393,42 @@ func existingPath(raw, dir string) string {
 		}
 	}
 	path = filepath.Clean(path)
+	if runtime.GOOS == "windows" && !windowsNames(path) {
+		return ""
+	}
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() && !info.Mode().IsRegular() {
 		return ""
 	}
 	return path
 }
+
+// windowsNames reports whether each name in a clean path of Windows is one a
+// file can have there. Windows drops the dots and spaces a name ends with, so
+// "file.go." at the end of a sentence would open file.go, and takes some names
+// for devices, which looking for a file would reach. It reads neither into a
+// path after \\?\, which is as it is written.
+func windowsNames(path string) bool {
+	if rest, ok := strings.CutPrefix(path, `\\?\`); ok {
+		return len(rest) > 1 && rest[1] == ':'
+	}
+	if strings.HasPrefix(path, `\\.\`) {
+		return false
+	}
+	for name := range strings.SplitSeq(path, `\`) {
+		if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+			return false
+		}
+		// An extension or a stream does not make a device's name a file's on
+		// every version of Windows.
+		if i := strings.IndexAny(name, ".:"); i >= 0 {
+			name = name[:i]
+		}
+		if windowsDevice.MatchString(strings.TrimRight(name, " ")) {
+			return false
+		}
+	}
+	return true
+}
+
+var windowsDevice = regexp.MustCompile(`(?i)^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³])$`)
