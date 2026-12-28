@@ -393,6 +393,7 @@ const (
 // debian-binary, control.tar.gz and data.tar.gz. It depends on GTK 4 and
 // recommends WebKitGTK, which only web views load.
 func debPackage(p *project, files []linuxPackageEntry, arch string) ([]byte, error) {
+	files, loadProfile, unloadProfile := p.debApparmor(files)
 	var md5sums bytes.Buffer
 	for _, f := range files {
 		if !f.dir && f.link == "" {
@@ -415,11 +416,18 @@ func debPackage(p *project, files []linuxPackageEntry, arch string) ([]byte, err
 		{name: "control", data: []byte(control), mode: 0o644},
 		{name: "md5sums", data: md5sums.Bytes(), mode: 0o644},
 	}
-	if p.linuxRegisters() {
-		for _, script := range []string{"postinst", "postrm"} {
-			controlFiles = append(controlFiles, linuxPackageEntry{name: script, data: []byte(linuxCacheScript), mode: 0o755})
+	script := func(name, commands string) {
+		if commands != "" {
+			controlFiles = append(controlFiles, linuxPackageEntry{name: name, data: []byte("#!/bin/sh\nset -e\n" + commands), mode: 0o755})
 		}
 	}
+	refreshCaches := ""
+	if p.linuxRegisters() {
+		refreshCaches = linuxCacheCommands
+	}
+	script("postinst", refreshCaches+loadProfile)
+	script("prerm", unloadProfile)
+	script("postrm", refreshCaches)
 	controlTar, err := tarGz(controlFiles, "./")
 	if err != nil {
 		return nil, err

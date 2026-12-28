@@ -127,7 +127,18 @@ Keep secrets out of logs: they are public.
 
 ### Linux web views
 
-On Ubuntu 24.04 and later, AppArmor can stop WebKitGTK's sandbox, and web views show a placeholder. Use your distribution's bubblewrap profile, such as `bwrap-userns-restrict`, or have an administrator load one ([an example](https://github.com/nsgo-dev/nsgo/blob/main/.github/workflows/test.yml)). For local development with trusted pages only, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` turns the sandbox off.
+On Ubuntu 24.04 and later, AppArmor refuses WebKitGTK's sandbox the user namespaces it needs. The `.deb` that `nsgo build` writes for an app with web views installs an AppArmor profile that allows them. AppImages and development builds show a placeholder until an administrator allows them for the program, in `/etc/apparmor.d/hello`, loaded with `sudo apparmor_parser -r /etc/apparmor.d/hello`:
+
+```
+abi <abi/4.0>,
+include <tunables/global>
+
+profile hello "/home/me/hello/build/**" flags=(unconfined) {
+  userns,
+}
+```
+
+For local development with trusted pages only, `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` turns the sandbox off.
 
 ## DevTools
 
