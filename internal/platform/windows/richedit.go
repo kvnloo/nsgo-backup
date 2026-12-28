@@ -1063,17 +1063,45 @@ func (h *richEditHost) drawD2D(p *painter, world matrix) bool {
 	p.realize()
 	// RichEdit lays out in the window's pixels and has Direct2D draw them at the scale the process started with, which the window's may have left.
 	fix := systemScale() / h.scale()
-	drawM := scaling(fix, fix).then(translation(float64(c.Origin.X), float64(c.Origin.Y)+float64(h.yOffset))).then(world)
-	p.setTransform(drawM)
+	place := translation(float64(c.Origin.X), float64(c.Origin.Y)+float64(h.yOffset)).then(world)
 
 	bounds := h.clientRect()
-	hr := h.ts2.call(ts2TxDrawD2D, p.dc.ptr(), uintptr(unsafe.Pointer(&bounds)), 0, uintptr(uint32(txtViewActive)))
+	// Without the update rectangle RichEdit draws each line of its client rectangle, a field's whole text where it grows with it.
+	update := visibleLines(bounds, scaling(1/h.scale(), 1/h.scale()).then(place), p.clipBounds(), h.lineOverhang())
+	if update.empty() {
+		return true
+	}
+	p.setTransform(scaling(fix, fix).then(place))
+	hr := h.ts2.call(ts2TxDrawD2D, p.dc.ptr(), uintptr(unsafe.Pointer(&bounds)), uintptr(unsafe.Pointer(&update)), uintptr(uint32(txtViewActive)))
 
 	// TxDrawD2D may alter the render target's transform internally; force the painter to re-emit world on the next draw call.
 	p.set = false
 	p.setTransform(world)
 
 	return !failed(hr)
+}
+
+// visibleLines returns the part of an editor's client rectangle to draw so that clip, in the target's coordinates, shows what it would with all of it drawn: as wide as the client, and overhang taller than what is visible, for the glyphs that reach out of the lines beside it. toTarget maps the client's pixels there.
+func visibleLines(client rect, toTarget matrix, clip rectF, overhang int32) rect {
+	if toTarget.a*toTarget.d == toTarget.b*toTarget.c {
+		return rect{}
+	}
+	seen := mapBounds(toTarget.invert(), clip)
+	if seen.left >= float32(client.Right) || seen.right <= float32(client.Left) {
+		return rect{}
+	}
+	top, bottom := float64(client.Top), float64(client.Bottom)
+	return rect{
+		Left:   client.Left,
+		Top:    int32(math.Floor(min(max(float64(seen.top)-float64(overhang), top), bottom))),
+		Right:  client.Right,
+		Bottom: int32(math.Ceil(min(max(float64(seen.bottom)+float64(overhang), top), bottom))),
+	}
+}
+
+// lineOverhang is how far, in RichEdit's pixels, a line's glyphs are taken to reach out of it at most, such as stacked marks: two ems.
+func (h *richEditHost) lineOverhang() int32 {
+	return int32(math.Ceil(2 * max(float64(h.in.config.Style.Font.Size), 16) * h.scale()))
 }
 
 // --- Window timer bridge for RichEdit ---------------------------------------
