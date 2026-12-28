@@ -3,6 +3,7 @@ package dev.oneo.nsgo;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -166,6 +167,15 @@ final class InputField extends EditText {
             setFocusable(false);
             setFocusableInTouchMode(false);
             setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        /** Clips the text to the padding box: the views around clip no children, and this one's own clip is the field's whole height. */
+        @Override
+        protected void dispatchDraw(Canvas canvas) {
+            int save = canvas.save();
+            canvas.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
+            super.dispatchDraw(canvas);
+            canvas.restoreToCount(save);
         }
 
         @Override
