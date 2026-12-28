@@ -1550,6 +1550,9 @@ func (w *window) showPopup() {
 			clientToScreenFn(w.hwnd, &end)
 			params = &tpmParams{exclude: rect{corner.X, corner.Y, end.X, at.Y}}
 			params.size = uint32(unsafe.Sizeof(*params))
+			if w.rtl {
+				at.X = end.X // its leading corner, which popupFlags opens the menu leftward from
+			}
 			flags |= tpmVertical
 		}
 		chosen := trackPopupMenuExFn(menu, flags, uintptr(at.X), uintptr(at.Y), owner, params)

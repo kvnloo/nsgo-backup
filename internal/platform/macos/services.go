@@ -485,18 +485,25 @@ func (s *surface) showPopup(menu objc.ID, p driver.Point, from driver.Bounds, id
 	s.drainNextPopups()
 }
 
-// popupAt is where menu opens for a menu at p, the bottom left corner of from: above from where it does not fit below, as AppKit would open it upward from p, over what it opens from.
+// popupAt is where menu opens for a menu at p, the bottom left corner of from: from its leading edge, and above it where it does not fit below, as AppKit would open it upward from p, over what it opens from.
 func (s *surface) popupAt(menu objc.ID, p driver.Point, from driver.Bounds) apple.CGPoint {
 	at := apple.CGPoint{X: float64(p.X), Y: float64(p.Y)}
+	if from.Size.Height <= 0 {
+		return at
+	}
+	size := objc.Send[apple.CGSize](menu, sel("size"))
+	if s.rtl {
+		// From the frame's right edge leftward.
+		at.X += float64(from.Size.Width) - size.Width
+	}
 	window := s.native.Send(sel("window"))
-	if from.Size.Height <= 0 || window == 0 {
+	if window == 0 {
 		return at
 	}
 	screen := window.Send(sel("screen"))
 	if screen == 0 {
 		return at
 	}
-	size := objc.Send[apple.CGSize](menu, sel("size"))
 	room := objc.Send[apple.CGRect](screen, sel("visibleFrame"))
 	frame := objc.Send[apple.CGRect](s.native, sel("convertRect:toView:"), apple.Rect(float64(from.Origin.X), float64(from.Origin.Y), float64(from.Size.Width), float64(from.Size.Height)), objc.ID(0))
 	frame = objc.Send[apple.CGRect](window, sel("convertRectToScreen:"), frame)
