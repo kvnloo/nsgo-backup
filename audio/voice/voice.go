@@ -297,6 +297,10 @@ func Supported(cx *core.Scope) bool {
 // ErrNoUsageDescription when refused). Request core.PermissionMicrophone ahead
 // of time when calling Open from the UI goroutine to avoid stalling UI updates
 // while an OS permission sheet is visible.
+//
+// Open returns once the devices are open, which can take seconds with a
+// Bluetooth headset. On Linux it returns ErrUnavailable if that takes longer
+// than 8 seconds.
 func Open(cx *core.Scope, cfg Config) (*Session, error) {
 	if cx != nil && cx.Disposed() {
 		return nil, ErrClosed

@@ -30,13 +30,14 @@ var layers = []struct {
 }{
 	{"internal/layout", nil},
 	// Recording reaches Android's runtime, and nsgotest's fake, through the driver's channel outside any surface, asks for its permission as the backends do, and holds iOS's audio session with the backends' videos and speech.
-	{"microphone", []string{"internal/audiosession", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy"}},
+	{"microphone", []string{"internal/audiosession", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy", "internal/syswait"}},
 	// Screen capture reaches ScreenCaptureKit and AVFoundation on macOS through purego and objcblock, checks Screen Recording access through privacy, and binds nsgotest's per-app fake through internal/driver.
 	{"screencapture", []string{"core", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy"}},
 	{"ble", []string{"core", "internal/driver"}},
 	// Camera frame streaming reaches AVFoundation on macOS/iOS through purego, objcblock and privacy, Media Foundation on Windows through syscall/COM, XDG Camera Portal and GStreamer on Linux through purego, Android's Camera2 runtime through internal/driver, navigator.mediaDevices on the web, and nsgotest's per-app fake through internal/driver.
 	{"camera", []string{"core", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy"}},
 	{"internal/audiosession", nil},
+	{"internal/syswait", nil},
 	{"internal/crashreport", nil},
 	// The automation's protocol, which the nsgo tool and the agent in a running app speak, is the standard library's JSON alone.
 	{"internal/automation", nil},
@@ -108,7 +109,7 @@ var layers = []struct {
 	{"devtools/locales", []string{"core", "i18n"}},
 	// The in-app DevTools debug panel reads registered surfaces, commit records and diagnostics directly without depending on a dev server or ui components.
 	{"devtools", []string{"core", "devtools/locales", "internal/devtools", "internal/driver", "internal/logging"}},
-	{"internal/engine", []string{"core", "internal/appdirs", "internal/driver", "internal/filelock", "internal/logging", "internal/testhost"}},
+	{"internal/engine", []string{"core", "internal/appdirs", "internal/driver", "internal/filelock", "internal/logging", "internal/syswait", "internal/testhost"}},
 	{"internal/testhost", []string{"core", "internal/driver"}},
 	{"internal/platform/android/runtime", nil},
 	{"internal/platform/applelog", nil},
@@ -171,7 +172,7 @@ var layers = []struct {
 	{"internal/platform/vkgpu", []string{"internal/driver", "internal/purego", "internal/shaderir/"}},
 	// The WebGL 2 GPU backend the web's GPU views fall back to and mini games draw with.
 	{"internal/platform/webgl", []string{"internal/driver", "internal/shaderir/"}},
-	{"internal/platform/", append([]string{"internal/driver", "internal/engine", "internal/filelock", "internal/testhost", "desktop/locales", "mobile/locales"}, platformShared...)},
+	{"internal/platform/", append([]string{"internal/driver", "internal/engine", "internal/filelock", "internal/syswait", "internal/testhost", "desktop/locales", "mobile/locales"}, platformShared...)},
 	// System keyboard extension types, session proxy and options; nsgo.RunKeyboard runs them on macOS, iOS and Linux.
 	{"keyboard", []string{"core", "internal/driver"}},
 	// Headless browser tests reuse the browser asset reader. Windowless rendering and text measurement reuse the host's native canvas and text player without starting a platform host; core still imports no backend.
@@ -201,7 +202,7 @@ var layers = []struct {
 	{"audio/stream", []string{"audio", "systemproxy"}},
 	{"audio/sequence", nil},
 	// Full-duplex voice I/O reaches Apple VoiceProcessingIO/CoreAudio, Windows WASAPI, Linux GStreamer/PulseAudio, Web AudioWorklet, Android's VoiceSession over internal/driver, iOS's audio session, Apple privacy checks, and nsgotest's per-app fake.
-	{"audio/voice", []string{"core", "internal/audiosession", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy"}},
+	{"audio/voice", []string{"core", "internal/audiosession", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy", "internal/syswait"}},
 	// Gamepads reach GameController on Apple (with objcblock), XInput on Windows, evdev on Linux, navigator.getGamepads on the web, and the driver's bridge on Android and nsgotest.
 	{"gamepad", []string{"core", "internal/driver", "internal/platform/objcblock"}},
 	// Apps calling Apple frameworks NSGo does not wrap get the backends' own block bridge, main-thread queue and autorelease pools, forwarded rather than copied.

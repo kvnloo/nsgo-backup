@@ -41,6 +41,10 @@ type linuxAudio struct {
 	deviceMonitor uintptr
 	monitorBus    uintptr
 	monitorWatch  uint32
+	// monitorAsked is closed once gst_device_monitor_start returned, and monitorReady by monitorBegan, once the monitor started or failed to; the goroutine that stops it waits for both.
+	monitorAsked chan struct{}
+	monitorReady chan struct{}
+	monitorBegan func()
 }
 
 type latencyRead struct {
@@ -346,10 +350,19 @@ func audioRouteCallback() uintptr {
 
 func audioRouteBusMessage(_, msg, handle uintptr) int32 {
 	root := windowOf(handle)
-	if root == nil || root.closing.Load() || root.audio == nil || msg == 0 {
+	if root == nil || root.audio == nil || msg == 0 {
 		return 0
 	}
 	kind := (*gstMessageHeader)(cPointer(msg)).kind
+	if kind == gstMessageDeviceMonitorStarted {
+		if began := root.audio.monitorBegan; began != nil {
+			began()
+		}
+		return 1
+	}
+	if root.closing.Load() {
+		return 0
+	}
 	switch kind {
 	case gstMessageDeviceAdded, gstMessageDeviceChanged:
 		root.audioReport(0, driver.AudioEvent{Phase: driver.AudioRouteChanged, RouteChange: driver.AudioRouteNewDevice})
@@ -375,31 +388,52 @@ func (a *linuxAudio) watchRoute() {
 		gstObjectUnref(mon)
 		return
 	}
-	watch := gstBusAddWatch(bus, audioRouteCallback(), a.root.handle)
-	if gstDeviceMonitorStart(mon) == 0 {
-		if watch != 0 {
-			gSourceRemove(watch)
+	asked, ready := make(chan struct{}), make(chan struct{})
+	began := sync.OnceFunc(func() { close(ready) })
+	a.deviceMonitor, a.monitorBus, a.monitorAsked, a.monitorReady, a.monitorBegan = mon, bus, asked, ready, began
+	a.monitorWatch = gstBusAddWatch(bus, audioRouteCallback(), a.root.handle)
+	// Before 1.28 starting waits for the sound server to list its devices, and one that hangs would hold the GTK thread. Since then it only begins that, and a message says once it is done.
+	go func() {
+		defer close(asked)
+		if gstDeviceMonitorStart(mon) == 0 {
+			began()
+			a.root.post(func() {
+				if a.monitorReady == ready {
+					a.stopRouteWatch()
+				}
+			})
+		} else if !gstDeviceMonitorAsync {
+			began()
 		}
-		gstObjectUnref(bus)
-		gstObjectUnref(mon)
-		return
-	}
-	a.deviceMonitor, a.monitorBus, a.monitorWatch = mon, bus, watch
+	}()
 }
 
+// stopRouteWatch ends the watch, and lets its monitor go off the GTK thread, once it has started: GStreamer 1.28 frees the monitor's providers twice when it is stopped before.
 func (a *linuxAudio) stopRouteWatch() {
 	if a.monitorWatch != 0 {
 		gSourceRemove(a.monitorWatch)
 		a.monitorWatch = 0
 	}
-	if a.deviceMonitor != 0 {
-		gstDeviceMonitorStop(a.deviceMonitor)
-		gstObjectUnref(a.deviceMonitor)
-		a.deviceMonitor = 0
-	}
-	if a.monitorBus != 0 {
-		gstObjectUnref(a.monitorBus)
-		a.monitorBus = 0
+	if mon, bus, asked, ready := a.deviceMonitor, a.monitorBus, a.monitorAsked, a.monitorReady; mon != 0 {
+		go func() {
+			<-asked
+			select {
+			case <-ready:
+			default:
+				// Nothing else takes the monitor's messages now, and only the one that it started is left to wait for.
+				for started := false; !started; {
+					msg := gstBusTimedPopFiltered(bus, gstClockTimeNone, gstMessageAny)
+					started = msg == 0 || (*gstMessageHeader)(cPointer(msg)).kind == gstMessageDeviceMonitorStarted
+					if msg != 0 {
+						gstMiniObjectUnref(msg)
+					}
+				}
+			}
+			gstDeviceMonitorStop(mon)
+			gstObjectUnref(mon)
+			gstObjectUnref(bus)
+		}()
+		a.deviceMonitor, a.monitorBus, a.monitorAsked, a.monitorReady, a.monitorBegan = 0, 0, nil, nil, nil
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/logging"
+	"github.com/nsgo-dev/nsgo/internal/syswait"
 )
 
 // SharedMounter is a Platform that applies each batch within Mount, on
@@ -479,6 +480,8 @@ type runner struct {
 	wake    chan struct{}
 	done    chan struct{}
 	exited  chan struct{}
+	// app is the engine's part in syswait.Quitting.
+	app *syswait.App
 	// quitted is closed once the OnQuit handlers returned.
 	quitted chan struct{}
 	once    sync.Once
@@ -613,6 +616,7 @@ func Start(p Platform, app App, opts Options) *Engine {
 		wake:             make(chan struct{}, 1),
 		done:             make(chan struct{}),
 		exited:           make(chan struct{}),
+		app:              syswait.StartApp(),
 		quitted:          make(chan struct{}),
 		event:            opts.Event,
 		pin:              opts.Pin,
@@ -774,6 +778,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 		if opts.TestTempDir != "" {
 			_ = os.RemoveAll(opts.TestTempDir)
 		}
+		e.app.Exit()
 		close(e.exited)
 	}()
 	defer func() {
@@ -1481,7 +1486,10 @@ func (e *Engine) stop() {
 	e.backpressureActive = false
 	e.coalesceIndex = nil
 	e.mu.Unlock()
-	e.once.Do(func() { close(e.done) })
+	e.once.Do(func() {
+		close(e.done)
+		e.app.Stop()
+	})
 	for i := range queued {
 		discardMessage(&queued[i])
 	}
@@ -2217,6 +2225,7 @@ func (e *Engine) close(mode shutdownMode) {
 	e.once.Do(func() {
 		e.shutdown = mode
 		close(e.done)
+		e.app.Stop()
 		if e.logPerfEnabled && e.perf != nil {
 			e.perfLogMu.Lock()
 			if snap, ok := e.perf.flushMarked(); ok {

@@ -277,7 +277,7 @@ type audioState struct {
 	// outputDevicesRev increments when the output device list changes so reactive readers of AudioOutputDevices re-run.
 	outputDevicesRev *Signal[uint64]
 	// readOutputDevices is installed on first AudioOutputDevices / OnAudioOutputDevicesChange / SetAudioOutputDevice call so apps without output-device queries link no backend device provider.
-	readOutputDevices func(*Tree) []AudioOutputDevice
+	readOutputDevices func(*Tree) ([]AudioOutputDevice, error)
 	// pushedOutputDevices stores the last backend-pushed device snapshot (used on Android and nsgotest).
 	pushedOutputDevices []AudioOutputDevice
 	hasPushedDevices    bool

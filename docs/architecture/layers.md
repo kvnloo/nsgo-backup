@@ -124,6 +124,7 @@ nsgo
 │   ├── internal/appdirs                 Standard per-OS app directory paths shared by core and internal/engine
 │   ├── internal/appstartup              Packaged startup identities shared by the tool and runtime
 │   ├── internal/processstart            Process launch timestamp, with no backend dependency
+│   ├── internal/syswait                 Bounded waits for system services that can hang, and when the process's apps end
 │   ├── internal/webload                 Web loader startup timing marks, with no backend dependency
 │   ├── internal/mimeinfo                Fixed extension/MIME table shared by the tool and runtime
 │   ├── internal/brotli                  Decoder-only Brotli subset for WOFF2 fonts, with no net/http dependency

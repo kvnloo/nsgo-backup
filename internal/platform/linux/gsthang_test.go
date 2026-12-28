@@ -260,3 +260,37 @@ func TestLinuxAudioPlayerIsSilentOnceClosed(t *testing.T) {
 		t.Error("the stream was torn down on the GTK thread")
 	}
 }
+
+// TestOutputWatchDoesNotWaitForTheServer watches the output devices, as a read of audio.OutputDevices does, while the sound server hangs.
+func TestOutputWatchDoesNotWaitForTheServer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("opens a window")
+	}
+	reached, release := hangingOutput(t)
+	if gstDeviceMonitorNew == nil {
+		t.Skip("GStreamer has no device monitor")
+	}
+	w := startTestWindow(t, func(*core.Scope) core.Node { return core.View{} }, Options{Title: t.Name(), Width: 200, Height: 100})
+	prompt(t, w, release, "watching the outputs", func() { w.audioCommand(0, &driver.AudioRequest{Command: driver.AudioObserve}) })
+	if !reached() {
+		t.Skip("no device provider asks PulseAudio")
+	}
+	freed := newFreedStreams()
+	w.onLoop(t, func() { freed.watch(w.audio.deviceMonitor) })
+	pop := gstBusTimedPopFiltered
+	var pops atomic.Int32
+	w.onLoop(t, func() {
+		gstBusTimedPopFiltered = func(bus uintptr, timeout uint64, types uint32) uintptr {
+			pops.Add(1)
+			return pop(bus, timeout, types)
+		}
+	})
+	prompt(t, w, release, "ending the watch", w.closeAudio)
+	time.Sleep(500 * time.Millisecond)
+	if n := pops.Load(); n > 3 {
+		t.Errorf("ending the watch looked for messages %d times while the server hung", n)
+	}
+	release()
+	freed.await(t)
+	w.onLoop(t, func() { gstBusTimedPopFiltered = pop })
+}

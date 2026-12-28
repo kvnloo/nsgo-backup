@@ -36,6 +36,10 @@ const (
 	gstMessageDeviceAdded   = gstMessageExtended + 1
 	gstMessageDeviceRemoved = gstMessageExtended + 2
 	gstMessageDeviceChanged = gstMessageExtended + 7
+	// GStreamer 1.28 starts a device monitor in the background and sends this once it is done.
+	gstMessageDeviceMonitorStarted = gstMessageExtended + 9
+	// GST_CLOCK_TIME_NONE waits without a limit.
+	gstClockTimeNone = 1<<64 - 1
 	// GST_BUFFER_FLAG_GAP is GST_MINI_OBJECT_FLAG_LAST << 7, which is (1 << 4) << 7 (gstbuffer.h).
 	gstBufferFlagGap = 1 << 11
 )
@@ -64,6 +68,7 @@ var (
 	gstBinRemove              func(uintptr, uintptr) int32
 	gstBinRecalculateLatency  func(uintptr) int32
 	gstBusPopFiltered         func(uintptr, uint32) uintptr
+	gstBusTimedPopFiltered    func(uintptr, uint64, uint32) uintptr
 	gstMessageParseError      func(uintptr, *uintptr, uintptr)
 	gstBufferNewAllocate      func(uintptr, uintptr, uintptr) uintptr
 	gstBufferFill             func(uintptr, uintptr, unsafe.Pointer, uintptr) uintptr
@@ -95,6 +100,7 @@ var (
 	gstDeviceMonitorGetBus    func(uintptr) uintptr
 	gstDeviceMonitorStart     func(uintptr) int32
 	gstDeviceMonitorStop      func(uintptr)
+	gstDeviceMonitorAsync     bool // gst_device_monitor_start returns before the monitor has started
 	gstBusAddWatch            func(uintptr, uintptr, uintptr) uint32
 	gstErrorFree              func(uintptr)
 )
@@ -155,6 +161,7 @@ func loadSound() bool {
 			bind(&gstBinRemove, "gst_bin_remove")
 			bind(&gstBinRecalculateLatency, "gst_bin_recalculate_latency")
 			bind(&gstBusPopFiltered, "gst_bus_pop_filtered")
+			bind(&gstBusTimedPopFiltered, "gst_bus_timed_pop_filtered")
 			bind(&gstMessageParseError, "gst_message_parse_error")
 			bind(&gstBufferNewAllocate, "gst_buffer_new_allocate")
 			bind(&gstBufferFill, "gst_buffer_fill")
@@ -192,6 +199,8 @@ func loadSound() bool {
 				tryBind(&gstBusAddWatch, "gst_bus_add_watch")) {
 				gstDeviceMonitorNew = nil
 			}
+			started, err := purego.Dlsym(gst, "gst_message_new_device_monitor_started")
+			gstDeviceMonitorAsync = err == nil && started != 0
 			purego.RegisterLibFunc(&gstAppSrcPushBuffer, app, "gst_app_src_push_buffer")
 			purego.RegisterLibFunc(&gstAppSrcEndOfStream, app, "gst_app_src_end_of_stream")
 			purego.RegisterLibFunc(&gstAppSinkTryPullSample, app, "gst_app_sink_try_pull_sample")

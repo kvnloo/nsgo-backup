@@ -36,12 +36,14 @@ var ErrRouteUnsupported = core.ErrAudioRouteUnsupported
 
 // NewOutput opens a paused stream on macOS, iOS, Android, Windows, Linux and the web. Start begins pulling samples. Other targets return ErrUnsupported.
 //
-// It returns once the device is open, and nothing else runs on the engine's goroutine until then. That usually takes some milliseconds, but a sleeping or Bluetooth output can take seconds. On Linux it waits 8 seconds at most, then returns an error that says the output did not answer; other targets have no limit of their own.
+// It returns once the device is open, and nothing else runs on the engine's goroutine until then. That usually takes some milliseconds, but a sleeping or Bluetooth output can take seconds. On Linux it waits 8 seconds at most, finding the Device included, then returns an error that says the output did not answer; other targets have no limit of their own.
 func NewOutput(cx *core.Scope, opts OutputConfig) (*Output, error) {
 	return cx.NewAudioOutput(opts)
 }
 
 // OutputDevices lists the available audio output devices on platforms that support output device enumeration (macOS, Windows, Linux, Android and the web), returning nil elsewhere. Reading it inside a reactive scope tracks hot-plug changes.
+//
+// On Linux it waits 3 seconds at most for a sound server that does not answer, then returns the devices it listed last, none if there was no list yet. Reactive readers and OnOutputDevicesChange hear of the devices once the server answers.
 func OutputDevices(cx *core.Scope) []OutputDevice {
 	return cx.AudioOutputDevices()
 }
@@ -52,6 +54,8 @@ func OnOutputDevicesChange(cx *core.Scope, fn func([]OutputDevice)) {
 }
 
 // SetOutputDevice selects the preferred output device ID for the engine's sounds and players ("" resets to the system default). Unknown IDs fail with ErrNoDevice.
+//
+// On Linux it changes nothing and returns another error if the sound server does not list its devices within 3 seconds.
 func SetOutputDevice(cx *core.Scope, deviceID string) error {
 	return cx.SetAudioOutputDevice(deviceID)
 }
