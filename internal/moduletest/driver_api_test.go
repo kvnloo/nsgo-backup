@@ -33,7 +33,7 @@ func allowedPublicDriverType(name string) bool {
 		"Interpolation", "KeyboardAppearance", "KeyboardDismissMode", "KeyboardTaps",
 		"KeyboardType", "Keyframe", "KeyframeAnimation", "KeyframeFill", "Keyframes", "KeyframeStep",
 		"LayoutAnimation", "LayoutCurve", "LayoutProperty", "LayoutTransition",
-		"Length", "Lifecycle", "LineCap", "LineDash",
+		"Length", "Lifecycle", "LineBreak", "LineCap", "LineDash",
 		"LineJoin", "LiveRegion", "LocaleSettings", "LocationFix",
 		"LocationOptions", "LowPowerMode", "Matrix3D", "MemoryPressure", "MemorySecrets", "MenuBarMode",
 		"MenuIcon", "MenuRole", "ModalAnimation", "ModalPresentation", "Modifiers",

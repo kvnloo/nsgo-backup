@@ -256,7 +256,8 @@ final class TestAgent {
                     .put("width", target.getWidth() / d).put("height", target.getHeight() / d)
                     .put("alpha", alpha).put("visible", target.isShown())
                     .put("paddingBottom", target.getPaddingBottom() / d).put("paddingTop", target.getPaddingTop() / d)
-                    .put("important", target.isImportantForAccessibility()).put("virtualViews", virtualViews(target));
+                    .put("important", target.isImportantForAccessibility()).put("virtualViews", virtualViews(target))
+                    .put("spoken", target.createAccessibilityNodeInfo().getContentDescription());
             if (target instanceof android.widget.TextView) {
                 android.widget.TextView text = (android.widget.TextView) target;
                 android.graphics.Typeface font = text.getTypeface();
@@ -542,6 +543,7 @@ final class TestAgent {
             case "copy-selection": {
                 Selection selected = (Selection) field(view, "selection");
                 if (selected == null || selected.isEmpty()) throw new IllegalStateException("no native text selection");
+                if (op.optBoolean("all")) selected.selectAll();
                 selected.copy();
                 break;
             }

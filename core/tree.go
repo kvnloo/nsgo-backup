@@ -1123,8 +1123,8 @@ func (tn *textNode) fitContent(room Points, limit layout.Opt) Points {
 	return max(room, longest)
 }
 
-// minContent returns the text's min-content width: its widest word,
-// measured alone.
+// minContent returns the text's min-content width: its widest word, or
+// character when lines may break anywhere, measured alone.
 func (tn *textNode) minContent() Points {
 	if tn.minWidth >= 0 {
 		return tn.minWidth
@@ -1172,7 +1172,11 @@ func (tn *textNode) minContent() Points {
 	var seed maphash.Seed
 	spanIdx, attIdx := 0, 0
 	prevEnd := -1
-	for _, r := range breakWords(tn.text.Text) {
+	ranges := breakWords
+	if b := tn.text.Style.LineBreak; b != 0 {
+		ranges = func(s string) []wordRange { return lineUnits(b, s) }
+	}
+	for _, r := range ranges(tn.text.Text) {
 		first := indent > 0 && (prevEnd < 0 || strings.Contains(tn.text.Text[prevEnd:r.start], "\n"))
 		prevEnd = r.end
 		// Measure the word as it lies in the text: its spans and
@@ -1276,6 +1280,16 @@ func breakWords(s string) []wordRange {
 		}
 	}
 	cut(len(s))
+	return words
+}
+
+// lineUnits splits s where b lets lines break: at white space, or around each character.
+func lineUnits(b LineBreak, s string) []wordRange {
+	units := driver.LineUnits(b, s)
+	words := make([]wordRange, len(units))
+	for i, u := range units {
+		words[i] = wordRange{u[0], u[1]}
+	}
 	return words
 }
 

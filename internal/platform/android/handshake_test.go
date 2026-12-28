@@ -3,6 +3,7 @@ package android
 import (
 	"errors"
 	"io/fs"
+	"math/bits"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,8 +99,46 @@ func TestJavaHandshakeConstantsMatchGo(t *testing.T) {
 	checkBit("FEAT_TEXT_LOUPE", featTextLoupe)
 	checkBit("FEAT_COMPOSITION_DETAIL", featCompositionDetail)
 	checkBit("FEAT_POPUP_ANCHOR", featPopupAnchor)
+	checkBit("FEAT_LINE_BREAK", featLineBreak)
+	checkInt("LINE_BREAK_SPACES", uint32(driver.LineBreakSpaces))
+	checkInt("LINE_BREAK_ANYWHERE", uint32(driver.LineBreakAnywhere))
 	checkInt("ASSET_PACKS_WATCH", assetPacksWatch)
 	checkInt("ASSET_PACKS_FETCH", assetPacksFetch)
+}
+
+// TestFeatureBitsAreDistinct holds every feature of handshake.go and Protocol.java to a bit of its own, which the supported list holds: two features on one bit would have Go write fields the other end does not read.
+func TestFeatureBitsAreDistinct(t *testing.T) {
+	testhost.RequireSource(t)
+	for _, c := range []struct{ file, bit, supported string }{
+		{"handshake.go", `(?m)^\s*(feat\w+) +uint64 = 1 << (\d+)$`, `(?s)supportedProtocolFeatures uint64 = (.*?)\n\)`},
+		{filepath.Join("java", "dev", "oneo", "nsgo", "Protocol.java"), `(FEAT_\w+) = 1L << (\d+);`, `(?s)SUPPORTED_FEATURES = (.*?);`},
+	} {
+		src, err := os.ReadFile(c.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := regexp.MustCompile(c.supported).FindSubmatch(src)
+		if list == nil {
+			t.Fatalf("%s has no list of supported features", c.file)
+		}
+		supported := map[string]bool{}
+		for _, name := range regexp.MustCompile(`\w+`).FindAllString(string(list[1]), -1) {
+			supported[name] = true
+		}
+		taken := map[string]string{}
+		for _, m := range regexp.MustCompile(c.bit).FindAllStringSubmatch(string(src), -1) {
+			if other := taken[m[2]]; other != "" {
+				t.Errorf("%s: %s and %s are both bit %s", c.file, other, m[1], m[2])
+			}
+			taken[m[2]] = m[1]
+			if !supported[m[1]] {
+				t.Errorf("%s: %s is not in the supported features", c.file, m[1])
+			}
+		}
+		if len(taken) != len(supported) || len(taken) != bits.OnesCount64(supportedProtocolFeatures) {
+			t.Errorf("%s: %d features, %d supported, of %d bits", c.file, len(taken), len(supported), bits.OnesCount64(supportedProtocolFeatures))
+		}
+	}
 }
 
 // TestHandshakeCompatibilityMatrix verifies protocol negotiation across matching peers,

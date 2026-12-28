@@ -1826,9 +1826,12 @@ func writeTextPrepare(w *writer, t *driver.AttributedText, surface uint32) {
 	for _, sp := range t.Spans {
 		w.flags(sp.Hidden, sp.Link)
 	}
-	// A first-line indent follows them only when there is one, so a runtime that predates it reads every other text unchanged.
-	if t.Style.Indent > 0 {
-		w.points(t.Style.Indent)
+	// A first-line indent and then where lines break follow them only when the text has either, so a runtime that predates them reads every other text unchanged.
+	if t.Style.Indent > 0 || t.Style.LineBreak != 0 {
+		w.points(max(t.Style.Indent, 0))
+	}
+	if t.Style.LineBreak != 0 {
+		w.byte(byte(t.Style.LineBreak))
 	}
 	// The surface ID comes after everything else, which a runtime that predates it never reads; the base style's flag says it is there.
 	w.u32(surface)

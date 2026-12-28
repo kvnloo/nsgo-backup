@@ -1101,8 +1101,36 @@ func (p *webPage) do(op webOp, data *any) error {
 		n, err := p.liveNodes()
 		*data = n
 		return err
+	case "spoken":
+		s, err := p.spokenText()
+		*data = s
+		return err
 	}
 	return fmt.Errorf("unknown op %q", op.Op)
+}
+
+// spokenText returns the names of the page's accessibility nodes that hold text, in order, as a screen reader hears them; a line break of the page's own is one named "\n".
+func (p *webPage) spokenText() ([]string, error) {
+	raw, err := p.call("Accessibility.getFullAXTree", nil)
+	if err != nil {
+		return nil, err
+	}
+	var tree struct {
+		Nodes []struct {
+			Ignored    bool
+			Role, Name struct{ Value any }
+		}
+	}
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, n := range tree.Nodes {
+		if name, ok := n.Name.Value.(string); ok && !n.Ignored && (n.Role.Value == "StaticText" || n.Role.Value == "LineBreak") {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 // liveNodes collects the page's garbage and returns how many DOM nodes are left, those outside the document included.

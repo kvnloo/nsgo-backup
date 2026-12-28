@@ -285,6 +285,8 @@ type (
 	LayoutTransition = driver.LayoutTransition
 	// Length is a style's length.
 	Length = driver.Length
+	// LineBreak is where the lines of a text that wraps may break.
+	LineBreak = driver.LineBreak
 	// LineCap ends open strokes.
 	LineCap = driver.LineCap
 	// LineJoin joins stroke segments.
@@ -1279,6 +1281,12 @@ const (
 	FontWeightMedium   = driver.FontWeightMedium
 	FontWeightSemibold = driver.FontWeightSemibold
 	FontWeightBold     = driver.FontWeightBold
+)
+
+const (
+	LineBreakAuto     = driver.LineBreakAuto
+	LineBreakSpaces   = driver.LineBreakSpaces
+	LineBreakAnywhere = driver.LineBreakAnywhere
 )
 
 const (

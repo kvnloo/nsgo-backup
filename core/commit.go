@@ -1308,7 +1308,7 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 					}
 					spanStyle := scaleText(own.textStyleWithPalette(pal), scale)
 					spanStyle.BaselineShift = spanBaselineShift(sp.style, ts.Font.Size, spanStyle)
-					spanStyle.RTL = ts.RTL
+					spanStyle.RTL, spanStyle.LineBreak = ts.RTL, ts.LineBreak
 					spanStyle.Align = sidedAlign(spanStyle.Align, ts.RTL)
 					span := driver.TextSpan{Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text), Cursor: sp.style.Cursor, Link: sp.press != nil, ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
 						Background: driver.TextBackground{
@@ -1383,6 +1383,8 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 			}
 		}
 		ts := scaleText(inherited.textStyleWithPalette(pal), fontMultiplier(t.fontScale, in.noScale, in.maxScale))
+		// Fields break lines as the platform does, and are measured so.
+		ts.LineBreak = 0
 		ts.RTL = n.textRTL(inherited, in.value)
 		ts.Align = sidedAlign(ts.Align, ts.RTL)
 		if !ts.Equal(in.config.Style) || in.lineH == 0 {

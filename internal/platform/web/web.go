@@ -980,6 +980,11 @@ type richText struct {
 	// para is the paragraph style shared by texts of its style, which
 	// style and drawn are.
 	para *paragraphStyle
+	// lineBreak is set for a text whose lines breakAt breaks, not the
+	// browser: hangs are where, from the end of what a line shows to the
+	// start of the next, in the width it was last broken at.
+	lineBreak driver.LineBreak
+	hangs     [][2]int
 }
 
 // span is a styled run of the text, from byte start to byte end.
@@ -1010,6 +1015,9 @@ type preparedText struct {
 	// line is the canvas font of a text that may be measured on one line
 	// on a canvas, empty for one that is not (measure.go).
 	line lineFont
+	// advances and tab are what lineBreaker measured, and indent the paragraphs' own.
+	advances    []driver.Points
+	tab, indent driver.Points
 }
 
 // textLayout is what the element that draws text needs; the browser lays
@@ -1023,7 +1031,8 @@ type textLayout struct {
 	width driver.Points
 	// oneLine is a text measured on a canvas that fits its width: the
 	// element keeps it on one line, as a fraction of a point between the
-	// canvas's width and the page's must not wrap it.
+	// canvas's width and the page's must not wrap it. A text whose lines
+	// breakAt broke takes no others either.
 	oneLine bool
 	// carets hit-tests the lines, measured when first asked.
 	carets driver.LazyCarets
@@ -1223,7 +1232,10 @@ func (s *surface) Prepare(t *driver.AttributedText) driver.PreparedText {
 		s:    s,
 		text: t.Text, language: t.Style.Font.Language, style: style, spans: spans,
 		attachments: t.Attachments, aligns: aligns, copies: copies, copyItems: copyItems,
-		drawn: drawn, maxLines: t.MaxLines, para: ps,
+		drawn: drawn, maxLines: t.MaxLines, para: ps, indent: t.Style.Indent,
+	}
+	if t.MaxLines != 1 && t.Text != "" {
+		p.lineBreak = t.Style.LineBreak
 	}
 	// A canvas measures no indent, so an indented text takes the DOM's.
 	if len(spans) == 0 && len(t.Attachments) == 0 && oneLine(t.Text) && t.Style.Indent <= 0 {
@@ -1513,7 +1525,7 @@ func (r *richText) appendText(doc, el js.Value, start, end int) {
 			before -= len(driver.PaddingGlue)
 		}
 		if before > start {
-			el.Call("append", r.text[start:before])
+			r.appendLines(doc, el, start, before)
 		}
 		glue := func() {
 			g := doc.Call("createElement", "span")
@@ -1553,13 +1565,16 @@ func (r *richText) appendText(doc, el js.Value, start, end int) {
 		})
 		el.Call("appendChild", ph)
 		start = a.Offset + len(string(driver.AttachmentRune))
+		if r.breaksAt(start) {
+			appendBreak(doc, el, "", true)
+		}
 		if leading {
 			glue()
 			start += len(driver.PaddingGlue)
 		}
 	}
 	if start < end {
-		el.Call("append", r.text[start:end])
+		r.appendLines(doc, el, start, end)
 	}
 }
 
@@ -1567,7 +1582,7 @@ func (r *richText) appendText(doc, el js.Value, start, end int) {
 func (r *richText) fill(s *surface, el js.Value, interactive bool, held *spanClasses) {
 	s.classes.releaseSpans(held)
 	doc := s.doc
-	if len(r.spans) == 0 && len(r.attachments) == 0 {
+	if r.plain() {
 		el.Set("textContent", r.text)
 		return
 	}
@@ -1613,6 +1628,7 @@ func (p *preparedText) Measure(maxWidth driver.Points) driver.Size {
 	if size, ok := p.quick(); ok && (maxWidth.IsAuto() || size.Width <= maxWidth) {
 		return size
 	}
+	p.breakAt(maxWidth)
 	m := p.hold()
 	limit := "none"
 	if !maxWidth.IsAuto() {
@@ -1632,6 +1648,7 @@ func (p *preparedText) unclamped() driver.Points {
 	if size, ok := p.quick(); ok {
 		return size.Width
 	}
+	p.breakAt(driver.Auto)
 	m := p.hold()
 	p.s.measureCSS.set1("max-width", "none")
 	return driver.Points(m.Call("getBoundingClientRect").Get("width").Float())
@@ -1677,7 +1694,9 @@ func (l *textLayout) TextLines() []driver.TextLine {
 	r := l.s.doc.Call("createRange")
 	var lines []driver.TextLine
 	var bottom float64
-	at := 0 // the byte offset of the node walked
+	at := 0       // the byte offset of the node walked
+	opens := -1   // that of an attachment a line starts with, until its first character
+	opensAt := 0. // where that is
 	var walk func(n js.Value)
 	walk = func(n js.Value) {
 		switch n.Get("nodeType").Int() {
@@ -1697,7 +1716,12 @@ func (l *textLayout) TextLines() []driver.TextLine {
 				}
 				if k := len(lines); k == 0 || y0 >= bottom-0.5 {
 					font := n.Get("parentElement").Call("closest", "span, div")
-					lines = append(lines, l.s.lineAt(font, at+i, x0, y0, x1-x0, y1-y0))
+					start := at + i
+					if opens >= 0 {
+						start, x1, x0 = opens, max(x1, opensAt), min(x0, opensAt)
+						opens = -1
+					}
+					lines = append(lines, l.s.lineAt(font, start, x0, y0, x1-x0, y1-y0))
 					bottom = y1
 				} else {
 					last := &lines[k-1]
@@ -1711,6 +1735,18 @@ func (l *textLayout) TextLines() []driver.TextLine {
 			at += len(s)
 		case 1: // element
 			if n.Call("hasAttribute", "data-attachment").Bool() {
+				b := n.Call("getBoundingClientRect")
+				x0, x1 := b.Get("left").Float()-left, b.Get("right").Float()-left
+				middle := (b.Get("top").Float()+b.Get("bottom").Float())/2 - top
+				if k := len(lines); k > 0 && middle < bottom {
+					last := &lines[k-1]
+					x := min(float64(last.Bounds.Origin.X), x0)
+					right := max(float64(last.Bounds.Origin.X+last.Bounds.Size.Width), x1)
+					last.Bounds.Origin.X, last.Bounds.Size.Width = driver.Points(x), driver.Points(right-x)
+					last.End = at + len(string(driver.AttachmentRune))
+				} else if opens < 0 {
+					opens, opensAt = at, x0
+				}
 				at += len(string(driver.AttachmentRune))
 				return
 			}
@@ -1760,6 +1796,7 @@ func (p *preparedText) hold() js.Value {
 	if p.s.measuring != p {
 		p.s.measuring = p
 		p.s.measureCSS.set(p.style)
+		p.s.measureCSS.set1("white-space", whiteSpace(p.lineBreak != 0))
 		if p.s.measureLang != p.language {
 			p.s.measureLang = p.language
 			setAttr(m, "lang", p.language)
@@ -1817,10 +1854,13 @@ func (p *preparedText) Layout(size driver.Size) driver.TextLayout {
 		}
 		return l
 	}
-	l := &textLayout{richText: p.richText, s: p.s, width: size.Width}
+	oneLine := p.lineBreak != 0
 	if q, ok := p.quick(); ok && q.Width <= size.Width {
-		l.oneLine = true
+		oneLine, p.hangs = true, nil
+	} else {
+		p.breakAt(size.Width)
 	}
+	l := &textLayout{richText: p.richText, s: p.s, width: size.Width, oneLine: oneLine}
 	l.carets.Set(l.caretLines)
 	if len(p.attachments) == 0 {
 		return l
@@ -3163,7 +3203,7 @@ func (s *surface) setText(v *view, t *driver.TextContent) {
 		v.textCSS.set1("white-space", whiteSpace(l.oneLine))
 	}
 	v.textBox, v.textBoxOK, v.oneLine = c, true, l.oneLine
-	plain := len(l.spans) == 0 && len(l.attachments) == 0
+	plain := l.plain()
 	switch {
 	case plain && v.plain && v.filled == l.text:
 	case plain && s.dom.ok:
@@ -4510,35 +4550,39 @@ func (s *surface) textIndexAt(v *view, el js.Value, x, y float64) int {
 		return -1
 	}
 	start, _ := strconv.Atoi(sp.Call("getAttribute", "data-start").String())
-	node := sp.Get("firstChild")
 	text := sp.Get("textContent").String()
 	// The caret nearest the pointer is before or after the character.
-	var off js.Value
+	var node, off js.Value
 	switch {
 	case s.doc.Get("caretPositionFromPoint").Truthy():
-		if p := s.doc.Call("caretPositionFromPoint", x, y); p.Truthy() && p.Get("offsetNode").Equal(node) {
-			off = p.Get("offset")
+		if p := s.doc.Call("caretPositionFromPoint", x, y); p.Truthy() {
+			node, off = p.Get("offsetNode"), p.Get("offset")
 		}
 	case s.doc.Get("caretRangeFromPoint").Truthy():
-		if r := s.doc.Call("caretRangeFromPoint", x, y); r.Truthy() && r.Get("startContainer").Equal(node) {
-			off = r.Get("startOffset")
+		if r := s.doc.Call("caretRangeFromPoint", x, y); r.Truthy() {
+			node, off = r.Get("startContainer"), r.Get("startOffset")
 		}
 	}
-	if off.Type() != js.TypeNumber {
+	if off.Type() != js.TypeNumber || node.Get("nodeType").Int() != 3 || !sp.Call("contains", node).Bool() {
 		return start
 	}
-	// Browsers count UTF-16 units.
+	// Browsers count UTF-16 units, from the node's start: a span that
+	// wraps where breakAt says holds several.
+	r := s.doc.Call("createRange")
+	r.Call("setStart", sp, 0)
+	r.Call("setEnd", node, 0)
+	before := driver.UTF16Len(r.Call("toString").String())
 	i, n := off.Int(), len(utf16.Encode([]rune(text)))
-	if i >= n {
-		i = n - 1
+	if before+i >= n {
+		i = n - 1 - before
 	} else if i > 0 {
-		r := s.doc.Call("createRange")
 		r.Call("setStart", node, i-1)
 		r.Call("setEnd", node, i)
 		if b := r.Call("getBoundingClientRect"); x >= b.Get("left").Float() && x <= b.Get("right").Float() {
 			i--
 		}
 	}
+	i += before
 	units := 0
 	for b, r := range text {
 		if units >= i {

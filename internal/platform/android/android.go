@@ -1423,6 +1423,10 @@ func (s *surface) Prepare(t *driver.AttributedText) driver.PreparedText {
 
 func (s *surface) prepare(owner uint32, t *driver.AttributedText) preparedText {
 	p := preparedText{s: s, owner: owner, text: *t}
+	if t.Style.LineBreak != 0 && s.protocolFeatures.Load()&featLineBreak == 0 {
+		p.text.Style.LineBreak = 0
+		t = &p.text
+	}
 	// StaticLayout ellipsizes a head or a middle on one line only.
 	p.cut = (t.Ellipsize == driver.EllipsizeHead || t.Ellipsize == driver.EllipsizeMiddle) && t.MaxLines > 1
 	for _, a := range t.Attachments {
