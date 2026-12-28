@@ -534,6 +534,11 @@ final class TestAgent {
                         .put("Y", (at.y + shown.getSourceHeight() / 2f - window[1]) / view.getResources().getDisplayMetrics().density).toString());
                 return;
             }
+            case "popup-menu": {
+                View list = popupList();
+                view.testReply(id, "", list == null ? "" : popupMenu((ViewGroup) list).toString());
+                return;
+            }
             case "copy-selection": {
                 Selection selected = (Selection) field(view, "selection");
                 if (selected == null || selected.isEmpty()) throw new IllegalStateException("no native text selection");
@@ -741,6 +746,53 @@ final class TestAgent {
                 throw new IllegalArgumentException("unknown step " + op);
         }
         view.testReply(id, "", "");
+    }
+
+    /** The list of the popup menu that shows in a window of its own (NsgoView.popupMenu), or null. */
+    private View popupList() {
+        if (Build.VERSION.SDK_INT < 29) throw new IllegalStateException("needs Android 10");
+        for (View root : android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+            if (root == view.getRootView() || !root.isShown()) continue;
+            View list = descendant(root, android.widget.ListView.class);
+            if (list != null) return list;
+        }
+        return null;
+    }
+
+    private static View descendant(View v, Class<?> type) {
+        if (type.isInstance(v)) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = descendant(group.getChildAt(i), type);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** A popup menu's frame, in points of the surface, and its rows as Android draws them. */
+    private JSONObject popupMenu(ViewGroup list) throws Exception {
+        int[] at = new int[2], origin = new int[2];
+        list.getLocationOnScreen(at);
+        view.getLocationOnScreen(origin);
+        float density = view.density();
+        JSONArray rows = new JSONArray();
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View row = list.getChildAt(i);
+            View title = row.findViewById(android.R.id.title), divider = row.findViewById(row.getResources().getIdentifier("group_divider", "id", "android"));
+            android.widget.CompoundButton mark = (android.widget.CompoundButton) descendant(row, android.widget.CompoundButton.class);
+            boolean marked = mark != null && mark.getVisibility() == View.VISIBLE;
+            rows.put(new JSONObject()
+                    .put("Label", title instanceof TextView ? ((TextView) title).getText().toString() : "")
+                    .put("Radio", marked && mark instanceof android.widget.RadioButton)
+                    .put("Checkbox", marked && mark instanceof android.widget.CheckBox)
+                    .put("Checked", marked && mark.isChecked())
+                    .put("Divider", divider != null && divider.getVisibility() == View.VISIBLE));
+        }
+        return new JSONObject()
+                .put("X", (at[0] - origin[0]) / density).put("Y", (at[1] - origin[1]) / density)
+                .put("Width", list.getWidth() / density).put("Height", list.getHeight() / density).put("Rows", rows);
     }
 
     /** Returns the edit menu a text field under v has open, or null. */

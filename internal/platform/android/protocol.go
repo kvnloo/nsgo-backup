@@ -663,6 +663,8 @@ type writer struct {
 	buf []byte
 	// audioMicros is set for a runtime that negotiated featAudioMicros (writeAudioTime).
 	audioMicros bool
+	// popupAnchor is set for a runtime that negotiated featPopupAnchor (ItemPopupMenu).
+	popupAnchor bool
 }
 
 func (w *writer) byte(b byte)            { w.buf = append(w.buf, b) }

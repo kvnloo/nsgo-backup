@@ -9014,8 +9014,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private static final class MenuEntry {
         int id;
         String label;
-        boolean disabled, checkable, checked, separator;
+        boolean disabled, checkable, checked, radio, separator;
         MenuEntry[] items;
+        /** The group of the menu it goes in, which a divider parts from the next, as fillMenu numbers them. */
+        int group;
     }
 
     private static MenuEntry[] readMenu(DataInputStream in) throws IOException {
@@ -9028,8 +9030,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             e.disabled = Protocol.flag(flags, 0);
             e.checkable = Protocol.flag(flags, 1);
             e.checked = Protocol.flag(flags, 2);
+            e.radio = Protocol.flag(flags, 3);
             e.separator = Protocol.flag(flags, 4);
             e.items = readMenu(in);
+            e.radio &= e.items.length == 0;
             out[i] = e;
         }
         return out;
@@ -9039,24 +9043,26 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private android.widget.PopupMenu popup;
     private View popupAnchor;
 
-    /** Shows ITEM_POPUP_MENU: Android's popup menu dropping from a point of the surface, in points, reporting the item chosen with EVENT_MENU and its closing with EVENT_MENU_CLOSED. The menu before it closes first. */
+    /** Shows ITEM_POPUP_MENU: Android's popup menu below a point of the surface, or below or above the frame whose bottom left corner it is, in points, reporting the item chosen with EVENT_MENU and its closing with EVENT_MENU_CLOSED. The menu before it closes first. */
     private void popupMenu(DataInputStream in) throws IOException {
         int id = in.readInt();
         float x = in.readFloat(), y = in.readFloat();
+        // FEAT_POPUP_ANCHOR: the size of the frame it opens from, 0 for the point alone.
+        int width = Math.max(px(in.readFloat()), 1), height = Math.max(px(in.readFloat()), 1);
         MenuEntry[] entries = readMenu(in);
         closePopupMenu();
         View anchor = new View(getContext());
         anchor.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         anchor.setClickable(false);
         anchor.setFocusable(false);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(width, height, Gravity.TOP | Gravity.LEFT);
         anchor.setTranslationX(x * density);
-        anchor.setTranslationY(y * density - 1);
+        anchor.setTranslationY(y * density - height);
         addView(anchor, lp);
         android.content.Context themed = new android.view.ContextThemeWrapper(getContext(), dark()
                 ? android.R.style.Theme_DeviceDefault : android.R.style.Theme_DeviceDefault_Light);
         android.widget.PopupMenu menu = new android.widget.PopupMenu(themed, anchor, Gravity.NO_GRAVITY);
-        fillMenu(menu.getMenu(), entries, false, new int[] {0});
+        fillMenu(menu.getMenu(), entries, false);
         if (Build.VERSION.SDK_INT >= 28) menu.getMenu().setGroupDividerEnabled(true);
         menu.setOnMenuItemClickListener(item -> {
             if (!item.hasSubMenu() && item.getItemId() != 0) {
@@ -9091,28 +9097,45 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     }
 
     /** Adds entries to menu: a separator starts a group with a divider, an entry with entries a submenu, which Android nests only once, so a deeper one's entries join its submenu as a group. */
-    private static void fillMenu(android.view.Menu menu, MenuEntry[] entries, boolean sub, int[] group) {
+    private static void fillMenu(android.view.Menu menu, MenuEntry[] entries, boolean sub) {
+        ArrayList<MenuEntry> list = new ArrayList<>();
+        int groups = groupMenu(entries, sub, 0, list) + 1;
+        // Android draws a radio button only for the items a group has when it turns exclusive, and a divider between any two groups. So the radio items go in first, each at its place in the menu's order, and the rest join their groups after.
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).radio) addEntry(menu, list.get(i), i);
+        }
+        for (int group = 0; group < groups; group++) menu.setGroupCheckable(group, true, true);
+        for (int i = 0; i < list.size(); i++) {
+            if (!list.get(i).radio) addEntry(menu, list.get(i), i);
+        }
+    }
+
+    /** Lists the entries of one menu with the group of each, from group on, and returns the last. */
+    private static int groupMenu(MenuEntry[] entries, boolean sub, int group, ArrayList<MenuEntry> out) {
         for (MenuEntry e : entries) {
             if (e.separator) {
-                group[0]++;
-                continue;
+                group++;
+            } else if (sub && e.items.length > 0) {
+                group = groupMenu(e.items, true, group + 1, out) + 1;
+            } else {
+                e.group = group;
+                out.add(e);
             }
-            if (e.items.length > 0) {
-                if (sub) {
-                    group[0]++;
-                    fillMenu(menu, e.items, true, group);
-                    group[0]++;
-                } else {
-                    android.view.SubMenu s = menu.addSubMenu(group[0], 0, android.view.Menu.NONE, e.label);
-                    s.getItem().setEnabled(!e.disabled);
-                    fillMenu(s, e.items, true, new int[] {0});
-                }
-                continue;
-            }
-            android.view.MenuItem item = menu.add(group[0], e.id, android.view.Menu.NONE, e.label);
-            item.setEnabled(!e.disabled && e.id != 0);
-            if (e.checkable) item.setCheckable(true).setChecked(e.checked);
         }
+        return group;
+    }
+
+    private static void addEntry(android.view.Menu menu, MenuEntry e, int order) {
+        if (e.items.length > 0) {
+            android.view.SubMenu s = menu.addSubMenu(e.group, 0, order, e.label);
+            s.getItem().setEnabled(!e.disabled);
+            fillMenu(s, e.items, true);
+            return;
+        }
+        android.view.MenuItem item = menu.add(e.group, e.id, order, e.label);
+        item.setEnabled(!e.disabled && e.id != 0);
+        // Before its group turns exclusive, when checking one would uncheck the rest.
+        if (e.checkable) item.setCheckable(true).setChecked(e.checked);
     }
 
     /** Shows an alert without waiting for it and answers with the index of the action chosen, or, when dismissed, of the cancel action or -1. */

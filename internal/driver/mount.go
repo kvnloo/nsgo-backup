@@ -226,7 +226,9 @@ const (
 	ItemAppearance
 	// ItemPopupMenu shows Menu as the platform's context menu at Point,
 	// in the root's points; desktops report a chosen item with EventMenu
-	// and answer with EventMenuClosed carrying Count.
+	// and answer with EventMenuClosed carrying Count. Frame is what it
+	// opens from, whose bottom left corner is Point, empty for a point
+	// alone; so far Android alone keeps the menu off it.
 	ItemPopupMenu
 	// ItemQuit ends the app: desktops close the window and return from
 	// Run, Android finishes its activity; iOS and the web ignore it. On

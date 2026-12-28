@@ -97,6 +97,7 @@ func TestJavaHandshakeConstantsMatchGo(t *testing.T) {
 	checkBit("FEAT_AUDIO_MICROS", featAudioMicros)
 	checkBit("FEAT_TEXT_LOUPE", featTextLoupe)
 	checkBit("FEAT_COMPOSITION_DETAIL", featCompositionDetail)
+	checkBit("FEAT_POPUP_ANCHOR", featPopupAnchor)
 	checkInt("ASSET_PACKS_WATCH", assetPacksWatch)
 	checkInt("ASSET_PACKS_FETCH", assetPacksFetch)
 }
