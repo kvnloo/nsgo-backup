@@ -294,6 +294,15 @@ const (
 	SpacerHead
 )
 
+// Semantic is what OSC 133 marks a cell as part of.
+type Semantic uint8
+
+const (
+	SemanticOutput Semantic = iota // also of a cell nothing marked
+	SemanticInput
+	SemanticPromptText
+)
+
 // Cell is a cell of a row.
 type Cell struct {
 	// Codepoint is the first character, 0 for none. Grapheme reports a
@@ -305,6 +314,7 @@ type Cell struct {
 	Style     uint16
 	Wide      Wide
 	Hyperlink bool
+	Semantic  Semantic
 	// Background is the color of a cell without text whose background
 	// a program filled, when HasBackground; Palette tells that it is
 	// the palette's color of index Background.R.
@@ -351,6 +361,7 @@ func cellOf(c uint64) Cell {
 	out.Style = uint16(cell.styleID.of(c))
 	out.Wide = Wide(cell.wide.of(c))
 	out.Hyperlink = cell.hyperlink.of(c) != 0
+	out.Semantic = Semantic(cell.semantic.of(c))
 	return out
 }
 

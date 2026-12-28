@@ -12,6 +12,7 @@ type GridRow struct {
 	styles    map[uint16]Style
 	graphemes map[int][]rune
 	prompt    RowPrompt
+	wrap      bool
 
 	// Out-parameters, kept to spare an allocation per cell.
 	ref   GridRef
@@ -21,13 +22,19 @@ type GridRow struct {
 
 // ReadRow copies row y of the viewport into r, or of the rows below it when y
 // is past its last, and reports whether there is one.
-func (t *Terminal) ReadRow(y int, r *GridRow) bool {
-	r.cells, r.prompt = r.cells[:0], NoPrompt
+func (t *Terminal) ReadRow(y int, r *GridRow) bool { return t.readRow(y, r, t.CellAt) }
+
+// ReadScreenRow is ReadRow for a row of the screen and its scrollback, 0 the
+// oldest, wherever the viewport is.
+func (t *Terminal) ReadScreenRow(y int, r *GridRow) bool { return t.readRow(y, r, t.ScreenCellAt) }
+
+func (t *Terminal) readRow(y int, r *GridRow, cellAt func(x, y int) (GridRef, bool)) bool {
+	r.cells, r.prompt, r.wrap = r.cells[:0], NoPrompt, false
 	clear(r.styles)
 	clear(r.graphemes)
 	cols, _ := t.Size()
 	var found bool
-	if r.ref, found = t.CellAt(0, y); !found {
+	if r.ref, found = cellAt(0, y); !found {
 		return false
 	}
 	defer runtime.KeepAlive(r)
@@ -56,7 +63,7 @@ func (t *Terminal) ReadRow(y int, r *GridRow) bool {
 			r.graphemes[x] = graphemesAt(&r.ref)
 		}
 	}
-	r.prompt, _ = t.Row(y)
+	r.prompt, r.wrap = t.rowInfo(y, cellAt)
 	return true
 }
 
@@ -108,3 +115,6 @@ func (r *GridRow) CellGraphemes(x int, buf []rune) []rune {
 
 // RowPrompt returns how the row belongs to a shell's prompt.
 func (r *GridRow) RowPrompt() RowPrompt { return r.prompt }
+
+// Wraps reports whether the row soft-wraps into the next.
+func (r *GridRow) Wraps() bool { return r.wrap }
