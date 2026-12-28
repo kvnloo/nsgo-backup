@@ -155,6 +155,9 @@ type richEditHost struct {
 	marginCursor  bool
 	cursorApplied bool
 
+	// peeking is set while drawUnderPadding has RichEdit scrolled elsewhere to draw: what RichEdit reports of it asks for no redraw, which would never end, and moves nothing.
+	peeking bool
+
 	caret richEditCaretState
 	// dropCaret is where dragged text would drop, in RichEdit's client pixels, while a drag shows it (dropCaretShown).
 	dropCaret      rect
@@ -1120,12 +1123,20 @@ func (h *richEditHost) drawD2D(p *painter, world matrix) bool {
 	if !textColorPaints(in.config.Style.Color) {
 		return true
 	}
-	c := in.config.Content
+	ok := h.drawLines(p, world, 0)
+	if in.multiline() {
+		h.drawUnderPadding(p, world)
+	}
+	return ok
+}
 
+// drawLines draws the lines in RichEdit's client rectangle into p.dc, moved down by down pixels.
+func (h *richEditHost) drawLines(p *painter, world matrix, down int32) bool {
+	c := h.in.config.Content
 	p.realize()
 	// RichEdit lays out in the window's pixels and has Direct2D draw them at the scale the process started with, which the window's may have left.
 	fix := systemScale() / h.scale()
-	place := translation(float64(c.Origin.X), float64(c.Origin.Y)+float64(h.yOffset)).then(world)
+	place := translation(float64(c.Origin.X), float64(c.Origin.Y)+float64(h.yOffset)+float64(down)/h.scale()).then(world)
 
 	bounds := h.clientRect()
 	// Without the update rectangle RichEdit draws each line of its client rectangle, a field's whole text where it grows with it.
@@ -1141,6 +1152,74 @@ func (h *richEditHost) drawD2D(p *painter, world matrix) bool {
 	p.setTransform(world)
 
 	return !failed(hr)
+}
+
+// drawUnderPadding draws the lines of a multiline editor that show over its top and bottom padding. RichEdit cuts its lines at its client rectangle, the content box, so it draws these scrolled by up to the padding, or by its own height at a time, and scrolls back.
+func (h *richEditHost) drawUnderPadding(p *painter, world matrix) {
+	in, s, client := h.in, h.scale(), h.clientRect()
+	pad := in.config.Padding
+	// The padding box's edges in the client's pixels.
+	top := int32(math.Floor(-(float64(pad.Top) + float64(h.yOffset)) * s))
+	bottom := int32(math.Ceil((float64(in.height) + float64(pad.Bottom) - float64(h.yOffset)) * s))
+	var from point
+	if _, ok := h.sendMessage(emGetScrollPos, 0, uintptr(unsafe.Pointer(&from))); !ok {
+		return
+	}
+	top = max(top, -from.Y) // above it is no text
+	if top >= 0 && bottom <= client.Bottom {
+		return
+	}
+	box := in.paddingBox()
+	// strip is what lies between two heights of the client, as wide as the padding box.
+	strip := func(y0, y1 int32) rectF {
+		at := func(y int32) float32 { return float32(in.config.Content.Origin.Y) + h.yOffset + float32(float64(y)/s) }
+		return rectF{box.left, at(y0), box.right, at(y1)}
+	}
+	seen := func(y0, y1 int32) bool { return !mapBounds(world, strip(y0, y1)).intersect(p.clipBounds()).empty() }
+	scroll := func(by int32) (moved int32) {
+		to := point{X: from.X, Y: from.Y + by}
+		h.sendMessage(emSetScrollPos, 0, uintptr(unsafe.Pointer(&to)))
+		h.sendMessage(emGetScrollPos, 0, uintptr(unsafe.Pointer(&to)))
+		return to.Y - from.Y
+	}
+	draw := func(y0, y1, moved int32) {
+		p.pushClipRect(strip(y0, y1))
+		h.drawLines(p, world, moved)
+		p.pop()
+	}
+
+	h.suppressNotify++
+	h.peeking = true
+	caret, scrolled := h.caret, false
+	for edge := int32(0); edge > top; {
+		next := max(edge-client.Bottom, top)
+		if seen(next, edge) {
+			scrolled = true
+			moved := scroll(next)
+			draw(next, edge, moved)
+		}
+		edge = next
+	}
+	for edge := client.Bottom; edge < bottom; {
+		next := min(edge+client.Bottom, bottom)
+		if seen(edge, next) {
+			scrolled = true
+			// It scrolls no further than its text goes.
+			moved := scroll(next - client.Bottom)
+			next = min(next, client.Bottom+moved)
+			if next <= edge {
+				break
+			}
+			draw(edge, next, moved)
+		}
+		edge = next
+	}
+	if scrolled {
+		scroll(0)
+		h.caret = caret
+	}
+	h.peeking = false
+	h.suppressNotify--
 }
 
 // visibleLines returns the part of an editor's client rectangle to draw so that clip, in the target's coordinates, shows what it would with all of it drawn: as wide as the client, and overhang taller than what is visible, for the glyphs that reach out of the lines beside it. toTarget maps the client's pixels there.
@@ -1298,6 +1377,9 @@ func reHostTxSetScrollRange(h *richEditHost, fnBar, nMinPos, nMaxPos, fRedraw ui
 }
 
 func reHostTxSetScrollPos(h *richEditHost, fnBar, nPos, fRedraw uintptr) uintptr {
+	if h.peeking {
+		return 1
+	}
 	h.scroll.setPos(int32(fnBar), int32(nPos))
 	if int32(fnBar) == sbVert && h.in != nil {
 		s := float32(h.scale())
@@ -1314,6 +1396,9 @@ func reHostTxSetScrollPos(h *richEditHost, fnBar, nPos, fRedraw uintptr) uintptr
 }
 
 func reHostTxInvalidateRect(h *richEditHost, prc, fMode uintptr) uintptr {
+	if h.peeking {
+		return 0
+	}
 	if h.in != nil && h.in.w != nil {
 		if h.in.v != nil {
 			h.in.w.redrawView(h.in.v)
@@ -1325,6 +1410,9 @@ func reHostTxInvalidateRect(h *richEditHost, prc, fMode uintptr) uintptr {
 }
 
 func reHostTxViewChange(h *richEditHost, fUpdate uintptr) uintptr {
+	if h.peeking {
+		return 0
+	}
 	if h.in != nil && h.in.w != nil {
 		if h.in.v != nil {
 			h.in.w.redrawView(h.in.v)
@@ -1343,7 +1431,7 @@ func reHostTxCreateCaret(h *richEditHost, hbmp, xWidth, yHeight uintptr) uintptr
 func reHostTxShowCaret(h *richEditHost, fShow uintptr) uintptr {
 	h.caret.show(fShow != 0)
 	// RichEdit hides the caret and shows it again to say how tall its text is, which drawing asks: a redraw for that would never end.
-	if !h.asked && h.in != nil && h.in.w != nil && h.in.v != nil {
+	if !h.asked && !h.peeking && h.in != nil && h.in.w != nil && h.in.v != nil {
 		h.in.w.redrawView(h.in.v)
 	}
 	return 1
@@ -1351,7 +1439,7 @@ func reHostTxShowCaret(h *richEditHost, fShow uintptr) uintptr {
 
 func reHostTxSetCaretPos(h *richEditHost, x, y uintptr) uintptr {
 	h.caret.setPos(int32(x), int32(y))
-	if h.in != nil && h.in.w != nil {
+	if !h.peeking && h.in != nil && h.in.w != nil {
 		if h.suppressNotify == 0 {
 			h.in.caretMoved()
 			h.in.w.followCaretIME()
@@ -1378,6 +1466,9 @@ func reHostTxKillTimer(h *richEditHost, idTimer uintptr) uintptr {
 }
 
 func reHostTxScrollWindowEx(h *richEditHost, dx, dy, lprcScroll, lprcClip, hrgnUpdate, lprcUpdate, fuScroll uintptr) uintptr {
+	if h.peeking {
+		return 0
+	}
 	if h.in != nil && h.in.w != nil {
 		if h.in.v != nil {
 			h.in.w.redrawView(h.in.v)
