@@ -11,7 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 )
 
-// TestPopupMenuClearsItsButton places the menu of a button with room below it at the button's bottom, and of one at the bottom of the screen above the button, where AppKit would open the menu upward over it (#6976). A menu opened at a point stays there. No menu shows.
+// TestPopupMenuClearsItsButton places the menu of a button with room below it at the button's bottom, and of one at the bottom of the screen above the button, where AppKit would open the menu upward over it (#6976); right to left they lie against its right edge. A menu opened at a point stays there. No menu shows.
 func TestPopupMenuClearsItsButton(t *testing.T) {
 	onMain(func() {
 		loadAppKit()
@@ -48,6 +48,10 @@ func TestPopupMenuClearsItsButton(t *testing.T) {
 		}
 		if got, want := at(250, button), (apple.CGPoint{X: 200, Y: 250 - size.Height}); got != want {
 			t.Errorf("at the bottom of the screen the menu opens at %v, want %v", got, want)
+		}
+		s.rtl = true
+		if got, want := at(20, button), (apple.CGPoint{X: 300 - size.Width, Y: 52}); got != want {
+			t.Errorf("right to left the menu opens at %v, want %v, against the button's right edge", got, want)
 		}
 		if got, want := at(290, driver.Size{}), (apple.CGPoint{X: 200, Y: 290}); got != want {
 			t.Errorf("a menu opened at a point opens at %v, want %v", got, want)
