@@ -30,6 +30,8 @@ func TestPrimaryOnDestroyTearsDownSecondaryAndPrimaryResources(t *testing.T) {
 	}()
 
 	windows = map[uintptr]*window{}
+	// Core enables the tray, its teardown included, before it adds an icon.
+	(*window)(nil).EnableTrays()
 
 	var destroyedOrder []uintptr
 	var uiaDisconnected []uintptr
