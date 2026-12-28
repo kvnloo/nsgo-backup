@@ -80,18 +80,14 @@ func FormatList(lang string, items []string, t ListType, w Width) string {
 // splitBinaryPattern splits a CLDR binary pattern of the form "pre{0}mid{1}post"
 // when {0} appears once before a single {1}.
 func splitBinaryPattern(p string) (pre, mid, post string, ok bool) {
-	i0 := strings.Index(p, "{0}")
-	if i0 < 0 {
+	pre, rest, ok := strings.Cut(p, "{0}")
+	if !ok {
 		return "", "", "", false
 	}
-	rest := p[i0+3:]
-	i1 := strings.Index(rest, "{1}")
-	if i1 < 0 {
+	mid, post, ok = strings.Cut(rest, "{1}")
+	if !ok {
 		return "", "", "", false
 	}
-	pre = p[:i0]
-	mid = rest[:i1]
-	post = rest[i1+3:]
 	if strings.Contains(pre, "{1}") || strings.Contains(mid, "{0}") || strings.Contains(post, "{0}") || strings.Contains(post, "{1}") {
 		return "", "", "", false
 	}
