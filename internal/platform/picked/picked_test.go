@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/imageframes"
 )
 
 // withOrientation returns a JPEG of m carrying EXIF orientation turn.
@@ -158,8 +159,8 @@ func TestPrepareKeepsLossyWebPColors(t *testing.T) {
 func TestExifOrientationLargeOffsets(t *testing.T) {
 	// Truncated TIFF headers must return 1 without panicking.
 	for _, short := range [][]byte{nil, {}, []byte("MM"), []byte("II\x2a\x00\x00\x00")} {
-		if got := exifOrientation(short); got != 1 {
-			t.Fatalf("exifOrientation(%x) = %d, want 1", short, got)
+		if got := imageframes.EXIFOrientation(short); got != 1 {
+			t.Fatalf("imageframes.EXIFOrientation(%x) = %d, want 1", short, got)
 		}
 	}
 
@@ -178,8 +179,8 @@ func TestExifOrientationLargeOffsets(t *testing.T) {
 			copy(tiff[:2], endian.magic)
 			endian.order.PutUint16(tiff[2:4], 0x002a)
 			endian.order.PutUint32(tiff[4:8], off)
-			if got := exifOrientation(tiff); got != 1 {
-				t.Fatalf("%s offset %#x: exifOrientation = %d, want 1", endian.magic, off, got)
+			if got := imageframes.EXIFOrientation(tiff); got != 1 {
+				t.Fatalf("%s offset %#x: EXIFOrientation = %d, want 1", endian.magic, off, got)
 			}
 
 			// Also exercise via JPEG APP1 parsing.
@@ -200,8 +201,8 @@ func TestExifOrientationLargeOffsets(t *testing.T) {
 	binary.BigEndian.PutUint16(tiff[2:4], 0x002a)
 	binary.BigEndian.PutUint32(tiff[4:8], 8)
 	binary.BigEndian.PutUint16(tiff[8:10], 0xFFFF)
-	if got := exifOrientation(tiff); got != 1 {
-		t.Fatalf("huge IFD entry count: exifOrientation = %d, want 1", got)
+	if got := imageframes.EXIFOrientation(tiff); got != 1 {
+		t.Fatalf("huge IFD entry count: EXIFOrientation = %d, want 1", got)
 	}
 }
 

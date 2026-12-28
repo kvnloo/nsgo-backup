@@ -15,6 +15,8 @@ import (
 	"os"
 	"runtime"
 	"testing"
+
+	"github.com/nsgo-dev/nsgo/internal/imageframes"
 )
 
 // goldenHash sums what a player is given: the frames' size, delays, pixels and play count.
@@ -29,7 +31,7 @@ func goldenHash(img *Image) string {
 }
 
 // goldenAPNG disposes and blends every way, from an IDAT outside the animation.
-func goldenAPNG(t *testing.T) []byte {
+func goldenAPNG(t testing.TB) []byte {
 	ihdr, still := encodeSolidPNG(t, 6, 5, color.NRGBA{R: 10, G: 10, B: 10, A: 254})
 	var b bytes.Buffer
 	b.Write(pngSig)
@@ -51,7 +53,7 @@ func goldenAPNG(t *testing.T) []byte {
 	return b.Bytes()
 }
 
-func goldenGIF(t *testing.T) []byte {
+func goldenGIF(t testing.TB) []byte {
 	return encodeGIF(t, &gif.GIF{
 		Image: []*image.Paletted{
 			gifFrame(image.Rect(0, 0, 5, 4), 1, 2, 3),
@@ -66,11 +68,11 @@ func goldenGIF(t *testing.T) []byte {
 	})
 }
 
-func goldenWebP(t *testing.T) []byte {
+func goldenWebP(t testing.TB) []byte {
 	header := make([]byte, 10)
 	header[0], header[4], header[7] = 0x12, 19, 17
 	red, blue, green := readFixture(t, "red-2x2.webp"), readFixture(t, "blue-half-2x2.webp"), readFixture(t, "green-half-lossy-16x16.webp")
-	return riff(riffChunk{"VP8X", header}, riffChunk{"ANIM", []byte{0, 0, 0, 0, 3, 0}},
+	return riff(imageframes.RIFFChunk{ID: "VP8X", Data: header}, imageframes.RIFFChunk{ID: "ANIM", Data: []byte{0, 0, 0, 0, 3, 0}},
 		anmf(t, green, 2, 2, 16, 16, 10, 0), anmf(t, blue, 4, 4, 2, 2, 11, 1), anmf(t, blue, 4, 4, 2, 2, 0, 2),
 		anmf(t, green, 0, 0, 16, 16, 40, 3), anmf(t, red, 18, 16, 2, 2, 5000, 0))
 }

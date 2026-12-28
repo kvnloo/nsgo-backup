@@ -151,3 +151,30 @@ if err == nil {
 - `DecodedImage` 包含 `Image` 以及原始的 `Width` 和 `Height`。
 - 失败时的错误包装 `core.ImageDecode`，文件读取失败时包装 `core.ImageNetwork`，和图片加载的错误一致；`errors.Is` 仍能匹配 `core.ErrImageDecodeUnsupported` 和 `core.ErrImageTooLarge`。
 - Linux 和 Windows 还能读取 BMP。
+
+### 动画的每一帧
+
+`core.DecodeImageFrames` 读取 APNG、GIF 或动态 WebP 的每一帧，例如用来拼精灵图。调用时只检查文件，不解码像素，所以先拿到尺寸、播放次数和每帧时长；遍历 `Frames` 时才逐帧解码：
+
+```go
+frames, err := core.DecodeImageFrames(ctx, data, core.DecodeImageOptions{MaxEdge: 256})
+if err != nil {
+	return err
+}
+i := 0
+for img, err := range frames.Frames {
+	if err != nil {
+		return err
+	}
+	sheet.Add(img, frames.Delays[i])
+	i++
+}
+```
+
+- 每张图都是叠加了前面各帧的完整画布，按 EXIF 方向摆正，格式为预乘 RGBA。图片归你所有，可以保留，但全部留下时每帧每像素占 4 字节。
+- `Width` 和 `Height` 是源图尺寸，图片本身不超过 `MaxEdge`。`Delays` 与 NSGo 播放时一致，10 毫秒及以下按 100 毫秒算；`Plays` 为 0 表示无限循环。
+- `MaxPixels` 限制的是单张画布，含义与 `DecodeImage` 相同，不是所有帧的总和。处理不可信的文件时，可以在遍历前根据 `Width`、`Height` 和 `len(Delays)` 限制耗时，也可以中途 `break`，或者结束 `ctx`（它会作为最后一个错误返回）。
+- 每次遍历都从第一帧开始，可以提前停止。使用 `Frames` 期间不要修改 `data`。
+- 文件被截断时调用直接失败；只缺结尾标记的 GIF 除外，浏览器也能播放它。某一帧内部损坏时，前面的帧照常给出，随后返回错误并结束遍历。
+- 静态图片给出一帧，时长为 0，就是 `DecodeImage` 得到的图片，遍历时由平台解码。动画在所有平台上都用 Go 解码，不应用内嵌的颜色配置文件。在不支持 `DecodeImage` 的目标上，动画以及静态 PNG、GIF、WebP 仍可用 Go 解码。
+- 动态 AVIF 或 HEIF 返回 `core.ErrImageDecodeUnsupported`。

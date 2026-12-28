@@ -167,3 +167,30 @@ if err == nil {
 - `DecodedImage` carries the `Image` and its original `Width` and `Height`.
 - A failure wraps `core.ImageDecode`, or `core.ImageNetwork` for a file that could not be read, as image loading's do; `errors.Is` still matches `core.ErrImageDecodeUnsupported` and `core.ErrImageTooLarge`.
 - Linux and Windows also read BMP.
+
+### Every frame of an animation
+
+`core.DecodeImageFrames` reads each frame of an APNG, GIF or animated WebP, such as to build a sprite sheet. The call checks the file and decodes no pixels, so the sizes, the play count and the delays come first; ranging over `Frames` then decodes one frame at a time:
+
+```go
+frames, err := core.DecodeImageFrames(ctx, data, core.DecodeImageOptions{MaxEdge: 256})
+if err != nil {
+	return err
+}
+i := 0
+for img, err := range frames.Frames {
+	if err != nil {
+		return err
+	}
+	sheet.Add(img, frames.Delays[i])
+	i++
+}
+```
+
+- Each image is the whole canvas with the frames before it composited, upright by its EXIF orientation, in premultiplied RGBA. It is yours to keep, though keeping them all takes 4 bytes a pixel a frame.
+- `Width` and `Height` are the source's, while the images are within `MaxEdge`. `Delays` are as NSGo's players time them, 10 ms or less being 100 ms, and `Plays` is 0 for an animation that loops for ever.
+- `MaxPixels` limits one canvas, as it does for `DecodeImage`, not all the frames. For a file you do not trust, bound the time by `Width`, `Height` and `len(Delays)` before you range, by breaking out, or by ending `ctx`, which comes out as the last error.
+- A range starts at the first frame each time and may stop early. Do not change `data` while you use `Frames`.
+- A file cut short fails in the call; a GIF that lacks only its trailer does not, as browsers play it. Damage inside a frame comes as an error after the frames before it, and ends the range.
+- A still image gives one frame with a delay of 0: the picture `DecodeImage` gives, decoded by the backend when you range. Animations decode in Go on every platform, without applying an embedded color profile. Where `DecodeImage` is unsupported, animations and still PNG, GIF and WebP images still decode, in Go.
+- An animated AVIF or HEIF returns `core.ErrImageDecodeUnsupported`.

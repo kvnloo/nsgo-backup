@@ -22,6 +22,7 @@ import (
 	"golang.org/x/image/webp"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/imageframes"
 	"github.com/nsgo-dev/nsgo/internal/platform/imagedecode"
 )
 
@@ -130,7 +131,7 @@ func prepare(r driver.PickRequest, f *driver.PickedFile) {
 		return
 	}
 	if turn > 1 {
-		m = Orient(m, turn)
+		m = imageframes.Orient(m, turn)
 	}
 	size := r.ScaledSize(driver.Size{Width: driver.Points(m.Bounds().Dx()), Height: driver.Points(m.Bounds().Dy())})
 	if w, h := int(size.Width), int(size.Height); w != m.Bounds().Dx() || h != m.Bounds().Dy() {

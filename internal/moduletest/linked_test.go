@@ -132,6 +132,9 @@ var serviceSymbols = map[string][]string{
 		"github.com/nsgo-dev/nsgo/core.gateScopes",
 		// A tray icon's clicks, menus and panels, which NewTray sets.
 		"github.com/nsgo-dev/nsgo/core.(*Tray).clicked",
+		// The decoders of core.DecodeImageFrames.
+		"github.com/nsgo-dev/nsgo/internal/imageframes.Parse",
+		"github.com/nsgo-dev/nsgo/internal/imageframes.gifPicture",
 	},
 	"darwin": {
 		"github.com/nsgo-dev/nsgo/internal/platform/macos.(*surface).authSession",

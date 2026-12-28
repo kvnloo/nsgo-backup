@@ -104,7 +104,7 @@ var layers = []struct {
 	{"core/internal/scheduler", nil},
 	{"core/internal/scroll", []string{"internal/driver"}},
 	{"core/internal/text", []string{"internal/driver"}},
-	{"core", []string{"core/internal/parse", "core/internal/scheduler", "core/internal/scroll", "core/internal/text", "internal/appdirs", "internal/colorspace", "internal/crashreport", "internal/devtools", "internal/driver", "internal/layout", "internal/logging", "internal/mdlist", "internal/platform/svgdecode", "internal/processstart", "internal/shader", "internal/shader/wgsl", "internal/shaderir"}},
+	{"core", []string{"core/internal/parse", "core/internal/scheduler", "core/internal/scroll", "core/internal/text", "internal/appdirs", "internal/colorspace", "internal/crashreport", "internal/devtools", "internal/driver", "internal/imageframes", "internal/layout", "internal/logging", "internal/mdlist", "internal/platform/svgdecode", "internal/processstart", "internal/shader", "internal/shader/wgsl", "internal/shaderir"}},
 	{"automation", []string{"core"}},
 	{"devtools/locales", []string{"core", "i18n"}},
 	// The in-app DevTools debug panel reads registered surfaces, commit records and diagnostics directly without depending on a dev server or ui components.
@@ -130,11 +130,13 @@ var layers = []struct {
 	{"internal/platform/gputest", []string{"core", "gpu", "internal/colorspace"}},
 	{"internal/platform/hover", []string{"internal/driver"}},
 	{"internal/platform/icu", []string{"internal/driver"}},
-	{"internal/platform/imagedecode", []string{"internal/colorspace", "internal/driver", "internal/platform/svgdecode"}},
+	// Animated images decode a frame at a time for core and, sharing the compositing, for imagedecode's players. It has no init, so an app that decodes no frames links none of it.
+	{"internal/imageframes", []string{"internal/colorspace", "internal/driver"}},
+	{"internal/platform/imagedecode", []string{"internal/colorspace", "internal/driver", "internal/imageframes", "internal/platform/svgdecode"}},
 	{"internal/platform/svgdecode", []string{"internal/driver"}},
 	{"internal/platform/imageload", []string{"internal/driver"}},
 	{"internal/platform/raster", []string{"internal/driver", "internal/platform/imageload", "internal/platform/svgdecode"}},
-	{"internal/platform/raster/gofallback", []string{"internal/driver", "internal/platform/imageload", "internal/platform/imagedecode", "internal/platform/picked", "internal/platform/raster"}},
+	{"internal/platform/raster/gofallback", []string{"internal/driver", "internal/imageframes", "internal/platform/imageload", "internal/platform/imagedecode", "internal/platform/picked", "internal/platform/raster"}},
 	{"internal/platform/knownfolder", nil},
 	{"internal/platform/loopback", []string{"internal/driver"}},
 	{"internal/platform/menuspeech", nil},
@@ -144,7 +146,7 @@ var layers = []struct {
 	{"internal/platform/pcmoutput", []string{"internal/driver", "internal/syswait"}},
 	{"internal/platform/webpcm", nil},
 	{"internal/platform/perfhud", []string{"internal/driver", "internal/engine", "internal/platform/apple"}},
-	{"internal/platform/picked", []string{"internal/driver", "internal/platform/imagedecode"}},
+	{"internal/platform/picked", []string{"internal/driver", "internal/imageframes", "internal/platform/imagedecode"}},
 	{"internal/platform/privacy", []string{"internal/driver", "internal/platform/objcblock"}},
 	{"internal/platform/queue", []string{"internal/driver"}},
 	{"internal/platform/scrollbar", []string{"internal/driver"}},
@@ -245,6 +247,7 @@ var diagnostics = "internal/logging"
 // writers but not the compiler, which only the core links.
 var platformShared = []string{
 	"internal/appstartup",
+	"internal/imageframes",
 	"internal/platform/authscheme",
 	"internal/audiosession", "internal/platform/apple", "internal/platform/canvas2d", "internal/platform/canvasdither", "internal/platform/canvaslang", "internal/platform/canvasmesh", "internal/platform/canvasshade", "internal/platform/canvastest", "internal/platform/caption", "internal/platform/codescan", "internal/platform/cuda", "internal/platform/qrpayload", "internal/platform/field", "internal/platform/finger",
 	"internal/platform/appimage", "internal/platform/fontfile", "internal/platform/hover", "internal/platform/icu", "internal/platform/imagedecode", "internal/platform/svgdecode", "internal/platform/imageload", "internal/platform/knownfolder", "internal/platform/loopback", "internal/platform/menuspeech", "internal/platform/menutext", "internal/platform/objcblock", "internal/platform/perfhud", "internal/platform/picked", "internal/platform/privacy", "internal/platform/queue", "internal/platform/raster", "internal/platform/raster/gofallback", "internal/platform/scrollbar", "internal/platform/shareinbox", "internal/platform/speechd",
@@ -259,7 +262,7 @@ var owned = map[string][]string{
 
 // portable lists the packages that build unchanged for every target: no
 // purego, syscall or unsafe.
-var portable = []string{"core", "core/internal/", "attest/appattest", "geometry", "internal/geometry", "internal/automation", "internal/appcast", "internal/appdirs", "internal/appstartup", "internal/brotli", "internal/colorspace", "internal/dev/locales", "internal/driver", "internal/keystroke", "internal/mimeinfo", "internal/layout", "internal/shader", "internal/shader/wgsl", "internal/shaderir/", "internal/tailwind", "internal/engine",
+var portable = []string{"core", "core/internal/", "attest/appattest", "geometry", "internal/geometry", "internal/automation", "internal/appcast", "internal/appdirs", "internal/appstartup", "internal/brotli", "internal/colorspace", "internal/dev/locales", "internal/driver", "internal/imageframes", "internal/keystroke", "internal/mimeinfo", "internal/layout", "internal/shader", "internal/shader/wgsl", "internal/shaderir/", "internal/tailwind", "internal/engine",
 	"internal/testhost", "internal/cldr", "internal/icumsg", "project", "targets", "base/", "ui/", "i18n", "keyboard", "mobile", "web", "audio", "devtools", "devtools/locales", "gameservices/verify", "gpu", "desktop", "desktop/locales", "icons/", "image/svg", "nsgotest", "updater", "updater/locales", "updater/updatekey", "internal/updatemanifest", "internal/updatepatch"}
 
 // unportable are the packages among portable's that reach the system: the
