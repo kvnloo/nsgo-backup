@@ -17,6 +17,7 @@ public final class MotionCheck {
             transitions(in, out);
             retargets(in, out);
             redirects(in, out);
+            keyboard(in, out);
         }
     }
 
@@ -91,6 +92,31 @@ public final class MotionCheck {
             for (int j = 0; j < steps; j++) {
                 boolean done = motion.step(in.readLong());
                 for (int k = 0; k < 4; k++) out.writeDouble(motion.shown[k]);
+                out.writeDouble(done ? 1 : 0);
+            }
+        }
+    }
+
+    private static void keyboard(DataInputStream in, DataOutputStream out) throws IOException {
+        LayoutTransition.Keyboard keyboard = new LayoutTransition.Keyboard();
+        keyboard.interpolator = x -> x;
+        keyboard.start = in.readLong();
+        long batch = in.readLong();
+        keyboard.duration = in.readLong();
+        float[] from = frame(in), between = frame(in), to = frame(in);
+        LayoutTransition slow = LayoutTransition.read(in), tr = LayoutTransition.read(in);
+        tr.alignToKeyboard(keyboard, batch);
+        LayoutTransition.Motion rest = LayoutTransition.Motion.start(from, to, tr, batch);
+        LayoutTransition.Motion moving = LayoutTransition.Motion.start(from, between, slow, 0);
+        moving.retarget(to, tr, batch);
+        LayoutTransition.Motion twice = LayoutTransition.Motion.start(from, between, tr, batch);
+        twice.retarget(to, tr, batch);
+        int steps = in.readInt();
+        for (int i = 0; i < steps; i++) {
+            long now = in.readLong();
+            for (LayoutTransition.Motion m : new LayoutTransition.Motion[] {rest, moving, twice}) {
+                boolean done = m.step(now);
+                out.writeDouble(m.shown[1]);
                 out.writeDouble(done ? 1 : 0);
             }
         }

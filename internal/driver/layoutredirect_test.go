@@ -91,3 +91,26 @@ func TestLayoutMotionRedirectSettled(t *testing.T) {
 		t.Errorf("shows %v, done %v", shown, done)
 	}
 }
+
+// TestLayoutMotionJoin turns a moving frame onto a curve that began earlier: it goes on from where it shows and ends with the curve, and a curve that is all but over shows its end at once.
+func TestLayoutMotionJoin(t *testing.T) {
+	const ms = time.Millisecond
+	at := func(x Points) Bounds { return Bounds{Origin: Point{X: x}, Size: Size{Width: 10, Height: 10}} }
+	tr := LayoutTransition{Curve: LayoutKeyboard, Duration: 200 * ms}
+	m := StartLayoutMotion(at(0), at(100), LayoutTransition{Duration: time.Second}, 0)
+	m.Join(at(300), tr, 400*ms, 500*ms)
+	if m.Shown() != at(50) {
+		t.Fatalf("the motion jumps to %v", m.Shown())
+	}
+	if shown, done := m.StepFrame(570 * ms); done || shown.Origin.X <= 50 || shown.Origin.X >= 300 {
+		t.Errorf("on the way it shows %v, done %v", shown, done)
+	}
+	if shown, done := m.StepFrame(600 * ms); !done || shown != at(300) {
+		t.Errorf("at the curve's end it shows %v, done %v", shown, done)
+	}
+	late := StartLayoutMotion(at(0), at(100), LayoutTransition{Duration: time.Second}, 0)
+	late.Join(at(300), tr, 400*ms, 700*ms)
+	if !late.Done() || late.Shown() != at(300) {
+		t.Errorf("after the curve's end it shows %v, done %v", late.Shown(), late.Done())
+	}
+}

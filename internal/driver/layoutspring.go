@@ -239,6 +239,24 @@ func (m *LayoutMotion) Redirect(to Bounds) {
 	}
 }
 
+// Join redirects m to a new target frame to under tr, a timed curve that began at start, before the clock time now, as the software keyboard's does: m goes on from the frame it shows and reaches to when that curve ends. A target that changes again on the same curve is a Redirect.
+func (m *LayoutMotion) Join(to Bounds, tr LayoutTransition, start, now time.Duration) {
+	if !m.done && m.tr == tr && m.start == start {
+		m.Redirect(to)
+		return
+	}
+	m.Retarget(to, tr, now)
+	p, _ := tr.At(now - start)
+	if 1-p < RedirectRest {
+		m.from, m.pos, m.shown, m.done = m.to, m.to, to, true
+		return
+	}
+	m.start, m.firstFrame = start, false
+	for i := range 4 {
+		m.from[i] = (m.pos[i] - m.to[i]*p) / (1 - p)
+	}
+}
+
 // StepFrame advances m for a display frame: if the first display frame after
 // m's start was stalled past 50 ms (e.g. commit/layout work held the UI
 // thread), m's start shifts forward once so the motion begins from about that

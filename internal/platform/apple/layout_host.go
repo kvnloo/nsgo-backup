@@ -43,7 +43,7 @@ func (host LayoutHost[V]) motion(v V) *LayoutMotion {
 	return m
 }
 
-// SetFrame animates a changed frame from where it shows when the batch or the item asks for it, retargeting a running motion with its velocity, and turns a running motion toward a frame that continues it.
+// SetFrame animates a changed frame from where it shows when the batch or the item asks for it, retargeting a running motion with its velocity or onto the curve of a keyboard already moving, and turns a running motion toward a frame that continues it.
 func (host LayoutHost[V]) SetFrame(v V, item *driver.MountItem, batch *LayoutBatch) {
 	frame, m := host.Frame(v), host.Motions[v]
 	target := frame
@@ -59,11 +59,15 @@ func (host LayoutHost[V]) SetFrame(v V, item *driver.MountItem, batch *LayoutBat
 	}
 	if transition != nil && host.Framed(v) {
 		m = host.motion(v)
-		if m.Frame != nil {
-			m.Frame.Retarget(item.Frame, *transition, host.Now())
-		} else {
-			motion := driver.StartLayoutMotion(frame, item.Frame, *transition, host.Start(transition))
+		now, start := host.Now(), host.Start(transition)
+		switch {
+		case m.Frame == nil:
+			motion := driver.StartLayoutMotion(frame, item.Frame, *transition, start)
 			m.Frame = &motion
+		case transition.Curve == driver.LayoutKeyboard && start < now:
+			m.Frame.Join(item.Frame, *transition, start, now)
+		default:
+			m.Frame.Retarget(item.Frame, *transition, now)
 		}
 		host.Tick()
 		return

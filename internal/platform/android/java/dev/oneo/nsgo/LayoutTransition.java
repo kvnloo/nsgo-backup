@@ -175,7 +175,11 @@ final class LayoutTransition {
 
     /** The progress at elapsed nanoseconds since the change; a spring may overshoot 1. */
     double at(long elapsed) {
-        elapsed += ahead;
+        return progress(elapsed + ahead);
+    }
+
+    /** The progress at elapsed nanoseconds since the curve began, which for the keyboard's is when the keyboard started to move. */
+    private double progress(long elapsed) {
         if (curve == SPRING) {
             if (elapsed <= delay) return 0;
             double[] params = springParams();
@@ -203,7 +207,11 @@ final class LayoutTransition {
 
     /** Whether the transition is done at elapsed nanoseconds. */
     boolean done(long elapsed) {
-        elapsed += ahead;
+        return over(elapsed + ahead);
+    }
+
+    /** Whether the transition is done at elapsed nanoseconds since the curve began. */
+    private boolean over(long elapsed) {
         if (curve == SPRING) {
             if (elapsed <= delay) return false;
             double[] params = springParams();
@@ -241,6 +249,7 @@ final class LayoutTransition {
         private static final double REDIRECT_REST = 1e-3;
 
         LayoutTransition tr;
+        /** When the curve began: before the batch came for a keyboard already moving. */
         long start;
         /** When shown was evaluated. */
         private long at;
@@ -257,8 +266,8 @@ final class LayoutTransition {
         static Motion start(float[] fromFrame, float[] toFrame, LayoutTransition tr, long now) {
             Motion m = new Motion();
             m.tr = tr;
-            m.start = now;
-            m.at = now;
+            m.start = now - tr.ahead;
+            m.at = m.start;
             boolean same = true;
             for (int i = 0; i < 4; i++) {
                 m.from[i] = fromFrame[i];
@@ -273,7 +282,12 @@ final class LayoutTransition {
             return m;
         }
 
+        /** Gives the motion a new target on next from now; a keyboard already moving is joined on its own clock, as driver.LayoutMotion.Join. */
         void retarget(float[] toFrame, LayoutTransition next, long now) {
+            if (!done && next.ahead > 0 && tr == next) {
+                redirect(toFrame);
+                return;
+            }
             if (!done) step(now);
             for (int i = 0; i < 4; i++) {
                 from[i] = pos[i];
@@ -308,14 +322,22 @@ final class LayoutTransition {
                 }
                 if (same) finish();
             }
+            if (next.ahead > 0 && !done) {
+                double p = next.progress(next.ahead);
+                if (1 - p < REDIRECT_REST) {
+                    finish();
+                    return;
+                }
+                start = now - next.ahead;
+                for (int i = 0; i < 4; i++) from[i] = (pos[i] - to[i] * p) / (1 - p);
+            }
         }
 
         /** Gives the motion a new target without restarting it, as driver.LayoutMotion.Redirect. */
         void redirect(float[] toFrame) {
             long elapsed = at - start;
             boolean spring = tr.curve == SPRING;
-            // Before its first step the motion shows where it starts, though the keyboard's curve may be further along.
-            double p = spring || done || elapsed == 0 ? 0 : tr.at(elapsed);
+            double p = spring || done ? 0 : tr.progress(elapsed);
             double rest = 1 - p;
             boolean lands = !spring && (rest < REDIRECT_REST || tr.overshoots());
             for (int i = 0; i < 4; i++) {
@@ -382,11 +404,11 @@ final class LayoutTransition {
                 return false;
             }
             for (int i = 0; i < 4; i++) vel[i] = 0;
-            if (tr.done(elapsed)) {
+            if (tr.over(elapsed)) {
                 finish();
                 return true;
             }
-            double p = tr.at(elapsed);
+            double p = tr.progress(elapsed);
             for (int i = 0; i < 4; i++) pos[i] = from[i] + (to[i] - from[i]) * p;
             writeShown(pos);
             return false;
