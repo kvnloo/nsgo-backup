@@ -79,7 +79,7 @@ const (
 	featSystemProxy uint64 = 1 << 30
 	// featAudioMicros marks a runtime that reads AudioOpen's and AudioSeek's positions and loop points in microseconds (Audio.command); without it Go rounds them to milliseconds.
 	featAudioMicros uint64 = 1 << 31
-	// featImageSize marks a runtime that reads the size in points a canvas image declares, after the flags of DrawImage, DrawVertices and DrawAtlas when drawImageSized is set in them (CanvasNode.Picture.at); without it the image's pixels and the density its name gives measure it.
+	// featImageSize marks a runtime that reads the size in points a canvas image declares, after the flags of DrawImage, DrawVertices and DrawAtlas when drawImageSized is set in them (CanvasNode.Player.scaleImage); without it the image's pixels and the density its name gives measure it.
 	featImageSize uint64 = 1 << 36
 
 	supportedProtocolFeatures uint64 = featExtendedMessages |

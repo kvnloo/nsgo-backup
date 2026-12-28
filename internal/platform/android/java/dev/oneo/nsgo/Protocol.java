@@ -403,7 +403,7 @@ final class Protocol {
     static final long FEAT_SYSTEM_PROXY = 1L << 30;
     /** Reads AudioOpen's and AudioSeek's positions and loop points in microseconds, not milliseconds (Audio.command; featAudioMicros in handshake.go). */
     static final long FEAT_AUDIO_MICROS = 1L << 31;
-    /** Reads the size in points a canvas image declares after an image op's flags (CanvasNode.Picture.at; featImageSize in handshake.go). */
+    /** Reads the size in points a canvas image declares after an image op's flags (CanvasNode.Player.scaleImage; featImageSize in handshake.go). */
     static final long FEAT_IMAGE_SIZE = 1L << 36;
     static final long SUPPORTED_FEATURES = FEAT_EXTENDED_MESSAGES | FEAT_BULK_TRANSFER | FEAT_MULTI_SURFACE
             | FEAT_GENERATION_FENCING | FEAT_PROCESS_CHANNEL | FEAT_NATIVE_CHECKPOINT | FEAT_TEXT_BATCH | FEAT_CLIPBOARD
