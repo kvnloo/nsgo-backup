@@ -198,13 +198,14 @@ type chrome struct {
 	menu    []driver.MenuEntry // nil: no menu bar, Windows' default
 	bar     uintptr
 	tree    []winMenuItem      // the items in bar, which own its HBITMAPs, for updating it in place
-	entries []menuRef          // the bar's commands; a command's id is its index + 1
+	entries []menuRef          // the commands of the bar shown last; a command's id is its index + 1
 	keys    map[string]menuRef // the menu's shortcuts
 	// menuBar says when the bar shows; with MenuBarAutoHide, revealed is
-	// set while Alt alone showed it, menuOpen while a key opened a menu,
-	// and altAlone while Alt is down with no other key.
-	menuBar                      driver.MenuBarMode
-	revealed, menuOpen, altAlone bool
+	// set while Alt alone or a key that opens a menu shows it, altAlone
+	// while Alt is down with no other key, and f10 while the last system
+	// key was F10 without Shift.
+	menuBar                 driver.MenuBarMode
+	revealed, altAlone, f10 bool
 	// barExtra is how many pixels the window grew for the menu bar, so its content keeps its height (fitMenuBar).
 	barExtra int32
 	// menuFont is the font of a blended menu bar's labels, for menuFontDPI (menuBarFont).
@@ -1255,34 +1256,42 @@ func (w *window) menuChar(char uintptr) bool {
 	if !w.menuPopups() {
 		return false
 	}
+	e := w.mnemonicEntry(char)
+	if e == nil {
+		return false
+	}
+	if len(e.Items) > 0 {
+		w.popupApplicationMenu(e.Items)
+	} else if !w.menuEntryDisabled(e) {
+		w.chooseMenu(menuRef{e.ID, e.Role, e.NotInText})
+	}
+	return true
+}
+
+// mnemonicEntry returns the first top-level entry of the application menu that char, pressed with Alt, is the mnemonic of, or nil.
+func (w *window) mnemonicEntry(char uintptr) *driver.MenuEntry {
 	key := unicode.ToLower(rune(char))
 	for i := range w.chrome.menu {
 		e := &w.chrome.menu[i]
-		if e.Separator || e.Disabled || driver.MenuRoleUnsupported(e.Role, driver.OSWindows, speakAvailable()) || menutext.Mnemonic(menutext.Label(w.language, e, "")) != key {
-			continue
+		if !e.Separator && !e.Disabled && !driver.MenuRoleUnsupported(e.Role, driver.OSWindows, speakAvailable()) && menutext.Mnemonic(menutext.Label(w.language, e, "")) == key {
+			return e
 		}
-		if len(e.Items) > 0 {
-			w.popupApplicationMenu(e.Items)
-		} else if !w.menuEntryDisabled(e) {
-			w.chooseMenu(menuRef{e.ID, e.Role, e.NotInText})
-		}
-		return true
 	}
-	return false
+	return nil
 }
 
 // showMenuBar shows the application menu as the window's menu bar, unless the title bar is hidden, the window is in full screen or transparent, the bar hides until Alt shows it or the window is a hidden root. A bar already shown is updated in place, so setting the menu again (such as checking an item) neither flickers the bar nor closes a menu the user has open.
 func (w *window) showMenuBar() {
 	defer w.fitMenuBar()
 	c := &w.chrome
-	shown := c.menuBar == driver.MenuBarShown || c.revealed || c.menuOpen
+	shown := c.menuBar == driver.MenuBarShown || c.revealed
 	// A hidden root only ever shows as an app-modal alert's window (showAlertWindow), which must not offer the app's menus while the alert waits.
 	hiddenRoot := w.primary && w.opts.Hidden
 	if c.menu == nil || c.titleBar == driver.TitleBarHidden || c.fullScreen || !shown || hiddenRoot || w.transparent {
-		c.entries = nil
 		if c.bar == 0 {
 			return
 		}
+		// entries stay: Windows queues the WM_COMMAND of an item chosen before it sends WM_EXITMENULOOP, which hides the bar, so the command comes after.
 		setMenu.Call(w.hwnd, 0)
 		destroyMenu.Call(c.bar)
 		w.freeMenuBitmaps()

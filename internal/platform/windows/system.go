@@ -1961,7 +1961,7 @@ func (w *window) setMenuBar(mode driver.MenuBarMode) {
 	w.showMenuBar()
 }
 
-// menuBarKey follows the keys that show a hidden menu bar: Alt pressed and released alone toggles it, and is kept from DefWindowProc, which would enter menu mode; Alt with a mnemonic and F10 show it for the menu DefWindowProc then opens. A window whose menu pops up (menuPopups) follows menuPopupKey instead. It reports whether it took the key.
+// menuBarKey follows the keys that show a hidden menu bar: Alt pressed and released alone toggles it, and is kept from DefWindowProc, which would enter menu mode; Alt with a mnemonic and F10 show it as DefWindowProc enters menu mode for them (keyMenu). A window whose menu pops up (menuPopups) follows menuPopupKey instead. It reports whether it took the key.
 func (w *window) menuBarKey(message uint32, vk uintptr, lParam uintptr) bool {
 	if w.menuPopups() {
 		return w.menuPopupKey(message, vk, lParam)
@@ -1985,12 +1985,25 @@ func (w *window) menuBarKey(message uint32, vk uintptr, lParam uintptr) bool {
 		}
 	case message == wmSysKeyDown:
 		c.altAlone = false
-		if (vk == vkF10 || keyDown(vkMenu)) && !c.revealed && !c.menuOpen {
-			c.menuOpen = true
-			w.showMenuBar()
-		}
 	}
+	c.f10 = vk == vkF10 && !keyDown(vkShift)
 	return false
+}
+
+// keyMenu passes DefWindowProc the WM_SYSCOMMAND with which it enters menu mode for a key, showing a hidden menu bar for the menu the key opens: char is the character pressed with Alt, or zero for F10 and for a release of Alt that Windows counts as alone. A bar no menu opened in hides again, as one does whose menu closed (menuLoop). It reports whether it passed it.
+func (w *window) keyMenu(wParam, char uintptr) (result uintptr, ok bool) {
+	c := &w.chrome
+	if c.menuBar != driver.MenuBarAutoHide || c.menu == nil || c.revealed || w.menuPopups() {
+		return 0, false
+	}
+	if char == 0 && !c.f10 || char != 0 && w.mnemonicEntry(char) == nil {
+		return 0, false
+	}
+	c.revealed = true
+	w.showMenuBar()
+	result, _, _ = defWindowProcW.Call(w.hwnd, wmSysCommand, wParam, char)
+	w.hideMenuBar()
+	return result, true
 }
 
 // menuPopupKey opens the application menu of a window with no menu bar as a popup, on Alt pressed and released alone and on F10, which it keeps from DefWindowProc's menu mode. Shift+F10 stays the context menu's key, and Alt with another key stays DefWindowProc's, such as Alt+F4 and Alt+Space, or menuChar's mnemonic. It reports whether it took the key.
@@ -2028,8 +2041,8 @@ func (w *window) menuLoop(enter bool, popup bool) {
 	if enter {
 		return
 	}
-	if c.menuOpen || c.revealed {
-		c.menuOpen, c.revealed = false, false
+	if c.revealed {
+		c.revealed = false
 		w.showMenuBar()
 	}
 }

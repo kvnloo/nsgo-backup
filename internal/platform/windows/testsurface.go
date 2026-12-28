@@ -1011,7 +1011,7 @@ func (t *testSurface) ChooseMenu(id uint32) error {
 	t.onMain(func() {
 		t.w.validateMenuBarNow()
 		for i, r := range t.w.chrome.entries {
-			if r.id == id {
+			if r.id == id && t.w.chrome.bar != 0 {
 				if !winMenuCommandDisabled(t.w.chrome.tree, uint32(i+1)) {
 					postMessageW.Call(t.w.hwnd, wmCommand, uintptr(i+1), 0)
 				}

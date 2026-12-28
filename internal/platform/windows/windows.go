@@ -194,6 +194,7 @@ const (
 	wmSysCommand          = 0x0112
 	scClose               = 0xF060      // SC_CLOSE, in WM_SYSCOMMAND's wParam
 	scRestore             = 0xF120      // SC_RESTORE
+	scKeyMenu             = 0xF100      // SC_KEYMENU
 	wmGPU                 = 0x8000 + 10 // off-commit GPUFrame batches are queued
 	wmBareZoomed          = 0x8000 + 11 // the window has begun to maximize
 	wmStartDrag           = 0x8000 + 13 // explicit OLE value drag sessions are queued
@@ -3590,6 +3591,11 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			w.answerAlert(s.cancel)
 		}
 		return 0
+	}
+	if message == wmSysCommand && wParam&0xfff0 == scKeyMenu {
+		if r, ok := w.keyMenu(wParam, lParam); ok {
+			return r
+		}
 	}
 	if message == wmSysCommand && wParam&0xfff0 == scRestore {
 		// Double-clicking the title bar, the window menu or a shortcut restores a maximized window.
