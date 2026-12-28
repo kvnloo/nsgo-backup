@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"syscall"
@@ -93,11 +94,57 @@ func loadALSA() bool {
 	return alsa.ok
 }
 
-func (*window) OpenAudioOutput(c driver.AudioOutputConfig) (driver.AudioOutput, error) {
+// audioOutputWait bounds how long OpenAudioOutput waits for a device. Its slowest healthy case is a sleeping Bluetooth output through PulseAudio, which opens the stream once BlueZ has started the headset: BlueZ gives the headset 6 seconds to answer (REQ_TIMEOUT in its avdtp.c). The 2 seconds beyond are for the sound server, whose first open of a USB output took 2.2 seconds where the others took some 10 milliseconds.
+const audioOutputWait = 8 * time.Second
+
+var (
+	errAudioOutputTimeout  = errors.New("nsgo: audio: the output did not answer")
+	errAudioOutputQuitting = errors.New("nsgo: audio: the app is quitting")
+)
+
+func (w *window) OpenAudioOutput(c driver.AudioOutputConfig) (driver.AudioOutput, error) {
+	open := openALSAOutput
 	if c.Device != "" {
-		return openPulseAudioOutput(c)
+		open = openPulseAudioOutput
 	}
-	return openALSAOutput(c)
+	var quitting <-chan struct{}
+	if eng := w.surfaceEngine(); eng != nil {
+		quitting = eng.Stopping()
+	}
+	return openOutputWithin(audioOutputWait, quitting, func() (driver.AudioOutput, error) { return open(c) })
+}
+
+// openOutputWithin returns what open does, or an error once limit has passed or quitting closes. An output that opens after that is closed at once.
+//
+// open has a goroutine of its own, as the system libraries can hang in it for good: PipeWire's ALSA plugin does before 1.6.12 without a server to reach (pipewire#5581), and with a server that never connects the stream to an output. An open stuck there keeps its goroutine, and calls after it open on their own.
+func openOutputWithin(limit time.Duration, quitting <-chan struct{}, open func() (driver.AudioOutput, error)) (driver.AudioOutput, error) {
+	type result struct {
+		output driver.AudioOutput
+		err    error
+	}
+	opened, abandoned := make(chan result), make(chan struct{})
+	go func() {
+		output, err := open()
+		select {
+		case opened <- result{output, err}:
+		case <-abandoned:
+			if err == nil {
+				output.Close()
+			}
+		}
+	}()
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case r := <-opened:
+		return r.output, r.err
+	case <-timer.C:
+		close(abandoned)
+		return nil, errAudioOutputTimeout
+	case <-quitting:
+		close(abandoned)
+		return nil, errAudioOutputQuitting
+	}
 }
 
 func openALSAOutput(c driver.AudioOutputConfig) (driver.AudioOutput, error) {

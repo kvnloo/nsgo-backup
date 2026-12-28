@@ -2246,6 +2246,9 @@ func (e *Engine) close(mode shutdownMode) {
 	}
 }
 
+// Stopping is closed once the app is to end, for a platform call that keeps the engine's goroutine waiting to return early, so the OnQuit handlers still run in their time.
+func (e *Engine) Stopping() <-chan struct{} { return e.done }
+
 // Hide runs the OnQuit handlers for an app the system hides and may end
 // unheard (core.Scope.Hiding), keeping them and the engine for when it
 // shows the app again, and waits for them as Close does.
