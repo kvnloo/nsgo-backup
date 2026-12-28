@@ -408,15 +408,14 @@ func TestPointerKeyframeFillDelayReinsertAndAppear(t *testing.T) {
 	m := newMounter(h)
 	clock := 10 * time.Millisecond
 	m.clock = func() time.Duration { return clock }
+	m.mount(&driver.MountBatch{Root: 1, Items: []driver.MountItem{{Kind: driver.ItemCreate, ID: 1, View: driver.KindView}, frame(1, 0, 0, 300, 300)}})
 	m.mount(&driver.MountBatch{
 		Root: 1,
 		LayoutAnimation: &driver.LayoutAnimation{
 			Create: &driver.LayoutTransition{Property: driver.LayoutScale, Duration: 200 * time.Millisecond},
 		},
 		Items: []driver.MountItem{
-			{Kind: driver.ItemCreate, ID: 1, View: driver.KindView},
 			{Kind: driver.ItemCreate, ID: 2, View: driver.KindView},
-			frame(1, 0, 0, 300, 300),
 			frame(2, 50, 50, 100, 100),
 			{Kind: driver.ItemInsert, ID: 2, Parent: 1},
 		},

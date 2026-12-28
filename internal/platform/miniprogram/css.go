@@ -194,8 +194,8 @@ func layoutTransitionCSS(tr *driver.LayoutTransition) string {
 	case driver.LayoutBezier:
 		easing = webstyle.Easing(tr.Bezier)
 	}
-	dur := tr.End() - tr.Delay
-	timing := fmt.Sprintf(" %gms %s %gms", float64(dur)/1e6, easing, float64(tr.Delay)/1e6)
+	delay := max(tr.Delay, 0)
+	timing := fmt.Sprintf(" %gms %s %gms", float64(tr.End()-delay)/1e6, easing, float64(delay)/1e6)
 	return "left" + timing + ",top" + timing + ",width" + timing + ",height" + timing
 }
 

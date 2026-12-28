@@ -1329,3 +1329,56 @@ func TestBulkDetachPreservesOrderAndModals(t *testing.T) {
 		t.Fatalf("root.children after clearing = %d, want 0", len(root.children))
 	}
 }
+
+// A spring says how long it runs by its Response, with no Duration, and moves a frame over the time it takes to settle.
+func TestLayoutSpringWithoutDurationMovesFrame(t *testing.T) {
+	spring := &driver.LayoutTransition{Curve: driver.LayoutSpring, Response: 250 * time.Millisecond, DampingRatio: 0.4}
+	want, _ := json.Marshal([]any{2, layoutTransitionCSS(spring)})
+	m, h := mounted()
+	h.batches = nil
+	m.mount(&driver.MountBatch{LayoutAnimation: &driver.LayoutAnimation{Update: spring}, Items: []driver.MountItem{frame(2, 50, 0, 10, 10)}})
+	if tr := h.ops("tr"); len(tr) != 1 || tr[0] != string(want) {
+		t.Fatalf("tr = %v, want %s", tr, want)
+	}
+	// The next plain frame ends it.
+	h.batches = nil
+	m.mount(&driver.MountBatch{Items: []driver.MountItem{frame(2, 0, 0, 10, 10)}})
+	if tr := h.ops("tr"); len(tr) != 1 || tr[0] != `[2,""]` {
+		t.Fatalf("tr after a plain frame = %v", tr)
+	}
+}
+
+func TestLayoutAnimationCreateFadesTopOfNewSubtrees(t *testing.T) {
+	item := func(kind driver.ItemKind, id, parent driver.NodeID) driver.MountItem {
+		return driver.MountItem{Kind: kind, ID: id, Parent: parent, View: driver.KindView}
+	}
+	for _, tc := range []struct {
+		name   string
+		create driver.LayoutTransition
+		want   string
+	}{
+		{"timed", driver.LayoutTransition{Duration: 200 * time.Millisecond}, `"d":200,`},
+		{"delayed", driver.LayoutTransition{Duration: 200 * time.Millisecond, Delay: 50 * time.Millisecond}, `"d":200,"delay":50,`},
+		{"spring", driver.LayoutTransition{Curve: driver.LayoutSpring, Response: 250 * time.Millisecond, DampingRatio: 1}, `"d":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, h := mounted()
+			h.batches = nil
+			m.mount(&driver.MountBatch{LayoutAnimation: &driver.LayoutAnimation{Create: &tc.create}, Items: []driver.MountItem{
+				// A new card holding a new view, in a view that was there.
+				item(driver.ItemCreate, 4, 0),
+				item(driver.ItemCreate, 5, 0),
+				frame(4, 0, 0, 100, 40),
+				frame(5, 0, 0, 50, 20),
+				item(driver.ItemInsert, 5, 4),
+				item(driver.ItemInsert, 4, 1),
+				// A view that was there moves to the end.
+				item(driver.ItemInsert, 2, 1),
+			}})
+			ka := h.ops("ka")
+			if len(ka) != 1 || !strings.HasPrefix(ka[0], "[4,") || !strings.Contains(ka[0], tc.want) {
+				t.Fatalf("appearing = %v, want view 4 alone with %s", ka, tc.want)
+			}
+		})
+	}
+}

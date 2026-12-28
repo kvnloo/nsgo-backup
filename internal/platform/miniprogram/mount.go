@@ -154,6 +154,8 @@ type view struct {
 	wasCovered bool
 	slop       string
 	sentFocus  bool
+	// batch is the one that created it (mounter.batch).
+	batch uint64
 	// transition is set while a layout transition moves the frame.
 	transition bool
 	// style, props and scroll are the batch's, shared rather than copied;
@@ -225,6 +227,7 @@ func (v *view) border() driver.Edges {
 
 type mounter struct {
 	h        host
+	batch    uint64 // counts the batches mounted
 	views    []*view
 	root     driver.NodeID
 	modals   []*view
@@ -344,6 +347,7 @@ func (m *mounter) mount(b *driver.MountBatch) {
 		m.o.reset()
 	}
 	m.dirty = false
+	m.batch++
 	var lb *driver.LayoutAnimation
 	if b.LayoutAnimation != nil && !m.reduce {
 		lb = b.LayoutAnimation
@@ -401,7 +405,7 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 		for len(m.views) <= int(it.ID) {
 			m.views = append(m.views, nil)
 		}
-		v := &view{id: it.ID, kind: it.View, style: &driver.DefaultViewStyle}
+		v := &view{id: it.ID, kind: it.View, style: &driver.DefaultViewStyle, batch: m.batch}
 		m.views[it.ID] = v
 		if m.emitOps {
 			m.o.op("c", it.ID).str(kindName(it.View))
@@ -517,7 +521,8 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 			v.shown = true
 			m.present(v)
 		}
-		if lb != nil && lb.Create != nil {
+		// Only the top view of each subtree the batch made appears, and a modal comes in its own way.
+		if lb != nil && lb.Create != nil && v.batch == m.batch && parent.batch != m.batch && v.kind != driver.KindModal {
 			m.appear(v, lb.Create)
 		}
 	case driver.ItemRemove:
@@ -578,7 +583,7 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 				tr = lb.Update
 			}
 			switch {
-			case tr != nil && tr.Duration > 0 && !m.reduce:
+			case tr.End() > 0 && !m.reduce:
 				v.transition = true
 				m.o.op("tr", v.id).str(layoutTransitionCSS(tr))
 			case v.transition:
@@ -1473,14 +1478,15 @@ func (m *mounter) present(v *view) {
 	m.startTicking()
 }
 
-// appear fades a view the batch inserts in, as its layout animation's
-// Create says.
+// appear fades a view the batch inserts in, as its layout animation's Create says, a spring over its settling time.
 func (m *mounter) appear(v *view, tr *driver.LayoutTransition) {
-	if !m.emitOps || tr.Duration <= 0 {
+	delay := max(tr.Delay, 0)
+	dur := tr.End() - delay
+	if !m.emitOps || dur <= 0 {
 		return
 	}
 	if now, ok := m.startTime(); ok {
-		v.appearStart, v.appearDur, v.appearScale = now, tr.Duration, tr.Property == driver.LayoutScale
+		v.appearStart, v.appearDur, v.appearScale = now+delay, dur, tr.Property == driver.LayoutScale
 	} else {
 		v.appearDur, v.appearScale = 0, false
 	}
@@ -1488,7 +1494,12 @@ func (m *mounter) appear(v *view, tr *driver.LayoutTransition) {
 	if tr.Property == driver.LayoutScale {
 		from = `"scale":[0,0]`
 	}
-	m.o.op("ka", v.id).raw([]byte(`{"d":` + ms(tr.Duration) + `,"n":1,"f":[{"offset":0,` + from +
+	wait := ""
+	if delay > 0 {
+		// Fill 2 shows the first step during the delay.
+		wait = `,"delay":` + ms(delay) + `,"fill":2`
+	}
+	m.o.op("ka", v.id).raw([]byte(`{"d":` + ms(dur) + `,"n":1` + wait + `,"f":[{"offset":0,` + from +
 		`,"ease":"ease-out"},{"offset":1}]}`))
 }
 
