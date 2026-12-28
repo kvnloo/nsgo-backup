@@ -151,6 +151,8 @@ type softProgram struct {
 	implicitLOD bool
 	// fragDepth is the index in FragmentOutputs of the fragment's @builtin(frag_depth) output, whose value the depth test and the depth buffer take instead of the rasterized depth, or -1.
 	fragDepth int
+	// fragCost estimates how many expressions shading a fragment evaluates (softCost), for beginRasterDraw to weigh a small target by.
+	fragCost float64
 }
 
 func newSoftProgram(p *shaderir.Program) *softProgram {
@@ -221,7 +223,85 @@ func newSoftProgram(p *shaderir.Program) *softProgram {
 	for i := range p.Funcs {
 		visitBlock(p.Funcs[i].Block)
 	}
+	cost := softCost{sp: sp, funcs: map[int]float64{}}
+	sp.fragCost = cost.block(p.FragmentFunc.Block)
 	return sp
+}
+
+// softMaxLoopPasses is where the interpreter ends a loop that has not ended itself.
+const softMaxLoopPasses = 4096
+
+// softLoopPasses is how many passes softCost takes a loop for that only a break or a computed bound ends, as most loops the WGSL front end writes are.
+const softLoopPasses = 32
+
+// softCost estimates how many expressions an invocation evaluates: a loop's as often as it runs, a call's with its function's, and of an if its costlier branch's.
+type softCost struct {
+	sp    *softProgram
+	funcs map[int]float64
+}
+
+func (c softCost) block(b *shaderir.Block) float64 {
+	if b == nil {
+		return 0
+	}
+	var n float64
+	for _, s := range b.Stmts {
+		for _, e := range s.Exprs {
+			n += c.expr(e)
+		}
+		var body float64
+		for _, sub := range s.Blocks {
+			body = max(body, c.block(sub))
+		}
+		if s.Type == shaderir.For {
+			body *= loopPasses(s)
+		}
+		n += body
+	}
+	return n
+}
+
+func (c softCost) expr(e shaderir.Expr) float64 {
+	n := 1.0
+	if e.Type == shaderir.FunctionExpr {
+		n += c.function(e.Index)
+	}
+	for _, sub := range e.Exprs {
+		n += c.expr(sub)
+	}
+	return n
+}
+
+func (c softCost) function(index int) float64 {
+	n, ok := c.funcs[index]
+	if !ok && index >= 0 && index < len(c.sp.funcs) && c.sp.funcs[index] != nil {
+		c.funcs[index] = 0 // Ends a function that calls itself, which WGSL does not allow.
+		n = c.block(c.sp.funcs[index].Block)
+		c.funcs[index] = n
+	}
+	return n
+}
+
+// loopPasses returns how many passes loop s makes when its bounds are constants, else softLoopPasses.
+func loopPasses(s shaderir.Stmt) float64 {
+	from, to := s.ForInit, s.ForEnd
+	if len(s.Exprs) >= 2 {
+		from, to = s.Exprs[0].Const, s.Exprs[1].Const
+	}
+	if s.IsForeverLoop() || from == nil || to == nil || s.ForDelta == nil {
+		return softLoopPasses
+	}
+	a, _ := constant.Float64Val(from)
+	b, _ := constant.Float64Val(to)
+	step, _ := constant.Float64Val(s.ForDelta)
+	if step == 0 {
+		return 0
+	}
+	n := math.Ceil((b - a) / step)
+	if s.ForOp == shaderir.LessThanEqualOp || s.ForOp == shaderir.GreaterThanEqualOp {
+		n = math.Floor((b-a)/step) + 1
+	}
+	return min(max(n, 0), softMaxLoopPasses)
 }
 
 type softWorkItem struct {
@@ -1921,13 +2001,13 @@ func (d *GPUSoftwareDevice) execPass(pass GPUPass) error {
 	return nil
 }
 
-// beginRasterDraw sets ctx up to batch its triangles for the device's persistent raster worker pool and returns the active worker count (> 1), or 1 when the draw rasterizes serially: on a small target, with one worker, or when its shaders write storage, whose order across fragments is observable.
+// beginRasterDraw sets ctx up to batch its triangles for the device's persistent raster worker pool and returns the active worker count (> 1), or 1 when the draw rasterizes serially: on a small target whose fragments cost little, with one worker, or when its shaders write storage, whose order across fragments is observable.
 func (d *GPUSoftwareDevice) beginRasterDraw(ctx *softDrawCtx, nb, nv, fLocalN int) int {
 	workers := d.rasterWorkers
 	if workers <= 0 {
-		workers = 1
-		if ctx.targetW*ctx.targetH >= rasterParallelMinPixels {
-			workers = runtime.GOMAXPROCS(0)
+		workers = runtime.GOMAXPROCS(0)
+		if ctx.targetW*ctx.targetH < rasterParallelMinPixels {
+			workers = int(min(float64(workers), ctx.fragmentWork()/rasterWorkerMinWork))
 		}
 	}
 	if ctx.sp.writes {
@@ -2813,8 +2893,19 @@ const rasterBandRows = 4
 // rasterBatchTris is how many triangles a draw collects before its workers rasterize them, bounding the memory of a large draw's copied vertices.
 const rasterBatchTris = 512
 
-// rasterParallelMinPixels is the smallest target the raster workers split: below it, starting them costs more than they save.
+// rasterParallelMinPixels is the smallest target the raster workers split whatever its shader: below it, a draw starts a worker for each rasterWorkerMinWork of fragmentWork.
 const rasterParallelMinPixels = 128 * 128
+
+// rasterWorkerMinWork is the least fragmentWork worth a raster worker, well above what preparing and waking it costs.
+const rasterWorkerMinWork = 1 << 14
+
+// fragmentWork estimates how many expressions the draw's fragments evaluate were each pixel it may write shaded once.
+func (c *softDrawCtx) fragmentWork() float64 {
+	w := min(c.scX+c.scW, c.targetW) - max(c.scX, 0)
+	h := min(c.scY+c.scH, c.targetH) - max(c.scY, 0)
+	area := float64(max(w, 0)) * float64(max(h, 0))
+	return min(area, max(float64(c.vpW)*float64(c.vpH), 0)) * c.sp.fragCost
+}
 
 // rasterBatch is a draw's clipped triangles waiting for the raster workers, which run each over all of them in order, each on its own rows, so that every pixel sees the triangles in submission order and the result matches a serial raster.
 type rasterBatch struct {
@@ -4754,7 +4845,7 @@ func (vm *irVM) execFor(s shaderir.Stmt) {
 	if delta == 0 {
 		return
 	}
-	for range 4096 {
+	for range softMaxLoopPasses {
 		var ok bool
 		switch s.ForOp {
 		case shaderir.LessThanOp:
