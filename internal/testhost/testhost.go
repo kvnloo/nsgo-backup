@@ -222,6 +222,12 @@ type OpenLinksSurface interface {
 	OpenLinks(links []string)
 }
 
+// LeaveFieldSurface is a surface whose focused field Back leaves before it goes back.
+type LeaveFieldSurface interface {
+	// LeaveField takes the keyboard from the focused field and reports whether there was one.
+	LeaveField() bool
+}
+
 // MouseButtonSurface is a surface that presses one mouse button at a point and holds it (MouseDown), or lets it come up (MouseUp), with optional modifiers.
 type MouseButtonSurface interface {
 	MouseDown(at driver.Point, button driver.MouseButton, mods driver.Modifiers) error

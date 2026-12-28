@@ -1592,6 +1592,10 @@ func (t *target) hover(at driver.Point)      { t.check(t.surface.Hover(at)) }
 func (t *target) back() {
 	t.a.t.Helper()
 	unhandled := t.a.BackUnhandled
+	if s, ok := t.surface.(testhost.LeaveFieldSurface); ok && s.LeaveField() {
+		// The app hears the blur and may move the focus on, and the window takes the shortcuts that follow. A key before then is lost when it is one that only the field had.
+		t.settle()
+	}
 	t.check(t.surface.Back())
 	s, ok := t.surface.(testhost.SplitSurface)
 	if !ok {
