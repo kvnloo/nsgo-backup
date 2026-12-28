@@ -81,6 +81,7 @@ NSGo 0.8.0 unifies semantic theme colors into `core.Color`, adds three-column `S
 - Services: Add `systemproxy.ForRequest` and let `updater/component` fetch another app's signed installer. (#6468, #6533 by @houko)
 - Targets: Add `harmonyos.orientation`/`min_sdk` and `web.brotli_quality`, and draw zigzag decorations on more targets. (#5347, #5431, #6624, #6629, #6650 by @oneo-me, @houko)
 - nsgotest: Record haptics in `App.Haptics` and show the crashed thread of a simulator app that ends in a test. (#6741, #6753 by @houko, @oneo-me)
+- nsgotest: Add `App.SetPickError`, `NSGO_TEST_TIMEOUT_SCALE`, and `nsgo test -target web -server`. (#5464, #5635, #6760, #6893, #6926 by @houko, @oneo-me)
 
 ### Changed
 
@@ -100,6 +101,7 @@ NSGo 0.8.0 unifies semantic theme colors into `core.Color`, adds three-column `S
 - Android & Linux: Share a backdrop capture among nearby effects, and take no Android frames for hidden animations. (#5411 by @oneo-me)
 - Rendering: Slide and cross-fade popped stack pages out over the page below outside iOS. (#5143, #6582 by @oneo-me)
 - Web: Leave the WOFF decoder out of releases that never use it. (#6652 by @houko)
+- Rendering: Reduce allocations in interaction looks, tooltip target scans, and streaming text fades. (#6805 by @houko)
 
 ### Fixed
 
@@ -159,8 +161,9 @@ NSGo 0.8.0 unifies semantic theme colors into `core.Color`, adds three-column `S
 - Web: Fix builds without Liquid Glass, pans on page blur, and clipped glass backdrops. (#5744, #6638, #6679 by @oneo-me, @houko)
 - HarmonyOS & MiniProgram: Fix hit-testing of moving layers, font families, Han forms, and placeholders. (#5300, #5497, #5572, #6601, #6633 by @oneo-me)
 - nsgotest: Fix `-offscreen` macOS runs, undo steps, second-window menus, and Return in multiline fields. (#5467, #6396, #6595, #6599, #6612, #6616, #6767 by @houko, @rxliuli, @oneo-me)
-- nsgotest: Reach far views, pass over untouchable ones, end transitions between steps, and release finished subtests. (#5173, #5174, #6491, #6806, #6818, #6838, #6853 by @oneo-me, @houko)
+- nsgotest: Reach far views, pass over untouchable ones, end transitions between steps, and release finished subtests. (#5173, #5174, #6491, #6806, #6818, #6838, #6853, #6868 by @oneo-me, @houko)
 - CLI: Show panics of Examples and `TestMain` in `nsgo test`, and align its web key and composition steps. (#6568, #6676 by @houko, @oneo-me)
+- Apple: Fix macOS selection of transformed text, its scrolling while dragging, and multiline placeholders. (#6834, #6862, #6921 by @oneo-me)
 
 ### Security
 
