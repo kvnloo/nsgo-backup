@@ -110,6 +110,8 @@ nsgo sign updates -o helper.yaml -app dev.example.helper -version 1.2.0 macos_ar
 
 Fetch the manifest from a trusted HTTPS location. In `github.com/nsgo-dev/nsgo/updater/component`, set `Request.App`, `Version` and `Target` to the exact component, release and platform you expect, and `ManifestURL` to that location. Call `request.Verify(data, key)` with a trusted `updatekey.PublicKey`, then `binary.Download(ctx, dir)` with a private component directory. The returned file has passed size and SHA-256 checks. Your app sets permissions, tests compatibility, switches executables and handles rollback. This leaves the desktop installer alone.
 
+To offer another app of yours, such as a companion, read that app's own update manifest. Set `component.App`'s `ID` to its `id`, `Target` to this computer's, `Kinds` to the installers you can open, the preferred first, such as `deb` and `appimage`, and `ManifestURL` to its feed. `app.Newest(data, key)` selects the newest release's installer, `installer.Download(ctx, dir, progress)` stages and checks it, and `cx.OpenFile` hands it to the system.
+
 ### Feeds of several release channels
 
 Release channels are building blocks: NSGo names none but the default stream and does not decide where they are hosted. `nsgo sign feed` merges release manifests into one signed feed that lists each channel's newest release, so you can keep one feed for every channel, or one per channel, on any host:

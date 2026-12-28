@@ -366,7 +366,19 @@ type fakeD3D11Ops struct {
 	keyedMutexBusy      bool
 	keyedMutexLog       []string
 	featureLevel        uint32
+	refuse4x            bool // swap targets have 1 sample, whatever cfg asks for
+	swapAsked           int  // the last swap targets' cfg.SampleCount
 }
+
+// fakeSwapTargets are swap targets that say how many samples they have.
+type fakeSwapTargets struct {
+	*fakeD3DHandle
+	samples int
+}
+
+func (s *fakeSwapTargets) SurfaceFormat() driver.GPUTextureFormat  { return driver.GPUFormatBGRA8Unorm }
+func (s *fakeSwapTargets) SurfaceColorSpace() driver.GPUColorSpace { return driver.GPUColorSpaceSRGB }
+func (s *fakeSwapTargets) SurfaceSamples() int                     { return s.samples }
 
 func (f *fakeD3D11Ops) alloc(kind string) *fakeD3DHandle {
 	f.created++
@@ -380,7 +392,12 @@ func (f *fakeD3D11Ops) CreateSwapTargets(w, h uint32, cfg driver.GPUViewConfig) 
 		f.failNextCreateHR = 0
 		return nil, hr, errors.New("simulated swap creation failure")
 	}
-	return f.alloc("swap"), 0, nil
+	f.swapAsked = cfg.SampleCount
+	swap := &fakeSwapTargets{fakeD3DHandle: f.alloc("swap"), samples: max(cfg.SampleCount, 1)}
+	if f.refuse4x {
+		swap.samples = 1
+	}
+	return swap, 0, nil
 }
 
 func (f *fakeD3D11Ops) CreateBuffer(mainDesc d3d11BufferDesc, hasCB bool, cbDesc d3d11BufferDesc, initData, cbShadow []byte) (d3dReleaser, uint32, error) {
@@ -1970,5 +1987,54 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
 	ctrl.Release()
 	if ops.alive != 0 {
 		t.Fatalf("leaked %d handles after Release", ops.alive)
+	}
+}
+
+// TestD3D11ControllerReportsTheSamplesItGot checks that the ready event names the samples the swap targets have, which stand for the device, and that a view that loses its 4 at a new size says so once (#6722).
+func TestD3D11ControllerReportsTheSamplesItGot(t *testing.T) {
+	mount := func(ops *fakeD3D11Ops, samples int) (*d3dGPUController, func() []*driver.GPUEvent) {
+		var events []*driver.GPUEvent
+		ctrl := newD3DGPUController(ops, func(ev *driver.GPUEvent) { events = append(events, ev) })
+		ctrl.Configure(driver.GPUViewConfig{SampleCount: samples})
+		ctrl.MountOrResize(64, 64)
+		return ctrl, func() []*driver.GPUEvent {
+			got := events
+			events = nil
+			return got
+		}
+	}
+	for _, tc := range []struct {
+		asks   int
+		refuse bool
+		want   int
+	}{{1, false, 1}, {4, false, 4}, {4, true, 1}} {
+		ops := &fakeD3D11Ops{refuse4x: tc.refuse}
+		ctrl, events := mount(ops, tc.asks)
+		if got := events(); len(got) != 1 || got[0].SurfaceSamples != tc.want {
+			t.Errorf("a view of %d samples (refused %t) got %+v, want one ready event of %d", tc.asks, tc.refuse, got, tc.want)
+		}
+		ops.refuse4x = false
+		ctrl.MountOrResize(80, 64)
+		if got := events(); len(got) != 1 || got[0].Kind != driver.GPUEventResize || ops.swapAsked != tc.want {
+			t.Errorf("a resized view of %d samples (refused %t) got %+v and asked for %d", tc.asks, tc.refuse, got, ops.swapAsked)
+		}
+	}
+
+	ops := &fakeD3D11Ops{}
+	ctrl, events := mount(ops, 4)
+	events()
+	ops.refuse4x = true
+	ctrl.MountOrResize(80, 64)
+	if got := events(); len(got) != 2 || got[0].Kind != driver.GPUEventResize || got[1].ErrorCode != driver.GPUErrorOutOfMemory || got[1].Message != driver.GPUSamplesLost(80, 64) {
+		t.Errorf("a view that lost its samples got %+v", got)
+	}
+	ctrl.MountOrResize(90, 64)
+	if got := events(); len(got) != 1 || got[0].Kind != driver.GPUEventResize {
+		t.Errorf("a view still without its samples got %+v", got)
+	}
+	ops.refuse4x = false
+	ctrl.MountOrResize(100, 64)
+	if got := events(); len(got) != 1 || ops.swapAsked != 4 {
+		t.Errorf("a view with room again got %+v and asked for %d", got, ops.swapAsked)
 	}
 }

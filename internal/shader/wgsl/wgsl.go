@@ -24,6 +24,7 @@ package wgsl
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/nsgo-dev/nsgo/internal/shaderir"
 )
@@ -95,15 +96,33 @@ func errorAt(offset int, format string, args ...any) *Error {
 	return &Error{offset: offset, Message: fmt.Sprintf(format, args...)}
 }
 
+var nshBuiltinsCache struct {
+	once sync.Once
+	mod  *module
+}
+
+// nshBuiltins parses the shared NSH + WGSL built-in helper structs and functions
+// once, shifting their source positions past MaxSourceBytes so every checker
+// pos < c.user check treats them as compiler-internal declarations.
+func nshBuiltins() *module {
+	nshBuiltinsCache.once.Do(func() {
+		m, err := parseWithOffset(builtinSource(), false, MaxSourceBytes+1)
+		if err != nil {
+			panic("wgsl: invalid built-in source: " + err.Error())
+		}
+		nshBuiltinsCache.mod = m
+	})
+	return nshBuiltinsCache.mod
+}
+
 // Compile checks src and writes it as a program.
 func Compile(src string) (*Program, error) {
 	if len(src) > MaxSourceBytes {
 		return nil, &Error{Message: fmt.Sprintf("the source takes %d bytes, more than %d", len(src), MaxSourceBytes)}
 	}
-	full := src + "\n" + builtinSource()
 	var p *Program
 	err := catch(func() {
-		m, err := parse(full)
+		m, err := parse(src)
 		if err != nil {
 			panic(bail{err.(*Error)})
 		}

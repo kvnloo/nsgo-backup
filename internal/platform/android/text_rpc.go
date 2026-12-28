@@ -565,7 +565,7 @@ func (rpc *textRPC) call(kind byte, timeout time.Duration, body func(*writer)) (
 
 	start := time.Now()
 	bp := rpc.bufPool.Get().(*[]byte)
-	w := writer{(*bp)[:0]}
+	w := writer{buf: (*bp)[:0]}
 	w.u64(id)
 	w.byte(kind)
 	body(&w)

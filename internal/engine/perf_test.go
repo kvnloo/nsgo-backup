@@ -172,7 +172,7 @@ func TestSamplesStayBounded(t *testing.T) {
 		monitor.RecordCommit(CommitTiming{App: ms(1), Core: ms(1), Items: 1})
 	}
 	monitor.mu.Lock()
-	commits := len(monitor.inner.commits)
+	commits := monitor.inner.commits.len()
 	monitor.mu.Unlock()
 	if commits != perfCapacity {
 		t.Errorf("commits kept = %d, want %d", commits, perfCapacity)

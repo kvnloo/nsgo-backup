@@ -58,7 +58,7 @@ func (b *backgroundRefresh) connect(a *App) {
 		a.t.Fatal("nsgotest: another app owns background refresh; run background refresh tests one at a time")
 		return
 	}
-	a.t.Cleanup(disconnect)
+	atCleanup(a.t, disconnect)
 }
 
 // BackgroundRefreshInterval is the interval the app last asked background refreshes for with core.ScheduleBackgroundRefresh, MinBackgroundRefreshInterval at least, and 0 before it asked and after core.CancelBackgroundRefresh. It needs the BackgroundRefresh option.
@@ -153,7 +153,7 @@ func (b *backgroundProcessing) connect(a *App) {
 		a.t.Fatal("nsgotest: another app owns background processing; run background processing tests one at a time")
 		return
 	}
-	a.t.Cleanup(disconnect)
+	atCleanup(a.t, disconnect)
 }
 
 // BackgroundProcessingRequest reports the pending request scheduled by core.ScheduleBackgroundProcessing and whether one is currently pending. It needs the BackgroundProcessing option.

@@ -76,7 +76,7 @@ An app started with a function, `nsgo.Run(func(app *core.Scope) {...})`, is test
 
 Headless steps turn view pacing off so they reach every view. Pass `nsgotest.ViewPacing()` to `Start` or `StartApp` to keep lazy `Each` row placeholders and native view culling active; under `-target`, tests with `ViewPacing()` skip because test hosts disable view pacing while observing batches.
 
-Each step waits until the app settles and its finite animations end; endless animations and periodic video or audio playback progress updates do not hold a step (the model still applies them). On a target, other continuous commits within 100 ms still wait up to 5 seconds unless you start with `nsgotest.Measure()`.
+Each step waits until the app settles and its finite animations end; endless animations and periodic video or audio playback progress updates do not hold a step (the model still applies them). A transition that starts between steps, as when a goroutine closes a dialog, ends before the next step acts. On a target, other continuous commits within 100 ms still wait up to 5 seconds unless you start with `nsgotest.Measure()`. There a step scrolls its view into sight first, as a user would, and fails when the scroll view stops short of it.
 
 ### Fakes
 
@@ -162,6 +162,7 @@ Targets include `macos`, `windows`, `linux`, `tui`, `web`, `ios`, `ios_simulator
 - `app.Screenshot("en/library")` saves a PNG under `.nsgo/test/screenshots/<target>/`. `app.Capture()` returns the image. Both also capture windows and panels opened with `ExcludeFromCapture` on target runs, while `Scope.Capture` still refuses excluded surfaces as in shipped apps.
 - On macOS, `-activate` lets a visible test app take keyboard focus when a test needs it. When a native macOS test fails, `nsgotest` includes the GUI session lock state (`locked`, `unlocked`, or `unknown`) without logging user identifiers so locked-screen input delivery failures stand out from app regressions.
 - On phones, tests install beside your app and are removed afterwards.
+- When a simulator app crashes in a test, the failure shows why and the crashed thread's native frames, from the crash report macOS writes.
 - `-timeout` sets each test's deadline, three minutes by default.
 - `-env KEY=VALUE` passes a variable to the tests, even on a phone.
 - `nsgotest.Measure()` runs on the real clock, to measure speed; `app.Mark` labels readings and `nsgotest.ProcessMemory()` reads memory.

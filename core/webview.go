@@ -733,7 +733,7 @@ var (
 	// ErrWebProcessGone is wrapped by the *WebError OnError receives when the engine's process showing the page ended: it crashed, or the system ended it to reclaim memory, as iOS does to background apps' web views. It also ends a pending Ref.Evaluate.
 	ErrWebProcessGone = driver.ErrWebProcessGone
 
-	// ErrWebEngineMissing is wrapped by the *WebError OnError receives, once as the view is made, when the system lacks the engine that shows pages, which the user can install: the WebView2 Runtime on Windows or WebKitGTK 6.0 on Linux. The view shows a placeholder until the app starts again with the engine installed.
+	// ErrWebEngineMissing is wrapped by the *WebError OnError receives, once as the view is made, when the system lacks the engine that shows pages, which the user can install or enable: the WebView2 Runtime on Windows, WebKitGTK 6.0 on Linux or the WebView provider on Android, where a view made anew after its process ended may report it too. The view shows a placeholder until the app starts again with the engine there.
 	ErrWebEngineMissing = driver.ErrWebEngineMissing
 
 	errWebNoJS = errors.New("nsgo: the web view runs no JavaScript")

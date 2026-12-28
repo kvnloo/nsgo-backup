@@ -522,19 +522,10 @@ func (w *window) releaseKeys() {
 // the app's own first, as driver.FindKey decides for a focused field and a
 // held key (lParam's repeat bit), then the application menu's.
 func (w *window) shortcut(vk, lParam uintptr) bool {
-	if len(w.keys) == 0 && len(w.chrome.keys) == 0 {
+	names := w.shortcutNames(vk, lParam)
+	if len(names) == 0 {
 		return false
 	}
-	if w.isComposingKey(vk) {
-		return false
-	}
-	layout, _, _ := activeKeyboardLayout.Call(0)
-	name := layoutKeyName(vk, layout)
-	if name == "" {
-		return false
-	}
-	w.keyNaming.Saw(layoutChar('A', 0, layout)) // a letter on every layout, so punctuation on a letter's key has its Latin name at once
-	names := w.keyNaming.ShortcutNames(name, positionOfKey(vk, lParam), keyMessageModifiers(lParam), false)
 	if id, consumed := w.keyMatcher.Match(names, w.focusKeyUse(), repeated(lParam), time.Now()); consumed {
 		if id != 0 {
 			w.engine.Dispatch(driver.Event{Kind: driver.EventKey, Count: id})
@@ -542,6 +533,31 @@ func (w *window) shortcut(vk, lParam uintptr) bool {
 		return true
 	}
 	return slices.ContainsFunc(names, w.menuShortcut)
+}
+
+// shortcutTakes reports whether a shortcut may take a key press, without running it.
+func (w *window) shortcutTakes(vk, lParam uintptr) bool {
+	names := w.shortcutNames(vk, lParam)
+	if len(names) == 0 {
+		return false
+	}
+	matcher := w.keyMatcher // Match advances only the copy
+	_, consumed := matcher.Match(names, w.focusKeyUse(), repeated(lParam), time.Now())
+	return consumed || slices.ContainsFunc(names, func(name string) bool { _, ok := w.chrome.keys[name]; return ok })
+}
+
+// shortcutNames returns the names a key press may have among the app's and the application menu's shortcuts, none when it can be none of them.
+func (w *window) shortcutNames(vk, lParam uintptr) []string {
+	if len(w.keys) == 0 && len(w.chrome.keys) == 0 || w.isComposingKey(vk) {
+		return nil
+	}
+	layout, _, _ := activeKeyboardLayout.Call(0)
+	name := layoutKeyName(vk, layout)
+	if name == "" {
+		return nil
+	}
+	w.keyNaming.Saw(layoutChar('A', 0, layout)) // a letter on every layout, so punctuation on a letter's key has its Latin name at once
+	return w.keyNaming.ShortcutNames(name, positionOfKey(vk, lParam), keyMessageModifiers(lParam), false)
 }
 
 func keyDown(vk uintptr) bool {

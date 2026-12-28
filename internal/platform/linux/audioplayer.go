@@ -26,9 +26,10 @@ type linuxPlayer struct {
 	audio      *linuxAudio
 	id         uint32
 	source     driver.ImageSource
-	stream     uintptr // GStreamer playbin pipeline
-	bus        uintptr // playbin's GstBus
-	monoFilter uintptr // capsfilter inside playbin's audio-filter bin
+	stream     uintptr       // GStreamer playbin pipeline
+	bus        uintptr       // playbin's GstBus
+	monoFilter uintptr       // capsfilter inside playbin's audio-filter bin
+	began      chan struct{} // closed once stream was asked to load
 	file       audioPlayerFile
 
 	streamPlaying  bool
@@ -153,9 +154,10 @@ func (p *linuxPlayer) command(req *driver.AudioRequest) {
 				p.startTrack()
 			}
 		}
-		if p.stream != 0 {
+		// A stream still loading takes them once loaded: playsink holds the lock its volume needs while it opens the output.
+		if p.stream != 0 && p.loaded {
 			p.setStreamVolume()
-			if p.loop && p.loaded {
+			if p.loop {
 				p.decodeTrack()
 			}
 		}
@@ -309,20 +311,35 @@ func (p *linuxPlayer) openFile(source string) {
 		gErrorFree(gerr)
 	}
 
-	p.stream, p.bus = pipeline, bus
+	began := make(chan struct{})
+	p.stream, p.bus, p.began = pipeline, bus, began
 	p.streamPlaying, p.streamSeekable, p.streamEnded = false, false, false
 	p.setStreamVolume()
-	if gstElementSetState(pipeline, gstStatePaused) == gstStateChangeFail {
-		msg := soundBusError(bus)
-		if msg == "" {
-			msg = "GStreamer could not open the audio"
+	// playbin takes its source's lock again after starting it, which the source's thread may hold by then to open the output, so the GTK thread does not wait here either.
+	go func() {
+		failed := gstElementSetState(pipeline, gstStatePaused) == gstStateChangeFail
+		close(began)
+		if failed {
+			p.owner.post(func() {
+				if p.began == began {
+					p.openFailed()
+				}
+			})
 		}
-		code := driver.AudioDecode
-		if remoteAudio(p.source.URI) {
-			code = driver.AudioNetwork
-		}
-		p.fail(code, msg)
+	}()
+}
+
+// openFailed fails a player whose stream could not start loading.
+func (p *linuxPlayer) openFailed() {
+	msg := soundBusError(p.bus)
+	if msg == "" {
+		msg = "GStreamer could not open the audio"
 	}
+	code := driver.AudioDecode
+	if remoteAudio(p.source.URI) {
+		code = driver.AudioNetwork
+	}
+	p.fail(code, msg)
 }
 
 func (p *linuxPlayer) queryDuration() time.Duration {
@@ -399,6 +416,7 @@ func (p *linuxPlayer) tick(now time.Time) bool {
 				return false
 			}
 			p.loaded = true
+			p.setStreamVolume()
 			p.duration = p.queryDuration()
 			p.streamSeekable = p.querySeekable()
 			p.buffer(false)
@@ -510,8 +528,9 @@ func (p *linuxPlayer) pause() {
 		p.stopTrack()
 	}
 	p.wanted, p.playing = false, false
-	if p.stream != 0 {
-		if p.loaded && !p.pendingSeek && !p.seeking {
+	// A stream still loading is on its way to PAUSED already.
+	if p.stream != 0 && p.loaded {
+		if !p.pendingSeek && !p.seeking {
 			p.position = p.timestamp()
 		}
 		gstElementSetState(p.stream, gstStatePaused)
@@ -588,34 +607,36 @@ func (p *linuxPlayer) resetStream() {
 	p.loading, p.loaded, p.wanted, p.playing, p.ended, p.seeking = false, false, false, false, false, false
 }
 
-// dropStream frees the GStreamer playbin pipeline and leaves the player's state as it is.
+// seekSettleWait bounds how long a freed stream's seek may hold it: torn down during a flushing seek, a pipeline can contend with GStreamer's streaming thread.
+const seekSettleWait = 2 * time.Second
+
+// dropStream silences the GStreamer playbin pipeline and frees it off the GTK thread, leaving the player's state as it is. Nothing reads its bus from here on.
 func (p *linuxPlayer) dropStream() {
 	if p.monoFilter != 0 {
 		gstObjectUnref(p.monoFilter)
 		p.monoFilter = 0
 	}
-	if p.stream != 0 {
-		freePlayerPipeline(p.stream, p.bus)
-		p.stream, p.bus = 0, 0
+	if stream, bus, began := p.stream, p.bus, p.began; stream != 0 {
+		// A playing stream stops at once, as with a pause, so what plays next does not overlap it. Its output is open, so this does not wait for that.
+		if p.streamPlaying {
+			gstElementSetState(stream, gstStatePaused)
+		}
+		var settle time.Duration
+		if p.seeking {
+			settle = seekSettleWait
+		}
+		retireGSTPipeline(stream, func() { <-began }, settle, func() {
+			gstElementSetState(stream, gstStateNull)
+			gstObjectUnref(bus)
+			gstObjectUnref(stream)
+		})
+		p.stream, p.bus, p.began = 0, 0, nil
 	}
 	p.seeking, p.streamPlaying, p.streamSeekable, p.streamEnded = false, false, false, false
 }
 
 func (p *linuxPlayer) setMono(on bool) {
 	setCapsFilterMono(p.monoFilter, on)
-}
-
-// freePlayerPipeline stops a GStreamer playbin pipeline and releases its bus and pipeline references.
-func freePlayerPipeline(stream, bus uintptr) {
-	if stream != 0 {
-		gstElementSetState(stream, gstStateNull)
-	}
-	if bus != 0 {
-		gstObjectUnref(bus)
-	}
-	if stream != 0 {
-		gstObjectUnref(stream)
-	}
 }
 
 // freeMediaStream stops a GtkMediaFile, closes its file and lets it go.

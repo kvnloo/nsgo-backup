@@ -31,8 +31,12 @@ public class WebView extends ViewGroup {
 
     public static boolean debugging;
 
+    /** What making a WebView throws, as without a provider; null makes one. */
+    public static RuntimeException failure;
+
     public WebView(Context context) {
         super(context);
+        if (failure != null) throw failure;
     }
 
     public static void setWebContentsDebuggingEnabled(boolean enabled) {

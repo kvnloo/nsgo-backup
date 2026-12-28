@@ -97,6 +97,8 @@ protected void onActivityResult(int request, int result, Intent data) {
 }
 ```
 
+The pickers of photos, files and folders answer through it. Without it a web page's file input acts as if the user canceled.
+
 - To take the view off screen but keep the app running, attach it to an `NsgoEngine`:
 
 ```java

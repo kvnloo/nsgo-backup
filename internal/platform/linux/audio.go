@@ -36,59 +36,15 @@ type linuxAudio struct {
 	timer   uint32
 	// latencyReads wait for the mixer to reach PLAYING, which configures its latency.
 	latencyReads []latencyRead
-	// retired holds closed players' pipelines that were seeking: tearing down a flushing seek at once can block or contend with GStreamer's streaming thread, so a seeking pipeline goes once its seek finishes or times out.
-	retired []retiredStream
-	mono    bool
+	mono         bool
 	// deviceMonitor watches GStreamer's Audio/Sink device provider for route changes.
 	deviceMonitor uintptr
 	monitorBus    uintptr
 	monitorWatch  uint32
-}
-
-type retiredStream struct {
-	stream uintptr
-	bus    uintptr
-	until  time.Time
-}
-
-// retiredStreamWait bounds how long a closed player's seek may hold its stream.
-const retiredStreamWait = 2 * time.Second
-
-// closePlayer closes p, keeping its pipeline until a seek under way ends.
-func (a *linuxAudio) closePlayer(p *linuxPlayer) {
-	if p.stream != 0 && p.seeking {
-		gstElementSetState(p.stream, gstStatePaused)
-		a.retired = append(a.retired, retiredStream{p.stream, p.bus, time.Now().Add(retiredStreamWait)})
-		p.stream, p.bus, p.seeking, p.streamPlaying = 0, 0, false, false
-		a.ensureTick()
-	}
-	p.close()
-}
-
-// releaseRetired frees the retired pipelines whose seek ended or whose wait ran out, reporting whether any remain.
-func (a *linuxAudio) releaseRetired(now time.Time) bool {
-	a.retired = slices.DeleteFunc(a.retired, func(r retiredStream) bool {
-		done := !now.Before(r.until)
-		if !done && r.bus != 0 {
-			for {
-				msg := gstBusPopFiltered(r.bus, gstMessageAny)
-				if msg == 0 {
-					break
-				}
-				kind := (*gstMessageHeader)(cPointer(msg)).kind
-				gstMiniObjectUnref(msg)
-				if kind == gstMessageAsyncDone || kind == gstMessageError || kind == gstMessageEOS {
-					done = true
-				}
-			}
-		}
-		if !done {
-			return false
-		}
-		freePlayerPipeline(r.stream, r.bus)
-		return true
-	})
-	return len(a.retired) > 0
+	// monitorAsked is closed once gst_device_monitor_start returned, and monitorReady by monitorBegan, once the monitor started or failed to; the goroutine that stops it waits for both.
+	monitorAsked chan struct{}
+	monitorReady chan struct{}
+	monitorBegan func()
 }
 
 type latencyRead struct {
@@ -155,7 +111,7 @@ func (w *window) audioCommand(id uint32, req *driver.AudioRequest) {
 	case driver.AudioClose:
 		if p := a.players[id]; p != nil {
 			delete(a.players, id)
-			a.closePlayer(p)
+			p.close()
 		}
 	default:
 		if p := a.players[id]; p != nil {
@@ -394,10 +350,19 @@ func audioRouteCallback() uintptr {
 
 func audioRouteBusMessage(_, msg, handle uintptr) int32 {
 	root := windowOf(handle)
-	if root == nil || root.closing.Load() || root.audio == nil || msg == 0 {
+	if root == nil || root.audio == nil || msg == 0 {
 		return 0
 	}
 	kind := (*gstMessageHeader)(cPointer(msg)).kind
+	if kind == gstMessageDeviceMonitorStarted {
+		if began := root.audio.monitorBegan; began != nil {
+			began()
+		}
+		return 1
+	}
+	if root.closing.Load() {
+		return 0
+	}
 	switch kind {
 	case gstMessageDeviceAdded, gstMessageDeviceChanged:
 		root.audioReport(0, driver.AudioEvent{Phase: driver.AudioRouteChanged, RouteChange: driver.AudioRouteNewDevice})
@@ -423,31 +388,52 @@ func (a *linuxAudio) watchRoute() {
 		gstObjectUnref(mon)
 		return
 	}
-	watch := gstBusAddWatch(bus, audioRouteCallback(), a.root.handle)
-	if gstDeviceMonitorStart(mon) == 0 {
-		if watch != 0 {
-			gSourceRemove(watch)
+	asked, ready := make(chan struct{}), make(chan struct{})
+	began := sync.OnceFunc(func() { close(ready) })
+	a.deviceMonitor, a.monitorBus, a.monitorAsked, a.monitorReady, a.monitorBegan = mon, bus, asked, ready, began
+	a.monitorWatch = gstBusAddWatch(bus, audioRouteCallback(), a.root.handle)
+	// Before 1.28 starting waits for the sound server to list its devices, and one that hangs would hold the GTK thread. Since then it only begins that, and a message says once it is done.
+	go func() {
+		defer close(asked)
+		if gstDeviceMonitorStart(mon) == 0 {
+			began()
+			a.root.post(func() {
+				if a.monitorReady == ready {
+					a.stopRouteWatch()
+				}
+			})
+		} else if !gstDeviceMonitorAsync {
+			began()
 		}
-		gstObjectUnref(bus)
-		gstObjectUnref(mon)
-		return
-	}
-	a.deviceMonitor, a.monitorBus, a.monitorWatch = mon, bus, watch
+	}()
 }
 
+// stopRouteWatch ends the watch, and lets its monitor go off the GTK thread, once it has started: GStreamer 1.28 frees the monitor's providers twice when it is stopped before.
 func (a *linuxAudio) stopRouteWatch() {
 	if a.monitorWatch != 0 {
 		gSourceRemove(a.monitorWatch)
 		a.monitorWatch = 0
 	}
-	if a.deviceMonitor != 0 {
-		gstDeviceMonitorStop(a.deviceMonitor)
-		gstObjectUnref(a.deviceMonitor)
-		a.deviceMonitor = 0
-	}
-	if a.monitorBus != 0 {
-		gstObjectUnref(a.monitorBus)
-		a.monitorBus = 0
+	if mon, bus, asked, ready := a.deviceMonitor, a.monitorBus, a.monitorAsked, a.monitorReady; mon != 0 {
+		go func() {
+			<-asked
+			select {
+			case <-ready:
+			default:
+				// Nothing else takes the monitor's messages now, and only the one that it started is left to wait for.
+				for started := false; !started; {
+					msg := gstBusTimedPopFiltered(bus, gstClockTimeNone, gstMessageAny)
+					started = msg == 0 || (*gstMessageHeader)(cPointer(msg)).kind == gstMessageDeviceMonitorStarted
+					if msg != 0 {
+						gstMiniObjectUnref(msg)
+					}
+				}
+			}
+			gstDeviceMonitorStop(mon)
+			gstObjectUnref(mon)
+			gstObjectUnref(bus)
+		}()
+		a.deviceMonitor, a.monitorBus, a.monitorAsked, a.monitorReady, a.monitorBegan = 0, 0, nil, nil, nil
 	}
 }
 
@@ -472,9 +458,8 @@ func audioTick(handle uintptr) int32 {
 	a.checkOutput()
 	a.answerLatency(now)
 	// The mixer stays open between plays on its own thread; the GTK tick stops
-	// once nothing is active, pending latency read, retired, or playing.
-	busy := (a.mixer != nil && a.mixer.hasWork()) || len(a.latencyReads) > 0
-	active := a.releaseRetired(now) || busy
+	// once nothing is active, pending latency read, or playing.
+	active := (a.mixer != nil && a.mixer.hasWork()) || len(a.latencyReads) > 0
 	for _, p := range a.players {
 		if p.tick(now) {
 			active = true
@@ -501,20 +486,11 @@ func (w *window) closeAudio() {
 	for id, p := range a.players {
 		if w == root || p.owner == w {
 			delete(a.players, id)
-			a.closePlayer(p)
+			p.close()
 		}
 	}
 	a.latencyReads = slices.DeleteFunc(a.latencyReads, func(r latencyRead) bool { return w == root || r.owner == w })
 	if w == root {
-		// The tick stops with the window, so the seeks end here: GtkMediaFile learns of them through the main context.
-		for deadline := time.Now().Add(retiredStreamWait); a.releaseRetired(time.Now()) && time.Now().Before(deadline); {
-			gMainContextIteration(0, 0)
-			time.Sleep(time.Millisecond)
-		}
-		for _, r := range a.retired {
-			freePlayerPipeline(r.stream, r.bus)
-		}
-		a.retired = nil
 		a.stopRouteWatch()
 		if a.timer != 0 {
 			gSourceRemove(a.timer)

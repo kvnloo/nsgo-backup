@@ -97,6 +97,8 @@ protected void onActivityResult(int request, int result, Intent data) {
 }
 ```
 
+照片、文件和文件夹选择器都靠它返回结果。不转发时，网页的文件输入框按用户取消处理。
+
 - 要让视图离开屏幕而应用继续运行，把它连接到 `NsgoEngine`：
 
 ```java

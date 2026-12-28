@@ -49,6 +49,8 @@ type hoistNode struct {
 	tabAfter NodeID
 	// held is the height a HoldToRoom overlay is held to, 0 for none.
 	held Points
+	// heldWidth is the widest a HoldToRoom overlay may be, 0 while it has not been wider than its room.
+	heldWidth Points
 	// beyond is set while an overlay shows past the window
 	// (ViewProps.BeyondWindow).
 	beyond *beyondState
@@ -83,6 +85,11 @@ func (t *Tree) hold(n *node, height Points, space Size) {
 		return
 	}
 	n.hoist.held = height
+	t.relayHeld(n, space)
+}
+
+// relayHeld lays overlay n out in space again, after what holds it changed.
+func (t *Tree) relayHeld(n *node, space Size) {
 	n.lstyle = nil
 	n.invalidateLayout()
 	t.layoutRoot(n, space, false)
@@ -850,6 +857,21 @@ func (t *Tree) placeOverlay(n *node, host *node, hostSize Size) {
 		if beyond != nil {
 			// The platform's area leaves its system's bars out already.
 			area = beyondArea(beyond, o.Margin)
+		}
+		if o.HoldToRoom || n.hoist.heldWidth > 0 {
+			var width Points
+			if o.HoldToRoom {
+				width = area.Size.Width
+				if beyond != nil && beyond.byPlatform {
+					width = max(space.Width-2*o.Margin, 0)
+				}
+			}
+			if width != n.hoist.heldWidth && (n.hoist.heldWidth > 0 || size.Width > width) {
+				// Once held it stays so: a widest width changes nothing for what is narrower.
+				n.hoist.heldWidth = width
+				t.relayHeld(n, space)
+				size = Size{Width: Points(l.Size.Width), Height: Points(l.Size.Height)}
+			}
 		}
 		rtl := t.root.Env().rtl.GetUntracked()
 		var side Placement

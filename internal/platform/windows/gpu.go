@@ -202,6 +202,12 @@ type d3d11SwapTargets struct {
 
 func (s *d3d11SwapTargets) SurfaceFormat() driver.GPUTextureFormat  { return s.format }
 func (s *d3d11SwapTargets) SurfaceColorSpace() driver.GPUColorSpace { return s.colorSpace }
+func (s *d3d11SwapTargets) SurfaceSamples() int {
+	if s.msaaRTV != nil {
+		return 4
+	}
+	return 1
+}
 
 func (s *d3d11SwapTargets) Release() {
 	if s == nil {
@@ -556,6 +562,15 @@ func (n *d3d11NativeOps) CreateSwapTargets(pw, ph uint32, cfg driver.GPUViewConf
 			samples = 1
 		}
 	}
+	// depthFailed gives up, or falls back to one sample where the adapter has room for 4x color but not for its depth.
+	depthFailed := func(op string, hr uintptr) (d3dReleaser, uint32, error) {
+		st.Release()
+		if samples > 1 {
+			cfg.SampleCount = 1
+			return n.CreateSwapTargets(pw, ph, cfg)
+		}
+		return nil, uint32(hr), hresultError(op, hr)
+	}
 	if cfg.DepthFormat != driver.GPUFormatUndefined {
 		depthTexFmt, _, _, depthDSVFmt := d3dTextureFormats(cfg.DepthFormat, false)
 		depthDesc := d3d11Texture2DDesc{
@@ -569,16 +584,14 @@ func (n *d3d11NativeOps) CreateSwapTargets(pw, ph uint32, cfg driver.GPUViewConf
 			bindFlags:   d3d11BindDepthStencil,
 		}
 		if hr := g.d3d.call(d3dCreateTexture2D, uintptr(unsafe.Pointer(&depthDesc)), 0, uintptr(unsafe.Pointer(&st.depthTex))); failed(hr) {
-			st.Release()
-			return nil, uint32(hr), hresultError("d3d11: CreateTexture2D depth", hr)
+			return depthFailed("d3d11: CreateTexture2D depth", hr)
 		}
 		dsvDesc := d3d11DSVDesc{format: depthDSVFmt, viewDimension: d3d11DSVDimTexture2D}
 		if samples > 1 {
 			dsvDesc.viewDimension = d3d11DSVDimTexture2DMS
 		}
 		if hr := g.d3d.call(d3dCreateDepthStencilView, st.depthTex.ptr(), uintptr(unsafe.Pointer(&dsvDesc)), uintptr(unsafe.Pointer(&st.depthDSV))); failed(hr) {
-			st.Release()
-			return nil, uint32(hr), hresultError("d3d11: CreateDepthStencilView swapchain", hr)
+			return depthFailed("d3d11: CreateDepthStencilView swapchain", hr)
 		}
 	}
 	if st.hdrSwap == nil && n.own == nil {

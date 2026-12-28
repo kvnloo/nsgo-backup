@@ -591,6 +591,11 @@ func (v *View) disabled(until *View) bool {
 	return false
 }
 
+// inert reports whether v or a view around it lets every touch through, as a page does while another one covers or uncovers it with a motion.
+func (v *View) inert() bool {
+	return v.upTo(func(p *View) bool { return p.Props.PointerEvents == driver.PointerEventsNone }) != nil
+}
+
 // upTo returns v or its nearest ancestor that ok accepts.
 func (v *View) upTo(ok func(*View) bool) *View {
 	for p := v; p != nil; p = p.Parent {
@@ -621,16 +626,21 @@ func (v *View) downTo(ok func(*View) bool) *View {
 // pick resolves selector to the one view its matches lead to through
 // target (several matches leading to one view are one), failing the test
 // when none or several do; what names the view in the message, and a
-// target that reports disabled fails as well.
+// target that reports disabled fails as well. A match no touch reaches
+// counts only when it is all there is.
 func (a *App) pick(selector, what string, target func(*View) (*View, bool)) *View {
 	a.t.Helper()
 	sel, err := parseSelector(selector)
 	if err != nil {
 		a.t.Fatalf("nsgotest: %v", err)
 	}
+	found := a.resolve(sel)
+	if live := slices.DeleteFunc(slices.Clone(found), (*View).inert); len(live) > 0 {
+		found = live
+	}
 	var out []*View
 	off := 0
-	for _, v := range a.resolve(sel) {
+	for _, v := range found {
 		t, ok := target(v)
 		switch {
 		case t == nil:

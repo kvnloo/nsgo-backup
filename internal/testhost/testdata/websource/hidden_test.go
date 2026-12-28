@@ -1,6 +1,7 @@
 package websource_test
 
 import (
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ func TestWebViewLoadsWhileHidden(t *testing.T) {
 	var mu sync.Mutex
 	var heard []string
 	var loadErr error
+	var ref core.Ref
 	var hidden *core.Signal[bool]
 	a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		hidden = core.NewSignal(cx, true)
@@ -30,11 +32,10 @@ func TestWebViewLoadsWhileHidden(t *testing.T) {
 				return core.Style{}
 			},
 			Children: []core.Node{core.WebView{
-				Source: core.WebHTML(`<script>
-addEventListener('resize', () => innerWidth === 240 && window.nsgo.postMessage('shown'));
-window.nsgo.postMessage('loaded');
-</script>`, ""),
-				Style: core.Style{Width: core.Pt(240), Height: core.Pt(140)},
+				Ref: &ref,
+				// Without a viewport iOS lays a page out for a desktop's width.
+				Source: core.WebHTML(`<meta name="viewport" content="width=device-width"><script>window.nsgo.postMessage('loaded')</script>`, ""),
+				Style:  core.Style{Width: core.Pt(240), Height: core.Pt(140)},
 				OnMessage: func(message string) {
 					mu.Lock()
 					defer mu.Unlock()
@@ -48,25 +49,36 @@ window.nsgo.postMessage('loaded');
 			}},
 		}
 	}, nsgotest.Size(260, 160))
-	wait := func(n int, want string) {
-		t.Helper()
-		a.WaitUntil(30*time.Second, func() bool {
-			mu.Lock()
-			defer mu.Unlock()
-			return len(heard) >= n || loadErr != nil
-		})
+	a.WaitUntil(30*time.Second, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		if loadErr != nil {
-			t.Fatalf("the page did not load: %v", loadErr)
+		return len(heard) > 0 || loadErr != nil
+	})
+	mu.Lock()
+	if loadErr != nil || !slices.Equal(heard, []string{"loaded"}) {
+		t.Errorf("the hidden page said %v, %v", heard, loadErr)
+	}
+	mu.Unlock()
+	a.Post(func() { hidden.Set(false) })
+	type answer struct {
+		json string
+		err  error
+	}
+	answers := make(chan answer, 1)
+	// The size reaches the page after the view shows.
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		a.Post(func() {
+			ref.Evaluate(`innerWidth`, func(json string, err error) { answers <- answer{json, err} })
+		})
+		a.WaitUntil(10*time.Second, func() bool { return len(answers) > 0 })
+		got := <-answers
+		if got.err == nil && got.json == "240" {
+			return
 		}
-		if len(heard) != n || heard[n-1] != want {
-			t.Fatalf("heard %v, want %q last", heard, want)
+		if got.err != nil || time.Now().After(deadline) {
+			t.Fatalf("the shown page is %s wide, %v", got.json, got.err)
 		}
 	}
-	wait(1, "loaded")
-	a.Post(func() { hidden.Set(false) })
-	wait(2, "shown")
 }
 
 // TestWebViewLoadsInAHiddenLayer loads pages in a layer hidden with VisibilityHidden, as an app keeps the tabs behind the one it shows: each load ends and answers scripts at the view's own size while nothing of it is on screen, and the page paints once its layer shows.
@@ -76,7 +88,8 @@ func TestWebViewLoadsInAHiddenLayer(t *testing.T) {
 	default:
 		t.Skip("checks the web views that load while hidden")
 	}
-	const first, second = `<!doctype html><title>First</title><style>html{background:#f00}</style>`, `<!doctype html><title>Second</title><style>html{background:#f00}</style>`
+	// viewport-fit=cover keeps iOS from taking the status bar's height off the page's.
+	const first, second = `<!doctype html><meta name="viewport" content="width=device-width, viewport-fit=cover"><title>First</title><style>html{background:#f00}</style>`, `<!doctype html><meta name="viewport" content="width=device-width, viewport-fit=cover"><title>Second</title><style>html{background:#f00}</style>`
 	var ref core.Ref
 	var hidden *core.Signal[bool]
 	loads := make(chan struct{}, 8)
@@ -112,12 +125,19 @@ func TestWebViewLoadsInAHiddenLayer(t *testing.T) {
 			err  error
 		}
 		answers := make(chan answer, 1)
-		a.Post(func() {
-			ref.Evaluate(`[document.title, innerWidth, innerHeight]`, func(json string, err error) { answers <- answer{json, err} })
-		})
-		a.WaitUntil(10*time.Second, func() bool { return len(answers) > 0 })
-		if got := <-answers; got.err != nil || got.json != `["`+title+`",240,140]` {
-			t.Fatalf("the hidden page %s answered %s, %v", title, got.json, got.err)
+		// The size reaches the page on another way than its content, so the page can answer before it has it.
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			a.Post(func() {
+				ref.Evaluate(`[document.title, innerWidth, innerHeight]`, func(json string, err error) { answers <- answer{json, err} })
+			})
+			a.WaitUntil(10*time.Second, func() bool { return len(answers) > 0 })
+			got := <-answers
+			if got.err == nil && got.json == `["`+title+`",240,140]` {
+				break
+			}
+			if got.err != nil || time.Now().After(deadline) {
+				t.Fatalf("the hidden page %s answered %s, %v", title, got.json, got.err)
+			}
 		}
 	}
 	// red reports whether the page is on screen in its color, over the window's blue. It looks near the corner, as a phone captures its whole screen, most of it beside the page.

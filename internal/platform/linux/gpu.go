@@ -40,6 +40,7 @@ type glGPUView struct {
 	hdrTex            uint32
 	hdrW, hdrH        int
 	msaa              glgpu.SwapchainMSAA
+	single            bool // whether the device's surface has 1 sample a pixel, whatever cfg asks for
 	frames            []driver.GPUFrame
 }
 
@@ -1242,6 +1243,17 @@ func (w *window) initGPUContext(v *view, g *glGPUView, context uintptr) bool {
 	g.hasRendered = false
 	pw, ph := gpuPhysicalSize(v, g.area)
 	g.width, g.height = pw, ph
+	// Making the 4x framebuffer now tells the app how many samples it has before it makes a pipeline.
+	g.single = true
+	if g.cfg.SampleCount == 4 && feat.MSAA4x {
+		bound := uint32(api.GetIntegerv(glgpu.GLFramebufferBinding))
+		g.single = !g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, surfFmt, g.cfg.DepthFormat)
+		api.BindFramebuffer(glgpu.GLFramebuffer, bound)
+	}
+	samples := 4
+	if g.single {
+		samples = 1
+	}
 	w.gpuMu.Lock()
 	if w.gpuMaxTex == nil {
 		w.gpuMaxTex = map[driver.NodeID]uint32{}
@@ -1259,6 +1271,7 @@ func (w *window) initGPUContext(v *view, g *glGPUView, context uintptr) bool {
 				Height:            ph,
 				SurfaceFormat:     surfFmt,
 				SurfaceColorSpace: surfCS,
+				SurfaceSamples:    samples,
 				Limits:            lim,
 				Features:          feat,
 				Adapter:           glAdapterInfo(es),
@@ -1537,10 +1550,10 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 	if hdrFBO := g.ensureHDRTarget(pw, ph); hdrFBO != 0 {
 		singleFBO = hdrFBO
 	}
-	drawFBO := singleFBO
-	if g.cfg.SampleCount == 4 && g.ctx.Features().MSAA4x {
-		if msaaFBO := g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, g.surfaceFormat, g.cfg.DepthFormat); msaaFBO != 0 {
-			drawFBO = msaaFBO
+	if g.cfg.SampleCount == 4 && !g.single {
+		had := g.msaa.FBO() != 0
+		if !g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, g.surfaceFormat, g.cfg.DepthFormat) && had {
+			w.dispatchGPUError(v.id, g.generation, driver.GPUErrorOutOfMemory, driver.GPUSamplesLost(pw, ph))
 		}
 	} else if g.msaa.FBO() != 0 {
 		g.msaa.Release(g.ctx.GL())
@@ -1554,11 +1567,11 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 		if fr.Generation != 0 && fr.Generation != g.generation {
 			continue
 		}
-		if drawFBO != singleFBO && g.hasRendered && !wroteSwapchain && !resolvedMSAA && glgpu.FrameHasSurfaceReadback(fr) && !glgpu.FrameHasSwapchainPass(fr) {
-			g.msaa.ResolveTo(g.ctx.GL(), singleFBO, int32(pw), int32(ph))
+		if g.msaa.FBO() != 0 && g.hasRendered && !wroteSwapchain && !resolvedMSAA && glgpu.FrameHasSurfaceReadback(fr) && !glgpu.FrameHasSwapchainPass(fr) {
+			g.msaa.ResolveTo(g.ctx, singleFBO, int32(pw), int32(ph))
 			resolvedMSAA = true
 		}
-		readbacks, errs := g.ctx.ExecuteFrameResolved(fr, drawFBO, singleFBO, int32(pw), int32(ph))
+		readbacks, errs := g.ctx.ExecuteFrameResolved(fr, &g.msaa, singleFBO, int32(pw), int32(ph))
 		if glgpu.FrameHasSwapchainPass(fr) {
 			g.hasRendered = true
 			wroteSwapchain = true
@@ -1600,8 +1613,8 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 		return 0
 	}
 	if g.hasRendered {
-		if drawFBO != singleFBO && !wroteSwapchain && !resolvedMSAA {
-			g.msaa.ResolveTo(g.ctx.GL(), singleFBO, int32(pw), int32(ph))
+		if g.msaa.FBO() != 0 && !wroteSwapchain && !resolvedMSAA {
+			g.msaa.ResolveTo(g.ctx, singleFBO, int32(pw), int32(ph))
 		}
 		if singleFBO != defaultFBO {
 			g.ctx.GL().Disable(glgpu.GLScissorTest)
@@ -1627,7 +1640,7 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 }
 
 func gpuUnrealizeCallback(area, data uintptr) {
-	w, v := nativeOf(data, area)
+	w, v := nativeOwner(data, area)
 	if v == nil || v.gpu == nil || v.gpu.area != area {
 		return
 	}

@@ -736,6 +736,11 @@ func (w *window) composedPlaced(drawn []composed, layers []int) {
 			wv.composeAt(nil)
 		}
 	}
+	for wv := range w.webs {
+		if !slices.Contains(w.composed, wv) {
+			wv.fitUndrawn()
+		}
+	}
 	visuals := make([]*comObject, 0, len(drawn))
 	for _, c := range drawn {
 		if c.web != nil {

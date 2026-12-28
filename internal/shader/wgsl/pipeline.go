@@ -435,7 +435,7 @@ func compilePipelineModule(m *module, src string) *PipelineProgram {
 	var userFns []*fnInfo
 	for _, f := range c.fns {
 		if f.decl.pos < c.user {
-			p.Funcs = append(p.Funcs, c.function(f))
+			p.Funcs = append(p.Funcs, c.compiled(f))
 			userFns = append(userFns, f)
 		}
 	}
@@ -696,6 +696,7 @@ func (c *checker) compileVertexEntry(f *fnDecl) *fnInfo {
 	if reachWorkgroup(info) {
 		fail(f.pos, "var<workgroup> is only allowed in @compute shaders")
 	}
+	checkAtomics(info)
 	if !returns(f.body.stmts) {
 		fail(f.pos, "%s does not return a value on every path", f.name)
 	}
@@ -1345,6 +1346,7 @@ func (c *checker) pipelineTextureBuiltin(name string, x *callExpr, out *[]shader
 			fail(x.args[1].at(), "textureStore coords on %s must be vec%d<i32> or vec%d<u32>, not %s", tex.t, n, n, coord.t)
 		}
 		val := c.convert(c.expr(x.args[2], out), storageTexelVecType(tex.t.storageFmt), x.args[2].at())
+		c.cur.info.writes = true
 		return value{t: tNone, e: builtinCall(shaderir.TextureStore, tNone, c.ir(tex), c.ir(coord), c.ir(val))}, true
 	case "arrayLength":
 		if len(x.args) != 1 {
@@ -1444,13 +1446,23 @@ func (c *checker) useFragmentOnly(name string, pos int) {
 
 // checkFragmentOnly fails when entry, a vertex or compute entry point as stage says, or a function it reaches uses what WGSL allows only in a fragment shader (#6053).
 func checkFragmentOnly(entry *fnInfo, stage string) {
-	f, use := reachedUse(entry, func(f *fnInfo) *stageOnlyUse { return f.fragmentOnly })
+	refuseUse(entry, stage, func(f *fnInfo) *stageOnlyUse { return f.fragmentOnly })
+}
+
+// checkAtomics fails when entry, a vertex entry point, or a function it reaches calls an atomic built-in, which WGSL allows in every other stage (#6784).
+func checkAtomics(entry *fnInfo) {
+	refuseUse(entry, "vertex", func(f *fnInfo) *stageOnlyUse { return f.atomics })
+}
+
+// refuseUse fails when entry, whose stage does not allow what use returns, or a function it reaches has such a use.
+func refuseUse(entry *fnInfo, stage string, use func(*fnInfo) *stageOnlyUse) {
+	f, u := reachedUse(entry, use)
 	switch {
-	case use == nil:
+	case u == nil:
 	case f == entry:
-		fail(use.pos, "%s is not allowed in a %s shader", use.name, stage)
+		fail(u.pos, "%s is not allowed in a %s shader", u.name, stage)
 	default:
-		fail(use.pos, "%s is not allowed in a %s shader, and @%s %s reaches it through %s", use.name, stage, stage, entry.decl.name, f.decl.name)
+		fail(u.pos, "%s is not allowed in a %s shader, and @%s %s reaches it through %s", u.name, stage, stage, entry.decl.name, f.decl.name)
 	}
 }
 
@@ -1462,6 +1474,7 @@ func (c *checker) useComputeOnly(name string, pos int) {
 	if c.cur.info.computeOnly == nil {
 		c.cur.info.computeOnly = &stageOnlyUse{name: name, pos: pos}
 	}
+	c.cur.info.waits = true
 }
 
 // checkComputeOnly fails when entry, a vertex or fragment entry point as stage says, or a function it reaches calls a barrier, which WGSL allows only in a compute shader (#5453).
@@ -1496,26 +1509,6 @@ func reachedUse(entry *fnInfo, use func(*fnInfo) *stageOnlyUse) (*fnInfo, *stage
 		return nil, nil
 	}
 	return walk(entry)
-}
-
-// callsBarrier reports whether f, or a function it reaches, calls a barrier. It reads the names each body calls, as a callee declared later is not compiled yet.
-func (c *checker) callsBarrier(f *fnDecl) bool {
-	seen := map[*fnDecl]bool{}
-	var walk func(*fnDecl) bool
-	walk = func(f *fnDecl) bool {
-		if seen[f] {
-			return false
-		}
-		seen[f] = true
-		return slices.ContainsFunc(f.calls, func(name string) bool {
-			if name == "workgroupBarrier" || name == "storageBarrier" {
-				return true
-			}
-			sym := c.global.names[name]
-			return sym != nil && sym.kind == symFn && walk(sym.fn.decl)
-		})
-	}
-	return c.pipeline && walk(f)
 }
 
 func reachWorkgroup(f *fnInfo) bool {
@@ -1566,6 +1559,9 @@ func (c *checker) pipelineAtomicBuiltin(name string, x *callExpr, out *[]shaderi
 	if c.cur == nil {
 		fail(x.at(), "the call is not a constant")
 	}
+	if c.cur.info.atomics == nil {
+		c.cur.info.atomics = &stageOnlyUse{name: name, pos: x.at()}
+	}
 	if len(x.args) != wantArgs {
 		fail(x.at(), "%s takes %d argument(s), not %d", name, wantArgs, len(x.args))
 	}
@@ -1577,6 +1573,9 @@ func (c *checker) pipelineAtomicBuiltin(name string, x *callExpr, out *[]shaderi
 		fail(x.args[0].at(), "%s requires a read_write storage or workgroup atomic", name)
 	}
 	elemT := ty{k: ptr.t.arr.elem}
+	if irFn != shaderir.AtomicLoad {
+		c.cur.info.writes = true
+	}
 	switch irFn {
 	case shaderir.AtomicLoad:
 		call := builtinCall(shaderir.AtomicLoad, elemT, ptr.e)

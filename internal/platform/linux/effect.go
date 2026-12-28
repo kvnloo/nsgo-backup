@@ -1011,6 +1011,7 @@ func (w *window) endEffect(v *view) {
 	v.fx = nil
 	delete(w.effects, v)
 	if fx.gl != nil {
+		fx.gl.free()
 		for _, id := range fx.signal {
 			gSignalHandlerDisconnect(fx.gl.area, id)
 		}

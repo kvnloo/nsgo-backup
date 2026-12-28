@@ -1437,10 +1437,7 @@ type Overlay struct {
 	// OnPosition reports where an anchored overlay went, again when it
 	// moves or its room changes.
 	OnPosition func(OverlayPosition)
-	// HoldToRoom keeps an anchored overlay no taller than the room on the
-	// side it goes, which the core picks at the overlay's natural height:
-	// the side where it fits whole, else the one with more room. What it
-	// holds scrolls past that, as a menu's items do.
+	// HoldToRoom keeps an anchored overlay no taller than the room on the side it goes, which the core picks at the overlay's natural height: the side where it fits whole, else the one with more room. What it holds scrolls past that, as a menu's items do. It is no wider than its host leaves within Margin and the safe area either, and what it holds shrinks to that.
 	HoldToRoom bool
 	// Topmost keeps the overlay above the other overlays and modals its host holds, those shown after it too: a developer's layer over the app, as DevTools' overlay (UpdateHighlights). Topmost overlays stay in the order they came in, and the root view's that listen for cancel hear Escape and back before its modals do.
 	Topmost bool

@@ -616,7 +616,7 @@ func dragUpdateCallback(gesture uintptr, offsetX, offsetY float64, data uintptr)
 		w.endPress(now)
 		g.lastPage = now
 		g.lastScreen = screen
-		w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureBegan, Point: d, Position: g.v.local(now), PagePosition: now, ScreenPosition: screen, Pointer: g.pointer})
+		w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureBegan, Point: d, Position: g.v.surfacePoint(now), PagePosition: now, ScreenPosition: screen, Pointer: g.pointer})
 	} else {
 		screen = w.panScreenPoint(now, gesture)
 	}
@@ -628,7 +628,7 @@ func dragUpdateCallback(gesture uintptr, offsetX, offsetY float64, data uintptr)
 	g.last, g.lastTime, g.velocity = now, time.Now(), velocity
 	g.lastPage = now
 	g.lastScreen = screen
-	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureChanged, Point: d, Position: g.v.local(now), PagePosition: now, ScreenPosition: screen, Velocity: velocity, Pointer: g.pointer})
+	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureChanged, Point: d, Position: g.v.surfacePoint(now), PagePosition: now, ScreenPosition: screen, Velocity: velocity, Pointer: g.pointer})
 }
 
 func dragEndCallback(gesture uintptr, offsetX, offsetY float64, data uintptr) {
@@ -674,9 +674,9 @@ func dragEndCallback(gesture uintptr, offsetX, offsetY float64, data uintptr) {
 	if !g.active {
 		g.active = true
 		w.endPress(now)
-		w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureBegan, Point: d, Position: g.v.local(now), PagePosition: now, ScreenPosition: screen, Pointer: g.pointer})
+		w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureBegan, Point: d, Position: g.v.surfacePoint(now), PagePosition: now, ScreenPosition: screen, Pointer: g.pointer})
 	}
-	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureEnded, Point: d, Position: g.v.local(now), PagePosition: now, ScreenPosition: screen, Velocity: g.velocity, Pointer: g.pointer})
+	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureEnded, Point: d, Position: g.v.surfacePoint(now), PagePosition: now, ScreenPosition: screen, Velocity: g.velocity, Pointer: g.pointer})
 }
 
 func dragCancelCallback(gesture, sequence, data uintptr) {
@@ -703,7 +703,7 @@ func (w *window) cancelPan() {
 		ID:             g.v.id,
 		Phase:          driver.GestureCancelled,
 		Point:          d,
-		Position:       g.v.local(g.lastPage),
+		Position:       g.v.surfacePoint(g.lastPage),
 		PagePosition:   g.lastPage,
 		ScreenPosition: g.lastScreen,
 		Pointer:        g.pointer,

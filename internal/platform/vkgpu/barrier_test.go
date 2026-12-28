@@ -30,3 +30,16 @@ func TestVulkanBarriersInHelpers(t *testing.T) {
 	t.Cleanup(r.Close)
 	gputest.CheckBarrierHelpers(t, r)
 }
+
+// TestVulkanCallEffects calls helpers that write memory within expressions on Vulkan, software implementations included (#6726).
+func TestVulkanCallEffects(t *testing.T) {
+	prev := driver.GPUHeadlessHost
+	driver.GPUHeadlessHost = softwareVulkanHost{}
+	r, err := gpu.NewComputeRenderer()
+	driver.GPUHeadlessHost = prev
+	if err != nil {
+		t.Skipf("no Vulkan compute device: %v", err)
+	}
+	t.Cleanup(r.Close)
+	gputest.CheckCallEffects(t, r)
+}

@@ -16,3 +16,12 @@ func TestLinuxOpenGLBarriersInHelpers(t *testing.T) {
 		})
 	}
 }
+
+// TestLinuxOpenGLCallEffects calls helpers that write memory within expressions on OpenGL and OpenGL ES, software implementations included (#6726).
+func TestLinuxOpenGLCallEffects(t *testing.T) {
+	for name, forceES := range map[string]bool{"opengl": false, "opengles": true} {
+		t.Run(name, func(t *testing.T) {
+			gputest.CheckCallEffects(t, newTestGLComputeRenderer(t, 1, 1, forceES))
+		})
+	}
+}

@@ -82,14 +82,26 @@ func (c Color) Over(under Color) Color {
 			a:           c,
 			b:           under,
 			usesPalette: ColorUsesPalette(c) || ColorUsesPalette(under),
+			usesCurrent: ColorUsesCurrent(c) || ColorUsesCurrent(under),
 		})
 	}
-	a := uint32(c & 0xff)
-	mix := func(shift uint) Color {
-		top, bottom := uint32(c>>shift&0xff), uint32(under>>shift&0xff)
-		return Color((top*a + bottom*(255-a) + 127) / 255 << shift)
+	cu, uu := uint32(c), uint32(under)
+	a := cu & 0xff
+	if a == 0xff {
+		return c
 	}
-	return mix(24) | mix(16) | mix(8) | 0xff
+	if a == 0 {
+		return Color(uu | 0xff)
+	}
+	invA := 255 - a
+	r := (cu>>24)*a + (uu>>24)*invA + 127
+	g := ((cu>>16)&0xff)*a + ((uu>>16)&0xff)*invA + 127
+	b := ((cu>>8)&0xff)*a + ((uu>>8)&0xff)*invA + 127
+	// Exact division by 255 for all 0 <= v <= 65534 (here v <= 255*255+127 = 65152).
+	r = (r + 1 + (r >> 8)) >> 8
+	g = (g + 1 + (g >> 8)) >> 8
+	b = (b + 1 + (b >> 8)) >> 8
+	return Color(r<<24 | g<<16 | b<<8 | 0xff)
 }
 
 // Dark reports whether black text on c would contrast less than white text: its relative luminance, as WCAG computes it, is below the one at which both contrast the same.

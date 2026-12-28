@@ -190,6 +190,8 @@ d.ClearShader()
 
 `core.CompileWGSL` takes up to 64 KiB of WGSL source for views and effects. For full render or compute pipelines, `gpu.CompileWGSL` takes up to 256 KiB to leave room for composed shader libraries. Both limits count all source bytes, including comments, whitespace and unused helpers.
 
+WGSL refuses some operators beside each other without parentheses, and so does NSGo on every platform: write `(a && b) || c`, `(flags & 1u) == 0u` and `(x + 1u) << 2u`.
+
 ### Precompiling shaders
 
 Compiling Kage shaders from source at run time links Go's `go/parser`, `go/ast` and `go/scanner` into the binary. To avoid that cost on the web and skip startup parsing, precompile `.kage` or `.wgsl` files to binary IR with `nsgo shader` and embed the `.nsgoir` output:

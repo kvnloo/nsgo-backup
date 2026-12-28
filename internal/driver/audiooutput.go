@@ -63,6 +63,11 @@ type AudioDeviceProvider interface {
 	AudioOutputDevices() []AudioOutputDevice
 }
 
+// AudioDeviceQuery is an AudioDeviceProvider whose system can leave the question unanswered, as Linux's sound server can: beside the last list known it then returns an error, and it reports AudioOutputDevicesChanged once the answer comes.
+type AudioDeviceQuery interface {
+	QueryAudioOutputDevices() ([]AudioOutputDevice, error)
+}
+
 // AudioRouteController sets the preferred mobile voice-call audio output route where supported.
 type AudioRouteController interface {
 	SetAudioOutputRoute(AudioOutputRoute) error

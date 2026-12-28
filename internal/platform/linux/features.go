@@ -93,6 +93,7 @@ func (*window) EnableShaders() {
 			release: func(w *window, v *view) {
 				w.endEffect(v)
 				if v.shader != nil {
+					v.shader.free()
 					w.unhost(v, &v.shader.hosted)
 					v.shader = nil
 					w.keyframeChanged(v)

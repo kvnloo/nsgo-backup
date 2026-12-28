@@ -565,6 +565,8 @@ type window struct {
 	menuFocus        uintptr
 	lastFocus        uintptr
 	menuFocusPending bool
+	pointerTitle     uintptr // the title of the bar under the pointer, 0 for none (menutitles.go)
+	titlesHeld       bool    // a menu of the bar shows (holdBarTitles)
 	trays            map[uint32]*linuxTray
 	// transparent is set while the window or panel is undecorated and clear wherever the app draws nothing (look.go).
 	transparent bool

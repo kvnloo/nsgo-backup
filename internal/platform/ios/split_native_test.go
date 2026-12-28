@@ -100,6 +100,9 @@ func (sa *splitApp) wait(t *testing.T, what string, ok func(ios.SplitState) bool
 	for {
 		sa.app.Settle()
 		st = ios.Split()
+		if st.Loop != "" {
+			t.Fatalf("%s: the controllers are each other's parents: %s", what, st.Loop)
+		}
 		if ok(st) {
 			return st
 		}
@@ -161,6 +164,38 @@ func TestSplitViewIsAUISplitViewController(t *testing.T) {
 	}
 	if sa.shown() == base.DetailOnly {
 		t.Error("the app did not follow")
+	}
+	t.Run("stacks join the columns", splitStacksJoinTheirColumns)
+}
+
+// The columns' stacks are their controllers' children whatever the split shows first, and in the split made anew as a column comes and goes.
+func splitStacksJoinTheirColumns(t *testing.T) {
+	for _, first := range []base.ColumnVisibility{base.AllColumns, base.DoubleColumn, base.DetailOnly} {
+		t.Run(first.String(), func(t *testing.T) {
+			sa := &splitApp{}
+			var three *core.Signal[bool]
+			sa.app = nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				sa.env = cx.Env()
+				sa.visibility = core.NewSignal(cx, first)
+				three = core.NewSignal(cx, true)
+				folders, messages, message := base.NewNav(cx, "folders"), base.NewNav(cx, "messages"), base.NewNav(cx, "message")
+				return core.Dynamic(func(*core.Scope) core.Node {
+					sp := base.SplitView{TestID: "split", Visibility: sa.visibility.Get, OnVisibilityChange: sa.visibility.Set,
+						Sidebar: splitStack(folders), Detail: splitStack(message),
+						Style: core.Style{Width: core.Pct(100), Height: core.Pct(100)}}
+					if three.Get() {
+						sp.Content = splitStack(messages)
+					}
+					return sp
+				})
+			})
+			for _, content := range []bool{true, false, true} {
+				sa.set(func() { three.Set(content) })
+				sa.wait(t, "the stacks join their columns", func(st ios.SplitState) bool {
+					return st.Found && !st.Collapsed && st.Adopted && st.Joined
+				})
+			}
+		})
 	}
 }
 

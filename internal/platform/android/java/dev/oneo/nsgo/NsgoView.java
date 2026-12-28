@@ -494,6 +494,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private boolean statusBarHidden, immersive, wasImmersive;
     /** The WebNode whose page currently holds HTML fullscreen (`element.requestFullscreen()`), or null. */
     private WebNode fullScreenWeb;
+    private final WebFiles webFiles = new WebFiles();
     /** The pan, pinch and rotation of the touch in progress, on the UI thread. */
     private final Gestures gestures;
     /** Mouse hover and button-down move tracker, on the UI thread. */
@@ -1054,6 +1055,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             activationKeys.clear();
             keyMatcher.reset();
         }
+        webFiles.focusChanged(hasFocus);
         environment();
         videoPictureInPicture.windowChanged();
         if (hasFocus && overlays != null) overlays.returned();
@@ -2888,10 +2890,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /**
      * Hears the activity's results: the photo picker's images, the camera
-     * app's photo, and the documents UI's files, folders and saves.
+     * app's photo, the documents UI's files, folders and saves, and the files
+     * chosen for a web page.
      */
     public void activityResult(int request, int result, android.content.Intent data) {
         (primary == null ? this : primary).playUpdates.activityResult(request);
+        if (request == WebFiles.REQUEST) {
+            webFiles.result(getContext(), result, data);
+            return;
+        }
         if (request == Services.PHOTO_REQUEST) {
             photoResult(result);
             return;
@@ -3676,7 +3683,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     void endTestWebProcess(int id) {
         Node n = nodes.get(id);
         if (n == null || n.web == null) throw new IllegalArgumentException("view " + id + " is no web view");
-        android.webkit.WebViewRenderProcess process = Build.VERSION.SDK_INT >= 29 ? n.web.view.getWebViewRenderProcess() : null;
+        android.webkit.WebViewRenderProcess process = Build.VERSION.SDK_INT >= 29 && n.web.view != null ? n.web.view.getWebViewRenderProcess() : null;
         if (process == null || !process.terminate()) {
             throw new IllegalStateException("the web view's renderer process cannot be ended here");
         }
@@ -6064,7 +6071,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (first.audio == null) first.audio = new Audio(first.getContext(), first::write);
                 // A view kept off screen plays only audio published through the mediaPlayback service.
                 boolean background = attached ? audioInBackground() : keptOffScreen && MediaPlaybackService.publishes(engine);
-                first.audio.command(surface, isVisibleInWindow() || background, engine != null && engine.hasFeature(Protocol.FEAT_SOUND_REGION), in);
+                first.audio.command(surface, isVisibleInWindow() || background, engine != null && engine.hasFeature(Protocol.FEAT_SOUND_REGION),
+                        engine != null && engine.hasFeature(Protocol.FEAT_AUDIO_MICROS), in);
                 break;
             }
             case Protocol.ITEM_AUTH_SESSION: {
@@ -7163,7 +7171,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         int left = px(f[0]), top = px(f[1]);
         int width = px(f[0] + f[2]) - left, height = px(f[1] + f[3]) - top;
-        if (n.web != null) fitUnshown(n.web.view, width, height);
+        if (n.web != null) fitUnshown(n.web.content(), width, height);
         ViewGroup.LayoutParams existing = n.view.getLayoutParams();
         if (existing instanceof LayoutParams) {
             LayoutParams lp = (LayoutParams) existing;
@@ -9345,6 +9353,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         askMediaPermissions(permissions, answer);
                     }
 
+                    @Override public void chooseFiles(android.webkit.WebChromeClient.FileChooserParams params,
+                            java.util.function.Consumer<android.net.Uri[]> answer) {
+                        webFiles.choose(activity(), params, answer);
+                    }
+
                     @Override public void fullScreen(boolean active) {
                         webFullScreen(n.web, active);
                     }
@@ -9355,7 +9368,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 });
                 n.web.appearance(dark(), appearance != 0 || hostAppearance != 0);
                 n.children = (ViewGroup) view;
-                n.children.addView(n.web.view, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+                n.children.addView(n.web.content(), new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
                 break;
             case Protocol.KIND_VIDEO:
                 // The player fills the node's view, which draws its style

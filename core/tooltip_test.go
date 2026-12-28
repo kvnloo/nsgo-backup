@@ -239,6 +239,24 @@ func TestTooltipDescriptionsDirtyTracking(t *testing.T) {
 	}
 }
 
+// Each change of a tooltip reaches its view, without the check of every commit, which reads all tooltips anew.
+func TestTooltipDescriptionFollowsEveryChange(t *testing.T) {
+	var tip *Signal[string]
+	h := newHost(t, Size{Width: 400, Height: 300}, func(cx *Scope) Node {
+		tip = NewSignal(cx, "one")
+		return View{TestID: "trigger", Label: "Save", Role: RoleButton, Tooltip: Text{ContentFunc: tip.Get}}
+	})
+	h.tree.rt.checkCommits = false
+	h.commit()
+	for _, want := range []string{"two", "three", "four"} {
+		tip.Set(want)
+		h.commit()
+		if got := h.find("trigger").sent.props.Description; got != want {
+			t.Errorf("description = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestTooltipWordsNormalization(t *testing.T) {
 	cases := []string{
 		"",

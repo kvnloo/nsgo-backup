@@ -272,6 +272,7 @@ func TestTSFCompositionReachesField(t *testing.T) {
 			}
 			hwnd := startApp(t, title, app, 320, 80)
 			waitForTitle(t, hwnd, title+"||focus", 5*time.Second)
+			waitForIME(t, hwnd)
 			var service *tsfTestService
 			step := func(desc string, fn func(w *window) error) {
 				t.Helper()
@@ -365,6 +366,7 @@ func TestTSFCompositionBox(t *testing.T) {
 	}
 	hwnd := startApp(t, title, app, 320, 80)
 	waitForTitle(t, hwnd, title+"|focus", 5*time.Second)
+	waitForIME(t, hwnd)
 	var service *tsfTestService
 	var want rect
 	defer onMain(t, hwnd, func(*window) {

@@ -754,6 +754,7 @@ func TestLinuxAudioPlayerSeeksToItsEnd(t *testing.T) {
 // A player closed while its seek runs keeps its stream until the seek ends: freed at once, GStreamer's streaming thread may still hold the pipeline's locks and abort the process.
 func TestLinuxAudioPlayerClosesWhileSeeking(t *testing.T) {
 	w, cx := audioTestWindow(t)
+	freed := newFreedStreams()
 	for range 20 {
 		played := make(chan error, 1)
 		var p *core.AudioPlayer
@@ -764,24 +765,18 @@ func TestLinuxAudioPlayerClosesWhileSeeking(t *testing.T) {
 		if err := awaitAudio(t, played); err != nil {
 			t.Fatal(err)
 		}
+		w.onLoop(t, func() {
+			for _, p := range w.audioRoot().audio.players {
+				freed.watch(p.stream)
+			}
+		})
 		cx.Post(func() {
 			p.Seek(600 * time.Millisecond)
 			p.Close()
 		})
 	}
-	// The retired streams go once their seeks end.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var left int
-		w.onLoop(t, func() { left = len(w.audioRoot().audio.retired) })
-		if left == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d closed streams still held", left)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// The closed streams go once their seeks end.
+	freed.await(t)
 }
 
 func TestLinuxAudioPlayerLoopsFromItsStart(t *testing.T) {

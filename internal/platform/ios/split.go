@@ -92,6 +92,8 @@ type splitView struct {
 	// split has shown, so a change of what it shows is the user's or the
 	// system's, not its first.
 	dirty, appeared, closed bool
+	// contained: the controller has its columns and is in a window, under the controller around it. The columns' stacks join their controllers only then: given columns that already have a navigation controller as a child, an iPad's split of three overflows the stack in -[UIViewController _popoverController], which calls itself for ever (#6741).
+	contained bool
 }
 
 var (
@@ -465,6 +467,12 @@ func (sp *splitView) controllerForColumns() {
 		delete(splitsOf, old)
 		old.Send(selRelease)
 	}
+	sp.contained = false
+	for _, id := range sp.boxes {
+		if v := sp.s.viewOf(id); v != nil {
+			joinParents(sp.s.leaveParents(v.native))
+		}
+	}
 	c := objc.ID(classSplitController).Send(selAlloc).Send(sel("initWithStyle:"), style)
 	splitsOf[c] = sp
 	sp.controller = c
@@ -499,10 +507,15 @@ func (sp *splitView) controllerForColumns() {
 }
 
 // contain makes the controller a child of the controller showing the
-// split, for its appearance, traits and turns, once it is in a window.
+// split, for its appearance, traits and turns, once it is in a window, and
+// then the columns' stacks children of theirs.
 func (sp *splitView) contain() {
 	c := sp.controller
-	if c == 0 || c.Send(sel("parentViewController")) != 0 || sp.holder.Send(sel("window")) == 0 {
+	if c == 0 || sp.holder.Send(sel("window")) == 0 {
+		return
+	}
+	defer sp.joinStacks()
+	if c.Send(sel("parentViewController")) != 0 {
 		return
 	}
 	var parent objc.ID
@@ -518,6 +531,18 @@ func (sp *splitView) contain() {
 	parent.Send(sel("addChildViewController:"), c)
 	c.Send(sel("didMoveToParentViewController:"), parent)
 	sp.applyCompact()
+}
+
+// joinStacks has the columns' stacks join their controllers, which they
+// waited for the split to do.
+func (sp *splitView) joinStacks() {
+	if sp.contained {
+		return
+	}
+	sp.contained = true
+	for _, st := range sp.s.navs {
+		st.joinParent()
+	}
 }
 
 // applyCompact collapses the split, or keeps it expanded, as the app's

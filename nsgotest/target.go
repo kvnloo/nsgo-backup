@@ -395,7 +395,7 @@ func (a *App) startTarget(view func(cx *core.Scope) core.Node, fn func(app *core
 		Post:  a.PostTest,
 		Clock: a.Clock, Storage: a.store, Secrets: a.Secrets,
 	})
-	a.t.Cleanup(func() {
+	atCleanup(a.t, func() {
 		a.root.Dispose()
 		t.releaseUpdates()
 		a.releaseSurfaceDrawings()
@@ -418,7 +418,7 @@ func (a *App) startTarget(view func(cx *core.Scope) core.Node, fn func(app *core
 	}
 	t.source, t.surface = s, s
 	// Release input before the engine's cleanup. In particular, a native context menu can still be tracking outside the graph even if its close event has not reached the model yet.
-	a.t.Cleanup(func() {
+	atCleanup(a.t, func() {
 		t.logFailureSessionDiagnostic()
 		if a.popupID != 0 || a.popupMenu != nil {
 			_ = t.popupSurface().ChoosePopup(0)
@@ -1106,45 +1106,139 @@ func (t *target) revealNamed(v *View, selector string) driver.Point {
 	return t.reveal(v)
 }
 
-// revealPoint scrolls the surface point of v that point returns into view, and returns where it is then.
+// revealPoint scrolls the surface point of v that point returns into view, and returns where it is then. It fails the step when the scroll views around v cannot bring it there.
 func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 	t.a.t.Helper()
 	t.a.inBar(v)
-	for range 30 {
+	efforts := map[*View]*scrollEffort{}
+	for {
 		at := point()
 		var hider *View
 		var box driver.Bounds
-		for p := v.Parent; p != nil; p = p.Parent {
-			if p.Kind == KindScroll && !p.Scroll.Behavior.NoScroll {
-				b, _ := t.a.revealViewport(v, p, at)
-				if b.Size.Width <= 0 || b.Size.Height <= 0 {
-					continue
-				}
-				outsideX := at.X < b.Origin.X || at.X >= b.Origin.X+b.Size.Width
-				outsideY := at.Y < b.Origin.Y || at.Y >= b.Origin.Y+b.Size.Height
-				if (p.Scroll.Horizontal || p.Scroll.Zooms()) && outsideX || (!p.Scroll.Horizontal || p.Scroll.Zooms()) && outsideY {
-					hider, box = p, b
-					break
-				}
+		var d driver.Point
+		for p := v.Parent; p != nil && p.Kind != KindModal; p = p.Parent {
+			if p.Kind != KindScroll || p.Scroll.Behavior.NoScroll {
+				continue
+			}
+			b, _ := t.a.revealViewport(v, p, at)
+			if b.Size.Width <= 0 || b.Size.Height <= 0 {
+				continue
+			}
+			out := outsideBy(at, b)
+			if !p.Scroll.Horizontal && !p.Scroll.Zooms() {
+				out.X = 0
+			}
+			if p.Scroll.Horizontal && !p.Scroll.Zooms() {
+				out.Y = 0
+			}
+			if out == (driver.Point{}) {
+				continue
+			}
+			toMid := driver.Point{X: at.X - (b.Origin.X + b.Size.Width/2), Y: at.Y - (b.Origin.Y + b.Size.Height/2)}
+			if !p.Scroll.Zooms() && p.Scroll.Horizontal {
+				toMid.Y = 0
+			} else if !p.Scroll.Zooms() {
+				toMid.X = 0
+			}
+			// One at its end leaves the rest to a scroll view around it.
+			end := p.clamp(driver.Point{X: p.Offset.X + toMid.X, Y: p.Offset.Y + toMid.Y})
+			moves := math.Abs(float64(end.X-p.Offset.X)) >= 0.5 || math.Abs(float64(end.Y-p.Offset.Y)) >= 0.5
+			if hider == nil || moves {
+				hider, box, d = p, b, toMid
+			}
+			if moves {
+				break
 			}
 		}
 		if hider == nil {
 			return at
 		}
-		mid := driver.Point{X: box.Origin.X + box.Size.Width/2, Y: box.Origin.Y + box.Size.Height/2}
-		d := driver.Point{X: at.X - mid.X, Y: at.Y - mid.Y}
-		limit := func(v, size driver.Points) driver.Points { return min(max(v, -size*0.8), size*0.8) }
-		if hider.Scroll.Zooms() {
-			d = driver.Point{X: limit(d.X, box.Size.Width), Y: limit(d.Y, box.Size.Height)}
-		} else if hider.Scroll.Horizontal {
-			d = driver.Point{X: limit(d.X, box.Size.Width)}
-		} else {
-			d = driver.Point{Y: limit(d.Y, box.Size.Height)}
+		effort := efforts[hider]
+		if effort == nil {
+			effort = &scrollEffort{}
+			efforts[hider] = effort
 		}
-		t.check(t.surface.Scroll(mid, d))
+		if effort.spent(d, box.Size) {
+			t.failScroll(v, hider, outsideBy(at, box), effort)
+		}
+		limit := func(v, size driver.Points) driver.Points {
+			return min(max(v, -size*scrollGesture), size*scrollGesture)
+		}
+		mid := driver.Point{X: box.Origin.X + box.Size.Width/2, Y: box.Origin.Y + box.Size.Height/2}
+		before := hider.Offset
+		t.check(t.surface.Scroll(mid, driver.Point{X: limit(d.X, box.Size.Width), Y: limit(d.Y, box.Size.Height)}))
 		t.settle()
+		effort.made(before, hider.Offset)
 	}
-	return point()
+}
+
+// outsideBy returns how far at lies outside b along each axis, 0 inside it: negative before it and positive after.
+func outsideBy(at driver.Point, b driver.Bounds) driver.Point {
+	axis := func(at, start, size driver.Points) driver.Points {
+		switch {
+		case at < start:
+			return at - start
+		case at >= start+size:
+			return max(at-(start+size), 0.01) // the end itself is outside
+		}
+		return 0
+	}
+	return driver.Point{X: axis(at.X, b.Origin.X, b.Size.Width), Y: axis(at.Y, b.Origin.Y, b.Size.Height)}
+}
+
+const (
+	scrollGesture = 0.8 // the most of a viewport one gesture of a step moves
+	stuckGestures = 3   // the gestures in a row that move nothing after which a scroll view counts as stuck
+)
+
+// scrollEffort counts the gestures a step makes on one scroll view to bring a view into it.
+type scrollEffort struct{ gestures, limit, stuck int }
+
+// spent reports whether to give up with distance left in a viewport of size: when the scroll view stopped moving, or moves without getting there. The limit follows from the distance, four times the gestures it takes, as a touch loses its slop from each, and 30 more.
+func (e *scrollEffort) spent(distance driver.Point, size driver.Size) bool {
+	need := max(math.Abs(float64(distance.X/max(size.Width, 1))), math.Abs(float64(distance.Y/max(size.Height, 1)))) / scrollGesture
+	e.limit = max(e.limit, 30+4*int(math.Ceil(need)))
+	return e.stuck >= stuckGestures || e.gestures >= e.limit
+}
+
+// made counts a gesture that took the scroll view from one offset to another, and reports whether it moved it.
+func (e *scrollEffort) made(from, to driver.Point) bool {
+	e.gestures++
+	if math.Abs(float64(to.X-from.X)) < 0.25 && math.Abs(float64(to.Y-from.Y)) < 0.25 {
+		e.stuck++
+		return false
+	}
+	e.stuck = 0
+	return true
+}
+
+// failScroll fails the step as scroll does not bring v into its viewport, with left to go.
+func (t *target) failScroll(v, scroll *View, left driver.Point, e *scrollEffort) {
+	t.a.t.Helper()
+	why := fmt.Sprintf("%d gestures did not bring it there", e.gestures)
+	if e.stuck >= stuckGestures {
+		why = fmt.Sprintf("the last %d gestures did not move it", e.stuck)
+	}
+	offset := scroll.Offset.Y
+	if scroll.Scroll.Horizontal {
+		offset = scroll.Offset.X
+	}
+	t.a.failWithDumpf("nsgotest: %s: cannot scroll %s into view: it is %s the viewport of %s, which is at %.0f of %.0f, and %s", t.a.stepName, v.outlineName(), distanceText(left), scroll.outlineName(), offset, scroll.scrollEnd(), why)
+}
+
+// distanceText says how far and where left is, such as "120 points below".
+func distanceText(left driver.Point) string {
+	var parts []string
+	add := func(d driver.Points, before, after string) {
+		if d < 0 {
+			parts = append(parts, fmt.Sprintf("%.0f points %s", math.Ceil(float64(-d)), before))
+		} else if d > 0 {
+			parts = append(parts, fmt.Sprintf("%.0f points %s", math.Ceil(float64(d)), after))
+		}
+	}
+	add(left.Y, "above", "below")
+	add(left.X, "left of", "right of")
+	return strings.Join(parts, " and ")
 }
 
 func (t *target) storage() core.Storage { return t.a.root.Storage() }
@@ -1186,23 +1280,47 @@ func (t *target) takeFrames() {
 		return
 	}
 	t.enter()
+	t.endTransitions()
+}
+
+// endPending is App.endPending on a target. It waits for the engine's commit alone, which shows whether a transition waits, as a settle takes quietFor and most steps have nothing to wait for.
+func (t *target) endPending() {
+	if t.owner != nil {
+		t.owner.endPending()
+		return
+	}
+	if t.a.measure || t.a.manualFrames {
+		return
+	}
+	t.runPosts()
+	if !t.sync(time.Now().Add(settleWait)) {
+		return
+	}
+	t.drain()
+	if !t.a.endless {
+		t.endTransitions()
+	}
+}
+
+// endTransitions is takeFrames' frames, once it settled.
+func (t *target) endTransitions() {
 	t.mu.Lock()
 	ending := t.transitionsEnding
 	t.mu.Unlock()
+	t.a.endless = false
 	if ending == nil || !ending() {
 		return
 	}
+	t.a.endless = true
 	limit := t.a.Clock.Now().Add(settleLimit)
 	frame := t.a.frameInterval()
-	for t.a.Clock.Now().Before(limit) {
+	for t.a.endless && t.a.Clock.Now().Before(limit) {
 		t.a.Clock.Advance(frame)
 		t.stepFrame()
 		t.syncSurface()
 		t.drain()
 		t.a.stepAllLayoutMotions()
-		if !ending() {
-			break
-		}
+		t.a.endless = ending()
 	}
 	t.settle()
 }
@@ -1743,15 +1861,17 @@ func (t *target) fling(v *View, d driver.Points) bool {
 }
 
 // scrollIntoView scrolls scroll on the platform until match is within scroll's
-// visible viewport, a bounded gesture at a time. Touch platforms (Android, iOS)
-// consume touch slop before a drag begins scrolling, so each step compensates
-// for observed or probed slop along any axis that falls short.
+// visible viewport, a bounded gesture at a time, and fails the step when scroll
+// stops short of it. Touch platforms (Android, iOS) consume touch slop before a
+// drag begins scrolling, so each step compensates for observed or probed slop
+// along any axis that falls short.
 func (t *target) scrollIntoView(match, scroll *View) {
 	t.a.t.Helper()
 	const maxSlop driver.Points = 24
 	const probeStep driver.Points = 12
 	var slopX, slopY driver.Points
-	for range 30 {
+	effort := &scrollEffort{}
+	for {
 		delta := scrollIntoViewDelta(match, scroll)
 		if math.Abs(float64(delta.X)) < 0.5 && math.Abs(float64(delta.Y)) < 0.5 {
 			return
@@ -1761,6 +1881,12 @@ func (t *target) scrollIntoView(match, scroll *View) {
 		if box.Size.Width <= 0 || box.Size.Height <= 0 {
 			box = scroll.zoomedFrame()
 		}
+		if effort.spent(delta, box.Size) {
+			if math.Abs(float64(delta.X)) <= 1 && math.Abs(float64(delta.Y)) <= 1 {
+				return // the platform rounds its offsets
+			}
+			t.failScroll(match, scroll, delta, effort)
+		}
 		mid := driver.Point{X: box.Origin.X + box.Size.Width/2, Y: box.Origin.Y + box.Size.Height/2}
 		step := driver.Point{
 			X: targetScrollStep(delta.X, box.Size.Width, slopX),
@@ -1769,24 +1895,16 @@ func (t *target) scrollIntoView(match, scroll *View) {
 		before := scroll.Offset
 		t.check(t.surface.Scroll(mid, step))
 		t.settle()
-		movedX := scroll.Offset.X - before.X
-		movedY := scroll.Offset.Y - before.Y
-		if math.Abs(float64(movedX)) >= 0.25 || math.Abs(float64(movedY)) >= 0.25 {
-			slopX = updateScrollSlop(step.X, movedX, slopX, maxSlop)
-			slopY = updateScrollSlop(step.Y, movedY, slopY, maxSlop)
+		if effort.made(before, scroll.Offset) {
+			slopX = updateScrollSlop(step.X, scroll.Offset.X-before.X, slopX, maxSlop)
+			slopY = updateScrollSlop(step.Y, scroll.Offset.Y-before.Y, slopY, maxSlop)
 			continue
 		}
-		retried := false
-		if step.X != 0 && slopX < maxSlop {
+		if step.X != 0 {
 			slopX = min(slopX+probeStep, maxSlop)
-			retried = true
 		}
-		if step.Y != 0 && slopY < maxSlop {
+		if step.Y != 0 {
 			slopY = min(slopY+probeStep, maxSlop)
-			retried = true
-		}
-		if !retried {
-			return
 		}
 	}
 }
@@ -1797,7 +1915,7 @@ func targetScrollStep(delta, viewport, slop driver.Points) driver.Points {
 	}
 	want := roundAwaySubPixel(delta)
 	mag := driver.Points(math.Abs(float64(want))) + slop
-	if maxStep := viewport * 0.8; maxStep > 0 && mag > maxStep {
+	if maxStep := viewport * scrollGesture; maxStep > 0 && mag > maxStep {
 		mag = maxStep
 	}
 	if delta < 0 {

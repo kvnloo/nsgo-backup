@@ -40,6 +40,7 @@ func MixColors(a, b Color, t float32, space ColorSpace) Color {
 			scale:       1,
 			space:       space,
 			usesPalette: ColorUsesPalette(a) || ColorUsesPalette(b),
+			usesCurrent: ColorUsesCurrent(a) || ColorUsesCurrent(b),
 		})
 	}
 	au, bu := uint32(a), uint32(b)

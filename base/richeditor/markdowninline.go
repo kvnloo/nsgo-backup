@@ -47,7 +47,7 @@ func (r *mdRun) find(m *Mark) int {
 // mdRuns are a textblock's runs. White space at the edge of a mark leaves it,
 // since a delimiter only opens or closes against text.
 func mdRuns(nodes []*Node) []mdRun {
-	var runs []mdRun
+	runs := make([]mdRun, 0, len(nodes))
 	add := func(r mdRun) {
 		if n := len(runs); r.node == nil && n > 0 {
 			p := &runs[n-1]
@@ -130,7 +130,13 @@ func mdRuns(nodes []*Node) []mdRun {
 // inlineMarkdown is a textblock's content, its marks as delimiters that stay
 // open across the runs sharing them, the longest outermost.
 func inlineMarkdown(n *Node, context mdContext) string {
-	w := newMDInline(context)
+	capChars := 0
+	for _, c := range n.Content.Content {
+		if c.IsText() {
+			capChars += len(c.Text)
+		}
+	}
+	w := newMDInlineCap(context, capChars)
 	runs := mdRuns(n.Content.Content)
 	// The last run with more than white space.
 	last := len(runs) - 1
@@ -246,12 +252,67 @@ type mdDelim struct {
 	opens     bool
 }
 
+const (
+	mdBitStar uint32 = 1 << iota
+	mdBitUnder
+	mdBitTilde
+	mdBitTick
+	mdBitLBrack
+	mdBitRBrack
+	mdBitBang
+	mdBitLT
+	mdBitAmp
+	mdBitColon
+	mdBitDot
+	mdBitAt
+	mdBitBackslash
+	mdBitNewline
+)
+
+const mdBitInlineSpecial = mdBitTick | mdBitLBrack | mdBitRBrack | mdBitBang | mdBitLT | mdBitAmp | mdBitColon | mdBitDot | mdBitAt
+
+func mdSpecialBit(r rune) uint32 {
+	switch r {
+	case '*':
+		return mdBitStar
+	case '_':
+		return mdBitUnder
+	case '~':
+		return mdBitTilde
+	case '`':
+		return mdBitTick
+	case '[':
+		return mdBitLBrack
+	case ']':
+		return mdBitRBrack
+	case '!':
+		return mdBitBang
+	case '<':
+		return mdBitLT
+	case '&':
+		return mdBitAmp
+	case ':':
+		return mdBitColon
+	case '.':
+		return mdBitDot
+	case '@':
+		return mdBitAt
+	case '\\':
+		return mdBitBackslash
+	case '\n', '\r':
+		return mdBitNewline
+	default:
+		return 0
+	}
+}
+
 // mdInline builds a textblock's Markdown as characters, so that each piece
 // of text is escaped by what stands around it whatever piece that is in.
 type mdInline struct {
 	context mdContext
 	chars   []mdChar
 	delims  []mdDelim
+	seen    uint32
 	label   bool
 }
 
@@ -259,16 +320,36 @@ func newMDInline(context mdContext) *mdInline {
 	return &mdInline{context: context, label: context == mdLabel}
 }
 
-func (w *mdInline) text(s string) {
-	for _, r := range s {
-		w.chars = append(w.chars, mdChar{r: r, literal: true, label: w.label})
+func newMDInlineCap(context mdContext, n int) *mdInline {
+	w := &mdInline{context: context, label: context == mdLabel}
+	if n > 0 {
+		w.chars = make([]mdChar, 0, n)
 	}
+	return w
+}
+
+func (w *mdInline) text(s string) {
+	label := w.label
+	seen := w.seen
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			seen |= mdSpecialBit(r)
+		}
+		w.chars = append(w.chars, mdChar{r: r, literal: true, label: label})
+	}
+	w.seen = seen
 }
 
 func (w *mdInline) markup(s string) {
+	label := w.label
+	seen := w.seen
 	for _, r := range s {
-		w.chars = append(w.chars, mdChar{r: r, label: w.label})
+		if r < utf8.RuneSelf {
+			seen |= mdSpecialBit(r)
+		}
+		w.chars = append(w.chars, mdChar{r: r, label: label})
 	}
+	w.seen = seen
 }
 
 func (w *mdInline) delim(s string, opens bool) {
@@ -338,12 +419,18 @@ func (w *mdInline) String() string {
 // would lose, as references.
 func (w *mdInline) encodeSpaces() {
 	trimmed := func(i int) {
-		if i >= 0 && i < len(w.chars) && strings.ContainsRune(" \t\v\f", w.chars[i].r) {
-			w.escape(i, mdReference)
+		if i >= 0 && i < len(w.chars) {
+			switch w.chars[i].r {
+			case ' ', '\t', '\v', '\f':
+				w.escape(i, mdReference)
+			}
 		}
 	}
 	trimmed(0)
 	trimmed(len(w.chars) - 1)
+	if w.seen&mdBitNewline == 0 {
+		return
+	}
 	for i, c := range w.chars {
 		switch {
 		case c.literal && (c.r == '\n' || c.r == '\r'):
@@ -372,6 +459,7 @@ func (w *mdInline) settleDelims() {
 	for _, d := range w.delims {
 		if d.width == 1 {
 			w.chars[d.at].r = '_'
+			w.seen |= mdBitUnder
 		}
 	}
 	for w.encodeAroundDelims() {
@@ -537,7 +625,17 @@ func (w *mdInline) delimsPair(punct func(rune) bool, pastTildes bool) bool {
 // escapeDelims escapes the delimiters in text that could pair with another,
 // leaving a lone asterisk or tilde and file_name as they are.
 func (w *mdInline) escapeDelims() {
-	for _, char := range "*_~" {
+	if w.seen&(mdBitStar|mdBitUnder|mdBitTilde) == 0 {
+		return
+	}
+	for _, pair := range [3]struct {
+		char rune
+		bit  uint32
+	}{{'*', mdBitStar}, {'_', mdBitUnder}, {'~', mdBitTilde}} {
+		if w.seen&pair.bit == 0 {
+			continue
+		}
+		char := pair.char
 		type run struct {
 			from, to             int
 			literal, opens, ends bool
@@ -594,6 +692,9 @@ func (w *mdInline) escapeDelims() {
 
 // escapeInline escapes what would start inline markup other than emphasis.
 func (w *mdInline) escapeInline() {
+	if w.seen&mdBitInlineSpecial == 0 {
+		return
+	}
 	ticks, linkEnd := 0, -1
 	for i, c := range w.chars {
 		switch {
@@ -717,6 +818,13 @@ var taskBox = regexp.MustCompile(`^\[[\sxX]\]`)
 
 // escapeBlocks escapes what would start a block at the start of a line.
 func (w *mdInline) escapeBlocks() {
+	if len(w.chars) == 0 {
+		return
+	}
+	if w.seen&mdBitNewline == 0 {
+		w.escapeLine(0, len(w.chars))
+		return
+	}
 	for from := 0; from < len(w.chars); {
 		to := from
 		for to < len(w.chars) && (w.chars[to].literal || w.chars[to].r != '\n') {
@@ -728,15 +836,29 @@ func (w *mdInline) escapeBlocks() {
 }
 
 func (w *mdInline) escapeLine(from, to int) {
-	if !w.chars[from].literal || w.chars[from].escape == mdReference {
+	if from >= to || !w.chars[from].literal || w.chars[from].escape == mdReference {
 		return
 	}
+	char := w.chars[from].r
+	// Fast reject when the leading character cannot start any block syntax
+	// (or, after a hard break, a pipe-table delimiter row).
+	switch char {
+	case '>', '#', '-', '+', '*', '_', '`', '~', '=', '[':
+	case '|', ':', ' ', '\t':
+		if from == 0 {
+			return
+		}
+	default:
+		if char < '0' || char > '9' {
+			return
+		}
+	}
 	var b strings.Builder
+	b.Grow(to - from)
 	for i := from; i < to; i++ {
 		b.WriteRune(w.at(i))
 	}
 	line := b.String()
-	char := w.chars[from].r
 	run := len(line) - len(strings.TrimLeft(line, string(char)))
 	spaced := func(i int) bool { return i >= len(line) || line[i] == ' ' || line[i] == '\t' }
 	only := strings.Trim(line, string(char)+" \t") == ""
@@ -796,6 +918,9 @@ func (w *mdInline) escapeClosingHashes() {
 // escapeBackslashes doubles a backslash before what one escapes. Before a
 // hard break's it is a reference, as goldmark reads three as none.
 func (w *mdInline) escapeBackslashes() {
+	if w.seen&mdBitBackslash == 0 {
+		return
+	}
 	for i, c := range w.chars {
 		if c.r != '\\' || !c.literal {
 			continue

@@ -861,6 +861,40 @@ func TestPageUnderAnotherIsHiddenFromScreenReaders(t *testing.T) {
 	readable("alone again", true)
 }
 
+// A page that leaves gives up its tooltips' overlays before it moves, and what they said of its views with them.
+func TestLeavingPageDropsItsTooltips(t *testing.T) {
+	button := func(id, tip string) View {
+		return View{TestID: id, Role: RoleButton, Tooltip: Text{Content: tip}, Style: Style{Width: Pt(20), Height: Pt(20)}}
+	}
+	var pushed *Signal[bool]
+	h := newPhone(t, Environment{OS: OSLinux}, func(cx *Scope) Node {
+		pushed = NewSignal(cx, true)
+		return Stack{Style: Style{FlexGrow: 1}, Children: []Node{
+			Screen{TestID: "main", Children: []Node{button("reload", "Reload")}},
+			Show{When: pushed.Get, Then: func(*Scope) Node {
+				return Screen{TestID: "detail", Children: []Node{button("back", "Back")}}
+			}},
+		}}
+	})
+	h.commit()
+	reload, back := h.find("reload"), h.find("back")
+	if got := back.sent.props.Label; got != "Back" {
+		t.Fatalf("the button on the page in front is named %q, not by its tooltip", got)
+	}
+	pushed.Set(false)
+	b := h.commit()
+	if back.deleted || !h.tree.inDiscardedScreen(back) {
+		t.Fatal("the page does not leave with a motion")
+	}
+	if got := back.sent.props.Label; got != "" {
+		t.Errorf("the button on the page that leaves is still named %q", got)
+	}
+	if got := reload.sent.props.Label; got != "Reload" {
+		t.Errorf("the button on the page that shows again is named %q", got)
+	}
+	finishPage(t, h, b)
+}
+
 func TestLeavingPageInterruptedByPushPopRemountAndStackUnmount(t *testing.T) {
 	newStackHost := func(t *testing.T) (*host, *Signal[[]string], *Signal[bool], *[]string) {
 		var routes *Signal[[]string]

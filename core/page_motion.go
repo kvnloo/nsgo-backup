@@ -484,6 +484,8 @@ func (t *Tree) freezeLeavingNode(root, d *node) {
 	kept := d.children[:0]
 	for _, c := range d.children {
 		if c.hoist != nil || c.accessory != nil || c.pip != nil {
+			// Detached, it no longer leads to the view it is the tooltip of.
+			t.noteTooltipChange(c)
 			c.parent = nil
 			t.discard(c)
 			continue

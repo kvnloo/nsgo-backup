@@ -823,6 +823,10 @@ type window struct {
 	keysHeld  map[uint32]heldKey
 	// typing is ItemKeymap's text field that takes typed text while nothing has the focus (driver.MountItem.Field).
 	typing driver.NodeID
+	// imeClosed is set once the keys waited for an input method that stayed closed (awaitIME).
+	imeClosed bool
+	// typed is the key message that gave that field the focus while still in the queue (typeInto).
+	typed msg
 	// heldMouse is ItemKeymap's ask for every mouse button's down and up (driver.MountItem.HeldMouseButtons); mouseHeld the buttons reported going down and not yet up.
 	heldMouse bool
 	mouseHeld map[driver.MouseButton]heldMouseButton
@@ -1112,13 +1116,13 @@ func startRun(app engine.App, opts Options) (w *window, end func()) {
 
 func (w *window) serveMessages() {
 	var m msg
+	own := func(t *window) bool { return t == w || t.hostWindow == w }
 	serveLoop(func() bool {
-		r, _, _ := getMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-		if int32(r) <= 0 {
+		if nextMessage(&m, own) <= 0 {
 			w.endMessages()
 			return false
 		}
-		serveMessage(&m, func(t *window) bool { return t == w || t.hostWindow == w })
+		serveMessage(&m, own)
 		return true
 	})
 }
@@ -1146,7 +1150,7 @@ func (w *window) endMessages() {
 	}
 }
 
-// serveMessage handles a message GetMessageW returned: a window's posted tasks, then the keys of a window own says belongs to the loop's app, then the window procedure.
+// serveMessage handles a message nextMessage returned: a window's posted tasks, then the keys of a window own says belongs to the loop's app, then the window procedure.
 func serveMessage(m *msg, own func(t *window) bool) {
 	if m.Message == wmRun {
 		// Run posted tasks directly in Go rather than through DispatchMessageW so a test exit (runtime.Goexit) never unwinds through a Win32 callback frame.
@@ -1167,7 +1171,7 @@ func serveMessage(m *msg, own func(t *window) bool) {
 		if m.Message == wmKeyDown && t.escapeFullscreenVideo(m.WParam, m.LParam) {
 			return
 		}
-		if (m.Message == wmKeyDown || m.Message == wmSysKeyDown) && (t.keyDown(m.WParam, m.LParam) || t.shortcut(m.WParam, m.LParam)) {
+		if (m.Message == wmKeyDown || m.Message == wmSysKeyDown) && !t.typedInto(m) && (t.keyDown(m.WParam, m.LParam) || t.shortcut(m.WParam, m.LParam)) {
 			// A consumed system key still counts as a key with Alt held.
 			// Otherwise releasing Alt would look like Alt was pressed alone
 			// and toggle an auto-hiding menu bar or popup menu.
@@ -3757,6 +3761,9 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 	case wmImeSetContext, wmImeStartComposition, wmImeComposition, wmImeEndComposition, wmImeChar, wmImeNotify, wmImeRequest:
+		if message == wmImeNotify && wParam == imnSetOpenStatus {
+			w.imeSettled()
+		}
 		if r, ok := w.ime(message, wParam, lParam); ok {
 			return r
 		}
@@ -4477,6 +4484,7 @@ func (w *window) onDestroy(hwnd uintptr) {
 	}
 	w.destroyed = true
 	w.destroying = true
+	w.imeSettled()
 	w.clearEmojiPending()
 	if w.focus != nil && w.focus.isComposing() {
 		w.notifyComposition(cpsCancel)

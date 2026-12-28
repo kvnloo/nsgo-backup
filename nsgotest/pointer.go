@@ -1045,7 +1045,7 @@ func (a *App) reportLifecycle(from, to driver.Lifecycle) {
 // revealViewport excludes an unrelated native view covering a viewport edge, such as a tab bar. Scroll gestures start in the remaining visible area; an outer scroll can reveal an entirely covered inner viewport.
 func (a *App) revealViewport(v, scroll *View, at driver.Point) (driver.Bounds, bool) {
 	b := scroll.zoomedFrame()
-	for p := scroll.Parent; p != nil; p = p.Parent {
+	for p := scroll.Parent; p != nil && p.Kind != KindModal; p = p.Parent {
 		if p.Kind != KindScroll && !p.Style.Clip {
 			continue
 		}
@@ -1094,7 +1094,7 @@ func (a *App) reveal(v *View) driver.Point {
 	for range 30 {
 		_, at := v.center()
 		moved := false
-		for p := v.Parent; p != nil; p = p.Parent {
+		for p := v.Parent; p != nil && p.Kind != KindModal; p = p.Parent {
 			if p.Kind != KindScroll || p.Scroll.Behavior.NoScroll {
 				continue
 			}

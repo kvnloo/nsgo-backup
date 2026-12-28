@@ -197,7 +197,7 @@ func (w *window) clearMenuBar() {
 		if w.box != 0 {
 			gtkBoxRemove(w.box, w.menuBar)
 		}
-		w.menuBar = 0
+		w.menuBar, w.pointerTitle, w.titlesHeld = 0, 0, false
 	}
 	if len(w.menuTree) > 0 {
 		releaseGTKMenuTree(gtkMenuBarOps{w}, w.menuTree)

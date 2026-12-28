@@ -50,9 +50,6 @@ func TestViewSwapchainSamples(t *testing.T) {
 	var views []*swapchainView
 	for _, samples := range []int{1, 4} {
 		for _, textures := range [][2]bool{{false, false}, {true, true}, {false, true}, {true, false}} {
-			if samples > 1 && textures != [2]bool{} && nsgotest.Target() == "linux" {
-				continue // The next pass finds the samples averaged (#6723).
-			}
 			views = append(views, &swapchainView{id: fmt.Sprintf("%dx-%t-%t", samples, textures[0], textures[1]), samples: samples, textures: textures})
 		}
 	}

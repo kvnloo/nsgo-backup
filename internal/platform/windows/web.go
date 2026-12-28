@@ -52,6 +52,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -132,7 +133,7 @@ type webView struct {
 	html, base            string           // the HTML served at its base URL
 	serving               bool
 	at                    *placement // where the last frame put it
-	bounds                rect       // the controller's, when shown
+	bounds                rect       // the controller's
 	shown                 bool
 	raster                float32
 	cursor                uintptr // the page's HCURSOR
@@ -1743,15 +1744,10 @@ func (wv *webView) place() {
 	}
 	if shown != wv.shown || shown && b != wv.bounds {
 		before := wv.shown
-		wv.shown, wv.bounds = shown, b
+		wv.shown = shown
 		if shown {
-			if scale := float32(wv.w.scale); wv.raster != scale {
-				if c3 := wv.controller.query(&iidController3); c3 != nil {
-					c3.callDouble(controllerPutRasterizationScale, float64(scale))
-					c3.release()
-				}
-				wv.raster = scale
-			}
+			wv.bounds = b
+			wv.rasterize()
 			wv.controller.callRect(controllerPutBounds, b)
 			if !before {
 				wv.controller.call(controllerPutIsVisible, 1)
@@ -1763,10 +1759,42 @@ func (wv *webView) place() {
 			wv.controller.call(controllerPutIsVisible, 0)
 		}
 	}
-	if !shown && wv.focused {
-		// A hidden page keeps no keyboard focus.
-		wv.focusWindow()
+	if !shown {
+		wv.fitUndrawn()
+		if wv.focused {
+			// A hidden page keeps no keyboard focus.
+			wv.focusWindow()
+		}
 	}
+}
+
+// rasterize gives the controller the window's scale.
+func (wv *webView) rasterize() {
+	scale := float32(wv.w.scale)
+	if wv.raster == scale {
+		return
+	}
+	if c3 := wv.controller.query(&iidController3); c3 != nil {
+		c3.callDouble(controllerPutRasterizationScale, float64(scale))
+		c3.release()
+	}
+	wv.raster = scale
+}
+
+// fitUndrawn gives a page that no frame draws the size of its view, which it otherwise only gets where a frame puts it: a page that loads while hidden would be laid out for the size WebView2 starts with.
+func (wv *webView) fitUndrawn() {
+	if wv.controller == nil || wv.at != nil {
+		return
+	}
+	size := wv.v.frame.Size
+	width, height := int32(math.Round(float64(size.Width)*float64(wv.w.scale))), int32(math.Round(float64(size.Height)*float64(wv.w.scale)))
+	b := rect{wv.bounds.Left, wv.bounds.Top, wv.bounds.Left + width, wv.bounds.Top + height}
+	if width <= 0 || height <= 0 || b == wv.bounds {
+		return
+	}
+	wv.bounds = b
+	wv.rasterize()
+	wv.controller.callRect(controllerPutBounds, b)
 }
 
 // moved tells WebView2 the window moved, which it places pop-ups by.

@@ -547,6 +547,12 @@ func (n *node) layoutStyle() layout.Style {
 				l.MaxSize.Height = layout.Px(float32(h.held))
 			}
 		}
+		if h := n.hoist; h != nil && h.heldWidth > 0 {
+			// A max width of its own within the room stays.
+			if m := l.MaxSize.Width; m.Unit != layout.UnitPx || m.Value > float32(h.heldWidth) {
+				l.MaxSize.Width = layout.Px(float32(h.heldWidth))
+			}
+		}
 		if a := n.accessory; a != nil {
 			l.Size.Width = layout.Px(float32(a.width))
 			l.MinSize.Width, l.MaxSize.Width = layout.Auto, layout.Auto
