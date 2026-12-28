@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -130,4 +131,52 @@ func TestTargetRevealInAModalLeavesThePage(t *testing.T) {
 		}}
 	}, Size(300, 400))
 	(&target{a: app, surface: revealSurface{scroll: func(at, d driver.Point) { t.Fatalf("scrolled at %v by %v", at, d) }}}).reveal(app.Find("id:ok"))
+}
+
+// tapSurface scrolls as revealSurface does, and records where presses land.
+type tapSurface struct {
+	revealSurface
+	pressed *driver.Point
+}
+
+func (tapSurface) Sync() {}
+
+func (s tapSurface) Press(at driver.Point, _ time.Duration, _ driver.Modifiers) error {
+	*s.pressed = at
+	return nil
+}
+
+// A press at a point scrolls that point into view, not only the view it is in, and one off a phone's screen fails rather than press nothing (#6739).
+func TestTargetPressAtAPointOutOfSight(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	start := func(t testing.TB) (*App, *driver.Point) {
+		app := Start(t, func(*core.Scope) core.Node {
+			return core.Scroll{TestID: "page", Style: core.Style{Width: core.Pt(300), Height: core.Pt(400)}, Children: []core.Node{
+				core.View{TestID: "tall", OnPress: func(core.PressEvent) {}, Style: core.Style{Width: core.Pt(500), Height: core.Pt(2000), FlexShrink: core.NoShrink}},
+			}}
+		}, Size(300, 400))
+		at := &driver.Point{X: -1, Y: -1}
+		app.target = &target{a: app, surface: tapSurface{pressed: at, revealSurface: revealSurface{scroll: func(_, d driver.Point) {
+			page := app.Find("id:page")
+			app.scrollView(page, page.clamp(driver.Point{Y: page.Offset.Y + d.Y}))
+		}}}}
+		return app, at
+	}
+	app, at := start(t)
+	app.PressAt("id:tall", core.Point{X: 20, Y: 1500})
+	offset := app.Find("id:page").Offset.Y
+	app.target = nil
+	if want := (driver.Point{X: 20, Y: 1500 - offset}); *at != want || at.Y < 0 || at.Y >= 400 {
+		t.Errorf("pressed at %v with the page at %v, want %v", *at, offset, want)
+	}
+	log := fails(t, func(t testing.TB) {
+		app, _ := start(t)
+		defer func() { app.target = nil }()
+		app.PressAt("id:tall", core.Point{X: 450, Y: 20})
+	})
+	if want := "the point is 150 points right of the 300 by 400 points of the screen"; !strings.Contains(log, want) {
+		t.Errorf("the failure lacks %q:\n%s", want, log)
+	}
 }

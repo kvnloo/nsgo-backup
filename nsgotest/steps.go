@@ -172,6 +172,24 @@ func (a *App) PressAt(selector string, at driver.Point) {
 	a.PressAtWith(selector, at, driver.Modifiers{})
 }
 
+// pointIn is the surface point of at in v's coordinates. A target first scrolls it into view, as for a step on v's middle, and fails the step at a point off a phone's screen, where the platform's input would land on nothing.
+func (a *App) pointIn(v *View, at driver.Point) driver.Point {
+	a.t.Helper()
+	if a.target == nil {
+		return v.pagePoint(at)
+	}
+	page := a.target.revealPoint(v, func() driver.Point { return v.pagePoint(at) })
+	if _, windows := a.target.root().surface.(testhost.WindowSurfaces); windows {
+		return page // a desktop's popups reach beyond their window
+	}
+	if screen := a.views[a.rootID]; screen != nil {
+		if out := outsideBy(page, screen.Frame); out != (driver.Point{}) {
+			a.failWithDumpf("nsgotest: %s: the point is %s the %.0f by %.0f points of the screen", a.stepName, distanceText(out), screen.Frame.Size.Width, screen.Frame.Size.Height)
+		}
+	}
+	return page
+}
+
 // PressAtWith presses as PressAt does, with the modifier keys held for this press only.
 func (a *App) PressAtWith(selector string, at driver.Point, mods driver.Modifiers) {
 	a.t.Helper()
@@ -181,7 +199,7 @@ func (a *App) PressAtWith(selector string, at driver.Point, mods driver.Modifier
 		a.step("pressAtWith(%s, %v, %v, %s)", selector, at.X, at.Y, modifierNames(mods))
 	}
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
-	page := m.pagePoint(at)
+	page := a.pointIn(m, at)
 	v := a.pressableAtFrom(a.hitRoot(m), page)
 	if v == nil {
 		a.failWithDumpf("nsgotest: nothing pressable at %v in %q", at, selector)
@@ -636,7 +654,7 @@ func (a *App) LongPressAt(selector string, at driver.Point) {
 	a.t.Helper()
 	a.step("longPressAt(%s, %v, %v)", selector, at.X, at.Y)
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
-	page := m.pagePoint(at)
+	page := a.pointIn(m, at)
 	hears := func(v *View) bool {
 		if v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) || len(v.contextMenu) > 0 {
 			return true
@@ -746,7 +764,7 @@ func (a *App) RightClickAt(selector string, at driver.Point) {
 	a.t.Helper()
 	a.step("rightClickAt(%s, %v, %v)", selector, at.X, at.Y)
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
-	page := m.pagePoint(at)
+	page := a.pointIn(m, at)
 	idx := 0
 	hears := func(v *View) bool {
 		if v.Events.Has(driver.EventContextMenu) {

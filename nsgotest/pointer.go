@@ -111,10 +111,7 @@ func (a *App) DragAt(selector string, at driver.Point, path ...driver.Point) {
 	a.t.Helper()
 	a.step("dragAt(%s, %v, %v)", selector, at, path)
 	v := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
-	if a.target != nil {
-		a.target.reveal(v)
-	}
-	a.drag(v, v.pagePoint(at), path)
+	a.drag(v, a.pointIn(v, at), path)
 }
 
 // drag puts a finger on v at the surface point start and moves it
