@@ -251,6 +251,8 @@ func New(opts Options) (*Terminal, error) {
 			t.events.notifications = append(t.events.notifications, notification{title: title, body: body})
 		},
 		SemanticPrompt: t.handleSemanticPrompt,
+		MoveRows:       t.moveRows,
+		Reset:          t.clearMarks,
 	})
 	if err != nil {
 		return nil, err
@@ -677,7 +679,7 @@ func (t *Terminal) Reset() {
 		t.contentGen++
 		t.held = false
 		t.lastDir = fileURLPath(t.term.Pwd())
-		t.syncMarks()
+		t.clearMarks()
 	}
 	t.mu.Unlock()
 	t.redraw()
@@ -729,7 +731,6 @@ func (t *Terminal) ClearScreen() bool {
 	// the rows deleted.
 	t.term.Write([]byte(seq))
 	t.contentGen++
-	t.syncMarks()
 	t.mu.Unlock()
 	t.redraw()
 	return true
@@ -920,6 +921,7 @@ func (t *Terminal) Close() error {
 				t.keys.Free()
 				t.keys = nil
 			}
+			t.clearMarks()
 			t.rs.Free()
 			t.term.Free()
 			t.term, t.rs = nil, nil
@@ -994,6 +996,7 @@ func (t *Terminal) resize(s gridSize) {
 		}
 	}
 	t.term.Resize(s.cols, s.rows, s.cellW, s.cellH)
+	t.marks.pastCols = 0 // back to the same columns is a reflow too
 	t.contentGen++
 }
 

@@ -70,6 +70,8 @@ const (
 	csiStart uint8 = iota
 	csiPrivate
 	csiIgnore
+	csiNumber    // the digits of a first number
+	csiNumberEnd // the semicolon after them
 )
 
 const (
@@ -97,6 +99,8 @@ const (
 	scanOSC22
 	scanPicture  // a Sixel or iTerm2 picture is complete
 	scanGraphics // XTSMGRAPHICS
+	scanMoveRows // the final byte of IL, DL, SU, SD or RI
+	scanScroll   // what else may scroll besides plain output: IND, NEL, REP, a graphics command, or a line feed within a sequence
 )
 
 func (t *Terminal) resetScan() {
@@ -104,10 +108,11 @@ func (t *Terminal) resetScan() {
 	t.csiState, t.csiParam, t.csiHasParam, t.csiMouseMode = csiStart, 0, false, false
 	t.oscState, t.oscLen = oscStart, 0
 	t.pic = picture{next: t.pic.next}
+	t.checkMargins = false
 }
 
 // writeVT feeds p to libghostty-vt while observing Kitty graphics a=q probes,
-// mouse tracking mode transitions, RIS resets, OSC 22 pointer shapes, and the
+// output that moves rows of the screen (see rowmove.go), mouse tracking mode transitions, RIS resets, OSC 22 pointer shapes, and the
 // pictures the library does not know (see pictures.go).
 // When a handled probe ends (at the ESC or 8-bit ST byte that triggers
 // Ghostty's apc_end), bytes before it are fed with activeProbe nil, then that
@@ -118,13 +123,25 @@ func (t *Terminal) writeVT(p []byte) {
 	for i := 0; i < len(p); {
 		if t.scan == scanGround {
 			j := bytes.IndexByte(p[i:], 0x1b)
+			end := i + j
+			if j < 0 {
+				end = len(p)
+			}
+			if end > i && t.losesRows() {
+				if i > flushed {
+					t.vtWrite(p[flushed:i])
+				}
+				t.scroll(p[i:end], func() { t.vtWrite(p[i:end]) })
+				flushed = end
+			}
 			if j < 0 {
 				break
 			}
-			i += j + 1
+			i = end + 1
 			t.scan = scanEsc
 			continue
 		}
+		t.scanFinal = t.scan
 		ev, d := t.observe(p[i])
 		switch ev {
 		case scanProbeEnd:
@@ -160,14 +177,38 @@ func (t *Terminal) writeVT(p []byte) {
 			flushed = i + 1
 			t.resetMouseShape()
 			t.pic = picture{next: t.pic.next}
+			t.resetMargins()
+			if t.effects.Reset != nil {
+				t.effects.Reset()
+			}
 		case scanPicture:
 			t.vtWrite(p[flushed : i+1])
 			flushed = i + 1
-			t.showPicture()
+			t.scroll(nil, t.showPicture)
 		case scanGraphics:
 			t.vtWrite(p[flushed : i+1])
 			flushed = i + 1
 			t.answerGraphics(t.csiParams[0])
+		case scanMoveRows:
+			if t.tracked == 0 || t.effects.MoveRows == nil {
+				break
+			}
+			if i > flushed {
+				t.vtWrite(p[flushed:i])
+				flushed = i
+			}
+			if m, moves := t.rowMove(p[i]); moves && !t.AltScreen() {
+				t.effects.MoveRows(m, func() { t.vtWrite(p[i : i+1]) })
+				flushed = i + 1
+			}
+		case scanScroll:
+			if t.losesRows() {
+				if i > flushed {
+					t.vtWrite(p[flushed:i])
+				}
+				t.scroll(nil, func() { t.vtWrite(p[i : i+1]) })
+				flushed = i + 1
+			}
 		case scanOSC22:
 			before := t.rawMouseShape()
 			t.vtWrite(p[flushed : i+1])
@@ -175,6 +216,18 @@ func (t *Terminal) writeVT(p []byte) {
 			t.applyOSC22(before)
 		}
 		i++
+		if t.checkMargins && t.scan == scanGround {
+			t.checkMargins = false
+			if i > flushed {
+				t.vtWrite(p[flushed:i])
+				flushed = i
+			}
+			// They are read once the primary screen, whose rows are tracked,
+			// shows, and not each time a program sets them on the other.
+			if t.marginsStale && !t.AltScreen() {
+				t.readMargins()
+			}
+		}
 	}
 	if flushed < len(p) {
 		t.vtWrite(p[flushed:])
@@ -193,6 +246,9 @@ func (t *Terminal) writeProbeEnd(b []byte, d probeDecision) {
 
 func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 	abort := b == 0x18 || b == 0x1a // CAN, SUB end a sequence
+	if b >= '\n' && b <= '\f' && (t.scan == scanEsc || t.scan == scanEscIntermediate || t.scan == scanCSI) {
+		return scanScroll, probeDecision{} // it takes effect, and the sequence goes on
+	}
 	switch t.scan {
 	case scanGround:
 		if b == 0x1b {
@@ -210,6 +266,14 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 			t.scan = scanGround
 			return scanReset, probeDecision{}
 		}
+		if b == 'M' {
+			t.scan = scanGround
+			return scanMoveRows, probeDecision{}
+		}
+		if b == 'D' || b == 'E' {
+			t.scan = scanGround
+			return scanScroll, probeDecision{}
+		}
 		t.enterEsc(b)
 	case scanEscIntermediate:
 		switch {
@@ -219,6 +283,9 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 			t.scan = scanEsc
 		case b >= 0x30 && b <= 0x7e:
 			t.scan = scanGround
+			if b == '8' { // DECALN resets the margins
+				t.marginsStale, t.checkMargins = true, true
+			}
 		}
 	case scanCSI:
 		switch {
@@ -236,6 +303,7 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 					t.csiMouseMode = true
 				}
 				t.observeCSIParam()
+				t.checkMargins = t.marginsStale // it may have left the alternate screen
 				if t.csiSixel&sixelDisplay != 0 {
 					t.pic.display = b == 'h'
 				}
@@ -249,6 +317,16 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 			if t.csiState == csiPrivate && b == 'S' {
 				t.observeCSIParam()
 				return scanGraphics, probeDecision{}
+			}
+			switch b {
+			case 'L', 'M', 'S', 'T':
+				return scanMoveRows, probeDecision{}
+			case 'b':
+				return scanScroll, probeDecision{}
+			case 'p', 'r', 's': // DECSTR, DECSTBM and DECSLRM, among others
+				if t.csiState != csiPrivate {
+					t.marginsStale, t.checkMargins = true, true
+				}
 			}
 		default:
 			t.observeCSIByte(b)
@@ -374,7 +452,7 @@ func (t *Terminal) enterC1(b byte) {
 
 func (t *Terminal) endKittyAPC() (scanEvent, probeDecision) {
 	if t.scanAbandoned {
-		return scanNone, probeDecision{}
+		return scanScroll, probeDecision{}
 	}
 	if reply, ok := t.decideFeatureQuery(t.scanCtrl); ok {
 		return scanFeatureQuery, probeDecision{reply: reply}
@@ -382,7 +460,7 @@ func (t *Terminal) endKittyAPC() (scanEvent, probeDecision) {
 	if d, ok := t.decideProbe(t.scanCtrl); ok {
 		return scanProbeEnd, d
 	}
-	return scanNone, probeDecision{}
+	return scanScroll, probeDecision{}
 }
 
 // enterEsc updates the scanner for the byte after an ESC in ground state.
@@ -415,16 +493,27 @@ func (t *Terminal) observeCSIByte(b byte) {
 	if b < 0x20 {
 		return
 	}
+	digit := b >= '0' && b <= '9'
 	switch t.csiState {
-	case csiStart:
-		if b == '?' {
+	case csiStart, csiNumber:
+		switch {
+		case digit:
+			t.csiState = csiNumber
+			if t.csiParam < 10000 {
+				t.csiParam = t.csiParam*10 + int(b-'0')
+			}
+		case b == ';':
+			t.csiState = csiNumberEnd
+		case b == '?' && t.csiState == csiStart:
 			t.csiState = csiPrivate
-		} else {
+		default:
 			t.csiState = csiIgnore
 		}
+	case csiNumberEnd:
+		t.csiState = csiIgnore
 	case csiPrivate:
 		switch {
-		case b >= '0' && b <= '9':
+		case digit:
 			t.csiHasParam = true
 			if t.csiParam < 10000 {
 				t.csiParam = t.csiParam*10 + int(b-'0')
@@ -450,6 +539,8 @@ const (
 // observeCSIParam takes the number a private CSI sequence just ended.
 func (t *Terminal) observeCSIParam() {
 	switch t.csiParam {
+	case 3, 69: // DECCOLM and the mode of DECSLRM reset margins
+		t.marginsStale = true
 	case 80:
 		t.csiSixel |= sixelDisplay
 	case 8452:

@@ -61,25 +61,38 @@ type Terminal struct {
 	csiParams [3]int
 	csiCount  int
 	csiSixel  uint8
+	// scanFinal is the state in which the last byte was observed.
+	scanFinal int
+	// margins are what scrolls, stale once a sequence may have changed them
+	// until checkMargins has them read; tracked counts the TrackedRefs.
+	margins                    scrollMargins
+	marginsStale, checkMargins bool
+	noScrollback               bool
+	tracked                    int
 	// pic is the Sixel or iTerm2 picture being collected (see pictures.go).
 	pic picture
 
 	// Reusable FFI out-parameter scratch fields to avoid per-call heap
 	// escapes through go:uintptrescapes. Terminal is not safe for concurrent use.
 	scratch struct {
-		args       [6]uintptr
-		u8         uint8
-		u16        uint16
-		u64        uint64
-		i32        int32
-		usize      uintptr
-		b          bool
-		mode       modeConfig
-		scrollbar  Scrollbar
-		cstr       cString
-		colors     TermColors
-		gridRef    GridRef
-		graphics   uintptr
+		args      [6]uintptr
+		u8        uint8
+		u16       uint16
+		u64       uint64
+		i32       int32
+		usize     uintptr
+		b         bool
+		mode      modeConfig
+		scrollbar Scrollbar
+		cstr      cString
+		colors    TermColors
+		gridRef   GridRef
+		graphics  uintptr
+		tracked   uintptr
+		trackedAt struct {
+			x, _ uint16
+			y    uint32
+		}
 		mokEncoder *KeyEncoder
 		mokVersion uint64
 		mokCached  bool
@@ -156,6 +169,11 @@ type Effects struct {
 	Progress func(state, progress int)
 	// SemanticPrompt reports OSC 133 prompt and command boundaries.
 	SemanticPrompt func(SemanticPrompt)
+	// MoveRows runs write, output that moves rows of the primary screen as m
+	// tells and leaves their TrackedRefs behind.
+	MoveRows func(m RowMove, write func())
+	// Reset tells that the program reset the terminal (RIS).
+	Reset func()
 }
 
 // SemanticPromptKind identifies an OSC 133 shell integration boundary
@@ -298,6 +316,7 @@ func NewTerminal(cols, rows int, effects Effects) (*Terminal, error) {
 	// Images of the Kitty graphics protocol are refused until SetImageLimit
 	// takes them, so that programs fall back to something else.
 	t.SetImageLimit(0)
+	t.resetMargins()
 	return t, nil
 }
 
@@ -375,9 +394,13 @@ func (t *Terminal) Write(p []byte) {
 // Resize sets the size of the screen in cells, and of a cell in pixels.
 func (t *Terminal) Resize(cols, rows, cellWidth, cellHeight int) error {
 	cellWidth, cellHeight = max(cellWidth, 1), max(cellHeight, 1)
+	oldCols, oldRows := t.Size()
 	err := result(call(fnTerminalResize, t.h, uintptr(clamp16(cols)), uintptr(clamp16(rows)), uintptr(cellWidth), uintptr(cellHeight)))
 	if err == nil {
 		t.cellWidth, t.cellHeight = cellWidth, cellHeight
+	}
+	if c, r := t.Size(); c != oldCols || r != oldRows {
+		t.resetMargins()
 	}
 	return err
 }
@@ -410,6 +433,7 @@ func (t *Terminal) Reset() {
 	t.resetScan()
 	call(fnTerminalReset, t.h)
 	t.resetMouseShape()
+	t.resetMargins()
 }
 
 // SetColors sets the default colors, which programs may change: the
@@ -425,6 +449,7 @@ func (t *Terminal) SetColors(fg, bg RGB, cursor *RGB, palette *[256]RGB) {
 // SetScrollback limits the scrollback to about n bytes.
 func (t *Terminal) SetScrollback(n int) {
 	v := uintptr(max(n, 0))
+	t.noScrollback = v == 0
 	t.set(optScrollbackMaxBytes, unsafe.Pointer(&v))
 }
 

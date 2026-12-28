@@ -44,13 +44,14 @@ var (
 	fnGridRefHyperlinkURI, fnGridRefGraphemes, fnGridRefCell, fnGridRefStyle, fnGridRefRow, fnRowData, fnTypeJSON,
 	fnFormatterTerminalNew, fnFormatterSet, fnFormatterFormatAlloc, fnFormatterFree uintptr
 
-	fnSearchNew, fnSearchFree, fnSearchSet, fnSearchGet, fnSearchFeed, fnSearchTick, fnSearchSelectNext, fnSearchSelectPrev, fnPointFromGridRef uintptr
+	fnSearchNew, fnSearchFree, fnSearchSet, fnSearchGet, fnSearchFeed, fnSearchTick, fnSearchSelectNext, fnSearchSelectPrev, fnPointFromGridRef,
+	fnTrackedGridRefPoint, fnTrackedGridRefFree uintptr
 
 	fnKittyGet, fnKittyAnimationTick, fnKittyImage, fnKittyImageGet, fnPlacementIteratorNew, fnPlacementIteratorFree,
 	fnPlacementNext, fnPlacementGet, fnPlacementRenderInfo, fnSysSet, fnAlloc uintptr
 
 	// Bound with registerFunc below: they take structs or floats.
-	fnTerminalScrollViewport, fnTerminalGridRef, fnKeyEventSetUTF8, fnMouseEventSetPosition uintptr
+	fnTerminalScrollViewport, fnTerminalGridRef, fnTerminalGridRefTrack, fnKeyEventSetUTF8, fnMouseEventSetPosition uintptr
 )
 
 // Functions taking structs or floats by value, which purego passes as the
@@ -58,6 +59,7 @@ var (
 var (
 	terminalScrollViewport func(t uintptr, v scrollViewport)
 	terminalGridRef        func(t uintptr, p point, out *GridRef) int32
+	terminalGridRefTrack   func(t uintptr, p point, out *uintptr) int32
 	keyEventSetUTF8        func(ev uintptr, utf8 cString) int32
 	mouseEventSetPosition  func(ev uintptr, pos mousePosition)
 )
@@ -167,6 +169,9 @@ var symbols = []struct {
 	{"ghostty_search_select_next", &fnSearchSelectNext},
 	{"ghostty_search_select_prev", &fnSearchSelectPrev},
 	{"ghostty_terminal_point_from_grid_ref", &fnPointFromGridRef},
+	{"ghostty_terminal_grid_ref_track", &fnTerminalGridRefTrack},
+	{"ghostty_tracked_grid_ref_point", &fnTrackedGridRefPoint},
+	{"ghostty_tracked_grid_ref_free", &fnTrackedGridRefFree},
 }
 
 // Load loads the library at path. Only the first call loads one: later
@@ -197,6 +202,7 @@ func load(path string) error {
 	}
 	registerFunc(&terminalScrollViewport, fnTerminalScrollViewport)
 	registerFunc(&terminalGridRef, fnTerminalGridRef)
+	registerFunc(&terminalGridRefTrack, fnTerminalGridRefTrack)
 	registerFunc(&keyEventSetUTF8, fnKeyEventSetUTF8)
 	registerFunc(&mouseEventSetPosition, fnMouseEventSetPosition)
 	makeCallbacks()
@@ -411,6 +417,7 @@ var enums = []struct {
 	{"GhosttySearchOption", "SELECT_SCROLL", searchOptSelectScroll},
 	{"GhosttySearchData", "VIEWPORT_MATCHES", searchDataViewportMatches},
 	{"GhosttySearchScroll", "NONE", searchScrollNone},
+	{"GhosttyPointTag", "ACTIVE", pointActive},
 	{"GhosttyPointTag", "SCREEN", pointScreen},
 }
 
