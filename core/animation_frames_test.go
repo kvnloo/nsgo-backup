@@ -262,3 +262,52 @@ func TestAnimateLayoutRunsEveryOnEnd(t *testing.T) {
 		t.Fatalf("OnEnd = %v, want %v", ended, want)
 	}
 }
+
+func TestAnimateLayoutWithNothingToAnimateIsConsumed(t *testing.T) {
+	var root *Scope
+	var wide *Signal[bool]
+	ended := 0
+	h := newHost(t, Size{Width: 300, Height: 300}, func(cx *Scope) Node {
+		root = cx
+		wide = NewSignal(cx, false)
+		return View{TestID: "box", StyleFunc: func() Style {
+			w := Pt(100)
+			if wide.Get() {
+				w = Pt(200)
+			}
+			return Style{Width: w, Height: Pt(10)}
+		}}
+	})
+	h.commit()
+	root.AnimateLayout(LayoutAnimation{
+		Update: &LayoutTransition{Curve: LayoutLinear, Duration: 400 * time.Millisecond},
+		OnEnd:  func() { ended++ },
+	})
+	if b := h.commit(); len(b.Items) != 0 || b.LayoutAnimation != nil {
+		t.Fatalf("empty layout animation batch has %d items and %+v", len(b.Items), b.LayoutAnimation)
+	}
+	if !h.tree.PendingTransitionEnds() {
+		t.Fatal("expected PendingTransitionEnds while the empty commit's OnEnd waits")
+	}
+	h.clock.Advance(400 * time.Millisecond)
+	h.drain()
+	if ended != 1 {
+		t.Fatalf("OnEnd ran %d times after an empty commit, want 1", ended)
+	}
+	if h.tree.PendingTransitionEnds() {
+		t.Fatal("expected PendingTransitionEnds=false after the empty commit's OnEnd")
+	}
+
+	wide.Set(true)
+	if b := h.commit(); b.LayoutAnimation != nil {
+		t.Fatalf("a later unrelated change carried a stale layout animation: %+v", b.LayoutAnimation)
+	}
+	if got := h.find("box").frame.Size.Width; got != 200 {
+		t.Fatalf("the later change laid out at width %v, want 200 at once", got)
+	}
+	h.clock.Advance(time.Second)
+	h.drain()
+	if ended != 1 {
+		t.Fatalf("OnEnd ran %d times after the later change, want 1", ended)
+	}
+}

@@ -214,6 +214,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		t.streak.Hold(t.rt.clock.Now())
 	}
 	if len(t.items) == 0 && (!devtools.Available || t.devNative == nil || !t.devNative.pending) {
+		t.clearLayoutAnim()
 		return nil
 	}
 	if len(t.items) > 0 {
@@ -253,11 +254,9 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		cp := *t.layoutAnim
 		cp.OnEnd = nil
 		batchLA = &cp
-		for _, e := range t.layoutAnimEnds {
-			t.scheduleLayoutEnd(e, t.layoutAnim.End())
-		}
 		t.noteLayoutMotion(t.layoutAnim.Update)
 	}
+	t.clearLayoutAnim()
 	var b *driver.MountBatch
 	if shared {
 		t.sharedBatch = driver.MountBatch{Root: t.view.id, Items: items, LayoutAnimation: batchLA, Causes: causes, DevOnly: devOnly, ProgressOnly: progressOnly}
@@ -272,8 +271,6 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		b.GeometryVersion = uint64(t.commits)
 		t.devNative.pending = false
 	}
-	t.layoutAnim = nil
-	t.layoutAnimEnds = nil
 	if t.rt.checkCommits {
 		validateCommitBatch(b)
 	}
@@ -317,6 +314,19 @@ func (t *Tree) endTransits() {
 	for _, n := range t.followers {
 		n.follow.moved = nil
 	}
+}
+
+// clearLayoutAnim consumes the pending layout animation and schedules every waiting OnEnd.
+func (t *Tree) clearLayoutAnim() {
+	if t.layoutAnim == nil {
+		return
+	}
+	d := t.layoutAnim.End()
+	for _, e := range t.layoutAnimEnds {
+		t.scheduleLayoutEnd(e, d)
+	}
+	t.layoutAnim = nil
+	t.layoutAnimEnds = nil
 }
 
 // scheduleLayoutEnd runs e in d, the longest configured phase of the commit's layout animation (immediately under reduced motion or when no phase has a positive duration).

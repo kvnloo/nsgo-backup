@@ -857,8 +857,8 @@ type layoutAnimEnd struct {
 	fn    func()
 }
 
-// AnimateLayout animates the changes of the next commit that has any with a: views move and resize, and appear and go, on the platform. Of several calls before that commit, the last one's phases play.
-// When a.OnEnd is set, it runs once on the engine goroutine under cx's owner after the longest phase of the animation that plays completes, even when a later call replaced a (accounting for phase delays, durations and spring settling times; immediately under reduced motion).
+// AnimateLayout animates the changes of the next commit with a: views move and resize, and appear and go, on the platform. A commit with no changes consumes the animation without animating later changes. Of several calls before that commit, the last one's phases play.
+// When a.OnEnd is set, it runs once on the engine goroutine under cx's owner after the longest phase of the animation that plays completes, even when a later call replaced a or the commit had no changes (accounting for phase delays, durations and spring settling times; immediately under reduced motion).
 func (cx *Scope) AnimateLayout(a LayoutAnimation) {
 	t := cx.tree()
 	t.layoutAnim = &a
