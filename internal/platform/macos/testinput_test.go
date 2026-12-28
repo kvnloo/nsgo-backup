@@ -112,6 +112,34 @@ func TestScriptedInputSurvivesAppKitCopies(t *testing.T) {
 	})
 }
 
+// Stage Manager scales the window of an app that is not in front, and AppKit hands a posted press back at the place the scaled window has under it.
+func TestScriptedPressStaysWhereItWasPosted(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		before, history := testInputFilter, scripted
+		scripted = scriptedInputs{}
+		testInputFilter = scripted.contains
+		defer func() { testInputFilter, scripted = before, history }()
+		mouse := func(at apple.CGPoint) objc.ID {
+			return objc.ID(apple.Class("NSEvent")).Send(
+				sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+				uint(evLeftDown), at, uint(flagShift), float64(12), 0, objc.ID(0), 0, 2, float32(1))
+		}
+		posted := apple.CGPoint{X: 140, Y: 346}
+		rememberTestInput(mouse(posted))
+		got := (&surface{}).filterEvent(mouse(apple.CGPoint{X: 859.5, Y: 2387}))
+		if got == 0 {
+			t.Fatal("the test rejected its own press")
+		}
+		if at := objc.Send[apple.CGPoint](got, selLocationInWindow); at != posted {
+			t.Errorf("the press is at %v, want where it was posted, %v", at, posted)
+		}
+		if n := objc.Send[int](got, sel("clickCount")); n != 2 {
+			t.Errorf("the press counts %d clicks, want 2", n)
+		}
+	})
+}
+
 func TestInputIsolationKeepsApplicationEvents(t *testing.T) {
 	onMain(func() {
 		loadAppKit()
