@@ -4,8 +4,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 // TestAppImageEntryLaunchesNative launches the desktop entries of one project's Debian package and AppImage with gio launch in a private session, whose bus knows no service of the app's, as a desktop that integrates an AppImage has it.
@@ -51,9 +54,15 @@ func TestAppImageEntryLaunchesNative(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// GIO sends Activate to a name nobody owns, succeeds and starts nothing.
-	if launch(string(staged)); launched(500 * time.Millisecond) {
-		t.Error("GIO ran Exec of an entry that is D-Bus activatable, so AppImages need not leave that out")
+	// GIO sends Activate to a name nobody owns, succeeds and starts nothing. Before GLib 2.85.2, gio launch, unlike a menu, reads an entry without its file's name, which is the name on the bus, and starts Exec.
+	version, err := exec.CommandContext(t.Context(), "gio", "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if semver.Compare("v"+strings.TrimSpace(string(version)), "v2.85.2") >= 0 {
+		if launch(string(staged)); launched(500 * time.Millisecond) {
+			t.Error("GIO ran Exec of an entry that is D-Bus activatable, so AppImages need not leave that out")
+		}
 	}
 	if launch(appImageDesktop(t, p, dir)); !launched(10 * time.Second) {
 		t.Error("the AppImage's entry started nothing")
