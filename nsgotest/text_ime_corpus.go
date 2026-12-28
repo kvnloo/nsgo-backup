@@ -544,8 +544,11 @@ func ContractTextIMEExternalValueUpdateMidComposition(t *testing.T, opts ...Opti
 // ContractTextIMEValueSetMidComposition verifies what becomes of a Value the
 // app sets while an input method composes. A composition that ends with nothing
 // committed leaves the value the app set last, which no OnChange reports back
-// as typed. A commit of text the app has not heard is a newer edit: the app
-// hears it, and the field shows what the app makes of it. Text committed as it
+// as typed. A commit of text the app has not heard is an edit of the text
+// from before that value: the app hears it made to its value, and the field
+// shows what the app makes of it. Android and HarmonyOS do not say what the
+// field showed (driver.Event.Shown), and the app hears the field's text there,
+// without its value. Text committed as it
 // was composed, as when the focus leaves, is news only on Windows, on Linux and
 // headless without InlineComposition, where the app hears it no sooner:
 // elsewhere the app's value stands, so a draft cleared as it is sent stays
@@ -610,7 +613,18 @@ func ContractTextIMEValueSetMidComposition(t *testing.T, opts ...Option) {
 
 	// What text committed as it was composed leaves: the app's value where the app has heard the text, else the commit.
 	inText := slices.Contains([]string{"macos", "ios", "ios_simulator", "tvos", "tvos_simulator", "android", "web"}, Target()) || Target() == "" && app.inlineComposition
-	asComposed, heardFollows, heardRejects := "startni", []string{"change startni", "end"}, []string{"change fixedni", "end"}
+	// rebased is what a commit makes of the value "the app's" set after "start".
+	rebased := func(committed string) string {
+		if t := Target(); t == "android" || t == "harmonyos" {
+			return "start" + committed
+		}
+		return "the app's" + committed
+	}
+	asComposed, heardFollows, heardRejects := rebased("ni"), []string{"change " + rebased("ni"), "end"}, []string{"change fixedni", "end"}
+	if Target() == "" {
+		// Typed one by one, and the first refused before the second comes.
+		heardRejects = []string{"change fixedi", "end"}
+	}
 	if inText {
 		asComposed, heardFollows, heardRejects = "the app's", []string{"end"}, []string{"end"}
 	}
@@ -645,7 +659,7 @@ func ContractTextIMEValueSetMidComposition(t *testing.T, opts ...Option) {
 		{"cancelled, the text from before", "follows", []step{compose("ni"), set("one"), set("start")}, []step{compose("")}, "start", []string{"end"}},
 		{"deleted", "follows", []step{compose("ni"), compose("n"), set("the app's")}, []step{compose("")}, "the app's", []string{"end"}},
 		{"cancelled, the app rejects", "rejects", []step{compose("ni"), compose("nih")}, []step{compose("")}, "fixed", []string{"end"}},
-		{"committed", "follows", []step{compose("ni"), set("the app's")}, []step{commit("你")}, "start你", []string{"change start你", "end"}},
+		{"committed", "follows", []step{compose("ni"), set("the app's")}, []step{commit("你")}, rebased("你"), []string{"change " + rebased("你"), "end"}},
 		{"committed as composed", "follows", []step{compose("ni"), set("the app's")}, []step{commit("ni")}, asComposed, heardFollows},
 		{"committed, the app rejects", "rejects", []step{compose("ni")}, []step{commit("你")}, "fixed", []string{"change fixed你", "end"}},
 		{"committed as composed, the app rejects", "rejects", []step{compose("ni")}, []step{commit("ni")}, "fixed", heardRejects},

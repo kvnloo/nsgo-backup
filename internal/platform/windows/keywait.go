@@ -16,7 +16,7 @@ import (
 // TSF hands a key to the input method as the message loop takes it from the queue, and the composition the key starts comes some milliseconds later: Microsoft Pinyin takes about five, in which the loop serves other messages. A text or selection set in the field then cancels the start, and the letter is lost without a trace (#7064). So the field hears of each key from TSF (ITfKeyTraceEventSink), before the input method does, and what the app sets waits until what the key does is known:
 //
 //   - a composition starts: field.State holds the value until it ends, and the selection is dropped, as it would end it;
-//   - the text is edited, as by a punctuation mark the input method inserts at once: the value is stale;
+//   - the text is edited, as by a punctuation mark the input method inserts at once: the value and the selection are stale;
 //   - the input method leaves the key, whose WM_KEYDOWN comes: the value is set before the key types;
 //   - the key's release comes, which TSF tells of only once the input method is done with its press: the key started nothing, and the value is set;
 //   - the field loses the focus, or keyWaitTime passes, as with a key held down.
@@ -31,6 +31,7 @@ type keyWait struct {
 	key       uintptr // the virtual key, 0 for none
 	value     *waitingValue
 	selection *driver.TextRange // an ItemSelection, after value if there is one
+	edits     uint32            // the field's edits as selection came
 }
 
 // waitingValue is an ItemInputValue.
@@ -70,7 +71,7 @@ func (in *textInput) waitsForKey() bool {
 	return true
 }
 
-// endKeyWait sets what waited for a key: the value, unless the user edited the text since, or to hold it for a composition that has started, and the selection, unless one has, which it would end.
+// endKeyWait sets what waited for a key: the value, unless the user edited the text since, or to hold it for a composition that has started, and the selection, unless either happened: it was made in another text, or would end the composition.
 func (in *textInput) endKeyWait() {
 	k := in.wait
 	in.wait = keyWait{}
@@ -81,7 +82,7 @@ func (in *textInput) endKeyWait() {
 	if k.value != nil {
 		in.setValue(k.value.text, k.value.count)
 	}
-	if k.selection != nil && !in.fs.Composing() {
+	if k.selection != nil && k.edits == in.fs.Count && !in.fs.Composing() {
 		in.selectRange(*k.selection)
 	}
 }

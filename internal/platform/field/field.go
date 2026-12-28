@@ -73,11 +73,12 @@ func (s *State) Edited(text string) bool {
 	if s.Inline && s.composing && strings.Contains(text, s.composition) {
 		s.inText = s.composition
 	}
+	shown := s.known
 	s.known = text
 	s.Count++
 	if s.Dispatch != nil {
 		// Always reported: the engine keeps the text.
-		s.Dispatch(driver.Event{Kind: driver.EventChangeText, ID: s.ID, Text: text, Count: s.Count})
+		s.Dispatch(driver.Event{Kind: driver.EventChangeText, ID: s.ID, Text: text, Count: s.Count, Shown: &shown})
 	}
 	return true
 }
@@ -195,11 +196,15 @@ func (s *State) Selected(r driver.TextRange) {
 		return
 	}
 	s.selection = r
-	s.send(driver.Event{Kind: driver.EventSelectionChange, Index: r.Start, Count: uint32(r.End)})
+	shown := s.known
+	s.send(driver.Event{Kind: driver.EventSelectionChange, Index: r.Start, Count: uint32(r.End), Shown: &shown})
 }
 
 // Selection is the selection last reported or set.
 func (s *State) Selection() driver.TextRange { return s.selection }
+
+// Late reports whether to drop an ItemSelection with count: the app selected in a text the field no longer shows, as the user edited it since, or does not show yet, as the value waits for the composition's end, which moving the caret would break.
+func (s *State) Late(count uint32) bool { return count > 0 && (count-1 < s.Count || s.Holds()) }
 
 // SetSelection records a selection the app set, which is not reported.
 func (s *State) SetSelection(r driver.TextRange) { s.selection = r }

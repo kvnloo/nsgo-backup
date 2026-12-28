@@ -661,7 +661,8 @@ type Input struct {
 
 	OnChange func(text string)
 	// OnSubmit runs on Return, as SubmitBehavior says, in a read-only
-	// field too.
+	// field too. It gets the value of a field with Value, even
+	// one the field does not show yet, and the field's text otherwise.
 	OnSubmit func(text string)
 	// OnFocus and OnBlur follow the focus to and from the field; a focused field that leaves the tree hears OnBlur once, after the commit that removed it, or before the next view's OnFocus when the platform reports that first.
 	OnFocus func()

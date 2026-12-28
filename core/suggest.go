@@ -4,8 +4,6 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
 // SuggestTrigger is a text that starts a query, such as "@" for mentions or "/" for commands.
@@ -173,7 +171,7 @@ func (s *Suggest) edit(value string) {
 		n.h.change(value)
 	}
 	// After the value, which the commit sends before its commands.
-	t.commands = append(t.commands, driver.MountItem{Kind: driver.ItemSelection, ID: n.id, Selection: s.selection})
+	t.selectText(n, s.selection)
 	t.changed = true
 }
 

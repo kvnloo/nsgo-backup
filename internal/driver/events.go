@@ -624,6 +624,8 @@ type Event struct {
 	// SelectionFocus.
 	SelectionGeometry *SelectionGeometry
 
+	// Shown is the text a text field showed as the user edited it (EventChangeText) or moved its selection (EventSelectionChange), nil on a platform that does not say. It is not the app's value while one the app set is on its way.
+	Shown *string
 	// Repeat is whether EventKeyDown's key is a held key's auto-repeat.
 	Repeat bool
 	// Keyboard is whether a key asked for EventContextMenu.

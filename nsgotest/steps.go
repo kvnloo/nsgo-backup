@@ -1141,9 +1141,10 @@ func (a *App) change(v *View, text string, caret int) {
 	}
 	a.edits[v.ID]++
 	before, typed := v.Selection, driver.TextRange{Start: caret, End: caret}
+	shown := v.Text
 	v.Text, v.Selection = text, typed
 	a.syncInputContent(v)
-	a.dispatch(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: text, Count: a.edits[v.ID]})
+	a.dispatch(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: text, Count: a.edits[v.ID], Shown: &shown})
 	if v.Text != text {
 		// The app answered with a value of its own, which moved the caret on from where the edit left it.
 		typed = v.Selection

@@ -1884,7 +1884,7 @@ func (in *textInput) insert(text string) {
 // selectRange is ItemSelection: start to end in UTF-16 units, clamped.
 func (in *textInput) selectRange(r driver.TextRange) {
 	if in.waitsForKey() {
-		in.wait.selection = &r
+		in.wait.selection, in.wait.edits = &r, in.fs.Count
 		return
 	}
 	defer in.uiaSelectionMoved()

@@ -172,7 +172,7 @@ func TestInlineComposition(t *testing.T) {
 			f.set("")
 			f.log = nil
 			f.Commit("field", "你")
-			f.check(t, "commit", "ab你", 3, "change ab你", "end")
+			f.check(t, "commit", "你", 1, "change 你", "end")
 		}},
 		{"ended by the app", core.Input{}, func(t *testing.T, f *composedField) {
 			f.start("ab", 1, 1)
