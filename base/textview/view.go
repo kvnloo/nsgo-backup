@@ -2060,7 +2060,7 @@ func (r *renderer) spans(out []core.Span, content []Inline, c inlineContext, kee
 			linked.trail += "\x00" + in.URL + "\x00"
 			out = r.spans(out, in.Content, linked, keep)
 		case Image:
-			out = append(out, core.Span{Attachment: keep.node(c.trail, in, func() core.Node { return r.inlineImage(in, style, link, menu, iosMenu, c.tip) })})
+			out = append(out, core.Span{Style: fitLine, Attachment: keep.node(c.trail, in, func() core.Node { return r.inlineImage(in, style, link, menu, iosMenu, c.tip) })})
 		case Break:
 			out = append(out, core.Span{Content: "\n", Class: class, StyleFunc: style})
 		case FootnoteReference:
@@ -2299,8 +2299,11 @@ func onlyImages(content []Inline) ([]linkedImage, bool) {
 	return out, len(out) > 0
 }
 
+// fitLine is the style of each view around an image in a line of text: as wide as the image, at most as wide as the text. FitContent settles that width before the content is laid out, so a percentage inside is of it.
+var fitLine = core.Style{Width: core.FitContent, MaxWidth: core.Pct(100)}
+
 // inlineImage shows an image in a line of text styled style: the size it
-// asks for, else three quarters of a line tall at its natural aspect.
+// asks for, else three quarters of a line tall at its natural aspect, at most as wide as the text.
 func (r *renderer) inlineImage(im Image, style func() core.Style, link func(core.PressEvent), menu func(core.ContextMenuEvent), iosMenu func() []core.MenuItem, tip core.Node) core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		press := link
@@ -2311,7 +2314,7 @@ func (r *renderer) inlineImage(im Image, style func() core.Style, link func(core
 			return r.renderedImage(cx, im, press, menu, iosMenu, tip, true, link != nil || menu != nil || iosMenu != nil)
 		}
 		natural := core.NewSignal(cx, core.Size{})
-		return around(tip, menu, iosMenu, core.Style{}, core.Image{
+		return around(tip, menu, iosMenu, fitLine, core.Image{
 			Source:  core.Src(im.Src),
 			Label:   im.Alt,
 			OnLoad:  natural.Set,
@@ -2324,7 +2327,7 @@ func (r *renderer) inlineImage(im Image, style func() core.Style, link func(core
 				} else if line == 0 {
 					line = core.DefaultFontSize * 1.2
 				}
-				s := core.Style{Width: im.Width, Height: im.Height}
+				s := core.Style{MaxWidth: core.Pct(100), Width: im.Width, Height: im.Height}
 				if s.Width.IsAuto() && s.Height.IsAuto() {
 					s.Height = core.Pt(line * 0.75)
 				}
@@ -2430,6 +2433,7 @@ func (r *renderer) selectable(t core.Text) core.Text {
 func (r *renderer) renderedImage(cx *core.Scope, im Image, press func(core.PressEvent), menu func(core.ContextMenuEvent), iosMenu func() []core.MenuItem, tip core.Node, inline, linked bool) core.Node {
 	var style core.Style
 	if inline {
+		style = fitLine
 		style.AlignItems = core.AlignStart
 	}
 	return core.View{Label: im.Alt, Role: core.RoleImage, YieldsToControls: !linked, OnPress: press, OnContextMenu: menu, IOS: core.IOSViewProps{ContextMenu: iosMenu}, Tooltip: tip, Style: style, Children: []core.Node{r.tv.RenderImage(cx, im)}}
