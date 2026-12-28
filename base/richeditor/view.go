@@ -171,11 +171,11 @@ type View struct {
 	// editor, as ProseMirror's scrollMargin; it never moves the content.
 	// Only Top and Bottom count, as the editor scrolls vertically, and
 	// margins larger than the room left shrink in proportion.
-	ScrollMargin core.Edges
+	ScrollMargin        core.Edges
 	OnFocus             func()
 	OnBlur              func()
 	OnCompositionChange func(core.Composition)
-	AutoFocus    bool
+	AutoFocus           bool
 	// AutoCapitalize sets the editor's automatic capitalization, as core.Input's;
 	// its zero value capitalizes sentences (core.AutoCapitalizeSentences).
 	AutoCapitalize core.AutoCapitalize
@@ -188,14 +188,14 @@ type View struct {
 	// return key, as core.Input's.
 	ReturnKeyType     core.ReturnKeyType
 	ReturnKeyTypeFunc func() core.ReturnKeyType
-	Label                string
-	Classes              Classes
-	Styles               Styles
-	StylesFunc           func() Styles
-	Class                string
-	Style                core.Style
-	StyleFunc            func() core.Style
-	TestID               string
+	Label             string
+	Classes           Classes
+	Styles            Styles
+	StylesFunc        func() Styles
+	Class             string
+	Style             core.Style
+	StyleFunc         func() core.Style
+	TestID            string
 	// OnLayout and Tooltip are its view's, as a core.View's.
 	OnLayout func(core.Bounds)
 	Tooltip  core.Node
