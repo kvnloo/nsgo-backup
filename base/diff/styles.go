@@ -159,7 +159,7 @@ func styleEqual(a, b *core.Style) bool {
 		a.TextAlignVertical != b.TextAlignVertical || a.SelectionColor != b.SelectionColor ||
 		a.CaretColor != b.CaretColor || a.PlaceholderColor != b.PlaceholderColor ||
 		!a.Fill.Equal(b.Fill) || !a.Stroke.Equal(b.Stroke) || a.StrokeWidth != b.StrokeWidth ||
-		a.WhiteSpace != b.WhiteSpace || a.UserSelect != b.UserSelect ||
+		a.WhiteSpace != b.WhiteSpace || a.LineBreak != b.LineBreak || a.UserSelect != b.UserSelect ||
 		a.NumberOfLines != b.NumberOfLines || a.TextOverflow != b.TextOverflow ||
 		a.PointerEvents != b.PointerEvents || a.ObjectFit != b.ObjectFit || a.WritingDirection != b.WritingDirection ||
 		a.BackgroundClip != b.BackgroundClip || a.Group != b.Group {

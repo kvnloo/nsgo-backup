@@ -1,5 +1,7 @@
 package layout
 
+import "slices"
+
 // Grid coordinates.
 //
 // Taffy uses two coordinate systems to refer to grid lines (the gaps between
@@ -452,8 +454,7 @@ func (t *trackIntervals) paint(start, end int16, state cellState) {
 // overlapping start..end.
 func (t *trackIntervals) collisionExtent(start, end int16) (int16, bool) {
 	cur := t.slice()
-	for i := len(cur) - 1; i >= 0; i-- {
-		iv := cur[i]
+	for _, iv := range slices.Backward(cur) {
 		if iv.end <= start {
 			break
 		}

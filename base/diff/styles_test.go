@@ -76,8 +76,7 @@ func setNonZeroValue(t *testing.T, v reflect.Value) {
 		m.SetMapIndex(k, val)
 		v.Set(m)
 	case reflect.Struct:
-		for i := range v.NumField() {
-			f := v.Field(i)
+		for _, f := range v.Fields() {
 			if f.CanSet() {
 				setNonZeroValue(t, f)
 				return
