@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf16"
 
 	"github.com/nsgo-dev/nsgo/base/internal/syntax"
@@ -12,21 +13,34 @@ import (
 )
 
 func TestSearchMatcherParity(t *testing.T) {
+	// Verify that U+017F (ſ) and U+212A (K) are the only non-ASCII runes whose
+	// Unicode SimpleFold orbit intersects ASCII.
+	for r := rune(0x80); r <= unicode.MaxRune; r++ {
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < 0x80 && r != '\u017f' && r != '\u212a' {
+				t.Fatalf("unexpected non-ASCII rune %U folds to ASCII %U", r, f)
+			}
+		}
+	}
+
 	doc := strings.Join([]string{
 		"func handleItem(name string) bool {",
 		"\treturn strings.ToLower(name) == \"needle_13\" // NEEDLE_13",
 		"a.b a.c a. d (return) return_val _return",
 		"Kelvin kelvin ſimple simple needle_99",
+		"// 中文注释 — NEEDLE_13 ✓ 中文return中文 (return) a.b",
 		"aaaa aab aaaa",
 	}, "\n")
 	r := newRope(doc)
 	queries := []Search{
 		{Query: "needle_13"},
 		{Query: "needle_13", CaseSensitive: true},
+		{Query: "strings.ToLower"},
 		{Query: "strings.ToLower", CaseSensitive: true},
 		{Query: "return", WholeWord: true},
 		{Query: "return", WholeWord: true, CaseSensitive: true},
 		{Query: "a.", WholeWord: true},
+		{Query: "a."},
 		{Query: "kelvin"},
 		{Query: "simple"},
 		{Query: "aa"},
@@ -54,6 +68,32 @@ func TestSearchMatcherParity(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("query %+v:\n got=%v\nwant=%v", q, got, want)
 		}
+	}
+
+	// Non-matching searches allocate zero objects on Unicode lines without
+	// foldable K/S runes, and for queries without K/S even when K/ſ appear.
+	reMissNoKS, err := compile(Search{Query: "needle_999"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		if m := findAll(r, reMissNoKS, nil); len(m) != 0 {
+			t.Fatalf("expected 0 matches, got %d", len(m))
+		}
+	}); allocs != 0 {
+		t.Fatalf("non-matching search (no K/S) allocated %.2f times, want 0", allocs)
+	}
+	rUnicode := newRope("// 中文注释 — 测试 ✓\nfunc item() string { return \"ok\" }\n")
+	reMissKS, err := compile(Search{Query: "absent_token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		if m := findAll(rUnicode, reMissKS, nil); len(m) != 0 {
+			t.Fatalf("expected 0 matches, got %d", len(m))
+		}
+	}); allocs != 0 {
+		t.Fatalf("non-matching Unicode search allocated %.2f times, want 0", allocs)
 	}
 }
 

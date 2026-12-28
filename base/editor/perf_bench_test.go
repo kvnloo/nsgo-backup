@@ -73,6 +73,35 @@ func BenchmarkEditorSearch5kLines(b *testing.B) {
 	}
 }
 
+func BenchmarkEditorSearch5kLinesUnicode(b *testing.B) {
+	var sb strings.Builder
+	sb.Grow(5000 * 72)
+	for i := range 5000 {
+		switch i % 4 {
+		case 0:
+			fmt.Fprintf(&sb, "// 行 %d — 处理记录并校验字段\n", i)
+		case 1:
+			fmt.Fprintf(&sb, "func item%d(name string) string { return name } // 状态 ✓\n", i)
+		case 2:
+			fmt.Fprintf(&sb, "\t// note: needle_%d — 匹配测试\n", i%50)
+		case 3:
+			fmt.Fprintf(&sb, "\treturn \"ok — %d\"\n", i)
+		}
+	}
+	r := newRope(sb.String())
+	re, err := compile(Search{Query: "needle_14"})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		m := findAll(r, re, nil)
+		if len(m) == 0 {
+			b.Fatal("expected matches")
+		}
+	}
+}
+
 func BenchmarkEditorRowSpansHighlighted(b *testing.B) {
 	doc := buildGoFile(2000)
 	ref := &Ref{}

@@ -412,6 +412,11 @@ type Tree struct {
 	sscratch            Style
 	cnormal, cimportant Style
 	cnprops, ciprops    classProps
+	// effectsCache shares immutable resolved *driver.Effects across sibling views
+	// in this tree, and vsCache deduplicates repeated ViewStyle snapshots
+	// (including those with Effects or dynamic StyleFuncs) without map-key allocs.
+	effectsCache effectsCache
+	vsCache      vsCache
 	// lastItems is how many items the last commit sent, lastShared
 	// whether its batch was these items (CommitShared), and sharedBatch
 	// the MountBatch header reused by CommitShared.
@@ -2562,9 +2567,9 @@ func (t *Tree) bindStyle(cx *Scope, n *node, base Style, fn func() Style) {
 
 func (t *Tree) bindStylePtr(cx *Scope, n *node, base *Style, fn func() Style) {
 	n.setBase(t, base)
-	t.restyle(n)
-	t.syncPosition(n)
 	if fn == nil {
+		t.restyle(n)
+		t.syncPosition(n)
 		if safe, _, keyboard := n.base.envUses(); safe || keyboard {
 			cx.renderEffect(func() {
 				t.readEnv(cx, n, n.base)
@@ -2575,8 +2580,23 @@ func (t *Tree) bindStylePtr(cx *Scope, n *node, base *Style, fn func() Style) {
 		}
 		return
 	}
+	ran := false
 	cx.renderEffect(func() {
+		firstRun := !ran
+		ran = true
 		t.sscratch = fn()
+		if n.dyn == nil && isZeroStyle(&t.sscratch) {
+			if !firstRun && n.created && !n.deleted && n.env == nil {
+				return
+			}
+			t.readEnv(cx, n, n.base)
+			changed := t.restyle(n)
+			t.syncPosition(n)
+			if changed {
+				t.markLayout(n)
+			}
+			return
+		}
 		if n.dyn != nil && n.created && !n.deleted {
 			if sameStyle(&t.sscratch, n.dyn) {
 				if n.env == nil {
@@ -2632,6 +2652,10 @@ func (t *Tree) bindStylePtr(cx *Scope, n *node, base *Style, fn func() Style) {
 			t.markLayout(n)
 		}
 	})
+	if !ran {
+		t.restyle(n)
+		t.syncPosition(n)
+	}
 }
 
 // restyle merges n's style from its parts and states, which the next

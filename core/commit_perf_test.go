@@ -377,3 +377,67 @@ func TestIsDefaultViewStyleCoversEveryStyleField(t *testing.T) {
 		}
 	}
 }
+
+// TestBindStyleZeroDynamicAndEffectsReuse verifies that StyleFunc returning
+// Style{} leaves n.dyn nil until non-zero, and sibling views with identical
+// resolved gradients/shadows share cached *driver.Effects and *driver.ViewStyle
+// cleanly under CheckCommits.
+func TestBindStyleZeroDynamicAndEffectsReuse(t *testing.T) {
+	var selected *Signal[int]
+	var cardRefs [4]Ref
+	grad := LinearGradient(135, ColorAccent.WithAlpha(0.14), Transparent)
+	shadow := []BoxShadow{{Offset: Point{Y: 2}, Blur: 8, Color: RGBA(0, 0.12)}}
+
+	_, tree := newPerfTestTree(t, Size{Width: 400, Height: 400}, true, func(cx *Scope) Node {
+		selected = NewSignal(cx, 0)
+		kids := make([]Node, len(cardRefs))
+		for i := range kids {
+			idx := i
+			kids[i] = View{
+				Ref: &cardRefs[idx],
+				Style: Style{
+					Height:       Pt(40),
+					CornerRadius: 8,
+					Gradients:    []Gradient{grad},
+					Shadows:      shadow,
+				},
+				StyleFunc: func() Style {
+					if selected.Get() == idx {
+						return Style{BorderWidth: 1, BorderColor: ColorAccent}
+					}
+					return Style{}
+				},
+			}
+		}
+		return View{Style: Style{Width: Pt(400)}, Children: kids}
+	})
+
+	if cardRefs[0].n.dyn == nil {
+		t.Fatal("selected card 0 should have non-nil dyn")
+	}
+	for i := 1; i < len(cardRefs); i++ {
+		if cardRefs[i].n.dyn != nil {
+			t.Fatalf("unselected card %d with zero StyleFunc allocated dyn", i)
+		}
+	}
+	if cardRefs[1].n.sent.viewStyle.Effects == nil {
+		t.Fatal("expected resolved Effects on card 1")
+	}
+	if cardRefs[1].n.sent.viewStyle.Effects != cardRefs[2].n.sent.viewStyle.Effects {
+		t.Fatal("sibling cards with identical gradient/shadow did not share cached Effects")
+	}
+	if cardRefs[1].n.sent.viewStyle != cardRefs[2].n.sent.viewStyle {
+		t.Fatal("sibling cards with identical ViewStyle did not share cached ViewStyle")
+	}
+
+	// Toggle selection across cards and verify CheckCommits stays clean.
+	for step := 1; step <= 6; step++ {
+		selected.Set(step % len(cardRefs))
+		if b := tree.Commit(); b == nil {
+			t.Fatalf("step %d: expected non-nil MountBatch", step)
+		}
+	}
+	if b := tree.Commit(); b != nil {
+		t.Fatalf("idle commit returned %d items, want nil", len(b.Items))
+	}
+}
