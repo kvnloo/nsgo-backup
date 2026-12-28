@@ -2407,6 +2407,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 			w.audioMicros = feats&featAudioMicros != 0
 			w.popupAnchor = feats&featPopupAnchor != 0
 			w.layoutContinue = feats&featLayoutContinue != 0
+			w.selectionActions = feats&featSelectionActions != 0
 			encodeBatchWithCanvasTextLanguage(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.canvasTextLanguageCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
 		})
 		if err != nil {
@@ -2951,8 +2952,8 @@ func readMessageInto(r *bufio.Reader, scratch *[]byte) (byte, []byte, error) {
 }
 
 var (
-	defaultsOnce [2048]sync.Once
-	defaultsVal  [2048][]byte
+	defaultsOnce [4096]sync.Once
+	defaultsVal  [4096][]byte
 )
 
 // defaults are a new view's style and props as writeViewStyle and
@@ -2976,10 +2977,10 @@ func defaultsWithAllFeatures(sendScrollTarget, sendPanScrollHandoff, sendActiveD
 }
 
 func defaultsWithClipPath(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath bool) []byte {
-	return defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, false)
+	return defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, false, false)
 }
 
-func defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, sendAccessibilityCurrent bool) []byte {
+func defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, sendAccessibilityCurrent, sendSelectionActions bool) []byte {
 	idx := 0
 	if sendScrollTarget {
 		idx |= 1
@@ -3014,9 +3015,13 @@ func defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDesce
 	if sendAccessibilityCurrent {
 		idx |= 1024
 	}
+	if sendSelectionActions {
+		idx |= 2048
+	}
 	defaultsOnce[idx].Do(func() {
 		style, props := driver.DefaultViewStyle, driver.ViewProps{}
-		var sw, pw writer
+		var sw writer
+		pw := writer{selectionActions: sendSelectionActions}
 		writeViewStyleWithClipPath(&sw, &style, sendKeyframeFrameRate, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath)
 		writeViewPropsWithCurrent(&pw, &props, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendWheelActivation, sendAccessibilityCurrent)
 		var w writer
@@ -3071,7 +3076,7 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 	writeLayoutAnimation(w, b.LayoutAnimation)
 	w.flags(first)
 	if first {
-		w.buf = append(w.buf, defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, sendAccessibilityCurrent)...)
+		w.buf = append(w.buf, defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, sendAccessibilityCurrent, w.selectionActions)...)
 	}
 	w.u32(uint32(len(b.Items)))
 	for i := range b.Items {

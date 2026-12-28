@@ -540,6 +540,32 @@ final class TestAgent {
                 view.testReply(id, "", list == null ? "" : popupMenu((ViewGroup) list).toString());
                 return;
             }
+            case "selection-toolbar": {
+                // The titles of the selection's toolbar, "" while none shows, or the choice of one.
+                Object selected = field(view, "selection");
+                ActionMode mode = selected == null ? null : (ActionMode) field(selected, "toolbar");
+                if (mode == null) {
+                    if (op.has("choose")) throw new IllegalStateException("no selection toolbar is open");
+                    view.testReply(id, "", "");
+                    return;
+                }
+                Menu menu = mode.getMenu();
+                JSONArray titles = new JSONArray();
+                MenuItem chosen = null;
+                for (int i = 0; i < menu.size(); i++) {
+                    MenuItem item = menu.getItem(i);
+                    if (!item.isVisible()) continue;
+                    titles.put(item.getTitle());
+                    if (op.optString("choose").contentEquals(item.getTitle())) chosen = item;
+                }
+                if (!op.has("choose")) {
+                    view.testReply(id, "", titles.toString());
+                    return;
+                }
+                if (chosen == null) throw new IllegalStateException("the selection toolbar offers " + titles);
+                menu.performIdentifierAction(chosen.getItemId(), 0);
+                break;
+            }
             case "copy-selection": {
                 Selection selected = (Selection) field(view, "selection");
                 if (selected == null || selected.isEmpty()) throw new IllegalStateException("no native text selection");

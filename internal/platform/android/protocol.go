@@ -538,6 +538,22 @@ func writeViewPropsWithCurrent(w *writer, p *driver.ViewProps, sendScrollTarget,
 	if sendAccessibilityCurrent {
 		w.byte(byte(p.Current))
 	}
+	if w.selectionActions {
+		// Those a menu shows: with a name and a label.
+		var actions []driver.SelectionAction
+		if p.SelectionArea {
+			for _, a := range p.SelectionActionList() {
+				if a.Name != "" && a.Label != "" {
+					actions = append(actions, a)
+				}
+			}
+		}
+		w.u32(uint32(len(actions)))
+		for _, a := range actions {
+			w.str(a.Name)
+			w.str(a.Label)
+		}
+	}
 }
 
 // writeDocument writes a custom editor's document after ActiveDescendant and Controls, for a runtime with capAccessibilityDocument: 0 for none, else 1, its text, its selection and its runs, each its document range, its view and its range of that view's text, all in UTF-16 units.
@@ -670,6 +686,8 @@ type writer struct {
 	popupAnchor bool
 	// layoutContinue is set for a runtime that negotiated featLayoutContinue (ItemFrame).
 	layoutContinue bool
+	// selectionActions is set for a runtime that negotiated featSelectionActions (ViewProps).
+	selectionActions bool
 }
 
 func (w *writer) byte(b byte)            { w.buf = append(w.buf, b) }

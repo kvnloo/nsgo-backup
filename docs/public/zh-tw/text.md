@@ -79,6 +79,8 @@ core.Text{Spans: []core.Span{
 
 `SelectableOn` 讓使用者選擇和複製一段文字。設定了 `Selectable` 的 `View` 會讓其中的文字像網頁一樣一起選擇。`OnTextSelection` 以純文字、Markdown 和 HTML 報告選區，並給出 `Bounds`（選中各行的外框）和 `FocusBounds`（使用者拖曳結束處的游標），都以該視圖為座標：用視圖的 `Ref.Bounds` 換算到介面座標後，就能把 `Overlay` 錨定在選區旁邊。`Ranges` 列出每段文字的 `Ref` 和其中選中的 UTF-16 位移。HarmonyOS 和終端機不報告選區。`cx.ClearTextSelection` 清除目前的文字選區，並取消進行中的選取拖曳。
 
+在 iOS、iPadOS、Android 和 macOS 上，`SelectionActions` 把應用程式自己的選單項目（各有 `Name` 和 `Label`）加進系統的選取選單：編輯選單或 Android 工具列裡排在「複製」和「全選」之後，macOS 右鍵選單裡排在最後。`OnSelectionAction` 收到所選項目的 `Name`，它作用於 `OnTextSelection` 最近報告的選區。`SelectionActionsFunc` 讓選單項目隨應用程式狀態變化，測試裡用 `nsgotest` 的 `App.SelectionAction` 選擇一項。其他平台沒有這樣的選單，請用別的方式提供同樣的操作，例如選區旁的 `Overlay`。
+
 `cx.MeasureText` 測量一段文字在某個字型下的尺寸。
 
 ## 文件

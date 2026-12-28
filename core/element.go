@@ -260,7 +260,7 @@ type View struct {
 	Selectable bool
 	// OnTextSelection, with Selectable, receives the selection as the user moves it: its plain text, Markdown and HTML, the box of the selected lines and the caret where it ends, in the view; empty strings and no Size when it clears. Its Ranges hold what each text has selected: a text's Ref and the UTF-16 offsets of its content, for telling texts of the same content apart. HarmonyOS and the terminal report no selection.
 	OnTextSelection func(TextSelection)
-	// SelectionActions and SelectionActionsFunc, with Selectable, add custom actions to the native selection menu, on iOS, iPadOS and macOS only: after Copy and Select All in the edit menu, and at the end of the secondary-click menu. OnSelectionAction receives the chosen action's Name, while OnTextSelection's last report holds what is selected.
+	// SelectionActions and SelectionActionsFunc, with Selectable, add custom actions to the native selection menu, on iOS, iPadOS, Android and macOS only: after Copy and Select All in the edit menu or Android's toolbar, and at the end of macOS's secondary-click menu. OnSelectionAction receives the chosen action's Name, while OnTextSelection's last report holds what is selected.
 	SelectionActions     []SelectionAction
 	SelectionActionsFunc func() []SelectionAction
 	OnSelectionAction    func(name string)

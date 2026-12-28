@@ -4767,6 +4767,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * end (Selection.java).
      */
     private Selection selection;
+    private static final String[][] NO_SELECTION_ACTIONS = {};
     /** The magnifier of the selection, or of the custom text control a finger selects in. */
     private final TextMagnifier magnifier = new TextMagnifier(this);
     private Runnable selectLater;
@@ -4798,6 +4799,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 selectLater = () -> {
                     selectLater = null;
                     Selection s = new Selection(this, area, report -> reportSelection(area, report), places, magnifier);
+                    s.actions = selectionActions(area);
                     if (!s.selectWordAt(selectDownX, selectDownY)) return;
                     // The app's touch responder and a view drag about to lift lose it too.
                     touchesTaken();
@@ -4942,6 +4944,21 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         });
         event(Protocol.EVENT_SELECTION_CHANGE, n.id, 0, r.x / density, r.y / density, r.text, r.width / density, r.height / density, 0,
                 0, 0, 0, 0, null, 0, 0, false, detail, false);
+    }
+
+    /** The actions the area offers in the selection's toolbar, as its props last gave them. */
+    private Selection.Actions selectionActions(View area) {
+        return new Selection.Actions() {
+            @Override public String[][] offered() {
+                Node n = byView.get(area);
+                return n == null ? NO_SELECTION_ACTIONS : n.selectionActions;
+            }
+
+            @Override public void choose(String name) {
+                Node n = byView.get(area);
+                if (n != null) event(Protocol.EVENT_SELECTION_ACTION, n.id, 0, 0, 0, name);
+            }
+        };
     }
 
     /** Follows the selection's texts after a batch or a scroll. */
@@ -10425,6 +10442,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         int prevCurrent = n.current;
         n.current = in.readUnsignedByte();
+        if (engine != null && engine.hasFeature(Protocol.FEAT_SELECTION_ACTIONS)) {
+            int offered = in.readInt();
+            String[][] now = offered == 0 ? NO_SELECTION_ACTIONS : new String[offered][];
+            for (int i = 0; i < offered; i++) now[i] = new String[] {Protocol.readString(in), Protocol.readString(in)};
+            boolean changed = !Arrays.deepEquals(now, n.selectionActions);
+            n.selectionActions = now;
+            if (changed && selection != null && selection.area == n.view) selection.actionsChanged();
+        }
         if (n.activeDescendant != prevActiveDescendant && n.activeDescendant != 0) {
             batchActiveChanged.add(n);
         }
@@ -12832,6 +12857,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         boolean fresh;
         /** Whether the node is a selection area (driver.ViewProps.SelectionArea). */
         boolean selectionArea;
+        /** The names and labels of the actions it offers for what is selected in it (driver.ViewProps.SelectionActions). */
+        String[][] selectionActions = NO_SELECTION_ACTIONS;
         /** Whether the node claims touches as a touch responder (driver.ViewProps.TouchResponder). */
         boolean touchResponder;
         /** The ripple's flags, color and radius, as ripple() takes them. */

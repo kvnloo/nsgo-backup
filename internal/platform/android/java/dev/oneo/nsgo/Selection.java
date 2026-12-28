@@ -112,6 +112,14 @@ final class Selection {
         }
     }
 
+    /** The actions of the app's own that the area offers for what it has selected. */
+    interface Actions {
+        /** Each one's name and label. */
+        String[][] offered();
+
+        void choose(String name);
+    }
+
     /** Maps points between the host view and one in it. */
     interface Places {
         /** The point x, y of view in the host. */
@@ -126,6 +134,8 @@ final class Selection {
     final View area;
     private final Listener listener;
     private final TextMagnifier magnifier;
+    /** Null where the area can have none. */
+    Actions actions;
     /** The area's texts in document order, and their content boxes in the area. */
     private final List<TextNode> texts = new ArrayList<>();
     private final List<Rect> boxes = new ArrayList<>();
@@ -674,6 +684,10 @@ final class Selection {
         return false;
     }
 
+    /** Menu group and order of the area's own actions, which follow Copy and Select all in the order given. */
+    static final int ACTIONS_GROUP = 2;
+    static final int ACTIONS_ORDER = 2;
+
     /** Menu group and starting order for ACTION_PROCESS_TEXT items, after Copy and Select all. */
     static final int PROCESS_TEXT_GROUP = 1;
     static final int PROCESS_TEXT_ORDER_START = 100;
@@ -762,21 +776,51 @@ final class Selection {
         }
     }
 
-    /** Shows the floating toolbar over the selection: Copy, Select all and ACTION_PROCESS_TEXT apps. */
+    /**
+     * Adds the area's own actions. An item's ID is its action's place in names from 1, which only grows while the toolbar
+     * lives: a button it still shows after the actions changed keeps its action, and the toolbar, which tells items apart
+     * by ID and title, never takes one action's for another's.
+     */
+    private void populateActions(Menu menu, List<String> names) {
+        if (actions == null || isEmpty()) return;
+        for (String[] action : actions.offered()) {
+            if (!names.contains(action[0])) names.add(action[0]);
+            menu.add(ACTIONS_GROUP, names.indexOf(action[0]) + 1, ACTIONS_ORDER, action[1]).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        }
+    }
+
+    /** Whether the area still offers an action, which the toolbar may show a moment longer. */
+    private boolean offers(String name) {
+        for (String[] action : actions.offered()) {
+            if (action[0].equals(name)) return true;
+        }
+        return false;
+    }
+
+    /** Has the toolbar show the actions the area offers now. */
+    void actionsChanged() {
+        if (toolbar != null) toolbar.invalidate();
+    }
+
+    /** Shows the floating toolbar over the selection: Copy, Select all, the area's own actions and ACTION_PROCESS_TEXT apps. */
     void showToolbar() {
         if (start == null || toolbar != null) return;
         final List<ResolveInfo> processText = new ArrayList<>();
+        final List<String> own = new ArrayList<>();
         toolbar = host.startActionMode(new ActionMode.Callback2() {
             @Override
             public boolean onCreateActionMode(ActionMode mode, Menu menu) {
                 menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy);
                 menu.add(Menu.NONE, android.R.id.selectAll, 1, android.R.string.selectAll);
+                populateActions(menu, own);
                 populateProcessTextMenu(menu, processText);
                 return true;
             }
 
             @Override
             public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+                menu.removeGroup(ACTIONS_GROUP);
+                populateActions(menu, own);
                 menu.removeGroup(PROCESS_TEXT_GROUP);
                 populateProcessTextMenu(menu, processText);
                 return true;
@@ -784,6 +828,13 @@ final class Selection {
 
             @Override
             public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
+                if (item.getGroupId() == ACTIONS_GROUP) {
+                    String name = own.get(item.getItemId() - 1);
+                    if (isEmpty() || !offers(name)) return true;
+                    mode.finish();
+                    actions.choose(name);
+                    return true;
+                }
                 if (item.getItemId() == android.R.id.copy) {
                     copy();
                     return true;

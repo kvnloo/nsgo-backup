@@ -415,6 +415,8 @@ final class Protocol {
     static final long FEAT_LAYOUT_CONTINUE = 1L << 36;
     /** Go reads what each text of a selection area has selected in EVENT_SELECTION_CHANGE's data (Selection.Report.detail; featSelectionDetail in handshake.go). */
     static final long FEAT_SELECTION_DETAIL = 1L << 39;
+    /** Reads a selection area's own actions at the end of the view props and offers them in its toolbar (Selection.showToolbar; featSelectionActions in handshake.go). */
+    static final long FEAT_SELECTION_ACTIONS = 1L << 40;
     static final long SUPPORTED_FEATURES = FEAT_EXTENDED_MESSAGES | FEAT_BULK_TRANSFER | FEAT_MULTI_SURFACE
             | FEAT_GENERATION_FENCING | FEAT_PROCESS_CHANNEL | FEAT_NATIVE_CHECKPOINT | FEAT_TEXT_BATCH | FEAT_CLIPBOARD
             | FEAT_APP_SHORTCUTS | FEAT_VIDEO_FRAMES | FEAT_INSERT_TEXT | FEAT_EDIT_COMMAND | FEAT_ASSET_PACKS
@@ -423,7 +425,8 @@ final class Protocol {
             | FEAT_MASK_IMAGE | FEAT_MODAL_BACK_PREVIEW | FEAT_STYLE_SHADOW | FEAT_KEYFRAME_FILL | FEAT_SOUND_REGION
             | FEAT_GPU_FRAME_DONE | FEAT_CLIP_PATH | FEAT_GPU_BIND_GROUP_SUBRESOURCE | FEAT_SYSTEM_PROXY
             | FEAT_AUDIO_MICROS | FEAT_TEXT_LOUPE | FEAT_COMPOSITION_DETAIL | FEAT_POPUP_ANCHOR
-            | FEAT_LINE_BREAK | FEAT_LAYOUT_CONTINUE | FEAT_SELECTION_DETAIL;
+            | FEAT_LINE_BREAK | FEAT_LAYOUT_CONTINUE | FEAT_SELECTION_DETAIL
+            | FEAT_SELECTION_ACTIONS;
 
     /** Decoded Go reply to ENGINE_HANDSHAKE (EXT_ENGINE_HANDSHAKE payload after the sub-kind byte). */
     static final class HandshakeReply {
@@ -1163,6 +1166,7 @@ final class Protocol {
     static final int EVENT_SAVE_PREFLIGHT = 116;
     static final int EVENT_SHARED = 119;
     static final int EVENT_EDIT_ACTION = 123;
+    static final int EVENT_SELECTION_ACTION = 129;
     static final int EVENT_SCREEN_SEARCH = 139;
     static final int EVENT_BACK_PROGRESS = 145;
     static final int EVENT_WEB_DOWNLOAD_START = 149;
