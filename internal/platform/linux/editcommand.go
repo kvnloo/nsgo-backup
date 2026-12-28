@@ -36,11 +36,10 @@ func editorWidget(v *view) uintptr {
 	return v.entry
 }
 
-// inputEdits is the edit actions v's editor can take, which its
-// EventContextMenu reports: Cut and Copy with a selection, Paste with text
+// inputEdits is the edit actions v's editor can take: Cut and Copy with a selection, Paste with text
 // on the clipboard, or files, an image or HTML for one that hears pastes, Undo and Redo as a text view's buffer has them, or
 // whenever a one-line entry is editable, as GtkText does not say what its
-// history holds, and Select All with text.
+// history holds (menuEdits), and Select All with text.
 func (w *window) inputEdits(v *view) driver.EditAction {
 	widget := editorWidget(v)
 	if widget == 0 {
@@ -72,6 +71,21 @@ func (w *window) inputEdits(v *view) driver.EditAction {
 		set(driver.EditUndo|driver.EditRedo, editable)
 	}
 	set(driver.EditSelectAll, w.editorText(v) != "")
+	return acts
+}
+
+// menuEdits is inputEdits for a menu to offer: Undo and Redo of a one-line entry only as its history has them (entryHistory).
+func (w *window) menuEdits(v *view) driver.EditAction {
+	acts := w.inputEdits(v)
+	if v.buffer == 0 && acts&(driver.EditUndo|driver.EditRedo) != 0 {
+		undo, redo := w.entryHistory(v)
+		if !undo {
+			acts &^= driver.EditUndo
+		}
+		if !redo {
+			acts &^= driver.EditRedo
+		}
+	}
 	return acts
 }
 
@@ -175,7 +189,7 @@ func (w *window) inputMenuAt(at driver.Point, mods driver.Modifiers) bool {
 	}
 	w.pressOutside(at)
 	w.engine.Dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Point: v.surfacePoint(at), Page: at,
-		Bounds: w.inputSelectionBounds(v), Modifiers: mods, Count: uint32(w.inputEdits(v))})
+		Bounds: w.inputSelectionBounds(v), Modifiers: mods, Count: uint32(w.menuEdits(v))})
 	return true
 }
 
@@ -206,6 +220,6 @@ func (w *window) inputMenuKey(keyval, state uint32) bool {
 	page = driver.Point{X: driver.Points(caret.x), Y: driver.Points(caret.y)}
 	w.pressOutside(page)
 	w.engine.Dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Point: v.surfacePoint(page), Page: page,
-		Bounds: w.inputSelectionBounds(v), Modifiers: modifiers(state), Count: uint32(w.inputEdits(v))})
+		Bounds: w.inputSelectionBounds(v), Modifiers: modifiers(state), Count: uint32(w.menuEdits(v))})
 	return true
 }
