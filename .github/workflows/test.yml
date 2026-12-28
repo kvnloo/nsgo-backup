@@ -1151,6 +1151,7 @@ jobs:
           "$NSGO" test -run '^(TestRegisteredTextPreviewHandler|TestPreviewFrameCOM|TestNativePreviewSelectionAndClose)$' ./internal/platform/windows -- -count=1 -timeout=90s
           "$NSGO" test -run '^TestCaptionButtonsAndMaterialFollowTheApp$' ./internal/platform/windows
           "$NSGO" test -run '^TestUIAPropertyChangedEvents$' ./internal/platform/windows
+          "$NSGO" test -run '^TestUIAAlert(Queue)?$' ./internal/platform/windows
           "$NSGO" test -run '^TestSaveDialogStartsInFolder$' ./internal/platform/windows
           "$NSGO" test -run '^(TestPixelFramesShowEachFrame|TestAnimatedGIFAndSVGImagesDraw)$' ./internal/platform/windows
           "$NSGO" test -run '^(TestImageRefitPreservesAnimationPlayback)$' ./internal/platform/windows

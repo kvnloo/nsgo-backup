@@ -53,6 +53,7 @@ type shownAlert struct {
 	hover, pressed, focus int // a button's index, -1 for none
 	cancel                int // the cancel action's index, -1 for none
 	cancelable            bool
+	uia                   []*uiaElement // the parts' UI Automation providers, made on demand (uiaalert.go)
 }
 
 // showAlert shows the first queued alert unless one is showing.
@@ -101,6 +102,7 @@ func (w *window) showAlert() {
 		w.showAlertWindow(s)
 	}
 	w.redrawAll()
+	w.alertAccessShown()
 }
 
 // showAlertWindow shows a hidden root window as the window of an alert the app asked from its own scope, which has no window to show it over, as macOS runs such an alert app-modal: sized to the alert's card and in front.
@@ -125,17 +127,19 @@ func (w *window) answerAlert(index int) {
 		releaseAll(&s.buttonLayouts[i])
 	}
 	w.alert, w.alerting = nil, false
+	w.alertAccessClosed(s)
 	w.dispatchModalEvent(driver.Event{Kind: driver.EventAlert, Count: s.config.ID, Index: index})
 	if !w.modalAlive() {
 		w.alertRestore = nil
 		w.alerts = nil
 		return
 	}
-	if in := w.alertRestore; in != nil {
-		w.alertRestore = nil
-		if !in.v.deleted {
-			w.setFocus(in)
-		}
+	in := w.alertRestore
+	w.alertRestore = nil
+	if in != nil && !in.v.deleted && in != w.focusedField() {
+		w.setFocus(in)
+	} else if w.alert == nil {
+		w.alertFocusReturned()
 	}
 	w.redrawAll()
 	if len(w.alerts) > 0 {
@@ -248,6 +252,15 @@ func (s *shownAlert) layout(size driver.Size, rtl bool) {
 	}
 }
 
+// messageTop is where the message starts, under the title.
+func (s *shownAlert) messageTop() float32 {
+	y := s.card.top + alertPad
+	if s.title != nil {
+		y += s.titleH + alertGap
+	}
+	return y
+}
+
 // accentColor is the system's accent, the default button's fill.
 func accentColor() driver.Color {
 	if c := systemAccentColor(); c != 0 {
@@ -279,12 +292,11 @@ func (p *painter) drawAlert(size driver.Size) {
 	p.fillRounded(rectF{s.card.left, s.card.top, s.card.right, s.band.top + alertRadius}, alertRadius, card)
 	p.fillRect(rectF{s.card.left, s.band.top, s.card.right, s.band.top + alertRadius}, band)
 	p.fillRect(rectF{s.card.left, s.band.top, s.card.right, s.band.top + 1}, border)
-	y := s.card.top + alertPad
 	if s.title != nil {
-		p.dc.callPoint(rtDrawTextLayout, s.card.left+alertPad, y, s.title.ptr(), p.solid(text).ptr(), d2dDrawTextEnableColorFont)
-		y += s.titleH + alertGap
+		p.dc.callPoint(rtDrawTextLayout, s.card.left+alertPad, s.card.top+alertPad, s.title.ptr(), p.solid(text).ptr(), d2dDrawTextEnableColorFont)
 	}
 	if s.message != nil {
+		y := s.messageTop()
 		clipped := s.messageShown < s.messageH
 		if clipped {
 			p.pushClipRect(rectF{s.card.left, y, s.card.right, y + s.messageShown})
@@ -378,7 +390,7 @@ func (w *window) alertKey(vk uintptr) bool {
 	if s == nil {
 		return false
 	}
-	n := len(s.labels)
+	n, was := len(s.labels), s.focus
 	switch vk {
 	case vkEscape:
 		if s.cancelable {
@@ -410,6 +422,9 @@ func (w *window) alertKey(vk uintptr) bool {
 		} else {
 			s.focus = min(s.focus+1, n-1)
 		}
+	}
+	if s.focus != was {
+		w.alertFocusChanged()
 	}
 	w.redrawAll()
 	return true
