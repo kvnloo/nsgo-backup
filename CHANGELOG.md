@@ -92,6 +92,7 @@ NSGo 0.8.0 unifies semantic theme colors into `core.Color`, adds three-column `S
 - Accessibility: Tell screen readers a control's keys with `View.KeyShortcuts` and the `Shortcut` of `ui` controls. (#5828 by @oneo-me)
 - Terminal: Add `Ref.Viewport` and `View.OnViewportChange` to align content with a terminal's rows. (#6284 by @oneo-me)
 - Linux: Open a menu bar's menu with Alt and the first letter of its title. (#5953 by @oneo-me)
+- Media: Read bundled files in parts with `Scope.OpenAsset`, a seekable reader for long media. (#5538 by @oneo-me)
 
 ### Changed
 
@@ -114,6 +115,7 @@ NSGo 0.8.0 unifies semantic theme colors into `core.Color`, adds three-column `S
 - Rendering: Reduce allocations in interaction looks, tooltip target scans, and streaming text fades. (#6805 by @houko)
 - Web: Draw `DrawVertices` quads as native images, and raster only the visible part of a mesh. (#5829 by @oneo-me)
 - Terminal: Scroll by pixels with touchpads, touch, and the scroll bar, which may rest between two rows. (#6563 by @oneo-me)
+- Android: Package sound and video resources uncompressed in APKs, so players read them in place. (#5538 by @oneo-me)
 
 ### Deprecated
 
@@ -195,6 +197,9 @@ NSGo 0.8.0 unifies semantic theme colors into `core.Color`, adds three-column `S
 - Web: Follow what other tabs write to an app's storage, in `localStorage` and IndexedDB. (#6291 by @oneo-me)
 - nsgotest: Press a view at the end of a scroll view on Android, whose stretched edge took the press.
 - Linux: Hide an auto-hiding menu bar once its menu closes, and keep focus as `NoActivate` panels show under sway. (#5621, #5953 by @oneo-me)
+- Windows & Linux: Leave `YieldsToMenu` keys to the app menu's items in windows the app opened. (#6931 by @oneo-me)
+- CLI: Build targets other than macOS with a notary key and no signing identity. (#6883, #6944 by @oneo-me)
+- nsgotest: Follow a menu a second window sets in the headless macOS menu bar. (#6955 by @oneo-me)
 
 ### Security
 
