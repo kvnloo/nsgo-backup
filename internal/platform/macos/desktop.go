@@ -199,6 +199,11 @@ func (s *surface) applyWindowCommand(c *driver.WindowCommand) {
 	case driver.WindowSetFullScreen:
 		s.setFullScreen(c.On, c.DisplayID)
 	case driver.WindowClose:
+		if s.kind == driver.SurfacePanel {
+			// performClose: only beeps in a panel, which has no close button. Its close can be canceled as a window's.
+			s.engine.Dispatch(driver.Event{Kind: driver.EventWindowClose})
+			break
+		}
 		s.panelMotion.Stop()
 		w.Send(sel("performClose:"), objc.ID(0))
 	case driver.WindowSetFrame:
