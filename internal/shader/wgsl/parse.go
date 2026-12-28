@@ -1,9 +1,7 @@
 package wgsl
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
+
 
 // The syntax tree: what parse reads, with each node's byte offset in the
 // source, which check turns into the IR.
@@ -307,7 +305,7 @@ func (p *parser) ident() lexeme {
 	if t.kind != tIdent {
 		fail(t.pos, "expected a name, found %s", describe(t))
 	}
-	if reserved[t.text] {
+	if isReserved(t.text) {
 		fail(t.pos, "%s is a reserved word", t.text)
 	}
 	return t
@@ -325,11 +323,15 @@ func describe(t lexeme) string {
 	return "the number " + t.text + t.suffix
 }
 
-var reserved = map[string]bool{
-	"let": true, "var": true, "const": true, "fn": true, "struct": true, "return": true, "if": true, "else": true,
-	"for": true, "while": true, "loop": true, "break": true, "continue": true, "continuing": true, "switch": true,
-	"case": true, "default": true, "discard": true, "true": true, "false": true, "alias": true, "override": true,
-	"enable": true, "requires": true, "diagnostic": true, "const_assert": true,
+func isReserved(s string) bool {
+	switch s {
+	case "let", "var", "const", "fn", "struct", "return", "if", "else",
+		"for", "while", "loop", "break", "continue", "continuing", "switch",
+		"case", "default", "discard", "true", "false", "alias", "override",
+		"enable", "requires", "diagnostic", "const_assert":
+		return true
+	}
+	return false
 }
 
 func (p *parser) attrs() []attr {
@@ -491,12 +493,16 @@ func (p *parser) structDecl() *structDecl {
 	return s
 }
 
-// templateNames take a template list after their name in an expression.
-var templateNames = map[string]bool{
-	"vec2": true, "vec3": true, "vec4": true, "array": true, "bitcast": true, "ptr": true, "atomic": true,
-	"mat2x2": true, "mat2x3": true, "mat2x4": true, "mat3x2": true, "mat3x3": true, "mat3x4": true,
-	"mat4x2": true, "mat4x3": true, "mat4x4": true, "texture_2d": true, "texture_3d": true, "texture_cube": true,
-	"texture_2d_array": true, "texture_multisampled_2d": true, "texture_storage_2d": true, "texture_storage_3d": true, "sampler": false,
+// isTemplateName reports whether name takes a template list after it in an expression.
+func isTemplateName(name string) bool {
+	switch name {
+	case "vec2", "vec3", "vec4", "array", "bitcast", "ptr", "atomic",
+		"mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4",
+		"mat4x2", "mat4x3", "mat4x4", "texture_2d", "texture_3d", "texture_cube",
+		"texture_2d_array", "texture_multisampled_2d", "texture_storage_2d", "texture_storage_3d":
+		return true
+	}
+	return false
 }
 
 func (p *parser) typ() *typeExpr {
@@ -514,7 +520,7 @@ func (p *parser) template() []any {
 	p.expect("<")
 	var args []any
 	for {
-		if t := p.peek(); t.kind == tIdent && !reserved[t.text] && !p.isCallAfterIdent() && t.text != "true" && t.text != "false" {
+		if t := p.peek(); t.kind == tIdent && !isReserved(t.text) && !p.isCallAfterIdent() && t.text != "true" && t.text != "false" {
 			args = append(args, p.typ())
 		} else {
 			x, _ := p.binary(precAdditive)
@@ -551,9 +557,9 @@ func (p *parser) closeTemplate() {
 		p.i++
 		return
 	}
-	rest := lexeme{kind: tPunct, text: t.text[1:], pos: t.pos + 1}
-	p.toks = slices.Insert(p.toks, p.i+1, rest)
-	p.i++
+	// Replace the token in place with its suffix and keep the cursor on it
+	// so the next read consumes the remaining '>' or '=' in O(1).
+	p.toks[p.i] = lexeme{kind: tPunct, text: t.text[1:], pos: t.pos + 1}
 }
 
 func (p *parser) block() *block {
@@ -792,10 +798,28 @@ const (
 	precMultiplicative
 )
 
-var binaryPrec = map[string]int{
-	"||": precOrOr, "&&": precAndAnd, "|": precOr, "^": precXor, "&": precAnd,
-	"==": precRelational, "!=": precRelational, "<": precRelational, "<=": precRelational, ">": precRelational, ">=": precRelational,
-	"<<": precShift, ">>": precShift, "+": precAdditive, "-": precAdditive, "*": precMultiplicative, "/": precMultiplicative, "%": precMultiplicative,
+func binaryPrecedence(op string) (int, bool) {
+	switch op {
+	case "||":
+		return precOrOr, true
+	case "&&":
+		return precAndAnd, true
+	case "|":
+		return precOr, true
+	case "^":
+		return precXor, true
+	case "&":
+		return precAnd, true
+	case "==", "!=", "<", "<=", ">", ">=":
+		return precRelational, true
+	case "<<", ">>":
+		return precShift, true
+	case "+", "-":
+		return precAdditive, true
+	case "*", "/", "%":
+		return precMultiplicative, true
+	}
+	return 0, false
 }
 
 func (p *parser) expr() expr {
@@ -809,8 +833,11 @@ func (p *parser) binary(min int) (expr, lexeme) {
 	var last lexeme
 	for {
 		t := p.peek()
-		prec, ok := binaryPrec[t.text]
-		if t.kind != tPunct || !ok || prec < min {
+		if t.kind != tPunct {
+			return x, last
+		}
+		prec, ok := binaryPrecedence(t.text)
+		if !ok || prec < min {
 			return x, last
 		}
 		if !takesBare(t.text, last.text) {
@@ -821,8 +848,10 @@ func (p *parser) binary(min int) (expr, lexeme) {
 		if !takesBare(t.text, right.text) {
 			failMix(right.pos, t, right)
 		}
-		if next := p.peek(); p.templates[t.pos] && (next.kind != tPunct || binaryPrec[next.text] != precRelational) {
-			fail(t.pos, "WGSL reads this < and the > after it as a template list: add parentheses around the comparison")
+		if next := p.peek(); p.templates[t.pos] {
+			if nextPrec, ok := binaryPrecedence(next.text); next.kind != tPunct || !ok || nextPrec != precRelational {
+				fail(t.pos, "WGSL reads this < and the > after it as a template list: add parentheses around the comparison")
+			}
 		}
 		x, last = &binaryExpr{op: t.text, x: x, y: y, pos: t.pos}, t
 	}
@@ -833,7 +862,9 @@ func takesBare(op, inner string) bool {
 	if inner == "" {
 		return true
 	}
-	switch prec := binaryPrec[inner]; binaryPrec[op] {
+	opPrec, _ := binaryPrecedence(op)
+	prec, _ := binaryPrecedence(inner)
+	switch opPrec {
 	case precOrOr, precAndAnd:
 		return op == inner || prec >= precRelational
 	case precOr, precXor, precAnd:
@@ -928,7 +959,7 @@ func (p *parser) primary() expr {
 		}
 		p.next()
 		fn := &typeExpr{name: t.text, pos: t.pos}
-		if templateNames[t.text] && p.is("<") {
+		if isTemplateName(t.text) && p.is("<") {
 			fn.args = p.template()
 		}
 		if p.is("(") {
@@ -937,7 +968,7 @@ func (p *parser) primary() expr {
 		if fn.args != nil {
 			fail(t.pos, "the type %s is not called", t.text)
 		}
-		if reserved[t.text] {
+		if isReserved(t.text) {
 			fail(t.pos, "expected an expression, found %s", describe(t))
 		}
 		return &identExpr{name: t.text, pos: t.pos}

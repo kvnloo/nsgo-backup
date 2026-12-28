@@ -249,6 +249,7 @@ func (c *checker) check() {
 	p.Varyings = []shaderir.Type{{Main: shaderir.Vec2}}
 
 	// Pass 1: register all module-scope declarations so they may reference one another in any order.
+	bm := nshBuiltins()
 	var privSyms []*symbol
 	var constSyms []*symbol
 	for _, a := range c.m.aliases {
@@ -261,6 +262,10 @@ func (c *checker) check() {
 			continue
 		}
 		st := &structType{name: s.name, decl: s, builtin: s.pos >= c.user}
+		c.declare(s.name, s.pos, &symbol{kind: symType, t: ty{k: kStruct, st: st}})
+	}
+	for _, s := range bm.structs {
+		st := &structType{name: s.name, decl: s, builtin: true}
 		c.declare(s.name, s.pos, &symbol{kind: symType, t: ty{k: kStruct, st: st}})
 	}
 	for _, g := range c.m.globals {
@@ -283,6 +288,7 @@ func (c *checker) check() {
 			constSyms = append(constSyms, sym)
 		}
 	}
+	c.fns = make([]*fnInfo, 0, len(c.m.fns)+len(bm.fns))
 	for _, f := range c.m.fns {
 		for _, a := range f.attrs {
 			switch a.name {
@@ -290,6 +296,11 @@ func (c *checker) check() {
 				fail(a.pos, "a shader declares no entry points: it defines fn shade(uv: vec2f) -> vec4f")
 			}
 		}
+		info := &fnInfo{decl: f, index: len(c.fns)}
+		c.fns = append(c.fns, info)
+		c.declare(f.name, f.pos, &symbol{kind: symFn, fn: info})
+	}
+	for _, f := range bm.fns {
 		info := &fnInfo{decl: f, index: len(c.fns)}
 		c.fns = append(c.fns, info)
 		c.declare(f.name, f.pos, &symbol{kind: symFn, fn: info})
@@ -303,6 +314,9 @@ func (c *checker) check() {
 		if s.name == "Uniforms" {
 			continue
 		}
+		c.resolveStruct(c.global.names[s.name].t.st)
+	}
+	for _, s := range bm.structs {
 		c.resolveStruct(c.global.names[s.name].t.st)
 	}
 	c.uniformsOf()

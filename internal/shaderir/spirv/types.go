@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/constant"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/internal/shaderir"
@@ -133,20 +134,20 @@ func (b *builder) ptrType(sc, pointee uint32) uint32 {
 }
 
 func (b *builder) funcType(retID uint32, paramIDs ...uint32) uint32 {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "%d:", retID)
+	var buf [64]byte
+	kb := strconv.AppendUint(buf[:0], uint64(retID), 10)
+	kb = append(kb, ':')
 	for _, p := range paramIDs {
-		fmt.Fprintf(&sb, "%d,", p)
+		kb = strconv.AppendUint(kb, uint64(p), 10)
+		kb = append(kb, ',')
 	}
-	key := sb.String()
-	if id, ok := b.funcTypes[key]; ok {
+	if id, ok := b.funcTypes[string(kb)]; ok {
 		return id
 	}
+	key := string(kb)
 	id := b.allocID()
-	args := make([]uint32, 0, 2+len(paramIDs))
-	args = append(args, id, retID)
-	args = append(args, paramIDs...)
-	emitOp(&b.typesGlobals, opTypeFunction, args...)
+	b.typesGlobals = append(b.typesGlobals, encodeWord(opTypeFunction, 3+len(paramIDs)), id, retID)
+	b.typesGlobals = append(b.typesGlobals, paramIDs...)
 	b.funcTypes[key] = id
 	return id
 }

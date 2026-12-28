@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/internal/shaderir"
@@ -1114,11 +1115,11 @@ func (w *pipeWriter) localName(stage string, idx int) string {
 		nv := len(w.p.Varyings)
 		switch {
 		case idx < na:
-			return fmt.Sprintf("a%d", idx)
+			return "a" + strconv.Itoa(idx)
 		case idx == na:
 			return "gl_Position"
 		case idx < na+nv+1:
-			return fmt.Sprintf("v%d", idx-na-1)
+			return "v" + strconv.Itoa(idx-na-1)
 		}
 	case "fragment":
 		nv := len(w.p.Varyings)
@@ -1127,14 +1128,14 @@ func (w *pipeWriter) localName(stage string, idx int) string {
 		case idx == 0:
 			return fragmentPosition
 		case idx < nv+1:
-			return fmt.Sprintf("v%d", idx-1)
+			return "v" + strconv.Itoa(idx-1)
 		case idx-nv-1 == w.p.FragDepthOutput():
 			return "gl_FragDepth"
 		case idx < nv+1+no:
-			return fmt.Sprintf("fragColor%d", idx-nv-1)
+			return "fragColor" + strconv.Itoa(idx-nv-1)
 		}
 	}
-	return fmt.Sprintf("l%d", idx)
+	return "l" + strconv.Itoa(idx)
 }
 
 func (w *pipeWriter) lvalueType(top, b *shaderir.Block, e shaderir.Expr, stage string, fn *shaderir.Func) (shaderir.Type, bool) {
@@ -1221,11 +1222,11 @@ func (w *pipeWriter) emitBlock(top, b *shaderir.Block, level int, stage string, 
 	if b == nil {
 		return nil
 	}
-	indent := strings.Repeat("\t", level)
-	var lines []string
+	indent := indentTabs(level)
+	lines := make([]string, 0, len(b.LocalVars)+len(b.Stmts))
 	for i, lt := range b.LocalVars {
 		if lt.Main != shaderir.None && !isHandleType(lt) {
-			lines = append(lines, w.emitInitLocal(indent, fmt.Sprintf("l%d", b.LocalVarIndexOffset+i), lt, true)...)
+			lines = append(lines, w.emitInitLocal(indent, "l"+strconv.Itoa(b.LocalVarIndexOffset+i), lt, true)...)
 		}
 	}
 	for _, s := range b.Stmts {
@@ -1233,10 +1234,10 @@ func (w *pipeWriter) emitBlock(top, b *shaderir.Block, level int, stage string, 
 		case shaderir.ExprStmt:
 			if s.Exprs[0].Type == shaderir.Call && len(s.Exprs[0].Exprs) >= 4 && s.Exprs[0].Exprs[0].BuiltinFunc == shaderir.AtomicCompareExchangeWeak {
 				call := s.Exprs[0]
-				lines = append(lines, fmt.Sprintf("%satomicCompSwap(%s, %s, %s);", indent, w.emitExpr(call.Exprs[1], stage), w.emitExpr(call.Exprs[2], stage), w.emitExpr(call.Exprs[3], stage)))
+				lines = append(lines, indent+"atomicCompSwap("+w.emitExpr(call.Exprs[1], stage)+", "+w.emitExpr(call.Exprs[2], stage)+", "+w.emitExpr(call.Exprs[3], stage)+");")
 				break
 			}
-			lines = append(lines, fmt.Sprintf("%s%s;", indent, w.emitExpr(s.Exprs[0], stage)))
+			lines = append(lines, indent+w.emitExpr(s.Exprs[0], stage)+";")
 		case shaderir.BlockStmt:
 			lines = append(lines, indent+"{")
 			lines = append(lines, w.emitBlock(top, s.Blocks[0], level+1, stage, fn)...)
@@ -1259,9 +1260,9 @@ func (w *pipeWriter) emitBlock(top, b *shaderir.Block, level int, stage string, 
 				resName := w.typeStr(shaderir.AtomicCompareExchangeResultType(scalar))
 				lines = append(lines,
 					indent+"{",
-					fmt.Sprintf("%s\t%s nsgo_cmp = %s;", indent, scalarStr, w.emitExpr(call.Exprs[2], stage)),
-					fmt.Sprintf("%s\t%s nsgo_orig = atomicCompSwap(%s, nsgo_cmp, %s);", indent, scalarStr, w.emitExpr(call.Exprs[1], stage), w.emitExpr(call.Exprs[3], stage)),
-					fmt.Sprintf("%s\t%s = %s(nsgo_orig, nsgo_orig == nsgo_cmp);", indent, w.emitExpr(s.Exprs[0], stage), resName),
+					indent+"\t"+scalarStr+" nsgo_cmp = "+w.emitExpr(call.Exprs[2], stage)+";",
+					indent+"\t"+scalarStr+" nsgo_orig = atomicCompSwap("+w.emitExpr(call.Exprs[1], stage)+", nsgo_cmp, "+w.emitExpr(call.Exprs[3], stage)+");",
+					indent+"\t"+w.emitExpr(s.Exprs[0], stage)+" = "+resName+"(nsgo_orig, nsgo_orig == nsgo_cmp);",
 					indent+"}",
 				)
 				break
@@ -1275,13 +1276,13 @@ func (w *pipeWriter) emitBlock(top, b *shaderir.Block, level int, stage string, 
 					lines = append(lines, indent+"{")
 					if lhs.Type == shaderir.Index {
 						lines = append(lines,
-							fmt.Sprintf("%s\tuint nsgo_idx = uint(%s);", indent, w.emitExpr(lhs.Exprs[1], stage)),
-							fmt.Sprintf("%s\t%s%s = %s;", indent, w.precisePrefix(lt), w.declVar(lt, "nsgo_val"), rhs),
+							indent+"\tuint nsgo_idx = uint("+w.emitExpr(lhs.Exprs[1], stage)+");",
+							indent+"\t"+w.precisePrefix(lt)+w.declVar(lt, "nsgo_val")+" = "+rhs+";",
 						)
-						dst := fmt.Sprintf("(%s)[nsgo_idx]", w.emitExpr(lhs.Exprs[0], stage))
+						dst := "(" + w.emitExpr(lhs.Exprs[0], stage) + ")[nsgo_idx]"
 						lines = append(lines, w.emitCopyTarget(indent+"\t", dst, "nsgo_val", lt, 0)...)
 					} else {
-						lines = append(lines, fmt.Sprintf("%s\t%s%s = %s;", indent, w.precisePrefix(lt), w.declVar(lt, "nsgo_val"), rhs))
+						lines = append(lines, indent+"\t"+w.precisePrefix(lt)+w.declVar(lt, "nsgo_val")+" = "+rhs+";")
 						dst := w.emitExpr(lhs, stage)
 						lines = append(lines, w.emitCopyTarget(indent+"\t", dst, "nsgo_val", lt, 0)...)
 					}
@@ -1289,13 +1290,13 @@ func (w *pipeWriter) emitBlock(top, b *shaderir.Block, level int, stage string, 
 					break
 				}
 			}
-			lines = append(lines, fmt.Sprintf("%s%s = %s;", indent, w.emitExpr(s.Exprs[0], stage), w.emitExpr(s.Exprs[1], stage)))
+			lines = append(lines, indent+w.emitExpr(s.Exprs[0], stage)+" = "+w.emitExpr(s.Exprs[1], stage)+";")
 		case shaderir.Init:
 			if t := w.localType(top, b, s.InitIndex, stage, fn); t.Main != shaderir.None && !isHandleType(t) {
 				lines = append(lines, w.emitInitLocal(indent, w.localName(stage, s.InitIndex), t, false)...)
 			}
 		case shaderir.If:
-			lines = append(lines, fmt.Sprintf("%sif (%s) {", indent, w.emitExpr(s.Exprs[0], stage)))
+			lines = append(lines, indent+"if ("+w.emitExpr(s.Exprs[0], stage)+") {")
 			lines = append(lines, w.emitBlock(top, s.Blocks[0], level+1, stage, fn)...)
 			if len(s.Blocks) > 1 {
 				lines = append(lines, indent+"} else {")
@@ -1319,8 +1320,7 @@ func (w *pipeWriter) emitBlock(top, b *shaderir.Block, level int, stage string, 
 				endStr = glslConstLit(s.ForEnd, s.ForVarType.Main == shaderir.Uint)
 			}
 			deltaStr := glslConstLit(s.ForDelta, s.ForVarType.Main == shaderir.Uint)
-			lines = append(lines, fmt.Sprintf("%sfor (%s = %s; %s %s %s; %s += %s) {",
-				indent, w.declVar(s.ForVarType, v), initStr, v, opString(s.ForOp), endStr, v, deltaStr))
+			lines = append(lines, indent+"for ("+w.declVar(s.ForVarType, v)+" = "+initStr+"; "+v+" "+opString(s.ForOp)+" "+endStr+"; "+v+" += "+deltaStr+") {")
 			lines = append(lines, w.emitBlock(top, s.Blocks[0], level+1, stage, fn)...)
 			lines = append(lines, indent+"}")
 		case shaderir.Continue:
@@ -1334,14 +1334,14 @@ func (w *pipeWriter) emitBlock(top, b *shaderir.Block, level int, stage string, 
 				lines = append(lines, indent+"return;")
 			case "fragment":
 				if len(s.Exprs) > 0 {
-					lines = append(lines, fmt.Sprintf("%sfragColor = %s;", indent, w.emitExpr(s.Exprs[0], stage)))
+					lines = append(lines, indent+"fragColor = "+w.emitExpr(s.Exprs[0], stage)+";")
 				}
 				lines = append(lines, indent+"return;")
 			default:
 				if len(s.Exprs) == 0 {
 					lines = append(lines, indent+"return;")
 				} else {
-					lines = append(lines, fmt.Sprintf("%sreturn %s;", indent, w.emitExpr(s.Exprs[0], stage)))
+					lines = append(lines, indent+"return "+w.emitExpr(s.Exprs[0], stage)+";")
 				}
 			}
 		case shaderir.Discard:
@@ -1358,11 +1358,11 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, stage string) string {
 	case shaderir.LocalVariable:
 		return w.localName(stage, e.Index)
 	case shaderir.BindingVariable:
-		return fmt.Sprintf("B%d", e.Index)
+		return "B" + strconv.Itoa(e.Index)
 	case shaderir.PrivateVariable:
-		return fmt.Sprintf("P%d", e.Index)
+		return "P" + strconv.Itoa(e.Index)
 	case shaderir.WorkgroupVariable:
-		return fmt.Sprintf("W%d", e.Index)
+		return "W" + strconv.Itoa(e.Index)
 	case shaderir.BuiltinInput:
 		switch shaderir.StageBuiltin(e.Index) {
 		case shaderir.BuiltinVertexIndex:
@@ -1400,9 +1400,9 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, stage string) string {
 		for i, a := range e.Exprs {
 			args[i] = w.emitExpr(a, stage)
 		}
-		return fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
+		return name + "(" + strings.Join(args, ", ") + ")"
 	case shaderir.Unary:
-		return fmt.Sprintf("(%s%s)", opString(e.Op), w.emitExpr(e.Exprs[0], stage))
+		return "(" + opString(e.Op) + w.emitExpr(e.Exprs[0], stage) + ")"
 	case shaderir.Binary:
 		if w.computeIntImmZero && (e.Op == shaderir.Add || e.Op == shaderir.Sub) {
 			lhs, rhs := e.Exprs[0], e.Exprs[1]
@@ -1414,28 +1414,28 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, stage string) string {
 					if rhs.Unsigned {
 						z = "nsgo_zu"
 					}
-					return fmt.Sprintf("(%s %s (%s + %s))", w.emitExpr(lhs, stage), opString(e.Op), w.emitExpr(rhs, stage), z)
+					return "(" + w.emitExpr(lhs, stage) + " " + opString(e.Op) + " (" + w.emitExpr(rhs, stage) + " + " + z + "))"
 				}
 				z := "int(nsgo_zu)"
 				if lhs.Unsigned {
 					z = "nsgo_zu"
 				}
-				return fmt.Sprintf("((%s + %s) %s %s)", w.emitExpr(lhs, stage), z, opString(e.Op), w.emitExpr(rhs, stage))
+				return "((" + w.emitExpr(lhs, stage) + " + " + z + ") " + opString(e.Op) + " " + w.emitExpr(rhs, stage) + ")"
 			}
 		}
-		return fmt.Sprintf("(%s %s %s)", w.emitExpr(e.Exprs[0], stage), opString(e.Op), w.emitExpr(e.Exprs[1], stage))
+		return "(" + w.emitExpr(e.Exprs[0], stage) + " " + opString(e.Op) + " " + w.emitExpr(e.Exprs[1], stage) + ")"
 	case shaderir.Selection:
-		return fmt.Sprintf("((%s) ? (%s) : (%s))", w.emitExpr(e.Exprs[0], stage), w.emitExpr(e.Exprs[1], stage), w.emitExpr(e.Exprs[2], stage))
+		return "((" + w.emitExpr(e.Exprs[0], stage) + ") ? (" + w.emitExpr(e.Exprs[1], stage) + ") : (" + w.emitExpr(e.Exprs[2], stage) + "))"
 	case shaderir.FieldSelector:
 		base := w.emitExpr(e.Exprs[0], stage)
 		switch m := e.Exprs[1]; m.Type {
 		case shaderir.SwizzlingExpr:
-			return fmt.Sprintf("(%s).%s", base, m.Swizzling)
+			return "(" + base + ")." + m.Swizzling
 		case shaderir.StructMember:
-			return fmt.Sprintf("(%s).M%d", base, m.Index)
+			return "(" + base + ").M" + strconv.Itoa(m.Index)
 		}
 	case shaderir.Index:
-		return fmt.Sprintf("(%s)[%s]", w.emitExpr(e.Exprs[0], stage), w.emitExpr(e.Exprs[1], stage))
+		return "(" + w.emitExpr(e.Exprs[0], stage) + ")[" + w.emitExpr(e.Exprs[1], stage) + "]"
 	case shaderir.Call:
 		callee := e.Exprs[0]
 		if callee.Type == shaderir.FunctionExpr {
@@ -1450,13 +1450,13 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, stage string) string {
 					}
 					args = append(args, w.emitExpr(e.Exprs[i+1], stage))
 				}
-				return fmt.Sprintf("%s(%s)", specializedFuncName(callee.Index, bindings), strings.Join(args, ", "))
+				return specializedFuncName(callee.Index, bindings) + "(" + strings.Join(args, ", ") + ")"
 			}
 			args := make([]string, len(e.Exprs)-1)
 			for i, a := range e.Exprs[1:] {
 				args[i] = w.emitExpr(a, stage)
 			}
-			return fmt.Sprintf("F%d(%s)", callee.Index, strings.Join(args, ", "))
+			return "F" + strconv.Itoa(callee.Index) + "(" + strings.Join(args, ", ") + ")"
 		}
 		switch callee.BuiltinFunc {
 		case shaderir.TextureSample:
@@ -1606,9 +1606,9 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, stage string) string {
 			var cc compileContext
 			if callee.BuiltinFunc == shaderir.Dfdy || callee.BuiltinFunc == shaderir.DfdyCoarse || callee.BuiltinFunc == shaderir.DfdyFine {
 				// The window's y counts up, whereas WGSL's counts down, unless the vertex stage mirrored it.
-				return fmt.Sprintf("(%s(%s) * (%s < 0 ? 1.0 : -1.0))", cc.builtinFuncString(callee.BuiltinFunc), strings.Join(args, ", "), RowsUniform)
+				return "(" + cc.builtinFuncString(callee.BuiltinFunc) + "(" + strings.Join(args, ", ") + ") * (" + RowsUniform + " < 0 ? 1.0 : -1.0))"
 			}
-			return fmt.Sprintf("%s(%s)", cc.builtinFuncString(callee.BuiltinFunc), strings.Join(args, ", "))
+			return cc.builtinFuncString(callee.BuiltinFunc) + "(" + strings.Join(args, ", ") + ")"
 		}
 	}
 	return "0"
@@ -1660,13 +1660,13 @@ func glslConstLit(c constant.Value, unsigned bool) string {
 	case constant.Int:
 		if unsigned {
 			v, _ := constant.Uint64Val(c)
-			return fmt.Sprintf("%du", v)
+			return strconv.FormatUint(v, 10) + "u"
 		}
 		v, _ := constant.Int64Val(c)
-		return fmt.Sprintf("%d", v)
+		return strconv.FormatInt(v, 10)
 	case constant.Float:
 		f, _ := constant.Float64Val(c)
-		s := fmt.Sprintf("%g", f)
+		s := strconv.FormatFloat(f, 'g', -1, 64)
 		if !strings.ContainsAny(s, ".eE") {
 			s += ".0"
 		}

@@ -5,6 +5,7 @@ package spirv
 import (
 	"encoding/binary"
 	"fmt"
+	"strconv"
 
 	"github.com/nsgo-dev/nsgo/internal/shaderir"
 )
@@ -178,6 +179,10 @@ func newBuilder(p *shaderir.Program) *builder {
 		nextID:       1,
 		capsAdded:    map[uint32]bool{},
 		extsAdded:    map[string]bool{},
+		debugNames:   make([]uint32, 0, 32),
+		annotations:  make([]uint32, 0, 64),
+		typesGlobals: make([]uint32, 0, 128),
+		functions:    make([]uint32, 0, 256),
 		vecTypes:     map[vecTypeKey]uint32{},
 		matTypes:     map[matTypeKey]uint32{},
 		ptrTypes:     map[ptrTypeKey]uint32{},
@@ -193,8 +198,8 @@ func newBuilder(p *shaderir.Program) *builder {
 		nullConsts:   map[uint32]uint32{},
 		ifaceSeen:    map[uint32]bool{},
 		builtinVars:  map[shaderir.StageBuiltin]uint32{},
-		funcIDs:      map[int]uint32{},
-		funcByIdx:    map[int]*shaderir.Func{},
+		funcIDs:      make(map[int]uint32, len(p.Funcs)),
+		funcByIdx:    make(map[int]*shaderir.Func, len(p.Funcs)),
 	}
 	for i := range p.Funcs {
 		b.funcByIdx[p.Funcs[i].Index] = &p.Funcs[i]
@@ -226,29 +231,26 @@ func (b *builder) addExtension(name string) {
 		return
 	}
 	b.extsAdded[name] = true
-	emitOp(&b.extensions, opExtension, encodeString(name)...)
+	b.extensions = append(b.extensions, encodeWord(opExtension, 1+encodedStringWords(name)))
+	b.extensions = appendEncodedString(b.extensions, name)
 }
 
 func (b *builder) addName(id uint32, name string) {
 	if name == "" {
 		return
 	}
-	words := append([]uint32{id}, encodeString(name)...)
-	emitOp(&b.debugNames, opName, words...)
+	b.debugNames = append(b.debugNames, encodeWord(opName, 2+encodedStringWords(name)), id)
+	b.debugNames = appendEncodedString(b.debugNames, name)
 }
 
 func (b *builder) addDecorate(target uint32, dec uint32, lits ...uint32) {
-	args := make([]uint32, 0, 2+len(lits))
-	args = append(args, target, dec)
-	args = append(args, lits...)
-	emitOp(&b.annotations, opDecorate, args...)
+	b.annotations = append(b.annotations, encodeWord(opDecorate, 3+len(lits)), target, dec)
+	b.annotations = append(b.annotations, lits...)
 }
 
 func (b *builder) addMemberDecorate(structID uint32, member uint32, dec uint32, lits ...uint32) {
-	args := make([]uint32, 0, 3+len(lits))
-	args = append(args, structID, member, dec)
-	args = append(args, lits...)
-	emitOp(&b.annotations, opMemberDecorate, args...)
+	b.annotations = append(b.annotations, encodeWord(opMemberDecorate, 4+len(lits)), structID, member, dec)
+	b.annotations = append(b.annotations, lits...)
 }
 
 func (b *builder) addInterface(varID uint32) {
@@ -297,7 +299,7 @@ func (b *builder) compileCompute(entry string, ws [3]uint32) error {
 		ordered = append(ordered, f)
 		id := b.allocID()
 		b.funcIDs[f.Index] = id
-		b.addName(id, fmt.Sprintf("F%d", f.Index))
+		b.addName(id, "F"+strconv.Itoa(f.Index))
 	}
 
 	// Emit helper functions in dependency order.
@@ -353,7 +355,7 @@ func (b *builder) declareBindings() error {
 			emitOp(&b.typesGlobals, opVariable, ptrID, varID, storageClassUniform)
 			b.addDecorate(varID, decorDescriptorSet, bind.Group)
 			b.addDecorate(varID, decorBinding, bind.Binding)
-			b.addName(varID, fmt.Sprintf("B%d", i))
+			b.addName(varID, "B"+strconv.Itoa(i))
 			b.addInterface(varID)
 			b.bindingVars[i] = bindingVar{
 				varID:        varID,
@@ -380,7 +382,7 @@ func (b *builder) declareBindings() error {
 			if readOnly {
 				b.addDecorate(varID, decorNonWritable)
 			}
-			b.addName(varID, fmt.Sprintf("B%d", i))
+			b.addName(varID, "B"+strconv.Itoa(i))
 			b.addInterface(varID)
 			b.bindingVars[i] = bindingVar{
 				varID:        varID,
@@ -403,7 +405,7 @@ func (b *builder) declareBindings() error {
 			emitOp(&b.typesGlobals, opVariable, ptrID, varID, storageClassUniformConstant)
 			b.addDecorate(varID, decorDescriptorSet, bind.Group)
 			b.addDecorate(varID, decorBinding, bind.Binding)
-			b.addName(varID, fmt.Sprintf("B%d", i))
+			b.addName(varID, "B"+strconv.Itoa(i))
 			b.addInterface(varID)
 			b.bindingVars[i] = bindingVar{
 				varID:        varID,
@@ -424,7 +426,7 @@ func (b *builder) declareBindings() error {
 			} else if bind.StorageAccess == shaderir.StorageAccessRead {
 				b.addDecorate(varID, decorNonWritable)
 			}
-			b.addName(varID, fmt.Sprintf("B%d", i))
+			b.addName(varID, "B"+strconv.Itoa(i))
 			b.addInterface(varID)
 			b.bindingVars[i] = bindingVar{
 				varID:        varID,
@@ -440,7 +442,7 @@ func (b *builder) declareBindings() error {
 			emitOp(&b.typesGlobals, opVariable, ptrID, varID, storageClassUniformConstant)
 			b.addDecorate(varID, decorDescriptorSet, bind.Group)
 			b.addDecorate(varID, decorBinding, bind.Binding)
-			b.addName(varID, fmt.Sprintf("B%d", i))
+			b.addName(varID, "B"+strconv.Itoa(i))
 			b.addInterface(varID)
 			b.bindingVars[i] = bindingVar{
 				varID:        varID,
@@ -456,7 +458,7 @@ func (b *builder) declareBindings() error {
 			emitOp(&b.typesGlobals, opVariable, ptrID, varID, storageClassUniformConstant)
 			b.addDecorate(varID, decorDescriptorSet, bind.Group)
 			b.addDecorate(varID, decorBinding, bind.Binding)
-			b.addName(varID, fmt.Sprintf("B%d", i))
+			b.addName(varID, "B"+strconv.Itoa(i))
 			b.addInterface(varID)
 			b.bindingVars[i] = bindingVar{
 				varID:        varID,
@@ -483,7 +485,7 @@ func (b *builder) declarePrivates() error {
 		initID := b.constNull(tID)
 		varID := b.allocID()
 		emitOp(&b.typesGlobals, opVariable, ptrID, varID, storageClassPrivate, initID)
-		b.addName(varID, fmt.Sprintf("P%d", i))
+		b.addName(varID, "P"+strconv.Itoa(i))
 		b.addInterface(varID)
 		b.privateVars[i] = varID
 	}
@@ -500,7 +502,7 @@ func (b *builder) declareWorkgroups() error {
 		ptrID := b.ptrType(storageClassWorkgroup, tID)
 		varID := b.allocID()
 		emitOp(&b.typesGlobals, opVariable, ptrID, varID, storageClassWorkgroup)
-		b.addName(varID, fmt.Sprintf("W%d", i))
+		b.addName(varID, "W"+strconv.Itoa(i))
 		b.addInterface(varID)
 		b.wgVars[i] = varID
 	}
