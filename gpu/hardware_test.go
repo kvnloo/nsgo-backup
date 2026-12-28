@@ -1114,7 +1114,7 @@ func TestComputeOnlyDeviceRefusesDrawing(t *testing.T) {
 		}
 	}
 	t.Run("software", func(t *testing.T) {
-		sr := gpu.NewSoftwareRendererWithFeatures(1, 1, gpu.FormatUndefined, gpu.Features{Compute: true, StorageBuffers: true, ComputeOnly: true})
+		sr := gpu.NewSoftwareRendererFromConfig(1, 1, gpu.SoftwareRendererConfig{Features: &gpu.Features{Compute: true, StorageBuffers: true, ComputeOnly: true}})
 		t.Cleanup(sr.Close)
 		check(t, sr.Device(), sr.LastError)
 	})

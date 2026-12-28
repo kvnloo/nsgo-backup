@@ -1026,7 +1026,7 @@ func (d *Device) SupportsTexture3D() bool {
 // SurfaceFormat returns the swapchain's negotiated color texture format.
 func (d *Device) SurfaceFormat() TextureFormat { return d.surfaceFormat }
 
-// SurfaceSampleCount returns the swapchain's resolved MSAA sample count, 1 or 4: 4 only when ViewProps.SampleCount, or NewSoftwareRendererWithConfig's sampleCount, is 4, Features().MSAA4x holds and the platform gave the view 4; a HardwareRenderer's is 1. A pipeline that draws into the swapchain's own attachment sets PipelineDesc.SampleCount to it.
+// SurfaceSampleCount returns the swapchain's resolved MSAA sample count, 1 or 4: 4 only when ViewProps.SampleCount, or SoftwareRendererConfig.SampleCount, is 4, Features().MSAA4x holds and the platform gave the view 4; a HardwareRenderer's is 1. A pipeline that draws into the swapchain's own attachment sets PipelineDesc.SampleCount to it.
 func (d *Device) SurfaceSampleCount() int { return max(d.surfaceSamples, 1) }
 
 // SurfaceColorSpace returns the swapchain's negotiated color space.

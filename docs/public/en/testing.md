@@ -223,6 +223,19 @@ Compute passes and `Device.ReadBuffer` run on the software renderer, on a `gpu.N
 
 Ray queries run in compute, vertex and fragment shaders on the software renderer and on Metal with Apple silicon, and in compute shaders on `gpu.NewComputeRenderer`'s Vulkan device where the GPU traces rays, where `Device.SupportsRayQuery()` reports true; `Device.SupportsHardwareRayQuery()` (`Features.RayQueryHardware`) further distinguishes dedicated ray-tracing hardware (Metal Apple9+, A17 Pro and M3+, and Vulkan) from shader-core traversal (Apple7/Apple8 and the software renderer). Build a `gpu.BLAS` from triangle buffers and a `gpu.TLAS` from its instances with the encoder's `BuildBLAS` and `BuildTLAS` (`RefitBLAS` and `RefitTLAS` after moving vertices or instances), bind the TLAS as a `BindingAccelerationStructure`, and trace it in WGSL after `enable wgpu_ray_query;` with `ray_query`, `rayQueryInitialize`, `rayQueryProceed` and `rayQueryGetCommittedIntersection`. Elsewhere `SupportsRayQuery()` is false and creating a BLAS or TLAS, or a render or compute pipeline that uses ray queries, returns a `gpu.ErrUnsupported` error.
 
+`gpu.NewSoftwareRenderer` draws in pure Go, without a GPU. To test how your code does on a lesser device, `gpu.NewSoftwareRendererFromConfig` takes the swapchain's color and depth formats, its sample count, the device's features and the frames in flight together:
+
+```go
+r := gpu.NewSoftwareRendererFromConfig(256, 256, gpu.SoftwareRendererConfig{
+	ColorFormat: gpu.FormatRGBA16Float,
+	SampleCount: 4,
+	Features:    &gpu.Features{MSAA4x: true}, // no compute, no extended formats
+})
+defer r.Close()
+```
+
+A `SampleCount` of 4 needs `MSAA4x` in `Features`; without it the swapchain has one sample. `Device.SurfaceSampleCount` reports what it got.
+
 On a standalone `gpu.SoftwareRenderer`, readbacks and decoded texture sources arrive inline by default. With `SetPipelined(true)`, call the renderer's `WaitIdle` to receive them on your goroutine, as with `gpu.HardwareRenderer`. Closing the renderer or switching pipelining off also delivers pending results. A frame fence alone does not run callbacks.
 
 ## Widgets and Live Activities
