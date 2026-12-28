@@ -712,13 +712,13 @@ type App struct {
 	// granted are the permissions GrantPermission turned on, which on a target the test answers from then on (target.syncAnswers); notificationPress is how PressNotification and ChooseNotificationAction reach the app there, set once the test showed a notification in the platform's place.
 	granted           map[core.Permission]bool
 	notificationPress func(driver.Event)
-	// menus are the application menus the surfaces set, by tree, nil under a target; menuBar is the surface that sent one last, menuTree the one Menu came from (shownMenu), dockTree the one that set DockMenu and popupTree the one that shows PopupMenu, where choosing their items goes.
+	// menus are the application menus the surfaces set, by tree, nil under a target; menuOrder the surfaces that sent one, the last sent last, menuTree the one Menu came from (shownMenu), dockTree the one that set DockMenu and popupTree the one that shows PopupMenu, where choosing their items goes.
 	menus map[*core.Tree][]driver.MenuEntry
 	// Menu entries keep the handler IDs used by steps and automation.
 	menu      []driver.MenuEntry
 	dockMenu  []driver.MenuEntry
 	popupMenu []driver.MenuEntry
-	menuBar   *core.Tree
+	menuOrder []*core.Tree
 	menuTree  *core.Tree
 	dockTree  *core.Tree
 	popupTree *core.Tree
