@@ -38,7 +38,7 @@ Under `-target`, `nsgotest.VerticalBarEdge` pins just the edge without changing 
 | `state:<state>` | A view or canvas node in `disabled`, `enabled`, `selected`, `unselected`, `expanded`, `collapsed`, `checked`, `unchecked`, `mixed`, `busy` or `current` state |
 | anything else | A test ID (or canvas node `ID`), else a label, else a whole text |
 
-`label:`, `text:` and a role's name take `/regexp/flags`. `a >> b` looks for `b` inside `a`, and `>> nth=<i>` keeps one match; an empty selector or part fails. `SpanStyle` and `Span` name a span by its `core.Span.TestID` (`id:<TestID>` or bare) before its text. A step fails the test when its selector matches no view, more than one, or a disabled one, and prints the view tree. It passes over matches no touch reaches, such as those on a page that is sliding away, as long as another one is left.
+`label:`, `text:` and a role's name take `/regexp/flags`. `a >> b` looks for `b` inside `a`, and `>> nth=<i>` keeps one match; an empty selector or part fails. `SpanStyle` and `Span` name a span by its `core.Span.TestID` (`id:<TestID>` or bare) before its text. A step fails the test when its selector matches no view, more than one, or a disabled one, and prints the view tree. It passes over views no touch reaches, such as those on a page that is sliding away, as long as another match leads to a view it can act on.
 
 After an action, check its intended result. In `TestAdd`, scope the wait to the list because the draft already contains “Milk”. When a view keeps its ID but changes value, compare its text or wait for the expected state. For a dismissal, use `WaitForGone` on a view that was present.
 
