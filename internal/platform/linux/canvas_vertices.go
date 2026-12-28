@@ -52,10 +52,7 @@ func (p *canvasPlayer) vertices(op *driver.DrawOp) {
 	if whole.Width == 0 {
 		return
 	}
-	// drawImage draws a picture's rows as far apart as its columns.
-	pixels := whole.Pixels(ctm)
-	pixels[2], pixels[3] = pixels[2]*whole.ScaleY/whole.ScaleX, pixels[3]*whole.ScaleY/whole.ScaleX
-	part := whole.Part(pixels, view)
+	part := whole.Part(whole.Pixels(ctm), view)
 	// Cairo places a scaled picture's pixels in fixed point from its corner, so the surface keeps the whole raster's corner and stays empty up to the part, unless that is too much.
 	left, top := 0, 0
 	if !whole.Capped() {
@@ -72,7 +69,7 @@ func (p *canvasPlayer) vertices(op *driver.DrawOp) {
 	part.Pix, part.Stride, part.BGRA = rows[(part.Top-top)*stride+(part.Left-left)*4:], stride, true
 	canvasmesh.Draw(part, p.drawing, op, texture)
 	cairoSurfaceMarkDirty(surf)
-	p.drawImagePart(op, surf, whole.Width, driver.Size{Width: driver.Points(op.W), Height: driver.Points(op.H)}, left, top)
+	p.drawImagePart(op, surf, whole.Width, whole.Height, driver.Size{Width: driver.Points(op.W), Height: driver.Points(op.H)}, left, top)
 }
 
 // shownPixels returns the pixels, in the space ctm maps to, where what the context draws now shows: those its clip leaves and, with a shadow, those the shadow falls from.

@@ -1032,14 +1032,14 @@ func (p *canvasPlayer) image(op *driver.DrawOp) {
 		return
 	}
 	var surf uintptr
-	var picWidth int
+	var pw, ph int
 	var nat driver.Size
 	if imgSrc.Offscreen != nil {
 		e := p.offscreenSurface(imgSrc.Offscreen)
 		if e == nil || e.surface == 0 {
 			return
 		}
-		surf, picWidth, nat = e.tinted(op), e.width, offscreenPoints(*imgSrc, e)
+		surf, pw, ph, nat = e.tinted(op), e.width, e.height, offscreenPoints(*imgSrc, e)
 		if surf == 0 {
 			return
 		}
@@ -1053,21 +1053,21 @@ func (p *canvasPlayer) image(op *driver.DrawOp) {
 		if surf == 0 {
 			return
 		}
-		picWidth, nat = s.pic.width, natural(s)
+		pw, ph, nat = s.pic.width, s.pic.height, natural(s)
 	}
-	p.drawImage(op, surf, picWidth, nat)
+	p.drawImage(op, surf, pw, ph, nat)
 }
 
-// drawImage draws surf, picWidth pixels wide and nat points in size, as op
+// drawImage draws surf, pw by ph pixels and nat points in size, as op
 // places it.
-func (p *canvasPlayer) drawImage(op *driver.DrawOp, surf uintptr, picWidth int, nat driver.Size) {
-	p.drawImagePart(op, surf, picWidth, nat, 0, 0)
+func (p *canvasPlayer) drawImage(op *driver.DrawOp, surf uintptr, pw, ph int, nat driver.Size) {
+	p.drawImagePart(op, surf, pw, ph, nat, 0, 0)
 }
 
 // drawImagePart draws as drawImage does a picture of which surf holds only
 // the pixels from column left, row top on.
-func (p *canvasPlayer) drawImagePart(op *driver.DrawOp, surf uintptr, picWidth int, nat driver.Size, left, top int) {
-	if surf == 0 || picWidth <= 0 {
+func (p *canvasPlayer) drawImagePart(op *driver.DrawOp, surf uintptr, pw, ph int, nat driver.Size, left, top int) {
+	if surf == 0 || pw <= 0 || ph <= 0 {
 		return
 	}
 	f := func(v float32) float64 { return float64(v) }
@@ -1079,7 +1079,7 @@ func (p *canvasPlayer) drawImagePart(op *driver.DrawOp, surf uintptr, picWidth i
 	if op.X2 != 0 || op.Y2 != 0 {
 		sx, sy, sw, sh = f(op.X1), f(op.Y1), f(op.X2), f(op.Y2)
 	}
-	if sw <= 0 || sh <= 0 || nat.Width <= 0 {
+	if sw <= 0 || sh <= 0 || nat.Width <= 0 || nat.Height <= 0 {
 		return
 	}
 	cr := p.cr
@@ -1093,8 +1093,7 @@ func (p *canvasPlayer) drawImagePart(op *driver.DrawOp, surf uintptr, picWidth i
 		cairoScale(cr, w/sw, h/sh)
 		cairoTranslate(cr, -sx, -sy)
 		// The picture's pixels in the image's points.
-		k := float64(nat.Width) / float64(picWidth)
-		cairoScale(cr, k, k)
+		cairoScale(cr, float64(nat.Width)/float64(pw), float64(nat.Height)/float64(ph))
 		setPictureSourceAt(cr, surf, op.Sampling(), float64(left), float64(top))
 		// Pad edge texels so bilinear scaling does not blend with transparent
 		// pixels outside the source surface; the clip above bounds the draw.
