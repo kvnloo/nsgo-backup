@@ -230,3 +230,8 @@ func TestWebNodeRenderProcessGoneJava(t *testing.T) {
 		t.Errorf("WebNode.java's GONE_DOMAIN is not %q", webProcessGoneDomain)
 	}
 }
+
+// TestWebNodeHoldsItsLoadsToItsHostsJava has WebNode.java load, on the JVM, what Go's check (TestFilterWebHosts) refuses or never sees: WebHostsCheck asserts that the view loads none of it, reports each refusal, and still loads what the hosts allow.
+func TestWebNodeHoldsItsLoadsToItsHostsJava(t *testing.T) {
+	runJavaAlgorithm(t, "weberror", "WebHostsCheck", nil, "WebNode", "WebMedia", "WebDownload", "Protocol", "NativeStateStore")
+}

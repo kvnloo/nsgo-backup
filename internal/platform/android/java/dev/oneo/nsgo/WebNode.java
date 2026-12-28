@@ -286,14 +286,14 @@ final class WebNode {
 
     /** Loads shown (or the app's own source when shown is empty or belongs to it) into the active WebView. */
     private void reloadShown(String shown) {
-        terminated = false;
         String target = shown != null ? shown : "";
         // The app's own source, its HTML above all, loads as the app loaded it; a page it went to loads by its URL.
         boolean own = target.isEmpty() || target.equals(loadedSrc) && loadedHTML.isEmpty()
                 || !loadedHTML.isEmpty() && (target.equals(loadedBaseURL) || target.startsWith("data:") || target.equals("about:blank"));
         if (own) {
             loadInternal(loadedSrc, loadedHTML, loadedBaseURL);
-        } else {
+        } else if (!refuses(target)) {
+            terminated = false;
             lastUrl = target;
             view.loadUrl(target);
         }
@@ -401,23 +401,35 @@ final class WebNode {
 
     /** Whether the page may go to url at the top level, as driver.WebConfig.Navigable says. */
     boolean navigable(String url) {
+        return navigable(url, false);
+    }
+
+    /** Whether the view may go to url at the top level, as driver.WebConfig.Navigable says for the page, or for source as SourceNavigable does for the app, whose own pages are not held to the schemes. */
+    private boolean navigable(String url, boolean source) {
         if (!restricted) return true;
         android.net.Uri uri = android.net.Uri.parse(url);
         String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
         switch (scheme) {
             case "about": case "data": case "blob":
+                if (source) return true;
                 for (String allowed : schemes) if (allowed.equals(scheme)) return true;
                 return false;
-            case "http": case "https": break;
+            case "http": case "https": return allowsHost(hosts, uri.getHost());
             default: return false;
         }
-        String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-        if (host.endsWith(".")) host = host.substring(0, host.length() - 1);
-        for (String p : hosts) {
-            p = p.toLowerCase(Locale.ROOT);
-            if (p.equals("*") || p.equals(host) || p.startsWith("*.") && host.endsWith(p.substring(1))) return true;
-        }
-        return false;
+    }
+
+    /** Whether the app may not load url itself, which is then reported, as nothing may before the config came. Go refuses the sources it sends (webhosts.go); WebView asks no one about a reload, a history step, a restored page or a page loaded again after its renderer process was gone, whose hosts may have narrowed since the page loaded. */
+    private boolean refuses(String url) {
+        if (configured && navigable(url, true)) return false;
+        reportRefused(url);
+        return true;
+    }
+
+    /** Reports a navigation the config refuses, as driver.RefusedNavigation says it. */
+    private void reportRefused(String url) {
+        reporter.error("nsgo: the web view may not navigate to " + url + " (the webview capability's hosts or schemes)",
+                new Navigation(url, "", false, false, false), "", 0);
     }
 
     private final class Client extends WebViewClient {
@@ -436,8 +448,7 @@ final class WebNode {
             if (!request.isForMainFrame()) return false;
             String url = request.getUrl().toString();
             if (navigable(url)) return false;
-            reporter.error("nsgo: the web view may not navigate to " + url + " (the webview capability's hosts or schemes)",
-                    new Navigation(url, "", false, false, false), "", 0);
+            reportRefused(url);
             return true;
         }
 
@@ -865,6 +876,8 @@ final class WebNode {
 
     private boolean restoreCheckpoint(NativeStateStore.WebCheckpoint cp) {
         if (cp == null || !(cp.savedState instanceof Bundle)) return false;
+        // Restoring loads the page saved, so one refused leaves the source to load instead.
+        if (restricted && (cp.url.isEmpty() || refuses(cp.url))) return false;
         try {
             WebBackForwardList list = view.restoreState((Bundle) cp.savedState);
             return list != null && list.getSize() > 0;
@@ -875,14 +888,15 @@ final class WebNode {
 
     /** Loads a source, the config's or Ref.Load's, which leaves the config's alone and resets the renderer-recovery guard. */
     private void load(String src, String html, String baseURL) {
+        if (!loadInternal(src, html, baseURL)) return;
         recovering = false;
-        terminated = false;
         lastUrl = "";
-        loadInternal(src, html, baseURL);
     }
 
-    /** Loads a source into the current WebView without resetting recovering, so auto-reload after termination keeps its loop guard. */
-    private void loadInternal(String src, String html, String baseURL) {
+    /** Loads a source into the current WebView without resetting recovering, so auto-reload after termination keeps its loop guard. Reports false, having changed nothing, for one the config refuses. */
+    private boolean loadInternal(String src, String html, String baseURL) {
+        String url = html.isEmpty() ? src : baseURL;
+        if ((!configured || !url.isEmpty()) && refuses(url)) return false;
         loadedSrc = src;
         loadedHTML = html;
         loadedBaseURL = baseURL;
@@ -918,6 +932,7 @@ final class WebNode {
             settings.setAllowFileAccess(src.startsWith("file:"));
             view.loadUrl(src, headers);
         }
+        return true;
     }
 
     private static boolean containsIgnoreCase(String s, String needle) {
@@ -962,15 +977,32 @@ final class WebNode {
             reloadShown(!current.isEmpty() ? current : lastUrl);
             return;
         }
-        view.reload();
+        if (!refuses(current)) view.reload();
+    }
+
+    /** Goes back (-1) or forward (1) in the view's history, unless the config refuses the entry there. */
+    private void step(int by) {
+        WebBackForwardList list = view.copyBackForwardList();
+        boolean refused = false;
+        for (int i = list.getCurrentIndex() + by; i >= 0 && i < list.getSize(); i += by) {
+            refused |= !navigable(list.getItemAtIndex(i).getUrl(), true);
+        }
+        if (refused) {
+            // goBack and goForward skip entries made without a user's touch, perhaps to one refused: this goes to the next alone.
+            if (!refuses(list.getItemAtIndex(list.getCurrentIndex() + by).getUrl())) view.goBackOrForward(by);
+        } else if (by < 0) {
+            view.goBack();
+        } else {
+            view.goForward();
+        }
     }
 
     /** Does a core.WebCommand, with value for messages and scripts, and for WebLoad the source's URL, with its HTML and base URL. */
     void command(int command, String value, String loadHTML, String loadBaseURL) {
         switch (command) {
             case Protocol.WEB_RELOAD: reload(); break;
-            case Protocol.WEB_GO_BACK: view.goBack(); break;
-            case Protocol.WEB_GO_FORWARD: view.goForward(); break;
+            case Protocol.WEB_GO_BACK: step(-1); break;
+            case Protocol.WEB_GO_FORWARD: step(1); break;
             case Protocol.WEB_STOP_LOADING: view.stopLoading(); break;
             // Go writes the script dispatching a message as the value.
             case Protocol.WEB_POST_MESSAGE:

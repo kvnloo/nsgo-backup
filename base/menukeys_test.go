@@ -138,6 +138,26 @@ func TestMenuHeldToItsRoom(t *testing.T) {
 	}
 }
 
+// TestMenuWithinWindow shortens an item longer than a narrow window, whose margins the menu keeps.
+func TestMenuWithinWindow(t *testing.T) {
+	for _, align := range []core.Align{core.AlignStart, core.AlignEnd} {
+		app := nsgotest.Start(t, func(*core.Scope) core.Node {
+			return core.View{Style: core.Style{AlignItems: align}, Children: []core.Node{
+				base.Menu{TestID: "menu", Margin: 8, Trigger: core.Text{Content: "Queries"}, Children: []core.Node{
+					base.MenuItem{Style: core.Style{Direction: core.Row}, Label: "Long", Children: []core.Node{
+						core.Text{Content: "SELECT * FROM api_events WHERE timestamp > NOW() - INTERVAL '1' DAY", MaxLines: 1, Style: core.Style{FlexShrink: core.Shrink(1)}},
+					}},
+				}},
+			}}
+		}, nsgotest.Size(240, 300))
+		app.Press("id:menu")
+		menu, item := app.Find("role:menu").Bounds(), app.Find("role:menuitem Long").Bounds()
+		if menu.Origin.X != 8 || menu.Size.Width != 224 || item.Origin.X < 8 || item.Origin.X+item.Size.Width > 232 {
+			t.Errorf("aligned %v: the menu at %v and its item at %v leave [8, 232]", align, menu, item)
+		}
+	}
+}
+
 // A menu whose trigger sits low opens above it, whole, where it fits
 // there: the side is picked at its natural height, not the room below.
 func TestMenuOpensWhereItFitsWhole(t *testing.T) {

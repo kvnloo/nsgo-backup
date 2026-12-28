@@ -53,6 +53,12 @@ final class InputField extends EditText {
         /** Offers an IME's Return to the keymap; null is a software action or committed newline. */
         boolean keyBinding(KeyEvent event);
 
+        /**
+         * Offers a hardware key the field passes on (Tab or Shift+Tab on a single line, and F1–F24, outside an input
+         * method composition) to the views around the field before EditText or Tab sees it.
+         */
+        default boolean passKey(KeyEvent event) { return false; }
+
         /** The caret is at (x, y), w by h, in points in the field's parent. */
         void caret(float x, float y, float w, float h);
 
@@ -215,6 +221,17 @@ final class InputField extends EditText {
             submitted();
             return true;
         });
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (listener != null && event != null && listener.passKey(event)) return true;
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** Whether this field passes key (with HardwareKeys modifier bits) to surrounding OnKeyDown listeners now. */
+    boolean passesKey(String key, int modifiers) {
+        return !disabled && HardwareKeys.inputPassesKey(key, modifiers, multiline, composing());
     }
 
     @Override
@@ -853,7 +870,14 @@ final class InputField extends EditText {
 
     /** Whether an input method composes text in the field now. */
     boolean composing() {
-        return inComposition;
+        return inComposition || hasComposingSpan(getText());
+    }
+
+    static boolean hasComposingSpan(Editable text) {
+        if (text == null) return false;
+        int start = BaseInputConnection.getComposingSpanStart(text);
+        int end = BaseInputConnection.getComposingSpanEnd(text);
+        return start >= 0 && end >= 0 && start != end;
     }
 
     /**

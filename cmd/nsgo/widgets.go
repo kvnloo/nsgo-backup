@@ -783,7 +783,7 @@ func addIOSWidgets(ctx context.Context, p *project, app string, simulator bool) 
 		widgetGroupKey:               p.appGroup(),
 		"CFBundleSupportedPlatforms": []any{platform},
 		"MinimumOSVersion":           "15.0",
-		"UIDeviceFamily":             []any{int64(1), int64(2)},
+		"UIDeviceFamily":             p.IOSDeviceFamilies(),
 	}
 	if simulator {
 		// The simulator's extension names its platform alone: the toolchain metadata is for the store's.

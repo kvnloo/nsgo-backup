@@ -790,6 +790,29 @@ func TestMiniGameSchedulesStartsOnTheRunningClock(t *testing.T) {
 	}
 }
 
+// TestMiniGameMovesAStartToItsTime schedules a sound on a stopped clock and runs it with a currentTime that the audio thread moves on by a render quantum at every read: the start still moves to its time on the running clock.
+func TestMiniGameMovesAStartToItsTime(t *testing.T) {
+	h := newAudioHarness(t)
+	h.do(1, loadData(make([]byte, 10)))
+	h.wait(1, driver.AudioLoaded)
+	ctx := h.api.Get("contexts").Index(0)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.a.handle(1, &driver.AudioRequest{Command: driver.AudioPlay, Playback: 1, Volume: 1, Rate: 1, StartAt: time.Now().Add(time.Second)})
+	voice := h.a.voices[0]
+	if !voice.clockPending {
+		t.Fatal("the start is not waiting for the clock")
+	}
+	js.Global().Get("Function").New("ctx", `let time = 0; Object.defineProperty(ctx, 'currentTime', { get: () => time += 128 / 48000 })`).Invoke(ctx)
+	h.a.updateClock()
+	if n := ctx.Get("sources").Length(); n != 2 {
+		t.Fatalf("%d sources started, want the first and the moved one", n)
+	}
+	if got, want := voice.source.Get("started").Index(0).Float(), h.a.clock.Time(voice.startAt); got != want {
+		t.Errorf("moved to %v, want %v: %.2f ms late", got, want, (got-want)*1000)
+	}
+}
+
 // TestMiniGameSoundFadesIn plays a voice with a FadeIn through a gain of its own between its source and its volume, which ramps from 0 to 1 from its start and, after a pause halfway, from halfway on; on a host whose AudioParam has no automation that gain holds 1.
 func TestMiniGameSoundFadesIn(t *testing.T) {
 	h := newAudioHarness(t)

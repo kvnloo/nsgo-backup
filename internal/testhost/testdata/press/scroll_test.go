@@ -180,6 +180,34 @@ func TestScrollIntoViewPageAndPress(t *testing.T) {
 	}
 }
 
+// Bringing a view into sight takes as many gestures as it is far, more than 30 here, before the step acts on it (#5173).
+func TestStepsReachAViewFarDown(t *testing.T) {
+	for _, step := range []string{"press", "scroll into view"} {
+		t.Run(step, func(t *testing.T) {
+			presses := 0
+			app := nsgotest.Start(t, func(*core.Scope) core.Node {
+				return core.Scroll{TestID: "page", Style: core.Style{Width: core.Pt(300), Height: core.Pt(300)}, Children: []core.Node{
+					core.View{Style: core.Style{Height: core.Pt(7700)}},
+					core.View{TestID: "bottom", Style: core.Style{Height: core.Pt(40)}, OnPress: func(core.PressEvent) { presses++ },
+						Children: []core.Node{core.Text{Content: "Save"}}},
+				}}
+			}, nsgotest.Size(300, 300))
+			if step == "press" {
+				app.Press("id:bottom")
+				if presses != 1 {
+					t.Fatalf("presses = %d, want 1 (page at %v)", presses, app.Find("id:page").Offset)
+				}
+				return
+			}
+			app.ScrollIntoView("id:bottom")
+			page, bottom := app.Find("id:page").WindowFrame(), app.Find("id:bottom").WindowFrame()
+			if bottom.Origin.Y < page.Origin.Y-1 || bottom.Origin.Y+bottom.Size.Height > page.Origin.Y+page.Size.Height+1 {
+				t.Fatalf("the view is at %+v, outside the page at %+v", bottom, page)
+			}
+		})
+	}
+}
+
 func TestScrollIntoViewNestedAndAlreadyVisible(t *testing.T) {
 	scrollIntoNestedView(t, nil)
 }

@@ -1066,15 +1066,22 @@ func (in *textInput) drawScrollBar(p *painter) {
 	}
 }
 
+// toSurface returns the transform from the view to the window the field was drawn with, or before its first paint the one of where it is laid out.
+func (in *textInput) toSurface() matrix {
+	if in.drawn {
+		return in.world
+	}
+	if in.v == nil {
+		return identity
+	}
+	b, _ := in.w.surfaceBounds(in.v)
+	return translation(float64(b.Origin.X), float64(b.Origin.Y))
+}
+
 // local returns client point at in the content box's points, through
 // the transform the view was drawn with.
 func (in *textInput) local(at driver.Point) (x, y float32) {
-	world := in.world
-	if !in.drawn {
-		b, _ := in.w.surfaceBounds(in.v)
-		world = translation(float64(b.Origin.X), float64(b.Origin.Y))
-	}
-	lx, ly := world.invert().apply(float64(at.X), float64(at.Y))
+	lx, ly := in.toSurface().invert().apply(float64(at.X), float64(at.Y))
 	c := in.config.Content.Origin
 	return float32(lx) - float32(c.X), float32(ly) - float32(c.Y)
 }
@@ -1412,7 +1419,11 @@ func (w *window) windowFocus(focused bool) {
 		}
 	}
 	if focused {
-		w.updateIME()
+		if !w.updateIME() && w.imeState.enabled {
+			w.awaitIME() // attached before the window had the keyboard
+		}
+	} else {
+		w.imeSettled()
 	}
 	if in := w.focusedField(); in != nil {
 		in.active = focused
@@ -1495,6 +1506,11 @@ func (w *window) updateIME() bool {
 	// A null context without flags detaches the IME; IACE_DEFAULT
 	// restores the window's own.
 	immAssociateContextEx.Call(w.hwnd, 0, flags)
+	if want {
+		w.awaitIME()
+	} else {
+		w.imeSettled()
+	}
 	return true
 }
 
@@ -1532,11 +1548,7 @@ func (w *window) placeIME() {
 		if x, y, h, ok = in.caretRect(); !ok {
 			return
 		}
-		world := in.world
-		if !in.drawn {
-			b, _ := w.surfaceBounds(in.v)
-			world = translation(float64(b.Origin.X), float64(b.Origin.Y))
-		}
+		world := in.toSurface()
 		c := in.config.Content.Origin
 		px := func(lx, ly float32) point {
 			gx, gy := world.apply(float64(lx)+float64(c.X), float64(ly)+float64(c.Y))
@@ -2242,10 +2254,24 @@ func (w *window) fieldDown(at driver.Point, clicks int, shift bool) bool {
 		if shift {
 			wp |= mkShift
 		}
-		lp := re.packLocalPoint(at)
 		re.suppressNotify++
 		// RichEdit scrolled to its old caret as it took the focus.
 		re.sendMessage(emSetScrollPos, 0, uintptr(unsafe.Pointer(&scroll)))
+		px, py, inMargin := re.pressLocalPoint(at)
+		lp := packPointLParam(px, py)
+		if inMargin && !shift && clicks <= 2 {
+			if s, e := re.getSel(); s != e {
+				// Collapse any active selection on the target line before forwarding
+				// the clamped press so RichEdit does not mistake a click in leading
+				// blank space for a drag-grab on an adjacent selected glyph.
+				rc := re.clientRect()
+				pt := point{X: px, Y: min(max(py, rc.Top), max(rc.Bottom-1, rc.Top))}
+				cp, _ := re.sendMessage(emCharFromPos, 0, uintptr(unsafe.Pointer(&pt)))
+				pos := max(int(int32(cp)), 0)
+				re.setSel(pos, pos)
+				re.sendMessage(emSetScrollPos, 0, uintptr(unsafe.Pointer(&scroll)))
+			}
+		}
 		switch {
 		case clicks <= 1:
 			re.sendMessage(wmLButtonDown, wp, lp)
@@ -2352,7 +2378,10 @@ func (w *window) fieldCursor() bool {
 	var at point
 	getCursorPos.Call(uintptr(unsafe.Pointer(&at)))
 	screenToClient.Call(w.hwnd, uintptr(unsafe.Pointer(&at)))
-	pt := w.point(at.X, at.Y)
+	return w.fieldCursorAt(w.point(at.X, at.Y))
+}
+
+func (w *window) fieldCursorAt(pt driver.Point) bool {
 	in := w.selecting
 	if in == nil {
 		in = w.fieldAt(pt)
@@ -2363,8 +2392,7 @@ func (w *window) fieldCursor() bool {
 	if in.re != nil && in.re.onSetCursor(pt) {
 		return true
 	}
-	ibeam, _, _ := loadCursorW.Call(0, idcIBeam)
-	setCursor.Call(ibeam)
+	setCursor.Call(systemCursor(driver.CursorText))
 	return true
 }
 
@@ -2891,9 +2919,8 @@ func (w *window) fieldContextMenu(at *driver.Point) bool {
 		cx, cy, h, _ := in.caretRect()
 		// One scrolled out of view opens it at the field's edge.
 		cx, cy = min(max(cx, 0), in.width), min(max(cy, -h), in.height-h)
-		world := in.world
 		c := in.config.Content.Origin
-		gx, gy := world.apply(float64(cx)+float64(c.X), float64(cy+h)+float64(c.Y))
+		gx, gy := in.toSurface().apply(float64(cx)+float64(c.X), float64(cy+h)+float64(c.Y))
 		x, y = int32(math.Round(gx*w.scale)), int32(math.Round(gy*w.scale))
 		page = driver.Point{X: driver.Points(gx), Y: driver.Points(gy)}
 		w.pressOutside(x, y)

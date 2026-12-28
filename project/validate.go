@@ -58,6 +58,8 @@ var (
 		"data": true, "about": true, "blob": true, "javascript": true, "asset": true, "x-apple-helpviewer": true,
 	}
 
+	iosDevices = []string{"iphone", "ipad"}
+
 	iosOrientations = []string{"portrait", "portrait_upside_down", "landscape_left", "landscape_right"}
 
 	linuxMainCategories = []string{"AudioVideo", "Audio", "Video", "Development", "Education", "Game", "Graphics", "Network", "Office", "Science", "Settings", "System", "Utility"}
@@ -322,6 +324,67 @@ func (c *Config) validateAppleMinimums() error {
 	return nil
 }
 
+// validateAppleDevices checks apple.devices: each device family once, at least one.
+func (c *Config) validateAppleDevices() error {
+	if c.Apple.Devices != nil && len(c.Apple.Devices) == 0 {
+		return errors.New("apple.devices is empty; list iphone, ipad or both, or leave it out for both")
+	}
+	for i, device := range c.Apple.Devices {
+		if !slices.Contains(iosDevices, device) {
+			return fmt.Errorf("apple.devices has %q; use iphone or ipad", device)
+		}
+		if slices.Index(c.Apple.Devices, device) < i {
+			return fmt.Errorf("apple.devices repeats %q", device)
+		}
+	}
+	return nil
+}
+
+// validateAppleInfo refuses the apple.info keys NSGo's packages write
+// themselves, which their Info.plist would otherwise hold twice, naming the
+// setting to use instead. A key only some projects' settings write is refused
+// only with those settings.
+func (c *Config) validateAppleInfo() error {
+	documents := slices.ContainsFunc(c.FileTypes, func(f FileType) bool { return f.On("macos") || f.On("ios") })
+	for _, k := range []struct {
+		key, setting string
+		written      bool
+	}{
+		{"CFBundleExecutable", "name", true},
+		{"CFBundleName", "name", true},
+		{"CFBundleIdentifier", "id", true},
+		{"CFBundleShortVersionString", "version", true},
+		{"CFBundleVersion", "build_number", true},
+		{"CFBundlePackageType", "", true},
+		{"CFBundleSupportedPlatforms", "", true},
+		{"NSHighResolutionCapable", "", true},
+		{"CADisableMinimumFrameDurationOnPhone", "", true},
+		{"WKApplication", "", true},
+		{"WKWatchOnly", "", true},
+		{"UIDeviceFamily", "apple.devices", true},
+		{"UIRequiresFullScreen", "apple.requires_full_screen", true},
+		{"UISupportedInterfaceOrientations~ipad", "apple.orientations", true},
+		{"UIApplicationSceneManifest", "apple.multiple_scenes", true},
+		{"UIApplicationSupportsMultipleScenes", "apple.multiple_scenes", true},
+		{"UIUserInterfaceStyle", "appearance", true},
+		{"NSRequiresAquaSystemAppearance", "appearance", c.Appearance == "light"},
+		{"LSApplicationCategoryType", "macos.category", c.MacOS.Category != ""},
+		{"CFBundleURLTypes", "url_schemes", len(c.URLSchemes) > 0},
+		{"CFBundleDocumentTypes", "file_types", documents},
+		{"NSSupportsLiveActivities", "live_activities", c.LiveActivities.Enabled},
+		{"NSSupportsLiveActivitiesFrequentUpdates", "live_activities.frequent_updates", c.LiveActivities.Enabled && c.LiveActivities.FrequentUpdates},
+	} {
+		if _, ok := c.Apple.Info[k.key]; !ok || !k.written {
+			continue
+		}
+		if k.setting == "" {
+			return fmt.Errorf("apple.info sets %s, which NSGo writes; leave it out", k.key)
+		}
+		return fmt.Errorf("apple.info sets %s, which NSGo writes; set %s instead", k.key, k.setting)
+	}
+	return nil
+}
+
 func (c *Config) validateIPadMultitasking() error {
 	seen := make(map[string]bool, len(c.Apple.Orientations))
 	for _, orientation := range c.Apple.Orientations {
@@ -336,14 +399,8 @@ func (c *Config) validateIPadMultitasking() error {
 	if !c.IOSRequiresFullScreen() && len(c.Apple.Orientations) > 0 && len(c.Apple.Orientations) < len(iosOrientations) {
 		return fmt.Errorf("nsgo.yaml: apple.requires_full_screen is false, so apple.orientations must list all four orientations, as an iPad app that multitasks supports each; leave it out to declare them all")
 	}
-	for _, k := range [][2]string{
-		{"UIRequiresFullScreen", "apple.requires_full_screen"},
-		{"UISupportedInterfaceOrientations~ipad", "apple.orientations"},
-		{"UIApplicationSupportsMultipleScenes", "apple.multiple_scenes"},
-	} {
-		if _, ok := c.Apple.Info[k[0]]; ok {
-			return fmt.Errorf("nsgo.yaml: apple.info sets %s, which the iOS package writes; set %s instead", k[0], k[1])
-		}
+	if len(c.Apple.Orientations) > 0 && !c.IOSSupports("ipad") {
+		return fmt.Errorf("nsgo.yaml: apple.orientations are an iPad's, which apple.devices leaves out; add ipad to it or remove apple.orientations")
 	}
 	return nil
 }
@@ -860,6 +917,9 @@ func (c *Config) validateShortcuts() error {
 	}
 	if _, ok := c.Apple.Info["UIApplicationShortcutItems"]; ok {
 		return errors.New("shortcuts and apple.info.UIApplicationShortcutItems both declare iOS static shortcuts")
+	}
+	if _, ok := c.Linux.Desktop["Actions"]; ok {
+		return errors.New("shortcuts and linux.desktop.Actions both declare Linux desktop actions")
 	}
 	seen := map[string]bool{}
 	for i := range c.Shortcuts {
@@ -2075,7 +2135,28 @@ func (c *Config) validateSteam() error {
 const (
 	androidRuntimeMinSDK    = 28
 	androidDefaultTargetSDK = 36
+	harmonyRuntimeMinSDK    = 20
+	harmonyTargetSDK        = 26
 )
+
+// HarmonyOrientations are the values harmonyos.orientation takes: HarmonyOS's own for module.json5's abilities[].orientation.
+var HarmonyOrientations = []string{
+	"unspecified",
+	"landscape",
+	"portrait",
+	"follow_recent",
+	"landscape_inverted",
+	"portrait_inverted",
+	"auto_rotation",
+	"auto_rotation_landscape",
+	"auto_rotation_portrait",
+	"auto_rotation_restricted",
+	"auto_rotation_landscape_restricted",
+	"auto_rotation_portrait_restricted",
+	"locked",
+	"auto_rotation_unspecified",
+	"follow_desktop",
+}
 
 // androidChannelName is a valid channel key in nsgo.yaml's android.channels.
 var androidChannelName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -2109,6 +2190,21 @@ func (c *Config) validateAndroid() error {
 	}
 	if a.ScreenOrientation != "" && !slices.Contains(AndroidScreenOrientations, a.ScreenOrientation) {
 		return fmt.Errorf("android.screen_orientation: %q is not one of %s", a.ScreenOrientation, strings.Join(AndroidScreenOrientations, ", "))
+	}
+	return nil
+}
+
+// validateHarmony checks harmonyos.min_sdk and harmonyos.orientation.
+func (c *Config) validateHarmony() error {
+	h := c.Harmonyos
+	if h.MinSDK < 0 || (h.MinSDK > 0 && h.MinSDK < harmonyRuntimeMinSDK) {
+		return fmt.Errorf("harmonyos.min_sdk: %d is below the HarmonyOS runtime floor %d", h.MinSDK, harmonyRuntimeMinSDK)
+	}
+	if h.MinSDK > harmonyTargetSDK {
+		return fmt.Errorf("harmonyos.min_sdk: %d exceeds the HarmonyOS target SDK %d", h.MinSDK, harmonyTargetSDK)
+	}
+	if h.Orientation != "" && !slices.Contains(HarmonyOrientations, h.Orientation) {
+		return fmt.Errorf("harmonyos.orientation: %q is not one of %s", h.Orientation, strings.Join(HarmonyOrientations, ", "))
 	}
 	return nil
 }

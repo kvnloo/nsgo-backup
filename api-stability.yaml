@@ -57,6 +57,7 @@ packages:
   nsgotest: stable
   project: stable
   screencapture: experimental
+  systemproxy: stable
   targets: stable
   toolplugin: stable
   ui: stable

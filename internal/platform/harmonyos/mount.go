@@ -69,6 +69,8 @@ type mounter struct {
 	// language is the app's language from driver.ItemDirection, used for any
 	// fallback dismissal action if an empty AlertConfig bypasses core.ShowAlert.
 	language string
+	// locale is the system's, which ArkUI shapes text in (hostFamily).
+	locale string
 	// cookieFilters tracks the filter of each in-flight WebCookiesList request so the host's reply can be filtered and ordered in Go.
 	cookieFilters map[uint32]driver.WebCookieFilter
 }
@@ -88,11 +90,15 @@ type view struct {
 	// style is the batch's, shared rather than copied; nil stands for the
 	// zero style (viewStyle).
 	style *driver.ViewStyle
+	props *driver.ViewProps
 	// styled says the view was given a style, which the next one
-	// transitions from; trans is the transition running, if any.
+	// transitions from; trans is the transition running, if any, and drawn
+	// is the mixed style last written while trans runs.
 	styled    bool
 	trans     *driver.StyleTransition
+	drawn     *driver.ViewStyle
 	text      *driver.TextContent
+	input     *driver.InputConfig
 	value     string
 	selection driver.TextRange
 	selected  bool // a native selection callback has supplied selection
@@ -155,6 +161,7 @@ func newMounter(s *surface) *mounter {
 		droppedNative: map[string]bool{},
 		cookieFilters: map[uint32]driver.WebCookieFilter{},
 	}
+	m.scene.style = m.drawnStyle
 	m.presses = newTouchInput(m.scene, func(ev driver.Event) { m.s.dispatch(ev) }, m.refresh)
 	return m
 }
@@ -165,6 +172,7 @@ func (m *mounter) touch(ev driver.Event) {
 		m.keyMatcher.Reset()
 	}
 	m.scene.anim = m.anim
+	m.scene.style = m.drawnStyle
 	m.presses.touch(ev)
 }
 
@@ -210,7 +218,7 @@ func (m *mounter) mount(b *driver.MountBatch) {
 	}
 	m.reportScreenInsets()
 	m.reportTabBarSizes()
-	if m.animating() {
+	if m.animating() && m.s != nil {
 		m.s.RequestFrame()
 	}
 }
@@ -244,27 +252,55 @@ func (m *mounter) setStyle(v *view, s *driver.ViewStyle) {
 	if m.anim != nil {
 		anim, _ = m.anim.Values(v.id)
 	}
-	v.trans = driver.StartStyleTransition(v.trans, prev, *v.style, m.now(), driver.TransitionDrawn, anim)
+	v.trans = driver.StartStyleTransition(v.trans, prev, *v.viewStyle(), m.now(), driver.TransitionDrawn, anim)
 	if v.trans != nil {
 		if m.styling == nil {
 			m.styling = map[driver.NodeID]struct{}{}
 		}
 		m.styling[v.id] = struct{}{}
+	} else {
+		v.drawn = nil
+		delete(m.styling, v.id)
 	}
 }
 
-// shownStyle is the style v shows now, mid transition or its own,
+// shownStyle is the style v currently draws, mid transition or its own,
 // without its animated values.
 func (m *mounter) shownStyle(v *view) driver.ViewStyle {
+	if v.drawn != nil {
+		return *v.drawn
+	}
+	return *v.viewStyle()
+}
+
+// stepStyle advances v's style transition to now as it is written, retiring
+// the transition once it reaches its target.
+func (m *mounter) stepStyle(v *view) driver.ViewStyle {
 	if v.trans == nil {
+		v.drawn = nil
 		return *v.viewStyle()
 	}
 	st, done := v.trans.At(m.now())
 	if done {
 		v.trans = nil
+		v.drawn = nil
 		delete(m.styling, v.id)
+		return st
 	}
+	v.drawn = &st
 	return st
+}
+
+// drawnStyle reports v's in-flight transitioned style to touchScene so
+// hit-testing and touch coordinates match what the render layer shows.
+func (m *mounter) drawnStyle(id driver.NodeID) (driver.ViewStyle, bool) {
+	if len(m.styling) == 0 {
+		return driver.ViewStyle{}, false
+	}
+	if v := m.views[id]; v != nil && v.drawn != nil {
+		return *v.drawn, true
+	}
+	return driver.ViewStyle{}, false
 }
 
 func (m *mounter) flush() {
@@ -418,7 +454,7 @@ func (m *mounter) tabSelected(id driver.NodeID, index int) {
 // style with its animated values, and each canvas's drawing with its slots.
 // It reports whether it wrote anything, which is a frame the screen shows.
 func (m *mounter) applyAnimated() bool {
-	if m.anim == nil {
+	if m.anim == nil && len(m.styling) == 0 {
 		return false
 	}
 	changed := false
@@ -428,18 +464,20 @@ func (m *mounter) applyAnimated() bool {
 			changed = true
 		}
 	}
-	m.anim.Changed(func(id driver.NodeID, _ driver.AnimatedValues) {
-		if v := m.views[id]; v != nil {
-			m.style(id, v.viewStyle())
-			changed = true
-		}
-	})
-	m.anim.ChangedCanvases(func(id driver.NodeID) {
-		if v := m.views[id]; v != nil && v.drawing != nil {
-			m.o.op("cv", id).str(encodeCanvas(v.drawing, m.anim.CanvasOps(id, v.drawing), m.packedAtlas))
-			changed = true
-		}
-	})
+	if m.anim != nil {
+		m.anim.Changed(func(id driver.NodeID, _ driver.AnimatedValues) {
+			if v := m.views[id]; v != nil {
+				m.style(id, v.viewStyle())
+				changed = true
+			}
+		})
+		m.anim.ChangedCanvases(func(id driver.NodeID) {
+			if v := m.views[id]; v != nil && v.drawing != nil {
+				m.o.op("cv", id).str(encodeCanvas(v.drawing, m.anim.CanvasOps(id, v.drawing), m.packedAtlas))
+				changed = true
+			}
+		})
+	}
 	if changed {
 		m.flush()
 	}
@@ -455,6 +493,9 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem) {
 // parent child compaction into detached for batch mounts.
 func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, detached *driver.DetachBatch[touchNode]) {
 	if m.scene != nil {
+		if m.scene.style == nil {
+			m.scene.style = m.drawnStyle
+		}
 		m.scene.applyItemBatched(b.Root, it, detached)
 	}
 	switch it.Kind {
@@ -511,7 +552,8 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 			num(float64(it.Frame.Size.Width)).num(float64(it.Frame.Size.Height))
 		// A clip path's rectangle is resolved against the view's size.
 		if v := m.views[it.ID]; v != nil && resized {
-			if st := m.shownStyle(v); st.ClipPath() != nil {
+			st := m.shownStyle(v)
+			if st.ClipPath() != nil || v.viewStyle().ClipPath() != nil {
 				m.style(it.ID, v.viewStyle())
 			}
 		}
@@ -616,8 +658,18 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 	case driver.ItemDirection:
 		// The core mirrors the frames for a right-to-left app, so the
 		// imperative tree has no global direction to set; keep the language
-		// for fallback alert labels.
+		// for fallback alert labels and spoken accessibility states.
+		prevLang := m.language
 		m.language = it.Language
+		if it.Language != prevLang {
+			for id, v := range m.views {
+				if v != nil && v.props != nil && v.props.Current != driver.AccessibilityCurrentNone {
+					a := harmonyAccessOfIn(v.props, m.language)
+					m.o.op("vp", id).str(v.props.TestID).num(float64(v.props.PointerEvents)).
+						str(a.label).str(a.desc).boolean(a.disabled).str(a.level).boolean(a.group)
+				}
+			}
+		}
 	case driver.ItemOverflow:
 		// ArkUI hit-tests the whole node tree, so a child outside its
 		// parent's bounds still takes presses — a child of a 0x0 parent
@@ -658,8 +710,18 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 		m.s.bridge.Call("clipread", int(it.Clipboard), int(it.Count))
 	case driver.ItemSetClipboard:
 		m.clipboard = it.Value
-		// The host's clipset takes no sensitive mark yet: ShareOption.LOCALDEVICE needs the committed ArkTS host rebuilt (tracked in GitHub issues).
-		m.s.bridge.Call("clipset", it.Value)
+		if !m.s.hasBridge("clipset") {
+			if it.Count != 0 {
+				m.s.dispatch(driver.Event{
+					Kind:  driver.EventClipboard,
+					Count: it.Count,
+					Data:  driver.ClipboardResult{Err: errors.New("harmonyos clipboard bridge unavailable")},
+				})
+			}
+			return
+		}
+		// The host's clipset takes no sensitive mark yet (ShareOption.LOCALDEVICE is tracked in GitHub issues).
+		m.s.bridge.Call("clipset", it.Value, int(it.Count))
 	case driver.ItemClearClipboard:
 		// An ordinary HAP cannot read the pasteboard (ohos.permission.READ_PASTEBOARD is system_basic), so it cannot tell whether another app copied since, and an expiry leaves the text (tracked in GitHub issues).
 	case driver.ItemSetClipboardImage:
@@ -762,6 +824,12 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 					Navigation: &driver.WebNavigation{URL: refusedURL},
 				})
 			}
+			if url := c.RefusedSource(c.Source); url != "" {
+				held := *c
+				held.Source = driver.WebSource{Src: "about:blank"}
+				c = &held
+				m.refuseWebLoad(it.ID, url)
+			}
 			if v := m.views[it.ID]; v != nil {
 				v.web = cloneWebConfig(c)
 			}
@@ -777,6 +845,12 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 			m.o.op("wcmd", it.ID).num(float64(it.WebCommand)).str(driver.WebMessageScript(it.Value))
 		case driver.WebLoad:
 			src, _ := it.Data().(*driver.WebSource)
+			if v := m.views[it.ID]; src != nil && v != nil && v.web != nil {
+				if url := v.web.RefusedSource(*src); url != "" {
+					m.refuseWebLoad(it.ID, url)
+					break
+				}
+			}
 			if data, err := encodeWebLoad(src); err == nil {
 				m.o.op("wcmd", it.ID).num(float64(it.WebCommand)).str(data)
 			}
@@ -857,8 +931,9 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 		if it.ViewProps != nil {
 			if v := m.views[it.ID]; v != nil {
 				v.disabled = it.ViewProps.Disabled
+				v.props = it.ViewProps
 			}
-			a := harmonyAccessOf(it.ViewProps)
+			a := harmonyAccessOfIn(it.ViewProps, m.language)
 			m.o.op("vp", it.ID).str(it.ViewProps.TestID).num(float64(it.ViewProps.PointerEvents)).
 				str(a.label).str(a.desc).boolean(a.disabled).str(a.level).boolean(a.group)
 		}
@@ -1052,7 +1127,9 @@ func (m *mounter) style(id driver.NodeID, s *driver.ViewStyle) {
 	var size driver.Size
 	if v := m.views[id]; v != nil {
 		if v.trans != nil {
-			vs = m.shownStyle(v)
+			vs = m.stepStyle(v)
+		} else {
+			v.drawn = nil
 		}
 		size = v.frame.Size
 	}
@@ -1131,15 +1208,27 @@ func (m *mounter) text(id driver.NodeID, t *driver.TextContent) {
 	case driver.TextAlignEnd:
 		align = 2
 	}
+	family, ownForms := hostFamily(f, m.locale)
+	decLines := decorationLines(st.Decoration)
+	decColor := ""
+	if decLines != 0 {
+		dc := st.DecorationColor
+		if dc == 0 {
+			dc = st.Color
+		}
+		decColor = webstyle.Color(dc)
+	}
 	m.o.op("t", id).str(drawnText(t.Text)).num(float64(f.Size)).num(float64(f.Weight)).
-		boolean(f.Italic).str(f.Family).str(webstyle.Color(st.Color)).
+		boolean(f.Italic).str(family).str(webstyle.Color(st.Color)).
 		num(float64(st.LineHeight)).num(float64(align)).num(float64(t.MaxLines)).
-		num(float64(max(st.Indent, 0)))
-	runs := textRunsJSON(t)
+		num(float64(max(st.Indent, 0))).
+		num(float64(decLines)).num(float64(st.DecorationStyle)).str(decColor).
+		num(float64(max(st.DecorationThickness, 0))).boolean(ownForms)
+	runs := textRunsJSON(t, m.locale)
 	v := m.views[id]
 	if runs == "" && v != nil && v.runs {
 		// The host keeps drawing the runs a text had, so one that lost its spans is a single run.
-		runs = plainRunJSON(t)
+		runs = plainRunJSON(t, m.locale)
 	}
 	if runs != "" {
 		m.o.op("tr", id).str(runs)
@@ -1155,6 +1244,7 @@ func (m *mounter) input(id driver.NodeID, c *driver.InputConfig) {
 		return
 	}
 	if v := m.views[id]; v != nil {
+		v.input = c
 		v.disabled = c.Disabled
 		v.multiline = c.Multiline
 		v.readonly = c.Readonly
@@ -1169,6 +1259,7 @@ func (m *mounter) input(id driver.NodeID, c *driver.InputConfig) {
 	if f.Weight == 0 {
 		f.Weight = 400
 	}
+	family, ownForms := hostFamily(f, m.locale)
 	m.o.op("in", id).str(c.Placeholder).num(float64(f.Size)).num(float64(f.Weight)).
 		str(webstyle.Color(c.Style.Color)).str(webstyle.Fill(c.PlaceholderColor)).
 		boolean(c.Masked).boolean(c.Multiline).
@@ -1178,9 +1269,29 @@ func (m *mounter) input(id driver.NodeID, c *driver.InputConfig) {
 		num(float64(c.Padding.Top)).num(float64(c.Padding.Right)).
 		num(float64(c.Padding.Bottom)).num(float64(c.Padding.Left)).
 		boolean(c.HideIndicator).
-		str(f.Family).boolean(f.Italic).num(float64(c.Style.LineHeight)).
+		str(family).boolean(f.Italic).num(float64(c.Style.LineHeight)).
 		num(float64(c.Style.Align)).
-		num(float64(c.MaxLength)).num(float64(c.PasteBehavior))
+		num(float64(c.MaxLength)).num(float64(c.PasteBehavior)).
+		boolean(ownForms)
+}
+
+// setLocale takes the system's locale, and writes the texts and inputs again when it draws other Han forms than the last: which languages name a font of their own changes with it.
+func (m *mounter) setLocale(locale string) {
+	was := m.locale
+	m.locale = locale
+	if hanForms(was) == hanForms(locale) || len(m.views) == 0 {
+		return
+	}
+	m.flush()
+	for id, v := range m.views {
+		if v.text != nil {
+			m.text(id, v.text)
+		}
+		if v.input != nil {
+			m.input(id, v.input)
+		}
+	}
+	m.flush()
 }
 
 // scrollTo scrolls a scroll view to offset, as the app asked.
@@ -1498,6 +1609,10 @@ func keyName(code driver.NodeID, text string) string {
 		return "home"
 	case 2082:
 		return "end"
+	case 2083:
+		return "insert"
+	case 2079:
+		return "printscreen"
 	}
 	if name := linuxKeys[code]; name != "" {
 		return name
@@ -1521,7 +1636,13 @@ var linuxKeys = map[driver.NodeID]string{
 	59: "f1", 60: "f2", 61: "f3", 62: "f4", 63: "f5", 64: "f6", 65: "f7",
 	66: "f8", 67: "f9", 68: "f10", 87: "f11", 88: "f12",
 	102: "home", 103: "up", 104: "pageup", 105: "left", 106: "right",
-	107: "end", 108: "down", 109: "pagedown", 111: "delete",
+	107: "end", 108: "down", 109: "pagedown", 110: "insert", 111: "delete", 99: "printscreen",
+}
+
+// refuseWebLoad reports the app's own load of url, which the hosts of the web view id refuse. The host's onLoadIntercept also asks, but of a load of HTML it sees a data: URL, not the base URL.
+func (m *mounter) refuseWebLoad(id driver.NodeID, url string) {
+	m.s.dispatch(driver.Event{Kind: driver.EventError, ID: id, Text: driver.RefusedNavigation(url),
+		Navigation: &driver.WebNavigation{URL: url}})
 }
 
 // webCookies forwards ItemWebCookies to the host's ArkWeb WebCookieManager and

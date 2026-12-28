@@ -201,9 +201,9 @@ type ClipboardOptions struct {
 type ClipboardWrite uint8
 
 const (
-	// ClipboardRequested means the text went to a platform that does not say whether its clipboard took it: iOS, Android, Linux, HarmonyOS, mini programs and the terminal.
+	// ClipboardRequested means the text went to a platform that does not say whether its clipboard took it: iOS, Linux and the terminal, or an older prebuilt Android runtime.
 	ClipboardRequested ClipboardWrite = iota
-	// ClipboardWritten means the system's clipboard took the text: macOS, Windows and the web say so.
+	// ClipboardWritten means the system's clipboard took the text: macOS, Windows, Android, the web, HarmonyOS, mini programs and mini games say so.
 	ClipboardWritten
 	// ClipboardFailed means the text did not reach the clipboard: the system refused it, the device has none (tvOS and watchOS), Access refused the clipboard, or the scope has no window to write through.
 	ClipboardFailed
@@ -372,7 +372,7 @@ func (cx *Scope) HasClipboardImage(done func(bool)) {
 	cx.readClipboard(driver.ClipboardReadHasImage, func(ev driver.Event) { done(ev.Finished) })
 }
 
-// ReadClipboardFiles calls done with the file: URLs of the local files on the clipboard, such as files copied in a file manager, which FileFromURL opens, none when it holds none.
+// ReadClipboardFiles calls done with the file: URLs of the local files on the clipboard, such as files copied in a file manager, which FileFromURL opens, or DirectoryFromURL for a folder, none when it holds none.
 func (cx *Scope) ReadClipboardFiles(done func(uris []string)) {
 	cx.readClipboard(driver.ClipboardReadFiles, func(ev driver.Event) { done(ev.URIs) })
 }
@@ -666,7 +666,7 @@ func (t *Tree) fontsChangedFor(families []string) {
 	}
 	for _, key := range keys {
 		for n := range t.fontDeps[key] {
-			if n == nil || n.deleted {
+			if n == nil || n.deleted || t.inDiscardedScreen(n) {
 				continue
 			}
 			switch {
@@ -708,7 +708,7 @@ func (t *Tree) FontsChanged() {
 	t.fonts++
 	t.fontsSeq++
 	for _, n := range t.nodes {
-		if n == nil || n.deleted {
+		if n == nil || n.deleted || t.inDiscardedScreen(n) {
 			continue
 		}
 		switch {

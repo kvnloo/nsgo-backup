@@ -189,6 +189,38 @@ func TestNavigableHoldsPageSchemes(t *testing.T) {
 	}
 }
 
+// TestRefusedSource checks both what the app's own load names, its Src or its HTML's BaseURL, failing closed on what does not parse.
+func TestRefusedSource(t *testing.T) {
+	held := WebConfig{Restricted: true, Hosts: "ok.com *.ok.com"}
+	for _, c := range []struct {
+		src  WebSource
+		want string
+	}{
+		{WebSource{}, ""},
+		{WebSource{Src: "https://ok.com/"}, ""},
+		{WebSource{Src: "https://a.ok.com/"}, ""},
+		{WebSource{Src: "about:blank"}, ""},
+		{WebSource{Src: "data:text/html,x"}, ""},
+		{WebSource{HTML: "<p>x</p>"}, ""},
+		{WebSource{HTML: "<p>x</p>", BaseURL: "https://ok.com/dir/"}, ""},
+		{WebSource{HTML: "<p>x</p>", BaseURL: "about:blank"}, ""},
+		{WebSource{Src: "https://evil.io/"}, "https://evil.io/"},
+		{WebSource{Src: `https://evil.io\@ok.com/`}, `https://evil.io\@ok.com/`},
+		{WebSource{Src: " https://ok.com/"}, " https://ok.com/"},
+		{WebSource{Src: "//ok.com/"}, "//ok.com/"},
+		{WebSource{Src: "file:///etc/hosts"}, "file:///etc/hosts"},
+		{WebSource{HTML: "<p>x</p>", BaseURL: "https://evil.io/"}, "https://evil.io/"},
+		{WebSource{HTML: "<p>x</p>", BaseURL: "file:///android_asset/"}, "file:///android_asset/"},
+	} {
+		if got := held.RefusedSource(c.src); got != c.want {
+			t.Errorf("RefusedSource(%+v) = %q, want %q", c.src, got, c.want)
+		}
+		if got := (&WebConfig{}).RefusedSource(c.src); got != "" {
+			t.Errorf("an unrestricted view refuses %+v: %q", c.src, got)
+		}
+	}
+}
+
 func TestWebSchemeHeader(t *testing.T) {
 	resp := &WebSchemeResponse{Headers: map[string]string{"content-type": "text/html", "X-Allow": "yes"}}
 	if got := resp.Header("Content-Type"); got != "text/html" {

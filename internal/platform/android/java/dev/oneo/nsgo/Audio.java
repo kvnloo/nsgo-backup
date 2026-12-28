@@ -450,7 +450,7 @@ final class Audio {
         reportExtra(target, 0, INTERRUPTED, kind | (shouldResume ? 0x80 : 0));
     }
 
-    void command(int owner, boolean playbackAllowed, boolean regions, DataInputStream in) throws IOException {
+    void command(int owner, boolean playbackAllowed, boolean regions, boolean micros, DataInputStream in) throws IOException {
         int id = in.readInt(), command = in.readUnsignedByte();
         int playback = in.readInt();
         switch (command) {
@@ -510,7 +510,8 @@ final class Audio {
                 float volume = in.readFloat(), rate = in.readFloat();
                 boolean loop = in.readBoolean();
                 int session = in.readUnsignedByte();
-                long interval = in.readLong(), position = in.readLong(), loopStart = in.readLong(), loopEnd = in.readLong();
+                long interval = in.readLong();
+                long position = time(in, micros), loopStart = time(in, micros), loopEnd = time(in, micros);
                 if (media == null) {
                     playerThread = new HandlerThread("nsgo-audio-player");
                     playerThread.start();
@@ -537,7 +538,7 @@ final class Audio {
                 player(id, p -> p.pause(PAUSE_APP));
                 break;
             case SEEK: {
-                long position = in.readLong();
+                long position = time(in, micros);
                 player(id, p -> p.seek(position));
                 break;
             }
@@ -553,6 +554,11 @@ final class Audio {
             default:
                 throw new IOException("unknown audio command " + command);
         }
+    }
+
+    /** Reads a player's position or loop point into microseconds, from milliseconds unless Go negotiated FEAT_AUDIO_MICROS. */
+    private static long time(DataInputStream in, boolean micros) throws IOException {
+        return in.readLong() * (micros ? 1 : 1000);
     }
 
     private static String source(DataInputStream in) throws IOException {

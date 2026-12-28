@@ -39,9 +39,7 @@ type WindowOptions struct {
 	// Width and Height are the content's size in points; zero is the
 	// main window's (nsgo.WindowSize).
 	Width, Height Points
-	// Frame, when it moves, opens the window there at its size instead of
-	// centered, as an app restoring a window does: Width and Height give
-	// way to it, and a window no screen would show opens centered.
+	// Frame, when it moves, opens the window there at its size, as an app restoring a window does: Width and Height give way to it, and a window no screen would show opens centered. Unset, the platform finds a place: centered, or beside the app's window in front.
 	Frame WindowFrame
 	// Key, when set, finds a window opened with the same key and still
 	// open: OpenWindow shows and focuses it instead of opening another.
@@ -399,6 +397,7 @@ func (w *Window) gone() {
 	}
 	w.visible.Set(false)
 	t := w.t
+	t.SetWindowFocused(false)
 	if t.id == 0 {
 		// Only the window ends; the first tree is still the app's surface.
 		t.window = nil
@@ -628,6 +627,9 @@ func (w *Window) Close() {
 
 // Visible reports whether the window shows, tracked: what the app's own Show, Hide and Focus calls, and a panel that hides as it loses the focus, made it. A window the user minimizes, or an app the user hides, stays visible here; desktop.Minimized and Env.Lifecycle in the window's content say so.
 func (w *Window) Visible() bool { return w != nil && !w.closed && w.visible.Get() }
+
+// Focused reports whether the window is the one that takes the keyboard, tracked: what an app acts on from macOS's one menu bar, and what a window draws its title bar or selection as inactive without. One of the app's windows and panels is at a time, and none while another app is in front. A panel that took the keyboard has it, and the window behind it does not; an overlay past a window's edge, such as a menu, leaves it to the window. Env.WindowFocused is the same for the window a scope is in, and answers on phones, tablets and the web too.
+func (w *Window) Focused() bool { return w != nil && !w.closed && w.t.root.Env().WindowFocused() }
 
 // Closed reports whether the window is closed.
 func (w *Window) Closed() bool { return w == nil || w.closed }

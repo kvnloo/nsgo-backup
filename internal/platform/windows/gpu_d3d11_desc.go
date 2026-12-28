@@ -1847,12 +1847,12 @@ func d3dTimestampDuration(startTicks, endTicks, freq uint64, disjoint bool) time
 	return time.Duration(min(ns, math.MaxInt64))
 }
 
-// d3dGPUController manages one KindGPU view's swapchain, retained resources, generation tracking, device-loss transitions, and GPUEvent emission.
 // d3dSwapInfo is optionally implemented by swap target handles to report the
-// negotiated swapchain pixel format and color space.
+// negotiated swapchain pixel format, color space and samples.
 type d3dSwapInfo interface {
 	SurfaceFormat() driver.GPUTextureFormat
 	SurfaceColorSpace() driver.GPUColorSpace
+	SurfaceSamples() int
 }
 
 // d3dResolveSwapFormat chooses the swapchain pixel format, color space, DXGI
@@ -1870,6 +1870,7 @@ func d3dResolveSwapFormat(cfg driver.GPUViewConfig) (driver.GPUTextureFormat, dr
 	return driver.GPUFormatBGRA8Unorm, driver.GPUColorSpaceSRGB, dxgiFmtB8G8R8A8Unorm, dxgiColorSpaceRGBFullG22NoneP709
 }
 
+// d3dGPUController manages one KindGPU view's swapchain, retained resources, generation tracking, device-loss transitions, and GPUEvent emission.
 type d3dGPUController struct {
 	ops  d3dNativeOps
 	emit func(*driver.GPUEvent)
@@ -1882,6 +1883,7 @@ type d3dGPUController struct {
 	ready       bool
 	lost        bool
 	disposed    bool
+	single      bool // whether the device's surface has 1 sample a pixel, whatever cfg asks for
 
 	swap             d3dReleaser
 	buffers          map[driver.GPUID]*d3dTrackedBuffer
@@ -1930,11 +1932,16 @@ func (c *d3dGPUController) MountOrResize(pw, ph uint32) bool {
 		return true
 	}
 	wasReady := c.ready && !c.lost
+	hadSamples := c.swapSamples() == 4
 	if c.swap != nil {
 		c.swap.Release()
 		c.swap = nil
 	}
-	swap, hr, err := c.ops.CreateSwapTargets(pw, ph, c.cfg)
+	cfg := c.cfg
+	if wasReady && c.single {
+		cfg.SampleCount = 1
+	}
+	swap, hr, err := c.ops.CreateSwapTargets(pw, ph, cfg)
 	if err != nil {
 		if c.checkDeviceLost(hr, err.Error()) {
 			return false
@@ -1979,6 +1986,8 @@ func (c *d3dGPUController) MountOrResize(pw, ph uint32) bool {
 		} else {
 			c.timestampQueries = false
 		}
+		samples := c.swapSamples()
+		c.single = samples == 1
 		c.emitEvent(&driver.GPUEvent{
 			Kind:              driver.GPUEventDeviceReady,
 			Generation:        c.generation,
@@ -1986,6 +1995,7 @@ func (c *d3dGPUController) MountOrResize(pw, ph uint32) bool {
 			Height:            int(ph),
 			SurfaceFormat:     surfFmt,
 			SurfaceColorSpace: surfCS,
+			SurfaceSamples:    samples,
 			Limits:            d3d11LimitsForFeatureLevel(featureLevel),
 			Features:          feats,
 			Adapter:           adapter,
@@ -1998,7 +2008,18 @@ func (c *d3dGPUController) MountOrResize(pw, ph uint32) bool {
 			Height:     int(ph),
 		})
 	}
+	if wasReady && hadSamples && cfg.SampleCount == 4 && c.swapSamples() == 1 {
+		c.emitError(driver.GPUErrorOutOfMemory, driver.GPUSamplesLost(int(pw), int(ph)))
+	}
 	return true
+}
+
+// swapSamples returns how many samples a pixel of the swapchain has, 0 where its handle does not say.
+func (c *d3dGPUController) swapSamples() int {
+	if info, ok := c.swap.(d3dSwapInfo); ok {
+		return info.SurfaceSamples()
+	}
+	return 0
 }
 
 func (c *d3dGPUController) featureLevel() uint32 {

@@ -41,6 +41,33 @@ func TestOverlayFollowsKeyboard(t *testing.T) {
 	}
 }
 
+// TestOverlayHeldWithinMargins keeps an overlay with something wide in it off the window's edges, wherever its anchor is.
+func TestOverlayHeldWithinMargins(t *testing.T) {
+	for _, rtl := range []bool{false, true} {
+		for _, left := range []Points{0, 160, 320} {
+			var anchor Ref
+			h := newHost(t, Size{Width: 360, Height: 640}, func(*Scope) Node {
+				return View{Children: []Node{
+					View{Ref: &anchor, Style: Style{Position: Absolute, Left: Pt(left), Top: Pt(100), Width: Pt(40), Height: Pt(40)}},
+					Overlay{TestID: "menu", Anchor: &anchor, Margin: 8, HoldToRoom: true, Align: AlignStart, Children: []Node{
+						View{Style: Style{Direction: Row}, Children: []Node{View{TestID: "text", Style: Style{Width: Pt(500), Height: Pt(26), FlexShrink: Shrink(1), MinWidth: Pt(0)}}}},
+					}},
+				}}
+			})
+			h.tree.SetEnvironment(Environment{RTL: rtl, SafeArea: Edges{Left: 20}})
+			h.commit()
+			for range 2 {
+				if f := h.find("menu").frame; f.Origin.X != 28 || f.Size.Width != 324 || h.find("text").frame.Size.Width != 324 {
+					t.Errorf("anchor at %v, right to left %v: the overlay is at %v, want 28 to 352", left, rtl, f)
+				}
+				// A layout of the same content holds it again.
+				h.tree.SetEnvironment(Environment{RTL: rtl, SafeArea: Edges{Left: 20, Top: 10}})
+				h.commit()
+			}
+		}
+	}
+}
+
 func TestOverlayKeyboardOverlapInFrame(t *testing.T) {
 	for _, height := range []Points{408, 600} {
 		var pos OverlayPosition

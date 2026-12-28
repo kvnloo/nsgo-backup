@@ -1410,12 +1410,22 @@ func TestPopupMenu(t *testing.T) {
 		t.Fatalf("log = %q", log)
 	}
 
-	// Nor has a web build that runs as macOS.
-	h.tree.SetEnvironment(Environment{OS: OSMacOS, Idiom: IdiomDesktop, Simulated: true})
-	h.commit()
-	cx.PopupMenu([]MenuItem{{Label: "A"}}, Point{}, func() { log = append(log, "simulated") })
-	if command(h.commit(), driver.ItemPopupMenu) != nil || log[len(log)-1] != "simulated" {
-		t.Fatalf("log = %q", log)
+	// The web (and a simulated web build) shows an in-page popup menu.
+	for _, env := range []Environment{
+		{OS: OSWeb, Idiom: IdiomDesktop},
+		{OS: OSMacOS, Idiom: IdiomDesktop, Simulated: true},
+	} {
+		h.tree.SetEnvironment(env)
+		h.commit()
+		cx.PopupMenu([]MenuItem{{Label: "A", OnSelect: func() { log = append(log, "web") }}}, Point{X: 6, Y: 12}, nil)
+		if it := command(h.commit(), driver.ItemPopupMenu); it == nil || it.Point != (Point{X: 6, Y: 12}) || len(it.Menu()) != 1 {
+			t.Fatalf("web popup (%+v) = %+v", env, it)
+		} else {
+			h.tree.Dispatch(driver.Event{Kind: driver.EventMenu, Count: it.Menu()[0].ID})
+		}
+		if log[len(log)-1] != "web" {
+			t.Fatalf("log = %q", log)
+		}
 	}
 }
 

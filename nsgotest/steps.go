@@ -473,22 +473,46 @@ func (a *App) half(selector string, kind driver.EventKind) {
 		match = m
 		index = 0
 		t := m.upTo(func(v *View) bool {
-			if !v.Events.Has(kind) {
-				return false
-			}
-			if kind == driver.EventContextMenu && v == m && v.Kind == KindText && len(v.Spans) > 0 {
-				i, _ := a.charsAt(selector, v)
-				if !driver.ContextMenuAt(v.Spans, i) {
-					return false
+			if v.Events.Has(kind) {
+				if kind == driver.EventContextMenu && v == m && v.Kind == KindText && len(v.Spans) > 0 {
+					i, _ := a.charsAt(selector, v)
+					if !driver.ContextMenuAt(v.Spans, i) {
+						return false
+					}
+					index = i
 				}
-				index = i
+				return true
 			}
-			return true
+			if kind == driver.EventContextMenu && !m.disabled(v) {
+				if v == m && v.Kind == KindText && len(v.Spans) > 0 {
+					i, _ := a.charsAt(selector, v)
+					if len(spanContextMenuAt(v, i)) > 0 {
+						index = i
+						return true
+					}
+				}
+				if len(v.contextMenu) > 0 {
+					return true
+				}
+			}
+			return false
 		})
-		return t, t != nil && (kind == driver.EventContextMenu || !m.disabled(t))
+		return t, t != nil && (kind == driver.EventContextMenu && t.Events.Has(kind) || !m.disabled(t))
 	})
 	_, at := v.center()
 	a.inputBy(driver.ModalityPointer)
+	if kind == driver.EventContextMenu && !v.Events.Has(kind) {
+		entries := v.contextMenu
+		if v == match && v.Kind == KindText {
+			if sp := spanContextMenuAt(v, index); len(sp) > 0 {
+				entries = sp
+			}
+		}
+		a.pressOutside(v, at)
+		a.openNativeContextMenu(entries, at)
+		a.done()
+		return
+	}
 	ev := a.pressEvent(v, at)
 	ev.Kind = kind
 	if kind == driver.EventContextMenu {
@@ -519,8 +543,16 @@ func (a *App) LongPress(selector string) {
 	var match *View
 	v := a.pick(selector, "pressable view", func(m *View) (*View, bool) {
 		t := m.upTo(func(v *View) bool {
-			return v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) ||
-				v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
+			if v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) || len(v.contextMenu) > 0 {
+				return true
+			}
+			if v == m && v.Kind == KindText && len(v.Spans) > 0 {
+				i, _ := a.charsAt(selector, v)
+				if len(spanContextMenuAt(v, i)) > 0 {
+					return true
+				}
+			}
+			return v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
 				v.Kind == KindInput && a.target != nil
 		})
 		match = m
@@ -530,6 +562,15 @@ func (a *App) LongPress(selector string) {
 	index := 0
 	if v == match && v.Kind == KindText && len(v.Spans) > 0 {
 		index, _ = a.charsAt(selector, v)
+	}
+	entries := spanContextMenuAt(v, index)
+	if len(entries) == 0 {
+		for p := v; p != nil; p = p.Parent {
+			if len(p.contextMenu) > 0 {
+				entries = p.contextMenu
+				break
+			}
+		}
 	}
 	if a.target != nil {
 		if v == match {
@@ -546,8 +587,14 @@ func (a *App) LongPress(selector string) {
 		// A finger rests as a person's does: past what a scroll view holds
 		// its content's touches back, with the test's clock going for what
 		// times the hold on the engine, as a context menu does.
+		if len(entries) > 0 {
+			hold = max(hold, 900*time.Millisecond)
+		}
 		hold = max(hold, defaultLongPress) + 200*time.Millisecond
-		a.target.pressWhile(at, hold, func() { a.target.advance(hold, true) })
+		a.target.longPress(at, hold)
+		if len(entries) > 0 {
+			a.openNativeContextMenu(entries, at)
+		}
 		a.done()
 		return
 	}
@@ -555,7 +602,23 @@ func (a *App) LongPress(selector string) {
 	a.touchAt(driver.GestureBegan, at, 0)
 	a.pressOutside(v, at)
 	ev := a.pressEvent(v, at)
-	ev.Kind, ev.Index = driver.EventPressDown, index
+	ev.Index = index
+	if len(entries) > 0 {
+		if pressable(v) {
+			ev.Kind = driver.EventPressDown
+			a.send(v, ev)
+		}
+		a.elapse(max(hold, defaultLongPress))
+		if pressable(v) {
+			ev.Kind = driver.EventPressUp
+			a.send(v, ev)
+		}
+		a.openNativeContextMenu(entries, at)
+		a.touchAt(driver.GestureEnded, at, max(hold, defaultLongPress))
+		a.done()
+		return
+	}
+	ev.Kind = driver.EventPressDown
 	a.send(v, ev)
 	a.elapse(hold)
 	ev.Kind = driver.EventLongPress
@@ -574,28 +637,49 @@ func (a *App) LongPressAt(selector string, at driver.Point) {
 	a.step("longPressAt(%s, %v, %v)", selector, at.X, at.Y)
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
 	page := m.pagePoint(at)
-	v := a.viewAtFrom(a.hitRoot(m), page, func(v *View) bool {
-		return v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) ||
-			v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
+	hears := func(v *View) bool {
+		if v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) || len(v.contextMenu) > 0 {
+			return true
+		}
+		if v.Kind == KindText && len(v.Spans) > 0 && len(spanContextMenuAt(v, v.textIndexAt(page))) > 0 {
+			return true
+		}
+		return v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
 			v.Kind == KindInput && a.target != nil
-	})
+	}
+	v := a.viewAtFrom(a.hitRoot(m), page, hears)
 	if v == nil {
-		v = m.upTo(func(v *View) bool {
-			return v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) ||
-				v.Props.SelectionArea || v.Kind == KindText && v.Props.Selectable == driver.SelectableOn ||
-				v.Kind == KindInput && a.target != nil
-		})
+		v = m.upTo(hears)
 	}
 	if v == nil || m.disabled(v) {
 		a.failWithDumpf("nsgotest: nothing pressable at %v in %q", at, selector)
+	}
+	index := 0
+	if v.Kind == KindText && len(v.Spans) > 0 {
+		index = v.textIndexAt(page)
+	}
+	entries := spanContextMenuAt(v, index)
+	if len(entries) == 0 {
+		for p := v; p != nil; p = p.Parent {
+			if len(p.contextMenu) > 0 {
+				entries = p.contextMenu
+				break
+			}
+		}
 	}
 	hold := v.Props.DelayLongPress
 	if hold <= 0 {
 		hold = defaultLongPress
 	}
 	if a.target != nil {
+		if len(entries) > 0 {
+			hold = max(hold, 900*time.Millisecond)
+		}
 		hold = max(hold, defaultLongPress) + 200*time.Millisecond
-		a.target.pressWhile(page, hold, func() { a.target.advance(hold, true) })
+		a.target.longPress(page, hold)
+		if len(entries) > 0 {
+			a.openNativeContextMenu(entries, page)
+		}
 		a.done()
 		return
 	}
@@ -603,6 +687,22 @@ func (a *App) LongPressAt(selector string, at driver.Point) {
 	a.touchAt(driver.GestureBegan, page, 0)
 	a.pressOutside(v, page)
 	ev := a.pressEvent(v, page)
+	ev.Index = index
+	if len(entries) > 0 {
+		if pressable(v) {
+			ev.Kind = driver.EventPressDown
+			a.send(v, ev)
+		}
+		a.elapse(max(hold, defaultLongPress))
+		if pressable(v) {
+			ev.Kind = driver.EventPressUp
+			a.send(v, ev)
+		}
+		a.openNativeContextMenu(entries, page)
+		a.touchAt(driver.GestureEnded, page, max(hold, defaultLongPress))
+		a.done()
+		return
+	}
 	ev.Kind = driver.EventPressDown
 	a.send(v, ev)
 	a.elapse(hold)
@@ -649,17 +749,29 @@ func (a *App) RightClickAt(selector string, at driver.Point) {
 	page := m.pagePoint(at)
 	idx := 0
 	hears := func(v *View) bool {
-		if !v.Events.Has(driver.EventContextMenu) {
-			return false
-		}
-		if v.Kind == KindText && len(v.Spans) > 0 {
-			i := v.textIndexAt(page)
-			if !driver.ContextMenuAt(v.Spans, i) {
-				return false
+		if v.Events.Has(driver.EventContextMenu) {
+			if v.Kind == KindText && len(v.Spans) > 0 {
+				i := v.textIndexAt(page)
+				if !driver.ContextMenuAt(v.Spans, i) {
+					return false
+				}
+				idx = i
 			}
-			idx = i
+			return true
 		}
-		return true
+		if a.target == nil && !m.disabled(v) {
+			if v.Kind == KindText && len(v.Spans) > 0 {
+				i := v.textIndexAt(page)
+				if len(spanContextMenuAt(v, i)) > 0 {
+					idx = i
+					return true
+				}
+			}
+			if len(v.contextMenu) > 0 {
+				return true
+			}
+		}
+		return false
 	}
 	v := a.viewAtFrom(a.hitRoot(m), page, hears)
 	if v == nil {
@@ -675,6 +787,15 @@ func (a *App) RightClickAt(selector string, at driver.Point) {
 	}
 	a.inputBy(driver.ModalityPointer)
 	a.pressOutside(v, page)
+	if !v.Events.Has(driver.EventContextMenu) {
+		entries := spanContextMenuAt(v, idx)
+		if len(entries) == 0 {
+			entries = v.contextMenu
+		}
+		a.openNativeContextMenu(entries, page)
+		a.done()
+		return
+	}
 	ev := a.pressEvent(v, page)
 	ev.Kind = driver.EventContextMenu
 	ev.Count = 0
@@ -706,6 +827,7 @@ func (a *App) fieldStep(selector, step string, readonly bool) *View {
 		t := m.downTo(isInput)
 		return t, t != nil && !t.disabled(nil) && (readonly || !t.Input.Readonly)
 	})
+	a.takeKeyboard()
 	if !v.Focused {
 		if a.target != nil {
 			a.target.focusField(v)
@@ -753,6 +875,7 @@ func (a *App) Focus(selector string) {
 			a.failWithDumpf("nsgotest: %q is not a text field, and only text fields take the keyboard focus outside a desktop or web environment: give the test one with Environment", selector)
 		}
 	}
+	a.takeKeyboard()
 	if !v.Focused {
 		switch {
 		case v.Kind != KindInput:
@@ -1239,7 +1362,7 @@ func (a *App) KeyCommands() []KeyCommand {
 	return out
 }
 
-// Key presses a key on a hardware keyboard, as the app's keymap reads it ("mod+s", "Escape", "ArrowLeft" or "left", "a", or a modifier alone, "shift"), and lets it come up: the focused view's OnKeyDown hears it first, and a key it consumes goes no further; else a binding of the keymap fires, unless the focused view uses the key itself as on a device (core.KeyAuto), a field its editing keys, a pressable view Return and Space, a slider or a tab bar its arrows; else, in a desktop or web environment, Tab and Shift+Tab move the keyboard focus between fields and pressable views, and Return or Space press the pressable view it is on with the modifiers held, except with Alt on Windows, where they go to the window menu; then a key that types text moves the focus to the field of core.FocusOnTyping, in a desktop or web environment where nothing has it; the focused field takes a character, Backspace or Enter, mod+a selects all its text, and mod+c, mod+x and mod+v copy, cut and paste with Clipboard when no application-menu item has the key as its shortcut; else, in a macOS, Windows or Linux environment, the enabled application-menu item with the key as its shortcut is chosen, unless it is NotInText and a field or web view has the focus; else Escape goes back, once however long it is held. A key nothing takes does nothing, as on a device. Then the key comes up, which OnKeyUp of the view that heard it go down hears, with the key's modifiers still held. The modifiers KeyDown holds join the key, so KeyDown("shift") then Key("a") presses shift+a.
+// Key presses a key on a hardware keyboard, as the app's keymap reads it ("mod+s", "Escape", "ArrowLeft" or "left", "a", or a modifier alone, "shift"), and lets it come up: the focused view's OnKeyDown hears it first, and a key it consumes goes no further; else a binding of the keymap fires, unless the focused view uses the key itself as on a device (core.KeyAuto), a field its editing keys, a pressable view Return and Space, a slider or a tab bar its arrows; else, in a desktop or web environment, Tab and Shift+Tab move the keyboard focus between fields and pressable views, and Return or Space press the pressable view it is on with the modifiers held, except with Alt on Windows, where they go to the window menu; then a key that types text moves the focus to the field of core.FocusOnTyping, in a desktop or web environment where nothing has it; the focused field takes a character, Backspace or Enter, which Shift or Alt makes a line break in a multiline field, mod+a selects all its text, and mod+c, mod+x and mod+v copy, cut and paste with Clipboard when no application-menu item has the key as its shortcut; else, in a macOS, Windows or Linux environment, the enabled application-menu item with the key as its shortcut is chosen, unless it is NotInText and a field or web view has the focus; else Escape goes back, once however long it is held. A key nothing takes does nothing, as on a device. Then the key comes up, which OnKeyUp of the view that heard it go down hears, with the key's modifiers still held. The modifiers KeyDown holds join the key, so KeyDown("shift") then Key("a") presses shift+a.
 func (a *App) Key(key string) {
 	a.t.Helper()
 	a.step("key(%s)", key)
@@ -1358,6 +1481,7 @@ func (a *App) oneKey(key string) {
 
 // press does what Key does as key goes down, the modifiers KeyDown holds joining it.
 func (a *App) press(key, code string) {
+	a.takeKeyboard()
 	name := key
 	key = a.withHeld(key)
 	k := driver.NormalizeKey(key)
@@ -1491,7 +1615,7 @@ func (a *App) press(key, code string) {
 			}
 		}
 		if slices.Contains(names, "mod+a") {
-			if _, taken := a.menuShortcut(names); taken {
+			if _, _, taken := a.menuShortcut(names); taken {
 				break
 			}
 			a.moveSelection(v, driver.TextRange{Start: 0, End: driver.UTF16Len(v.Text)})
@@ -1508,10 +1632,21 @@ func (a *App) press(key, code string) {
 			role = driver.MenuPaste
 		}
 		if role != driver.MenuRoleNone {
-			if _, taken := a.menuShortcut(names); taken {
+			if _, _, taken := a.menuShortcut(names); taken {
 				break
 			}
 			a.editField(v, role)
+			return
+		}
+		if keyName == "enter" && len(keyMods) == 1 && (shift || keyMods[0] == "alt") {
+			// Shift or Alt with Return breaks a multiline field's line whatever its Return does, and changes nothing in a single line (field.State.Return); a single line on macOS leaves Option with Return alone, and iOS reads neither.
+			apple := a.appleKeys()
+			switch ios := a.env != nil && a.env.OS == driver.OSIOS; {
+			case v.Input.Multiline && !ios:
+				a.key(v, '\n')
+			case shift || !apple:
+				a.returnKey(v)
+			}
 			return
 		}
 		if len(keyMods) != 0 && !shift {
@@ -1534,8 +1669,8 @@ func (a *App) press(key, code string) {
 		a.typeKey(v, typed)
 		return
 	}
-	if entry, consumed := a.menuShortcut(names); consumed {
-		a.chooseMenuEntry(entry)
+	if entry, tree, consumed := a.menuShortcut(names); consumed {
+		a.chooseMenuEntry(entry, tree)
 		return
 	}
 	if a.selectedArea != 0 {
@@ -1558,10 +1693,10 @@ func (a *App) press(key, code string) {
 	}
 }
 
-// menuShortcut finds the item of the application menu a key that the keymap, the keyboard focus and the focused field left goes to, as macOS's key equivalents and Windows' and Linux's menu shortcuts take it (driver.MenuShortcut): the item, and whether one takes the key. Only macOS, Windows and Linux show the menu.
-func (a *App) menuShortcut(names []string) (driver.MenuEntry, bool) {
+// menuShortcut finds the item of the application menu a key that the keymap, the keyboard focus and the focused field left goes to, as macOS's key equivalents and Windows' and Linux's menu shortcuts take it (driver.MenuShortcut): the item, the surface that set its menu, and whether one takes the key. A window on Linux without an item for the key asks the app's own surface, which opened it. Only macOS, Windows and Linux show the menu.
+func (a *App) menuShortcut(names []string) (driver.MenuEntry, *core.Tree, bool) {
 	if a.env == nil || a.env.OS != driver.OSMacOS && a.env.OS != driver.OSWindows && a.env.OS != driver.OSLinux {
-		return driver.MenuEntry{}, false
+		return driver.MenuEntry{}, nil, false
 	}
 	editing := false
 	for _, v := range a.views {
@@ -1570,30 +1705,46 @@ func (a *App) menuShortcut(names []string) (driver.MenuEntry, bool) {
 			break
 		}
 	}
-	e, ok := driver.MenuShortcut(a.menu, names, a.env.OS, editing, a.env.Speak)
-	return e, ok
+	menu, tree := a.shownMenu()
+	e, ok := driver.MenuShortcut(menu, names, a.env.OS, editing, a.env.Speak)
+	if app := a.app(); !ok && a.env.OS == driver.OSLinux && app.appTree != nil {
+		// An item that leaves its key to the focused field keeps it from the app's menu too.
+		if _, kept := driver.MenuShortcut(menu, names, a.env.OS, false, a.env.Speak); !kept {
+			tree = app.appTree
+			e, ok = driver.MenuShortcut(app.menus[tree], names, a.env.OS, editing, a.env.Speak)
+		}
+	}
+	return e, tree, ok
 }
 
-// chooseMenuEntry carries out the application-menu item e, chosen by its shortcut or by ChooseMenu, as the desktop platforms do: an editing role goes to the focused field first, and the item's OnSelect runs when the field does not take it; another item with OnSelect runs it; one without carries out its role (menuRole).
-func (a *App) chooseMenuEntry(e driver.MenuEntry) {
+// app is the App that has the app's own surface and services: a itself, or the owner of another window's model.
+func (a *App) app() *App {
+	if a.owner != nil {
+		return a.owner
+	}
+	return a
+}
+
+// chooseMenuEntry carries out the application-menu item e of the menu tree set, chosen by its shortcut or by ChooseMenu, as the desktop platforms do: an editing role goes to the focused field first, and the item's OnSelect runs when the field does not take it; another item with OnSelect runs it; one without carries out its role (menuRole).
+func (a *App) chooseMenuEntry(e driver.MenuEntry, tree *core.Tree) {
 	if (e.Role.EditsText() || e.Role == driver.MenuPasteAndMatchStyle) && a.menuEdit(e.Role) {
 		return
 	}
 	if e.ID != 0 {
-		a.dispatchOn(a.menuTree, driver.Event{Kind: driver.EventMenu, Count: e.ID})
+		a.dispatchOn(tree, driver.Event{Kind: driver.EventMenu, Count: e.ID})
 		return
 	}
 	a.menuRole(e.Role)
 }
 
-// menuRole carries out a standard role of an item without OnSelect: Close closes the main window as its close button does, running its OnClosing handlers; Quit asks the app's OnQuitRequest handlers and an approved request counts in Quits; Minimize, Zoom and Toggle Full Screen change the main window's state its environment reports, Minimize putting it in the background as the desktops do, the other windows staying as they are; an editing role with no focused field to take it does nothing, as on the platforms. A role the model cannot carry out fails the step, so that its key is not swallowed unnoticed.
+// menuRole carries out a standard role of an item without OnSelect: Close closes the window as its close button does, running its OnClosing handlers; Quit asks the app's OnQuitRequest handlers and an approved request counts in Quits; Minimize, Zoom and Toggle Full Screen change the window's state its environment reports, Minimize putting it in the background as the desktops do, the other windows staying as they are; an editing role with no focused field to take it does nothing, as on the platforms. A role the model cannot carry out fails the step, so that its key is not swallowed unnoticed.
 func (a *App) menuRole(role driver.MenuRole) {
 	a.t.Helper()
 	switch role {
 	case driver.MenuClose:
 		a.CloseWindow()
 	case driver.MenuQuit:
-		a.requestQuit(false)
+		a.app().requestQuit(false)
 	case driver.MenuMinimize:
 		a.changeWindowState(role, func(env *driver.Environment) { env.Minimized, env.Lifecycle = true, driver.LifecycleBackground })
 	case driver.MenuZoom:
@@ -1606,13 +1757,14 @@ func (a *App) menuRole(role driver.MenuRole) {
 	}
 }
 
-// changeWindowState changes the main window's state that its environment reports, as the window's own Minimize, Zoom and Toggle Full Screen do, leaving the app's other windows as they are.
+// changeWindowState changes the window's state that its environment reports, as the window's own Minimize, Zoom and Toggle Full Screen do, leaving the app's other windows as they are.
 func (a *App) changeWindowState(role driver.MenuRole, change func(*driver.Environment)) {
 	a.t.Helper()
-	if a.env == nil || a.appTree == nil || a.tree == a.appTree {
+	app := a.app()
+	if app.env == nil || app.appTree == nil || a.tree == app.appTree {
 		a.t.Fatalf("nsgotest: the menu role %q needs a main window open: a macOS environment, or StartApp with a Windows or Linux one", role.Label())
 	}
-	a.SetWindowEnvironment("", change)
+	app.changeEnvironment(a.tree, change)
 }
 
 // menuEdit carries out editing role in the focused field, as its own keys do, and reports whether a field took it. A focused web view's page is not modelled, so a role it would take fails the step.

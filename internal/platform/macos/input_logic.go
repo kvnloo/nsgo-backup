@@ -2,7 +2,6 @@ package macos
 
 import (
 	"math"
-	"slices"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
@@ -78,9 +77,10 @@ var keyEquivalents = map[string]rune{
 	"enter": '\r', "escape": 0x1b, "tab": '\t', "space": ' ',
 	// AppKit's physical Backspace/Delete key sends NSDeleteCharacter (0x7F), not ASCII BS.
 	"backspace": 0x7f, "delete": 0xF728,
-	"up": 0xF700, "down": 0xF701, "left": 0xF702, "right": 0xF703, "insert": 0xF727,
+	"up": 0xF700, "down": 0xF701, "left": 0xF702, "right": 0xF703,
 	"home": 0xF729, "end": 0xF72B, "pageup": 0xF72C, "pagedown": 0xF72D, "printscreen": 0xF738,
-	"plus": '=', "minus": '-',
+	"insert": 0xF746, // NSHelpFunctionKey, which AppKit reports for a PC keyboard's Insert
+	"plus":   '=', "minus": '-',
 }
 
 // keyEquivalent returns a normalized shortcut's key equivalent and its
@@ -123,46 +123,50 @@ func keyEquivalent(shortcut string) (string, uint) {
 	return key, mods
 }
 
-// editRoleBindingNames returns the normalized key-binding spellings on macOS
-// corresponding to an Edit menu role.
-func editRoleBindingNames(role driver.MenuRole) []string {
-	switch role {
-	case driver.MenuUndo:
-		return []string{"mod+z", "meta+z"}
-	case driver.MenuRedo:
-		return []string{"mod+shift+z", "shift+meta+z"}
-	case driver.MenuCut:
-		return []string{"mod+x", "meta+x"}
-	case driver.MenuCopy:
-		return []string{"mod+c", "meta+c"}
-	case driver.MenuPaste:
-		return []string{"mod+v", "meta+v"}
-	case driver.MenuSelectAll:
-		return []string{"mod+a", "meta+a"}
-	}
-	return nil
+// editActions are the Edit menu's unshifted Command actions by their key.
+var editActions = map[string]string{
+	"a": "selectAll:", "c": "copy:", "v": "paste:", "x": "cut:", "z": "undo:",
 }
 
-// matchEditMenuBinding returns the newest active single-stroke key binding in
-// keys that handles role for the current focus use when no IME composition is
-// active.
-func matchEditMenuBinding(keys []driver.KeyBinding, role driver.MenuRole, focus driver.KeyUse, composing bool) (uint32, bool) {
-	if composing || len(keys) == 0 {
-		return 0, false
-	}
-	names := editRoleBindingNames(role)
-	if len(names) == 0 {
-		return 0, false
-	}
-	for _, b := range slices.Backward(keys) {
-		if b.Key == "" || driver.IsMultiStrokeKey(b.Key) || !b.FiresOver(focus) {
-			continue
+// editAction returns the Edit menu selector that Command shortcut name with
+// modifier flags sends down the responder chain, or "" for none.
+func editAction(name string, flags uint) string {
+	const shift, control, option, command = 1 << 17, 1 << 18, 1 << 19, 1 << 20
+	switch flags & (command | control | option | shift) {
+	case command:
+		return editActions[name]
+	case command | shift:
+		if name == "z" {
+			return "redo:"
 		}
-		if slices.Contains(names, b.Key) {
-			return b.ID, true
+	case command | option | shift:
+		if name == "v" {
+			return "pasteAsPlainText:"
 		}
 	}
-	return 0, false
+	return ""
+}
+
+// testEventChars adjusts a scripted key event's characters and
+// charactersIgnoringModifiers for Shift, matching real AppKit NSEvents:
+// Shift+Tab sends a back-tab (0x19), and Shift on an ASCII letter uppercases
+// both fields so NSMenu key equivalents distinguish Undo ("z") from Redo ("Z")
+// and editors receive uppercase text.
+func testEventChars(code uint16, flags uint, chars, ignoring string) (string, string) {
+	const shift = 1 << 17
+	if flags&shift == 0 {
+		return chars, ignoring
+	}
+	if code == 48 {
+		return "\x19", "\x19"
+	}
+	upperASCII := func(s string) string {
+		if len(s) == 1 && s[0] >= 'a' && s[0] <= 'z' {
+			return string(s[0] - 'a' + 'A')
+		}
+		return s
+	}
+	return upperASCII(chars), upperASCII(ignoring)
 }
 
 // AppKit NSUnderlineStyle bitmasks (NSAttributedString.h).

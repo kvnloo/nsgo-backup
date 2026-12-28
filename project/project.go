@@ -113,9 +113,10 @@ type Config struct {
 	// AppLinks are the HTTPS hosts associated with the full app on iOS and
 	// Android; the app's server supplies their association files.
 	AppLinks []string `yaml:"app_links"`
-	// Shortcuts are static home-screen quick actions on iOS
-	// (UIApplicationShortcutItems) and static launcher shortcuts on Android
-	// (res/xml/shortcuts.xml). Choosing one delivers Link to OnOpenLinks.
+	// Shortcuts are static home-screen and desktop launcher shortcuts: iOS
+	// UIApplicationShortcutItems, Android res/xml/shortcuts.xml, macOS Dock
+	// menu items, Windows Jump List tasks and Linux .desktop Actions. Choosing
+	// one delivers Link to OnOpenLinks.
 	Shortcuts []Shortcut `yaml:"shortcuts"`
 	// Commands are command-line programs the app's desktop packages ship beside
 	// its executable.
@@ -455,6 +456,9 @@ func MatchSubpackageResource(pattern, rel string) bool {
 // AppleConfig is nsgo.yaml's apple section.
 type AppleConfig struct {
 	Info map[string]any `yaml:"info"`
+	// Devices are the device families the iOS app supports, iphone and ipad, both
+	// unless set.
+	Devices []string `yaml:"devices"`
 	// ShareTypes are the UTIs the iOS share extension accepts.
 	ShareTypes []string `yaml:"share_types"`
 	// ShareOpenApp has the share extension open the app through its first URL scheme, <scheme>://nsgo-share, once a share is saved, rather than say to open it; this calls UIApplication from the extension, outside Apple's extension APIs.
@@ -597,19 +601,21 @@ func (f FileType) On(platform string) bool {
 	return slices.Contains(f.Platforms, platform)
 }
 
-// Shortcut is one of nsgo.yaml's shortcuts entries: a static home-screen
-// quick action on iOS and a static launcher shortcut on Android.
+// Shortcut is one of nsgo.yaml's shortcuts entries: a static home-screen quick
+// action on iOS, a static launcher shortcut on Android, a Dock menu shortcut on
+// macOS, a Jump List task on Windows, and a .desktop Action on Linux.
 type Shortcut struct {
 	// ID uniquely identifies the shortcut: letters, digits, '.', '_' and '-',
 	// up to 64 characters. When omitted, Load assigns shortcut_1, shortcut_2, ...
 	ID string `yaml:"id"`
 	// Title is the primary label shown by the home screen or launcher.
 	Title string `yaml:"title"`
-	// Subtitle is optional secondary text shown beneath Title on iOS and as the
-	// long label on Android when set.
+	// Subtitle is optional secondary text shown beneath Title on iOS and macOS,
+	// as the long label on Android, and as the Jump List tooltip on Windows.
 	Subtitle string `yaml:"subtitle"`
-	// Icon is an optional icon name: an SF Symbol name on iOS (for example
-	// "plus.circle"), or a drawable resource name on Android when present.
+	// Icon is an optional icon name: an SF Symbol name on iOS and macOS (for
+	// example "plus.circle"), a drawable resource name on Android, or a
+	// freedesktop icon theme name on Linux.
 	Icon string `yaml:"icon"`
 	// Link is the app URL delivered to core.Scope.OnOpenLinks when the user
 	// opens the shortcut.
@@ -832,7 +838,11 @@ type SteamCompliance struct {
 
 // HarmonyConfig is nsgo.yaml's harmonyos section.
 type HarmonyConfig struct {
-	Permissions []string        `yaml:"permissions"`
+	Permissions []string `yaml:"permissions"`
+	// MinSDK raises the HAP's compatibleSdkVersion and minAPIVersion above the runtime's floor (20), up to the target API version (26).
+	MinSDK int `yaml:"min_sdk"`
+	// Orientation is EntryAbility's orientation in module.json5 from a cold launch, one of HarmonyOS's values such as landscape or auto_rotation_landscape; empty leaves the field out.
+	Orientation string          `yaml:"orientation"`
 	Signing     *HarmonySigning `yaml:"signing"`
 }
 
@@ -1105,6 +1115,12 @@ func (c *Config) Validate() error {
 	if err := c.validateAppleMinimums(); err != nil {
 		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
+	if err := c.validateAppleDevices(); err != nil {
+		return fmt.Errorf("nsgo.yaml: %w", err)
+	}
+	if err := c.validateAppleInfo(); err != nil {
+		return fmt.Errorf("nsgo.yaml: %w", err)
+	}
 	if err := c.validateIPadMultitasking(); err != nil {
 		return err
 	}
@@ -1308,6 +1324,9 @@ func (c *Config) Validate() error {
 	if err := c.validateAndroidChannels(); err != nil {
 		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
+	if err := c.validateHarmony(); err != nil {
+		return fmt.Errorf("nsgo.yaml: %w", err)
+	}
 	if err := c.validateIOSShareTypes(); err != nil {
 		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
@@ -1498,6 +1517,11 @@ func (c *Config) TagPrefix() string {
 	return "v"
 }
 
+// IOSSupports says whether the iOS app supports device, iphone or ipad.
+func (c *Config) IOSSupports(device string) bool {
+	return len(c.Apple.Devices) == 0 || slices.Contains(c.Apple.Devices, device)
+}
+
 // IOSRequiresFullScreen is the iOS package's UIRequiresFullScreen value.
 func (c *Config) IOSRequiresFullScreen() bool {
 	return c.Apple.RequiresFullScreen == nil || *c.Apple.RequiresFullScreen
@@ -1510,7 +1534,7 @@ func (c *Config) IOSSupportsMultipleScenes() bool {
 
 // IOSHasIPadOrientations says whether the iOS package declares iPad orientations.
 func (c *Config) IOSHasIPadOrientations() bool {
-	return len(c.Apple.Orientations) > 0 || !c.IOSRequiresFullScreen()
+	return c.IOSSupports("ipad") && (len(c.Apple.Orientations) > 0 || !c.IOSRequiresFullScreen())
 }
 
 // MacOSCategory returns the bundle's category, with Games as the default for a

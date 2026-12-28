@@ -171,16 +171,6 @@ func TestTypedChineseBindsFontInRichEdit(t *testing.T) {
 		}
 	}, 300, 100)
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var ok bool
-		onMain(t, hwnd, func(w *window) { ok = w.focusedField() != nil && w.focusedField().re != nil })
-		if ok {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
 	onMain(t, hwnd, func(w *window) {
 		in := w.focusedField()
 		if in == nil || in.re == nil {
@@ -234,16 +224,6 @@ func TestTypedLatinKeepsCJKUIFaceUnderCJKLocale(t *testing.T) {
 			},
 		}
 	}, 320, 100)
-
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		var ok bool
-		onMain(t, hwnd, func(w *window) { ok = w.focusedField() != nil && w.focusedField().re != nil })
-		if ok {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 
 	onMain(t, hwnd, func(w *window) {
 		in := w.focusedField()

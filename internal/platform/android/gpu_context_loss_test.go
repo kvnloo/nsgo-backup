@@ -30,6 +30,11 @@ func TestAndroidGPUImageLevelProbe(t *testing.T) {
 	runGPUJavaCheck(t, "dev.oneo.nsgo.GpuImageLevelCheck")
 }
 
+// TestAndroidGPUSurfaceSamples runs GpuView.java against the harness to check the 4x buffers of a view that asks for them, through resizes and a lost context, and that its ready event reports 1 sample where it cannot have or present them (#5285).
+func TestAndroidGPUSurfaceSamples(t *testing.T) {
+	runGPUJavaCheck(t, "dev.oneo.nsgo.GpuSurfaceSamplesCheck")
+}
+
 // runGPUJavaCheck compiles ShaderNode.java, GpuView.java and Protocol.java with the testdata/gpuloss harness and runs class's main.
 func runGPUJavaCheck(t *testing.T, class string) {
 	javac, java := androidJDK(t)

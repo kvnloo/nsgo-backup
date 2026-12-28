@@ -162,3 +162,46 @@ func TestEditorFontSizeFuncDefaultsLineHeight(t *testing.T) {
 	app.Settle()
 	check(26)
 }
+
+// TestEditorStylesInlineComposition verifies ui/editor's default Composition
+// underline, Caret, CompositionBox, and app Styles.Composition overrides.
+func TestEditorStylesInlineComposition(t *testing.T) {
+	custom := core.RGB(0xcc2288)
+	var ref editor.Ref
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return Editor{
+			Ref:          &ref,
+			TestID:       "editor",
+			Label:        "Code",
+			AutoFocus:    true,
+			DefaultValue: "var x = ",
+			Styles:       editor.Styles{Composition: core.Style{TextDecorationColor: custom}},
+			Style:        core.Style{Width: core.Pt(400), Height: core.Pt(160)},
+		}
+	}, nsgotest.Size(400, 160))
+	app.Settle()
+
+	ref.SetSelections([]editor.Selection{{Anchor: editor.Position{Line: 0, Column: 8}, Head: editor.Position{Line: 0, Column: 8}}})
+	app.Settle()
+
+	app.Compose("label:Code", "nihao")
+	app.Settle()
+
+	if !app.Exists("text:var x = nihao") {
+		t.Fatalf("ui/editor did not render inline composition:\n%s", app.Dump())
+	}
+	sp := app.SpanStyle("text:nihao")
+	if sp.Decoration&core.TextDecorationUnderline == 0 || sp.DecorationColor != custom {
+		t.Fatalf("composition span style = %+v, want underline with color %#x", sp, custom)
+	}
+	sink := app.Find("label:Code")
+	if sink.Input.CompositionBox.Size.Width < 2 || sink.Input.CompositionBox.Size.Height <= 0 {
+		t.Fatalf("ui/editor CompositionBox = %+v, want non-empty 2pt-wide caret anchor", sink.Input.CompositionBox)
+	}
+
+	app.Commit("label:Code", "42")
+	app.Settle()
+	if got := ref.Value(); got != "var x = 42" {
+		t.Fatalf("value after commit = %q, want %q", got, "var x = 42")
+	}
+}

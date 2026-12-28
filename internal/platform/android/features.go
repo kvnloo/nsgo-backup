@@ -15,7 +15,7 @@ type shaderOps struct {
 
 type canvasOps struct {
 	trackPixels func(*treeView, *driver.MountBatch, *[]pixelFrame) map[int][]string
-	write       func(*writer, *driver.Drawing)
+	write       func(*writer, *driver.Drawing, bool)
 }
 
 type canvasRequestOps struct {

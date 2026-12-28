@@ -25,8 +25,6 @@ type mockJSBlit struct {
 type mockJSWebGL2 struct {
 	val               js.Value
 	funcs             []js.Func
-	canvasSamples     int
-	antialias         bool
 	rows              int
 	copyTexCalls      int
 	drawArraysFBONull []bool
@@ -35,12 +33,10 @@ type mockJSWebGL2 struct {
 	invalidOps        []string
 }
 
-func newMockJSWebGL2(t *testing.T, canvasSamples int, antialias bool) *mockJSWebGL2 {
+func newMockJSWebGL2(t *testing.T) *mockJSWebGL2 {
 	t.Helper()
 	m := &mockJSWebGL2{
-		val:           js.Global().Get("Object").New(),
-		canvasSamples: canvasSamples,
-		antialias:     antialias,
+		val: js.Global().Get("Object").New(),
 	}
 	t.Cleanup(func() {
 		for _, fn := range m.funcs {
@@ -70,7 +66,7 @@ func newMockJSWebGL2(t *testing.T, canvasSamples int, antialias bool) *mockJSWeb
 
 	samplesOfFBO := func(fbo js.Value) int {
 		if fbo.IsNull() || fbo.IsUndefined() {
-			return m.canvasSamples
+			return 1
 		}
 		return max(fboSamples[fbo.Get("_id").Int()], 1)
 	}
@@ -84,24 +80,11 @@ func newMockJSWebGL2(t *testing.T, canvasSamples int, antialias bool) *mockJSWeb
 	}
 
 	setFn("getExtension", func([]js.Value) any { return js.Null() })
-	setFn("getContextAttributes", func([]js.Value) any {
-		o := js.Global().Get("Object").New()
-		o.Set("antialias", m.antialias)
-		return o
-	})
+	setFn("getError", func([]js.Value) any { return 0 })
+	setFn("checkFramebufferStatus", func([]js.Value) any { return int(glFramebufferComplete) })
+	setFn("isContextLost", func([]js.Value) any { return false })
 	setFn("getParameter", func(args []js.Value) any {
 		switch uint32(args[0].Int()) {
-		case glSampleBuffers:
-			if samplesOfFBO(boundDrawFBO) > 1 {
-				return 1
-			}
-			return 0
-		case glSamples:
-			s := samplesOfFBO(boundDrawFBO)
-			if s > 1 {
-				return s
-			}
-			return 0
 		case glMaxTextureSize:
 			return 4096
 		case glMax3DTextureSize:
@@ -342,7 +325,7 @@ func TestWebGL2BackendSurfaceScratchYFlipAndMSAA(t *testing.T) {
 	ir := samplePipelineIR()
 
 	t.Run("single_sampled_load_store_flips_y_with_rows_down", func(t *testing.T) {
-		m := newMockJSWebGL2(t, 1, false)
+		m := newMockJSWebGL2(t)
 		ctrl := NewController(1)
 		ctrl.Width, ctrl.Height = 16, 12
 		b := New(m.val, ctrl, func(*driver.GPUEvent) {}, Options{Shared: true})
@@ -387,52 +370,65 @@ func TestWebGL2BackendSurfaceScratchYFlipAndMSAA(t *testing.T) {
 		}
 	})
 
-	t.Run("antialiased_canvas_with_1x_depth_avoids_msaa_blit_errors", func(t *testing.T) {
-		m := newMockJSWebGL2(t, 4, true)
-		ctrl := NewController(1)
-		ctrl.Configure(driver.GPUViewConfig{SampleCount: 4})
-		ctrl.Width, ctrl.Height = 16, 12
-		b := New(m.val, ctrl, func(*driver.GPUEvent) {}, Options{Shared: true})
-		defer b.Destroy()
-		b.MarkReady()
+	for _, depthSamples := range []int{1, 4} {
+		t.Run(fmt.Sprintf("4x_view_with_%dx_depth", depthSamples), func(t *testing.T) {
+			m := newMockJSWebGL2(t)
+			ctrl := NewController(1)
+			ctrl.Configure(driver.GPUViewConfig{SampleCount: 4})
+			ctrl.Width, ctrl.Height = 16, 12
+			b := New(m.val, ctrl, func(*driver.GPUEvent) {}, Options{})
+			defer b.Destroy()
+			b.MarkReady()
 
-		b.Submit(driver.GPUFrame{
-			Ops: []driver.GPUResourceOp{
-				{Kind: driver.GPUOpCreateTexture, ID: 2, Texture: &driver.GPUTextureDesc{Width: 16, Height: 12, SampleCount: 1, Format: driver.GPUFormatDepth32Float, Usage: driver.GPUTextureRenderAttachment}},
-				{Kind: driver.GPUOpCreatePipeline, ID: 1, Pipeline: &driver.GPUPipelineDesc{
-					Vertex:       driver.GPUShaderStage{IR: ir, EntryPoint: "vs_main"},
-					Fragment:     driver.GPUShaderStage{IR: ir, EntryPoint: "fs_main"},
-					DepthStencil: &driver.GPUDepthStencilState{Format: driver.GPUFormatDepth32Float, DepthWrite: true, DepthCompare: driver.GPUCompareLess},
-					Targets:      []driver.GPUColorTargetState{{Format: driver.GPUFormatRGBA8Unorm}},
-				}},
-			},
-			Passes: []driver.GPUPass{{
-				ColorAttachments: []driver.GPUColorAttachment{{Texture: 0, LoadOp: driver.GPULoadLoad, StoreOp: driver.GPUStoreStore}},
-				DepthStencil:     &driver.GPUDepthStencilAttachment{Texture: 2, DepthLoadOp: driver.GPULoadClear, DepthStoreOp: driver.GPUStoreStore, ClearDepth: 1},
-				Commands: []driver.GPUCommand{
-					{Kind: driver.GPUCmdSetPipeline, ID: 1},
-					{Kind: driver.GPUCmdDraw, U0: 3},
+			b.Submit(driver.GPUFrame{
+				Ops: []driver.GPUResourceOp{
+					{Kind: driver.GPUOpCreateTexture, ID: 2, Texture: &driver.GPUTextureDesc{Width: 16, Height: 12, SampleCount: depthSamples, Format: driver.GPUFormatDepth32Float, Usage: driver.GPUTextureRenderAttachment}},
+					{Kind: driver.GPUOpCreatePipeline, ID: 1, Pipeline: &driver.GPUPipelineDesc{
+						Vertex:       driver.GPUShaderStage{IR: ir, EntryPoint: "vs_main"},
+						Fragment:     driver.GPUShaderStage{IR: ir, EntryPoint: "fs_main"},
+						DepthStencil: &driver.GPUDepthStencilState{Format: driver.GPUFormatDepth32Float, DepthWrite: true, DepthCompare: driver.GPUCompareLess},
+						Targets:      []driver.GPUColorTargetState{{Format: driver.GPUFormatRGBA8Unorm}},
+					}},
 				},
-			}},
-		})
+				Passes: []driver.GPUPass{{
+					ColorAttachments: []driver.GPUColorAttachment{{Texture: 0, LoadOp: driver.GPULoadLoad, StoreOp: driver.GPUStoreStore}},
+					DepthStencil:     &driver.GPUDepthStencilAttachment{Texture: 2, DepthLoadOp: driver.GPULoadClear, DepthStoreOp: driver.GPUStoreStore, ClearDepth: 1},
+					Commands: []driver.GPUCommand{
+						{Kind: driver.GPUCmdSetPipeline, ID: 1},
+						{Kind: driver.GPUCmdDraw, U0: 3},
+					},
+				}},
+			})
 
-		if len(m.invalidOps) != 0 {
-			t.Fatalf("WebGL2 invalid operations: %v", m.invalidOps)
-		}
-		if m.rows != glRowsDown {
-			t.Errorf("nsgo_rows = %d, want %d", m.rows, glRowsDown)
-		}
-		if m.copyTexCalls != 1 {
-			t.Errorf("copyTexSubImage2D calls = %d, want 1 for LoadOp Load from antialiased canvas", m.copyTexCalls)
-		}
-		// Pass draw goes to passFBO (false), StoreOp Store shader flip goes to null canvas (true).
-		if want := []bool{false, true}; !slices.Equal(m.drawArraysFBONull, want) {
-			t.Errorf("drawArrays target null-FBO sequence = %v, want %v", m.drawArraysFBONull, want)
-		}
-	})
+			if len(m.invalidOps) != 0 {
+				t.Fatalf("WebGL2 invalid operations: %v", m.invalidOps)
+			}
+			if m.rows != glRowsDown {
+				t.Errorf("nsgo_rows = %d, want %d", m.rows, glRowsDown)
+			}
+			// A 1x depth texture has the pass draw into a texture of its own, which a second draw stores; a 4x one goes beside the view's samples, which nothing averages before the frame ends (#6723).
+			draws, blits := []bool{false, false}, 4
+			if depthSamples == 4 {
+				draws, blits = []bool{false}, 2
+			}
+			if !slices.Equal(m.drawArraysFBONull, draws) {
+				t.Errorf("drawArrays target null-FBO sequence = %v, want %v", m.drawArraysFBONull, draws)
+			}
+			if len(m.blits) != blits {
+				t.Fatalf("%d blits, want %d (%+v)", len(m.blits), blits, m.blits)
+			}
+			resolve, show := m.blits[blits-2], m.blits[blits-1]
+			if resolve.readSamples != 4 || resolve.drawNull || resolve.srcY0 != 0 || resolve.srcY1 != 12 {
+				t.Errorf("resolve blit = %+v, want all 4 samples unflipped into a texture", resolve)
+			}
+			if show.readID != resolve.drawID || !show.drawNull || show.srcY0 != 12 || show.srcY1 != 0 || show.dstY0 != 0 || show.dstY1 != 12 {
+				t.Errorf("last blit = %+v, want the texture %d flipped into the canvas", show, resolve.drawID)
+			}
+		})
+	}
 
 	t.Run("mrt_surface_at_slot_1_uses_ordered_draw_buffers", func(t *testing.T) {
-		m := newMockJSWebGL2(t, 1, false)
+		m := newMockJSWebGL2(t)
 		ctrl := NewController(1)
 		ctrl.Width, ctrl.Height = 8, 8
 		b := New(m.val, ctrl, func(*driver.GPUEvent) {}, Options{Shared: true})

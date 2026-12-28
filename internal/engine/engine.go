@@ -389,6 +389,8 @@ type HostOptions struct {
 	// OnError hears each failure the app does not catch, after the log,
 	// on the engine goroutine; it must not block.
 	OnError func(error)
+	// OnStopped hears once, after OnError and under its rules, that the app ended by itself and will not draw again, with the failure that ended it: the engine faulted, or starting the app failed and left nothing to show. Close does not call it.
+	OnStopped func(error)
 	// DataDir is the app's data directory, its storage's, instead of the system's for the app's ID; its logs directory goes in DataDir/logs and its configuration directory in DataDir.
 	DataDir string
 }
@@ -540,11 +542,14 @@ type message struct {
 	hidden chan struct{}
 	// enqueuedAt records when this message entered the queue, for wait-time metrics.
 	enqueuedAt time.Time
+	// coalescedOwned reports whether event.Coalesced was allocated by the queue
+	// for this slot and may be appended to in place on subsequent merges.
+	coalescedOwned bool
 }
 
 // isFence reports whether m carries a synchronization or resize waiter fence
 // that should commit promptly without being delayed behind later queued work.
-func (m message) isFence() bool {
+func (m *message) isFence() bool {
 	return m.synced != nil || m.stepFrame != nil || len(m.resized) > 0
 }
 
@@ -552,7 +557,7 @@ func (m message) isFence() bool {
 // a periodic media playback progress tick (a playing video's EventProgress or
 // an audio player's AudioProgress). Image download progress carries Loaded or
 // Total bytes (and core also disqualifies any non-video EventProgress node).
-func isProgressEventMessage(m message) bool {
+func isProgressEventMessage(m *message) bool {
 	if m.synced != nil || m.stepFrame != nil || m.frame || m.fn != nil || m.hidden != nil ||
 		m.tokens != nil || m.fonts || m.attach != nil || m.remount != nil || m.surfaceErr != nil ||
 		m.detach || m.frameWindow != frameWindowUnknown || m.resize != nil || m.env != nil ||
@@ -745,11 +750,21 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 	var pendingFrames []*stepFrameRequest
 	var taken []message
 	var carry []message
+	var failure error // the last failure reported
 	report := func(err error) {
+		failure = err
 		logging.Errorf("nsgo: the app failed: %v", err)
 		if opts.Host.OnError != nil {
 			opts.Host.OnError(err)
 		}
+	}
+	stopped := false
+	reportStopped := func(err error) {
+		if stopped || opts.Host.OnStopped == nil {
+			return
+		}
+		stopped = true
+		opts.Host.OnStopped(err)
 	}
 	// Always close e.exited and wake commit waiters, even if opts.CheckCommits
 	// re-panics during fault handling below. Remove TestTempDir only after the
@@ -767,6 +782,13 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 		if fault != nil {
 			err = &core.PanicError{Value: fault, Stack: debug.Stack()}
 		}
+		// A fault while the app ends for its host is not an end of the app's own.
+		closing := false
+		select {
+		case <-e.done:
+			closing = true
+		default:
+		}
 		// Stop accepting work before cleanup callbacks can post any more.
 		e.stop()
 		for _, done := range pending {
@@ -775,11 +797,11 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 		for _, req := range pendingFrames {
 			req.done <- false
 		}
-		for _, m := range taken {
-			discardMessage(m)
+		for i := range taken {
+			discardMessage(&taken[i])
 		}
-		for _, m := range carry {
-			discardMessage(m)
+		for i := range carry {
+			discardMessage(&carry[i])
 		}
 		if fault != nil {
 			if root != nil {
@@ -792,6 +814,9 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 				faultCleanup(func() { s.p.Mount(destroyed()) })
 			}
 			faultCleanup(func() { report(err) })
+			if !closing {
+				faultCleanup(func() { reportStopped(err) })
+			}
 		}
 		if fault != nil && opts.CheckCommits {
 			panic(fault)
@@ -1104,26 +1129,32 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 	}
 	// commit commits every attached surface, the first first, and ends
 	// the opened ones that closed.
+	var commitSurfaces []*core.Tree
 	commit := func(start time.Time) bool {
 		committed := commitOne(surfaces[0], start)
-		for _, t := range slices.Clone(tree.Surfaces()) {
-			s := surfaces[t.ID()]
-			switch {
-			case t.Closed():
-				t.Forget()
-				if s != nil {
-					delete(surfaces, t.ID())
-					if frames.driver == s {
-						frames.driver = nil
+		open := tree.Surfaces()
+		if len(open) > 0 {
+			commitSurfaces = append(commitSurfaces[:0], open...)
+			for _, t := range commitSurfaces {
+				s := surfaces[t.ID()]
+				switch {
+				case t.Closed():
+					t.Forget()
+					if s != nil {
+						delete(surfaces, t.ID())
+						if frames.driver == s {
+							frames.driver = nil
+						}
+						e.commits.closeSurface(t.ID())
+						faultCleanup(func() { s.p.Mount(destroyed()) })
 					}
-					e.commits.closeSurface(t.ID())
-					faultCleanup(func() { s.p.Mount(destroyed()) })
-				}
-			case s != nil:
-				if commitOne(s, start) {
-					committed = true
+				case s != nil:
+					if commitOne(s, start) {
+						committed = true
+					}
 				}
 			}
+			clear(commitSurfaces)
 		}
 		if perf != nil {
 			perf.RecordBusy(time.Since(start))
@@ -1154,6 +1185,10 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 		start = time.Now()
 	}
 	tree.Mount(app)
+	if failure != nil && tree.Empty() {
+		// Nothing of the app is left to run again and show something.
+		reportStopped(failure)
+	}
 	initCommitStart := time.Now()
 	if commit(start) {
 		e.recordCommit(time.Since(initCommitStart))
@@ -1204,29 +1239,27 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 				timeSplit = true
 				break
 			}
-			m := taken[i]
+			m := &taken[i]
 			if len(m.resized) > 0 {
 				pending = append(pending, m.resized...)
-				taken[i].resized = nil
+				m.resized = nil
 			}
 			if m.synced != nil {
 				pending = append(pending, m.synced)
-				taken[i].synced = nil
+				m.synced = nil
+				executed++
+				continue
 			}
 			executed++
-			if m.synced == nil {
-				if isProgressEventMessage(m) {
-					passProgress = true
-				} else {
-					passOther = true
-				}
+			if isProgressEventMessage(m) {
+				passProgress = true
+			} else {
+				passOther = true
 			}
 			switch {
-			case m.synced != nil:
-				continue
 			case m.stepFrame != nil:
 				req := m.stepFrame
-				taken[i].stepFrame = nil
+				m.stepFrame = nil
 				pendingFrame := tree.FramePending()
 				if !pendingFrame {
 					for _, t := range tree.Surfaces() {
@@ -1262,7 +1295,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 			case m.hidden != nil:
 				root.Hiding()
 				close(m.hidden)
-				taken[i].hidden = nil
+				m.hidden = nil
 				continue
 			case m.tokens != nil:
 				tree.SetTokens(*m.tokens)
@@ -1278,7 +1311,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 				if surfaceIndex < 0 || tree.Surfaces()[surfaceIndex].Closed() {
 					// It closed before its platform attached it.
 					m.attach.Mount(destroyed())
-					taken[i].attach = nil
+					m.attach = nil
 					continue
 				}
 				opened := m.attach
@@ -1287,7 +1320,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 					opened = observed{Platform: opened, surface: m.surface, observe: opts.Observe, clipboard: opts.Clipboard, takePhoto: opts.TakePhoto, scanCode: opts.ScanCode, diskSpace: opts.DiskSpace, answer: opts.Answer, dispatch: (&Engine{runner: e.runner, surface: m.surface}).Dispatch}.platform()
 				}
 				attached := attach(tree.Surfaces()[surfaceIndex], opened)
-				taken[i].attach = nil
+				m.attach = nil
 				if opts.Clock == nil && surfaces[m.surface] == attached && attached.tree.FramePending() {
 					runSurfaceOp(attached, "request_frame", func() error {
 						attached.p.RequestFrame()
@@ -1304,7 +1337,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 			if s == nil {
 				if m.keyDown != nil {
 					req := m.keyDown
-					taken[i].keyDown = nil
+					m.keyDown = nil
 					if req.state.CompareAndSwap(keyDownPending, keyDownRunning) {
 						e.recordKeyDownWait(time.Since(req.enqueuedAt))
 						req.done <- false
@@ -1336,6 +1369,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 				}
 			case m.frameWindow != frameWindowUnknown:
 				frames.updateWindow(s, m.frameWindow)
+				t.SetWindowFocused(m.frameWindow.focused())
 			case m.resize != nil:
 				// One batch, so no effect sees the new size with the old environment it came with.
 				root.Batch(func() {
@@ -1351,7 +1385,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 			case m.keyDown != nil:
 				req := m.keyDown
 				if !req.state.CompareAndSwap(keyDownPending, keyDownRunning) {
-					taken[i].keyDown = nil
+					m.keyDown = nil
 					continue
 				}
 				// The platform waits for the answer, not for the commit.
@@ -1361,7 +1395,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 				} else {
 					consumed = t.KeyDown(req.event)
 				}
-				taken[i].keyDown = nil
+				m.keyDown = nil
 				e.recordKeyDownWait(time.Since(req.enqueuedAt))
 				req.done <- consumed
 			default:
@@ -1408,7 +1442,7 @@ func faultCleanup(fn func()) {
 	fn()
 }
 
-func discardMessage(m message) {
+func discardMessage(m *message) {
 	for _, done := range m.resized {
 		close(done)
 	}
@@ -1448,8 +1482,8 @@ func (e *Engine) stop() {
 	e.coalesceIndex = nil
 	e.mu.Unlock()
 	e.once.Do(func() { close(e.done) })
-	for _, m := range queued {
-		discardMessage(m)
+	for i := range queued {
+		discardMessage(&queued[i])
 	}
 }
 
@@ -1476,10 +1510,9 @@ func (e *Engine) push(m message) bool {
 // events) advance the segment epoch so later coalesced updates never move ahead
 // of them.
 func (e *Engine) enqueue(m message) bool {
-	class, key, barrier := classifyMessage(m)
-	now := time.Now()
+	class, key, barrier := classifyMessage(&m)
 	if m.enqueuedAt.IsZero() {
-		m.enqueuedAt = now
+		m.enqueuedAt = time.Now()
 	}
 	contended, waited := e.lockQueue()
 	if contended {
@@ -1489,7 +1522,7 @@ func (e *Engine) enqueue(m message) bool {
 	if e.stopped {
 		e.stats.dropped++
 		e.mu.Unlock()
-		discardMessage(m)
+		discardMessage(&m)
 		return false
 	}
 	if m.frameWindow != frameWindowUnknown {
@@ -2044,16 +2077,16 @@ func (e *Engine) FrameAt(at time.Time) {
 	e.push(message{surface: e.surface, frame: true, frameAt: at})
 }
 
-// SetFrameWindow reports whether this window can drive frame callbacks and
-// whether it has the keyboard focus. The engine uses the window's own state
-// independently of the environment the app or a test sees.
+// SetFrameWindow reports whether this window can drive frame callbacks and whether it has the keyboard focus, which the app reads as core.Window.Focused. The engine uses the window's own state independently of the environment the app or a test sees. A window about to show for the first time and take the keyboard is not visible yet and already focused, so that its first frame is drawn so.
 func (e *Engine) SetFrameWindow(visible, focused bool) {
 	state := frameWindowHidden
-	if visible {
+	switch {
+	case visible && focused:
+		state = frameWindowFocused
+	case visible:
 		state = frameWindowVisible
-		if focused {
-			state = frameWindowFocused
-		}
+	case focused:
+		state = frameWindowHiddenFocused
 	}
 	e.push(message{surface: e.surface, frameWindow: state})
 }

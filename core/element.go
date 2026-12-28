@@ -218,7 +218,7 @@ type View struct {
 	// OnDrop makes the view a target. CanDrop, when set, is asked once per drag when the pointer reaches the target.
 	CanDrop                                      func(value any) bool
 	OnDragEnter, OnDragOver, OnDragLeave, OnDrop func(DragEvent)
-	// OnFileDrop receives the URLs of files dropped on the view from another app, on desktops and the web: file: URLs on desktops, and on the web, which hides paths, blob: URLs with each file's name as the fragment; FileFromURL opens either. OnFileDragEnter and OnFileDragLeave follow them while they are dragged over it. The innermost view with OnFileDrop under the pointer takes them, unless it is Disabled.
+	// OnFileDrop receives the URLs of files dropped on the view from another app, on desktops and the web: file: URLs on desktops, and on the web, which hides paths, blob: URLs with each file's name as the fragment; FileFromURL opens either, and DirectoryFromURL a folder dropped on a desktop. OnFileDragEnter and OnFileDragLeave follow them while they are dragged over it. The innermost view with OnFileDrop under the pointer takes them, unless it is Disabled.
 	OnFileDrop      func(uris []string)
 	OnFileDragEnter func()
 	OnFileDragLeave func()
@@ -341,7 +341,7 @@ type View struct {
 	LiveRegion LiveRegion
 	// AccessibilityOrientation is the axis the element runs along for screen readers, as a vertical slider's: AXOrientation on macOS, UI Automation's Orientation on Windows, GTK's orientation property on Linux and aria-orientation on the web and mini programs. iOS, Android and HarmonyOS have none to report.
 	AccessibilityOrientation AccessibilityOrientation
-	// AccessibilityCurrent marks the view the current item of a set while it returns one, as a pagination's page or a wizard's step: aria-current on the web; the other backends do not report it yet.
+	// AccessibilityCurrent marks the view the current item of a set while it returns one, as a pagination's page or a wizard's step: AXARIACurrent on macOS, UI Automation's AriaProperties on Windows, the spoken current state on iOS, watchOS, Android, Linux and HarmonyOS, and aria-current on the web and mini programs.
 	AccessibilityCurrent func() AccessibilityCurrent
 	// Tooltip shows above the view, 4 points away, once the pointer has
 	// rested on it for half a second on desktops, until the pointer leaves
@@ -558,6 +558,8 @@ type Span struct {
 	Attachment Node
 	// CopyItem supplies extra clipboard representations (such as application/mathml+xml and text/x-tex) when a selection copies this single attachment; Content still supplies its plain text.
 	CopyItem *ClipboardItem
+	// IOS holds the props only iOS has.
+	IOS IOSSpanProps
 	// TestID names the span's characters for tests, as a View's names the view: nsgotest's App.Span finds them by it before it looks for text.
 	TestID string
 }
@@ -1435,10 +1437,7 @@ type Overlay struct {
 	// OnPosition reports where an anchored overlay went, again when it
 	// moves or its room changes.
 	OnPosition func(OverlayPosition)
-	// HoldToRoom keeps an anchored overlay no taller than the room on the
-	// side it goes, which the core picks at the overlay's natural height:
-	// the side where it fits whole, else the one with more room. What it
-	// holds scrolls past that, as a menu's items do.
+	// HoldToRoom keeps an anchored overlay no taller than the room on the side it goes, which the core picks at the overlay's natural height: the side where it fits whole, else the one with more room. What it holds scrolls past that, as a menu's items do. It is no wider than its host leaves within Margin and the safe area either, and what it holds shrinks to that.
 	HoldToRoom bool
 	// Topmost keeps the overlay above the other overlays and modals its host holds, those shown after it too: a developer's layer over the app, as DevTools' overlay (UpdateHighlights). Topmost overlays stay in the order they came in, and the root view's that listen for cancel hear Escape and back before its modals do.
 	Topmost bool

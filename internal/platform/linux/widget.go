@@ -160,6 +160,7 @@ func registerViewType() error {
 		// Value.setCurrentValue calls to increment/decrement actions.
 		info := gInterfaceInfo{init: cbRangeIfaceInit}
 		gTypeAddInterfaceStatic(viewType, gtkAccessibleRangeGetType(), &info)
+		registerAccessOrderInterface(viewType, viewPassType)
 	})
 	return viewTypeErr
 }
@@ -181,7 +182,17 @@ func viewClassInitCallback(class, data uintptr) {
 // viewDisposeCallback unparents the children, as GTK asks of widgets
 // that parent their own, and chains up.
 func viewDisposeCallback(object uintptr) {
+	var win *window
+	if r, ok := lookupWidget(object); ok {
+		win = r.w
+		if win != nil {
+			win.clearCustomAccessParent(object)
+		}
+	}
 	for c := gtkWidgetGetFirstChild(object); c != 0; c = gtkWidgetGetFirstChild(object) {
+		if win != nil {
+			win.clearCustomAccessParent(c)
+		}
 		gtkWidgetUnparent(c)
 	}
 	forgetWidget(object)
@@ -238,7 +249,16 @@ func viewSnapshotCallback(widget, snapshot uintptr) {
 	if r.v.viewStyle().Hidden {
 		return // mapped for a page that loads in it
 	}
+	if gtkWidgetGetOverflow(widget) == gtkOverflowHidden {
+		dropOverflowClip(snapshot)
+	}
 	r.w.snapshotView(r.v, snapshot)
+}
+
+// dropOverflowClip takes back the clip GTK pushes right before the snapshot vfunc of a widget whose overflow is hidden. syncPickClip hides the overflow for GTK's picking alone: snapshotView clips the content itself, after the shadows and before the outline, which GTK's clip would cut to the widget's box. GTK pops once after the vfunc, so an opacity of one, which adds no node, takes the clip's place.
+func dropOverflowClip(snapshot uintptr) {
+	gtkSnapshotPop(snapshot)
+	gtkSnapshotPushOpacity(snapshot, 1)
 }
 
 // newViewWidget makes an NsgoView (or NsgoPassView for pass) for v (nil:
@@ -306,6 +326,7 @@ func (w *window) dropScrollContent(v *view) {
 		return
 	}
 	for c := gtkWidgetGetFirstChild(sc); c != 0; c = gtkWidgetGetFirstChild(sc) {
+		w.clearCustomAccessParent(c)
 		gtkWidgetUnparent(c)
 	}
 	if gtkWidgetGetParent(sc) != 0 {
@@ -338,6 +359,7 @@ func (w *window) unparentWidget(widget uintptr) {
 	if widget == 0 {
 		return
 	}
+	w.clearCustomAccessParent(widget)
 	if parent := gtkWidgetGetParent(widget); parent != 0 {
 		gtkWidgetUnparent(widget)
 		w.queueAllocate(parent)
@@ -858,6 +880,7 @@ func (w *window) syncPickTarget(v *view) {
 // (Clip or a scroll) where the point is outside the view, so a child scrolled
 // out of sight does not take the pointer from what is visible there. A
 // box-none view's contains is always false, so it cannot clip GTK's pick.
+// GTK clips what such a widget draws too, which dropOverflowClip takes back.
 func (w *window) syncPickClip(v *view) {
 	if v.widget == 0 {
 		return
@@ -879,8 +902,10 @@ func (w *window) allocateSurface(width, height int32) {
 		w.applyMaximumHints()
 	}
 	w.finishFrameResize()
+	w.limits.chromeDirty = false
 	size := driver.Size{Width: driver.Points(width), Height: driver.Points(height)}
-	if !w.started {
+	first := !w.started
+	if first {
 		// The surface exists now, so its scale and direction are known.
 		w.started = true
 		w.updateEnvironment()
@@ -888,27 +913,9 @@ func (w *window) allocateSurface(width, height int32) {
 			w.lastWidth, w.lastHeight = size.Width, size.Height
 			w.startEngine(w.app, w.opts, size)
 		}
-		// On non-composited X11 (window.solid-csd) or themes with window border/padding,
-		// GTK's client-side frame comes out of default_size and shrinks the content
-		// below opts.Width x opts.Height. Expand default_size once by that chrome so
-		// the content matches the requested size while keeping the resize frame.
-		if w.win != 0 && !w.embedded && w.chrome.titleBar == driver.TitleBarHidden && !w.transparent && !w.opts.Maximized && w.opts.Width > 0 && w.opts.Height > 0 {
-			bindWindowLimits()
-			if surface := gtkNativeGetSurface(w.win); surface != 0 {
-				shortW := int32(w.opts.Width) - width
-				shortH := int32(w.opts.Height) - height
-				if (shortW > 0 || shortH > 0) && shortW >= 0 && shortH >= 0 && shortW <= 32 && shortH <= 32 &&
-					gdkSurfaceGetWidth(surface) >= int32(w.opts.Width) && gdkSurfaceGetHeight(surface) >= int32(w.opts.Height) {
-					wantW := int32(w.opts.Width) + shortW
-					wantH := int32(w.opts.Height) + shortH
-					w.post(func() {
-						if !w.closing.Load() && w.win != 0 && w.chrome.titleBar == driver.TitleBarHidden && !w.transparent && gtkWindowIsMaximized(w.win) == 0 {
-							gtkWindowSetDefaultSize(w.win, wantW, wantH)
-						}
-					})
-				}
-			}
-		}
+	}
+	if (first || w.limits.holdContent) && w.ownWindow() {
+		w.scheduleOpeningSizeSettle(width, height)
 	}
 	// GTK may have set the surface's input region as it allocated the window.
 	w.input.stale = true

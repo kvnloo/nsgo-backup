@@ -188,9 +188,14 @@ func (v Conversation) Render(cx *core.Scope) core.Node {
 
 // chatTranscript centers the turns in the reading width, 48 pt apart.
 func chatTranscript(laidOut func(core.Bounds), width core.Points, pad core.Edges, children []core.Node, clearance func() core.Style) core.Node {
-	column := []core.Node{core.View{Style: chatColumn(width).Merge(core.Style{Gap: 48}), Children: children}}
+	colStyle := chatColumn(width)
+	colStyle.Gap = 48
+	body := core.View{Style: colStyle, Children: children}
+	var column []core.Node
 	if clearance != nil {
-		column = append(column, core.View{Style: core.Style{FlexShrink: core.NoShrink}, StyleFunc: clearance})
+		column = []core.Node{body, core.View{Style: core.Style{FlexShrink: core.NoShrink}, StyleFunc: clearance}}
+	} else {
+		column = []core.Node{body}
 	}
 	return core.View{OnLayout: laidOut, Style: core.Style{MinWidth: core.Pt(0), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, Padding: pad}, Children: column}
 }
@@ -204,19 +209,27 @@ func chatColumn(width core.Points) core.Style {
 	return st
 }
 
+var (
+	chatJumpHoverStyle       = core.Style{Background: ui.Alpha(core.ColorBackground, 0.85)}
+	chatJumpLightShadowStyle = core.Style{Shadows: []core.BoxShadow{ui.Shadow(0, 1, 2, 0, ui.Black(0.08))}}
+	chatJumpDarkShadowStyle  = core.Style{Shadows: []core.BoxShadow{ui.Shadow(0, 1, 2, 0, ui.Black(0.22))}}
+	chatTransparentFillRest  = func() core.Style { s := ui.FillRest; s.Background = core.Transparent; return s }()
+)
+
 // chatJumpButton is the jump to the latest turn: a 32-point circle, on glass over a floating conversation, bottom points up.
 func chatJumpButton(cx *core.Scope, s *ConversationState, label string, bottom func() core.Points, glass bool) core.Node {
 	style := core.Style{Group: "chat-jump", Width: core.Pt(32), Height: core.Pt(32), CornerRadius: 16, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FocusVisible: ui.FocusRing(2)}
 	var styleFunc func() core.Style
 	if glass {
-		style = style.Merge(chatGlass(ui.Alpha(core.ColorBackground, 0.75)))
-		style.Hover = &core.Style{Background: ui.Alpha(core.ColorBackground, 0.85)}
+		style.Background = ui.Alpha(core.ColorBackground, 0.75)
+		style.BackdropFilters = chatGlassBackdrop
+		style.GlassEffect = core.GlassRegular
+		style.Hover = &chatJumpHoverStyle
 		styleFunc = func() core.Style {
-			shadow := ui.Black(0.08)
 			if cx.Dark() {
-				shadow = ui.Black(0.22)
+				return chatJumpDarkShadowStyle
 			}
-			return core.Style{Shadows: []core.BoxShadow{ui.Shadow(0, 1, 2, 0, shadow)}}
+			return chatJumpLightShadowStyle
 		}
 	} else {
 		style.Background = core.ColorSurfaceHover
@@ -231,7 +244,7 @@ func chatJumpButton(cx *core.Scope, s *ConversationState, label string, bottom f
 
 // chatGlass is the composer's surface: Liquid Glass where the system has it, else a blur of what is behind it, under tint.
 func chatGlass(tint core.Color) core.Style {
-	return core.Style{Background: tint, BackdropFilters: []core.Filter{core.Blur(24)}, GlassEffect: core.GlassRegular}
+	return core.Style{Background: tint, BackdropFilters: chatGlassBackdrop, GlassEffect: core.GlassRegular}
 }
 
 // chatGlassEdge is the border of a glass surface: none where the system's glass draws its own rim, keeping the surface's size, else rim, as on the watch, which draws no glass, and in a web build that runs as such a system.
@@ -263,13 +276,12 @@ func (v FloatingConversation) Render(cx *core.Scope) core.Node {
 	s := v.State
 	setupSearch(cx, s)
 	inset := max(0, v.TopInset)
-	transparent := core.Style{Background: core.Transparent}
 	// Only the scroll view clips: the composer's glass and shadow reach past its margins.
 	return core.View{TestID: v.TestID, Style: ui.FillRest, OnLayout: s.resized, Children: []core.Node{
 		// A transparent background keeps the edge a bare blur: its usual tint would wash out the transcript.
 		core.Scroll{Ref: s.scroll, OnScroll: s.onScroll(v.LoadMoreAtStartThreshold, v.OnLoadMoreAtStart), AnchorContent: true, EdgeEffects: core.EdgeEffects{Top: core.EdgeEffectSoft, Bottom: core.EdgeEffectSoft}, TestID: "chat-transcript",
 			Behavior: core.ScrollBehavior{KeyboardDismissMode: core.KeyboardDismissInteractive},
-			Style:    ui.FillRest.Merge(transparent), Children: []core.Node{
+			Style:    chatTransparentFillRest, Children: []core.Node{
 				chatTranscript(s.laidOut(v.LoadMoreAtStartThreshold, v.OnLoadMoreAtStart), v.ContentWidth, core.Edges{Top: 22 + inset, Right: 20, Left: 20}, v.Children, func() core.Style {
 					return core.Style{Height: core.Pt(s.composer.Get() + 22)}
 				}),
@@ -352,8 +364,8 @@ type GlassPanel struct {
 // Render implements core.Node.
 func (p GlassPanel) Render(cx *core.Scope) core.Node {
 	const radius = 8
-	surface := core.Style{MinWidth: core.Pt(0), Padding: core.Symmetric(8, 12), CornerRadius: radius, BorderWidth: 1}.
-		Merge(chatGlass(ui.Alpha(core.ColorSurface, 0.6)))
+	surface := core.Style{MinWidth: core.Pt(0), Padding: core.Symmetric(8, 12), CornerRadius: radius, BorderWidth: 1,
+		Background: ui.Alpha(core.ColorSurface, 0.6), BackdropFilters: chatGlassBackdrop, GlassEffect: core.GlassRegular}
 	children := p.Children
 	if p.Flush {
 		// Clipped inside the surface, which keeps its shadow.

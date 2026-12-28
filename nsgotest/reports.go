@@ -102,13 +102,13 @@ func (a *App) Pan(selector string, translations ...driver.Point) {
 		return
 	}
 	v := a.gestureView(selector, driver.EventPan)
-	at, page := v.center()
+	_, page := v.center()
 	pointer := a.defaultPanPointer()
 	a.gesture(v, driver.EventPan, len(translations), func(ev *driver.Event, i int) {
 		t := translations[i]
 		p := driver.Point{X: page.X + t.X, Y: page.Y + t.Y}
 		ev.Point = t
-		ev.Position = driver.Point{X: at.X + t.X, Y: at.Y + t.Y}
+		ev.Position = v.localPoint(p)
 		ev.PagePosition = p
 		ev.ScreenPosition = a.screenPoint(p)
 		ev.Pointer = pointer
@@ -329,10 +329,10 @@ func (a *App) gesture(v *View, kind driver.EventKind, n int, step func(*driver.E
 	send(driver.GestureEnded, n-1)
 }
 
-// ChooseMenu chooses the application menu item at path, its labels from the menu bar down, such as "File", "New": of Menu, which on macOS is the one the main window or the app's function sent last, and on other desktops the main window's or else the one the app's function set. Headless, as the desktop platforms do, an editing role goes to the focused field first, its OnSelect running when no field takes it, and an item without OnSelect carries out its standard role: Close, Quit, Minimize, Zoom, Toggle Full Screen and the editing roles; a role the model does not carry out fails the step. Under nsgo test -target an item without OnSelect skips the test.
+// ChooseMenu chooses the application menu item at path, its labels from the menu bar down, such as "File", "New": of Menu, which on macOS is the one the main window or the app's function sent last, and on other desktops the main window's or else the one the app's function set; Surface.ChooseMenu chooses from another window's. Headless, as the desktop platforms do, an editing role goes to the focused field first, its OnSelect running when no field takes it, and an item without OnSelect carries out its standard role: Close, Quit, Minimize, Zoom, Toggle Full Screen and the editing roles; a role the model does not carry out fails the step. Under nsgo test -target an item without OnSelect skips the test.
 func (a *App) ChooseMenu(path ...string) {
 	a.t.Helper()
-	items := a.menu
+	items, tree := a.shownMenu()
 	for i, label := range path {
 		var found *driver.MenuEntry
 		for k := range items {
@@ -360,7 +360,7 @@ func (a *App) ChooseMenu(path ...string) {
 				a.done()
 				return
 			}
-			a.chooseMenuEntry(*found)
+			a.chooseMenuEntry(*found, tree)
 			return
 		}
 		items = found.Items
@@ -607,14 +607,14 @@ func (a *App) lookupHotKey(key string) (hotKeyRecord, bool) {
 	return hotKeyRecord{}, false
 }
 
-// OpenLinks asks the app to open links, as the system does with a link of one of its URL schemes (url_schemes), or one a second launch on Windows and Linux names. The first registered desktop.OnOpenLinks or mobile.OnOpenLinks handler takes any waiting links. Runs headless and on iOS and Android targets.
+// OpenLinks asks the app to open links, as the system does with a link of one of its URL schemes (url_schemes), or one a second launch on Windows and Linux names. The first registered desktop.OnOpenLinks or mobile.OnOpenLinks handler takes any waiting links. Runs headless and on macOS, Windows, Linux, iOS and Android targets.
 func (a *App) OpenLinks(links ...string) {
 	a.t.Helper()
 	if a.target != nil {
 		a.step("openLinks(%q)", links)
 		surface, ok := a.target.surface.(testhost.OpenLinksSurface)
 		if !ok {
-			a.t.Skip("nsgotest: OpenLinks runs headless and on iOS and Android targets")
+			a.t.Skip("nsgotest: OpenLinks runs headless and on macOS, Windows, Linux, iOS and Android targets")
 		}
 		surface.OpenLinks(slices.Clone(links))
 		a.done()
@@ -692,8 +692,8 @@ func (a *App) ClosePopup() {
 	}
 	if a.popupID != 0 {
 		a.postTo(a.popupTree, driver.Event{Kind: driver.EventMenuClosed, Count: a.popupID})
-		a.clearPopupMenu()
 	}
+	a.clearPopupMenu()
 	a.Settle()
 }
 
@@ -765,7 +765,7 @@ func (a *App) CloseEditMenu() {
 func (a *App) CloseWindow() bool {
 	a.t.Helper()
 	a.step("closeWindow()")
-	if a.target == nil && (a.appTree == nil || a.tree == a.appTree) {
+	if app := a.app(); a.target == nil && (app.appTree == nil || a.tree == app.appTree) {
 		a.t.Fatal("nsgotest: no window to close: CloseWindow needs a main window open: a macOS environment, or StartApp with a Windows or Linux one")
 	}
 	w := a.tree

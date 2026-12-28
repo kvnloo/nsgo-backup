@@ -42,7 +42,7 @@ dragdrop.Area{Children: []core.Node{
 
 Arrastrar es un atajo: ofrece un elemento de menú o un botón para la misma acción. Pruébalo con `app.DragTo("id:poster", "id:playlist")` ([pruebas](testing.md)).
 
-Los archivos soltados desde otras apps llegan por `OnFileDrop`.
+Los archivos soltados desde otras apps llegan por `OnFileDrop`. `core.FileFromURL` abre la URL de un archivo como un `core.File` y, en escritorio, `core.DirectoryFromURL` abre la de una carpeta como un `core.Directory`, que se lee como una carpeta elegida.
 
 ## Archivos fuera de la app
 

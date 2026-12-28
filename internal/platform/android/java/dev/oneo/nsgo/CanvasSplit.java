@@ -311,6 +311,7 @@ final class CanvasSplit {
         skip(b, 1); // variant
         if ((flags & 2) != 0) skipString(b); // variations
         if ((flags & 4) != 0) skipString(b); // features
+        if ((flags & 16) != 0) skipString(b); // language
     }
 
     private static void skipImage(ByteBuffer b) {

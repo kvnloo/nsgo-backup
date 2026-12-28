@@ -3,6 +3,7 @@
 package ios
 
 import (
+	"slices"
 	"time"
 
 	"github.com/ebitengine/purego/objc"
@@ -54,6 +55,9 @@ func menuWillShow(self objc.ID, cmd objc.SEL, interaction, config, animator objc
 	if v := menuButtons[self]; v != nil {
 		v.menuShows++
 		v.setMenuOpen(true)
+		if v.surface != nil {
+			v.surface.shownContextMenu = &shownContextMenu{interaction: interaction, config: config, entries: v.menuEntries}
+		}
 	}
 }
 
@@ -62,6 +66,9 @@ func menuWillEnd(self objc.ID, cmd objc.SEL, interaction, config, animator objc.
 	v := menuButtons[self]
 	if v == nil {
 		return
+	}
+	if v.surface != nil && v.surface.shownContextMenu != nil && v.surface.shownContextMenu.config == config {
+		v.surface.shownContextMenu = nil
 	}
 	shows := v.menuShows
 	// UIKit says when the animation has settled, long after the glass is back in place.
@@ -95,6 +102,7 @@ func (v *view) setMenu(entries []driver.MenuEntry) {
 		menuButtons[b] = v
 		v.placeGlass()
 	}
+	v.menuEntries = slices.Clone(entries)
 	v.menuButton.Send(sel("setMenu:"), v.surface.menuOf(entries))
 }
 
@@ -117,7 +125,11 @@ func (v *view) forgetMenu() {
 	}
 	delete(menuButtons, b)
 	v.menuButton = 0
+	v.menuEntries = nil
 	if i := b.Send(sel("contextMenuInteraction")); i != 0 {
+		if v.surface != nil && v.surface.shownContextMenu != nil && v.surface.shownContextMenu.interaction == i {
+			v.surface.shownContextMenu = nil
+		}
 		i.Send(sel("dismissMenu"))
 	}
 	v.setMenuOpen(false)

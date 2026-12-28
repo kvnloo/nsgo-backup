@@ -92,4 +92,80 @@ func TestNestedScrollDragOwnership(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("orthogonal horizontal in vertical list", func(t *testing.T) {
+		var listRef, fitRef, wideRef core.Ref
+		app := Start(t, func(*core.Scope) core.Node {
+			return core.List{
+				Ref:           &listRef,
+				TestID:        "list",
+				Style:         core.Style{Width: core.Pt(width), Height: core.Pt(height)},
+				EstimatedSize: 80,
+				Count:         func() int { return 12 },
+				RowType: func(i int) any {
+					if i <= 1 {
+						return i
+					}
+					return "row"
+				},
+				Row: func(_ *core.Scope, row core.ListRow) core.Node {
+					switch row.Index() {
+					case 0:
+						return core.Scroll{
+							Ref:        &fitRef,
+							TestID:     "horiz-fit",
+							Horizontal: true,
+							Style:      core.Style{Width: core.Pt(width), Height: core.Pt(70)},
+							Children:   []core.Node{core.View{Style: core.Style{Width: core.Pt(120), Height: core.Pt(70)}}},
+						}
+					case 1:
+						return core.Scroll{
+							Ref:        &wideRef,
+							TestID:     "horiz-wide",
+							Horizontal: true,
+							Style:      core.Style{Width: core.Pt(width), Height: core.Pt(70)},
+							Children:   []core.Node{core.View{Style: core.Style{Width: core.Pt(3 * width), Height: core.Pt(70)}}},
+						}
+					default:
+						return core.View{Style: core.Style{Width: core.Pt(width), Height: core.Pt(80)}}
+					}
+				},
+			}
+		}, Size(width, height))
+
+		reset := func() {
+			app.Post(func() {
+				listRef.ScrollTo(core.Point{}, false)
+				fitRef.ScrollTo(core.Point{}, false)
+				wideRef.ScrollTo(core.Point{}, false)
+			})
+			app.WaitUntil(time.Second, func() bool {
+				return math.Abs(float64(app.FindMounted("id:list").Offset.Y)) < 0.5 &&
+					math.Abs(float64(app.FindMounted("id:horiz-wide").Offset.X)) < 0.5
+			})
+		}
+
+		// Pure vertical and slightly diagonal vertical drags over both fitting and
+		// overflowing horizontal inner scroll views must scroll the outer vertical List.
+		for _, target := range []string{"id:horiz-fit", "id:horiz-wide"} {
+			for _, delta := range []core.Point{{Y: -110}, {X: 8, Y: -110}} {
+				reset()
+				app.DragAt(target, core.Point{X: width / 2, Y: 35}, delta)
+				if y := app.FindMounted("id:list").Offset.Y; y < 40 {
+					t.Fatalf("drag %v on %s moved outer list only to %g", delta, target, y)
+				}
+			}
+		}
+
+		// Predominantly horizontal drag on the overflowing inner horizontal Scroll
+		// scrolls it horizontally without moving the outer vertical List.
+		reset()
+		app.DragAt("id:horiz-wide", core.Point{X: width * 0.8, Y: 35}, core.Point{X: -120, Y: -6})
+		if x := app.FindMounted("id:horiz-wide").Offset.X; x < 40 {
+			t.Fatalf("horizontal drag on horiz-wide moved only to %g", x)
+		}
+		if y := app.FindMounted("id:list").Offset.Y; math.Abs(float64(y)) > 1 {
+			t.Fatalf("horizontal drag on horiz-wide moved outer list to %g", y)
+		}
+	})
 }

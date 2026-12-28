@@ -83,6 +83,11 @@ func mountGPUHeadless(d3d *comObject, cfg driver.GPUViewConfig, width, height in
 		d3d.release()
 		return nil, errD3D11SoftwareAdapter
 	}
+	return mountGPUDevice(d3d, cfg, width, height, emit)
+}
+
+// mountGPUDevice is mountGPUHeadless on any adapter, WARP included, on which tests run where there is no other.
+func mountGPUDevice(d3d *comObject, cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent)) (*headlessGPU, error) {
 	// A device's immediate context takes one caller at a time; the lock below keeps that, and the protection keeps a debugger's or driver's thread out too.
 	if mt := d3d.query(&iidD3D11Multithread); mt != nil {
 		mt.call(multithreadSetProtected, 1)

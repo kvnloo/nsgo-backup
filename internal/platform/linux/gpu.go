@@ -40,6 +40,7 @@ type glGPUView struct {
 	hdrTex            uint32
 	hdrW, hdrH        int
 	msaa              glgpu.SwapchainMSAA
+	single            bool // whether the device's surface has 1 sample a pixel, whatever cfg asks for
 	frames            []driver.GPUFrame
 }
 
@@ -64,6 +65,7 @@ var (
 	glCompressedTexSubImage2D         func(target uint32, level, x, y, w, h int32, format uint32, imageSize int32, data unsafe.Pointer)
 	glCompressedTexImage3D            func(target uint32, level int32, internalFormat uint32, w, h, d, border, imageSize int32, data unsafe.Pointer)
 	glCompressedTexSubImage3D         func(target uint32, level, x, y, z, w, h, d int32, format uint32, imageSize int32, data unsafe.Pointer)
+	glCopyImageSubData                func(src, srcTarget uint32, srcLevel, srcX, srcY, srcZ int32, dst, dstTarget uint32, dstLevel, dstX, dstY, dstZ, w, h, d int32)
 	glGenSamplers                     func(n int32, out *uint32)
 	glDeleteSamplers                  func(n int32, ids *uint32)
 	glBindSampler                     func(unit, sampler uint32)
@@ -223,6 +225,7 @@ func loadGPUFuncs() bool {
 			opt(&glCompressedTexSubImage2D, "glCompressedTexSubImage2D")
 			opt(&glCompressedTexImage3D, "glCompressedTexImage3D")
 			opt(&glCompressedTexSubImage3D, "glCompressedTexSubImage3D")
+			opt(&glCopyImageSubData, "glCopyImageSubData")
 			opt(&glGetStringi, "glGetStringi")
 			fn(&glGenSamplers, "glGenSamplers")
 			fn(&glDeleteSamplers, "glDeleteSamplers")
@@ -809,6 +812,20 @@ func (e epoxyGL) GetProgramBinary(prog uint32) (uint32, []byte, bool) {
 	return binFmt, buf[:written], true
 }
 
+// SupportsCopyImage asks for a version or extension, as SupportsIndexedBlend does.
+func (e epoxyGL) SupportsCopyImage() bool {
+	if glCopyImageSubData == nil {
+		return false
+	}
+	major, minor := e.GetIntegerv(glgpu.GLMajorVersion), e.GetIntegerv(glgpu.GLMinorVersion)
+	if e.es {
+		return major > 3 || (major == 3 && minor >= 2)
+	}
+	return major > 4 || (major == 4 && minor >= 3) || e.hasExtension("GL_ARB_copy_image")
+}
+func (e epoxyGL) CopyImageSubData(src, srcTarget uint32, srcLevel, srcX, srcY, srcZ int32, dst, dstTarget uint32, dstLevel, dstX, dstY, dstZ, width, height, depth int32) {
+	glCopyImageSubData(src, srcTarget, srcLevel, srcX, srcY, srcZ, dst, dstTarget, dstLevel, dstX, dstY, dstZ, width, height, depth)
+}
 func (e epoxyGL) SupportsCompute() bool {
 	if glDispatchCompute == nil || glDispatchComputeIndirect == nil || glMemoryBarrier == nil ||
 		glBindImageTexture == nil || glTexStorage2D == nil || glTexStorage3D == nil || glMapBufferRange == nil ||
@@ -1226,6 +1243,17 @@ func (w *window) initGPUContext(v *view, g *glGPUView, context uintptr) bool {
 	g.hasRendered = false
 	pw, ph := gpuPhysicalSize(v, g.area)
 	g.width, g.height = pw, ph
+	// Making the 4x framebuffer now tells the app how many samples it has before it makes a pipeline.
+	g.single = true
+	if g.cfg.SampleCount == 4 && feat.MSAA4x {
+		bound := uint32(api.GetIntegerv(glgpu.GLFramebufferBinding))
+		g.single = !g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, surfFmt, g.cfg.DepthFormat)
+		api.BindFramebuffer(glgpu.GLFramebuffer, bound)
+	}
+	samples := 4
+	if g.single {
+		samples = 1
+	}
 	w.gpuMu.Lock()
 	if w.gpuMaxTex == nil {
 		w.gpuMaxTex = map[driver.NodeID]uint32{}
@@ -1243,6 +1271,7 @@ func (w *window) initGPUContext(v *view, g *glGPUView, context uintptr) bool {
 				Height:            ph,
 				SurfaceFormat:     surfFmt,
 				SurfaceColorSpace: surfCS,
+				SurfaceSamples:    samples,
 				Limits:            lim,
 				Features:          feat,
 				Adapter:           glAdapterInfo(es),
@@ -1521,10 +1550,10 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 	if hdrFBO := g.ensureHDRTarget(pw, ph); hdrFBO != 0 {
 		singleFBO = hdrFBO
 	}
-	drawFBO := singleFBO
-	if g.cfg.SampleCount == 4 && g.ctx.Features().MSAA4x {
-		if msaaFBO := g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, g.surfaceFormat, g.cfg.DepthFormat); msaaFBO != 0 {
-			drawFBO = msaaFBO
+	if g.cfg.SampleCount == 4 && !g.single {
+		had := g.msaa.FBO() != 0
+		if !g.msaa.Ensure(g.ctx, int32(pw), int32(ph), 4, g.surfaceFormat, g.cfg.DepthFormat) && had {
+			w.dispatchGPUError(v.id, g.generation, driver.GPUErrorOutOfMemory, driver.GPUSamplesLost(pw, ph))
 		}
 	} else if g.msaa.FBO() != 0 {
 		g.msaa.Release(g.ctx.GL())
@@ -1538,11 +1567,11 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 		if fr.Generation != 0 && fr.Generation != g.generation {
 			continue
 		}
-		if drawFBO != singleFBO && g.hasRendered && !wroteSwapchain && !resolvedMSAA && glgpu.FrameHasSurfaceReadback(fr) && !glgpu.FrameHasSwapchainPass(fr) {
-			g.msaa.ResolveTo(g.ctx.GL(), singleFBO, int32(pw), int32(ph))
+		if g.msaa.FBO() != 0 && g.hasRendered && !wroteSwapchain && !resolvedMSAA && glgpu.FrameHasSurfaceReadback(fr) && !glgpu.FrameHasSwapchainPass(fr) {
+			g.msaa.ResolveTo(g.ctx, singleFBO, int32(pw), int32(ph))
 			resolvedMSAA = true
 		}
-		readbacks, errs := g.ctx.ExecuteFrameResolved(fr, drawFBO, singleFBO, int32(pw), int32(ph))
+		readbacks, errs := g.ctx.ExecuteFrameResolved(fr, &g.msaa, singleFBO, int32(pw), int32(ph))
 		if glgpu.FrameHasSwapchainPass(fr) {
 			g.hasRendered = true
 			wroteSwapchain = true
@@ -1584,8 +1613,8 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 		return 0
 	}
 	if g.hasRendered {
-		if drawFBO != singleFBO && !wroteSwapchain && !resolvedMSAA {
-			g.msaa.ResolveTo(g.ctx.GL(), singleFBO, int32(pw), int32(ph))
+		if g.msaa.FBO() != 0 && !wroteSwapchain && !resolvedMSAA {
+			g.msaa.ResolveTo(g.ctx, singleFBO, int32(pw), int32(ph))
 		}
 		if singleFBO != defaultFBO {
 			g.ctx.GL().Disable(glgpu.GLScissorTest)
@@ -1611,7 +1640,7 @@ func gpuRenderCallback(area, context, data uintptr) uintptr {
 }
 
 func gpuUnrealizeCallback(area, data uintptr) {
-	w, v := nativeOf(data, area)
+	w, v := nativeOwner(data, area)
 	if v == nil || v.gpu == nil || v.gpu.area != area {
 		return
 	}

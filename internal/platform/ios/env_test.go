@@ -25,6 +25,9 @@ func TestApplyCapabilitiesTVOSAndIOS(t *testing.T) {
 	tv.Idiom = driver.IdiomTV
 	applyCapabilities(&tv, driver.IdiomTV, allProbed)
 
+	if !tv.TreeOrder {
+		t.Error("tvOS: TreeOrder = false, want true")
+	}
 	if tv.Speech {
 		t.Error("tvOS: Speech = true, want false (tvOS has no Speech framework)")
 	}
@@ -80,7 +83,7 @@ func TestApplyCapabilitiesTVOSAndIOS(t *testing.T) {
 	phone.Idiom = driver.IdiomPhone
 	applyCapabilities(&phone, driver.IdiomPhone, allProbed)
 
-	if !phone.Speech || !phone.Speak || !phone.Audio || !phone.Camera || !phone.ScanCode ||
+	if !phone.TreeOrder || !phone.Speech || !phone.Speak || !phone.Audio || !phone.Camera || !phone.ScanCode ||
 		!phone.HasWebView || !phone.HasIsolatedWebDataStore || !phone.SignInWithApple || !phone.Purchases || !phone.AgeRange || !phone.ScheduledNotifications || !phone.NotificationIcon || !phone.NotificationImage ||
 		!phone.GPU || !phone.AudioPlaybackControls || !phone.NowPlaying || !phone.CanSendInput {
 		t.Errorf("iOS phone capabilities = %+v, want all probed iOS capabilities true", phone)

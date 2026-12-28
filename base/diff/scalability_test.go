@@ -886,3 +886,186 @@ func TestStripTrailingNewlinesAvoidsCopy(t *testing.T) {
 		t.Fatalf("input slice mutated: %q", withNL[0])
 	}
 }
+
+func TestHighlightDefersOffscreenLinesInSingleSegment(t *testing.T) {
+	oldText, newText := makeBenchSingleFileGo(1000)
+
+	t.Run("chroma-builtin", func(t *testing.T) {
+		ref := &Ref{}
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			return DiffView{
+				Ref:        ref,
+				OldValue:   func() string { return oldText },
+				NewValue:   func() string { return newText },
+				Language:   "go",
+				ExpandAll:  true,
+				LineHeight: 20,
+				Style:      core.Style{Width: core.Pt(600), Height: core.Pt(400)},
+			}
+		}, nsgotest.Size(600, 400))
+
+		app.WaitUntil(5*time.Second, func() bool {
+			return ref.v != nil && !ref.v.highlightActive() && len(ref.v.hlNew) == 1000 && len(ref.v.hlNew[0]) > 0
+		})
+		v := ref.v
+		seg := &v.segs[0]
+		if len(seg.hlNewChunks) < 4 {
+			t.Fatalf("expected chunked single segment, got %d chunks", len(seg.hlNewChunks))
+		}
+		if seg.hlNewChunks[0].state != hlDone {
+			t.Fatalf("visible chunk 0 state = %v, want hlDone", seg.hlNewChunks[0].state)
+		}
+		if len(v.hlNew[500]) != 0 || seg.hlNewChunks[500/hlChunkLines].state != hlIdle {
+			t.Fatalf("offscreen line 500 highlighted eagerly on mount (state=%v, toks=%d)",
+				seg.hlNewChunks[500/hlChunkLines].state, len(v.hlNew[500]))
+		}
+		if len(v.hlNew[960]) != 0 || seg.hlNewChunks[960/hlChunkLines].state != hlIdle {
+			t.Fatalf("offscreen line 960 highlighted eagerly on mount (state=%v, toks=%d)",
+				seg.hlNewChunks[960/hlChunkLines].state, len(v.hlNew[960]))
+		}
+
+		// Scroll to line 500: highlights on demand while line 960 remains deferred.
+		ref.SetScrollOffset(500 * 20)
+		app.Settle()
+		app.WaitUntil(5*time.Second, func() bool {
+			return !v.highlightActive() && len(v.hlNew[500]) > 0
+		})
+		if toks := v.hlNew[500]; len(toks) == 0 || toks[0].Kind != syntax.Keyword {
+			t.Fatalf("line 500 tokens = %+v, want leading Go keyword token", toks)
+		}
+		if len(v.hlNew[960]) != 0 || seg.hlNewChunks[960/hlChunkLines].state != hlIdle {
+			t.Fatalf("offscreen line 960 highlighted while viewing line 500 (state=%v)", seg.hlNewChunks[960/hlChunkLines].state)
+		}
+
+		// Scroll to line 960: highlights on demand.
+		ref.SetScrollOffset(960 * 20)
+		app.Settle()
+		app.WaitUntil(5*time.Second, func() bool {
+			return !v.highlightActive() && len(v.hlNew[960]) > 0
+		})
+		if toks := v.hlNew[960]; len(toks) == 0 || toks[0].Kind != syntax.Keyword {
+			t.Fatalf("line 960 tokens = %+v, want leading Go keyword token", toks)
+		}
+	})
+
+	t.Run("custom-highlighter", func(t *testing.T) {
+		hl := newCountingHighlighter()
+		ref := &Ref{}
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			return DiffView{
+				Ref:         ref,
+				OldValue:    func() string { return oldText },
+				NewValue:    func() string { return newText },
+				Language:    "go",
+				ExpandAll:   true,
+				LineHeight:  20,
+				Highlighter: hl.forLang,
+				Style:       core.Style{Width: core.Pt(600), Height: core.Pt(400)},
+			}
+		}, nsgotest.Size(600, 400))
+
+		app.WaitUntil(5*time.Second, func() bool {
+			return ref.v != nil && !ref.v.highlightActive() && len(ref.v.hlNew) == 1000 && len(ref.v.hlNew[0]) > 0
+		})
+		callsMount, linesMount := hl.count("go")
+		if linesMount >= 1000 {
+			t.Fatalf("custom highlighter eagerly lexed %d lines across %d calls on mount; expected only visible chunks", linesMount, callsMount)
+		}
+		if len(ref.v.hlNew[960]) != 0 {
+			t.Fatal("offscreen line 960 highlighted eagerly with custom highlighter")
+		}
+
+		ref.SetScrollOffset(960 * 20)
+		app.Settle()
+		app.WaitUntil(5*time.Second, func() bool {
+			return !ref.v.highlightActive() && len(ref.v.hlNew[960]) > 0
+		})
+		callsAfter, _ := hl.count("go")
+		if callsAfter <= callsMount {
+			t.Fatalf("scrolling to line 960 did not invoke custom highlighter: %d -> %d", callsMount, callsAfter)
+		}
+	})
+}
+
+func TestHighlightSingleSegmentPreservesMultilineContextAcrossChunks(t *testing.T) {
+	var ob, nb strings.Builder
+	ob.WriteString("package ctxtest\n")
+	nb.WriteString("package ctxtest\n")
+	for i := 1; i < 320; i++ {
+		switch {
+		case i == hlChunkLines-3:
+			ob.WriteString("/* block comment start\n")
+			nb.WriteString("/* block comment start\n")
+		case i > hlChunkLines-3 && i < hlChunkLines+5:
+			fmt.Fprintf(&ob, "   comment line %d\n", i)
+			fmt.Fprintf(&nb, "   comment line %d\n", i)
+		case i == hlChunkLines+5:
+			ob.WriteString("*/\n")
+			nb.WriteString("*/\n")
+		case i == hlChunkLines+10:
+			ob.WriteString("var oldVal = 1\n")
+			nb.WriteString("var newVal = 2\n")
+		default:
+			fmt.Fprintf(&ob, "var x%d = %d\n", i, i)
+			fmt.Fprintf(&nb, "var x%d = %d\n", i, i)
+		}
+	}
+	oldText, newText := ob.String(), nb.String()
+
+	ref := &Ref{}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return DiffView{
+			Ref:        ref,
+			OldValue:   func() string { return oldText },
+			NewValue:   func() string { return newText },
+			Language:   "go",
+			ExpandAll:  true,
+			LineHeight: 20,
+			Style:      core.Style{Width: core.Pt(600), Height: core.Pt(200)},
+		}
+	}, nsgotest.Size(600, 200))
+
+	app.WaitUntil(5*time.Second, func() bool {
+		return ref.v != nil && !ref.v.highlightActive() && len(ref.v.hlNew[0]) > 0
+	})
+
+	// Scroll directly to chunk 1 where the multi-line comment continues.
+	ref.SetScrollOffset(core.Points(hlChunkLines * 20))
+	app.Settle()
+	app.WaitUntil(5*time.Second, func() bool {
+		return !ref.v.highlightActive() && len(ref.v.hlNew[hlChunkLines]) > 0
+	})
+
+	toks := ref.v.hlNew[hlChunkLines]
+	if len(toks) == 0 || toks[0].Kind != syntax.Comment {
+		t.Fatalf("chunk boundary line %d tokens = %+v, want syntax.Comment from lookback context", hlChunkLines, toks)
+	}
+}
+
+func TestHighlightSingleSegmentFitContentHighlightsAllLines(t *testing.T) {
+	oldText, newText := makeBenchSingleFileGo(300)
+	ref := &Ref{}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return core.Scroll{
+			Style: core.Style{Width: core.Pt(600), Height: core.Pt(300)},
+			Children: []core.Node{
+				DiffView{
+					Ref:        ref,
+					OldValue:   func() string { return oldText },
+					NewValue:   func() string { return newText },
+					Language:   "go",
+					ExpandAll:  true,
+					FitContent: true,
+					LineHeight: 20,
+				},
+			},
+		}
+	}, nsgotest.Size(600, 300))
+
+	app.WaitUntil(5*time.Second, func() bool {
+		return ref.v != nil && !ref.v.highlightActive() && len(ref.v.hlNew) == 300 && len(ref.v.hlNew[280]) > 0
+	})
+	if len(ref.v.hlNew[0]) == 0 || len(ref.v.hlNew[280]) == 0 {
+		t.Fatalf("FitContent single segment missed highlighting: line 0=%d, line 280=%d", len(ref.v.hlNew[0]), len(ref.v.hlNew[280]))
+	}
+}

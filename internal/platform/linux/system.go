@@ -753,7 +753,7 @@ func (w *window) showPopupMenu(entries []driver.MenuEntry, p driver.Point, id ui
 	if w.popover != 0 {
 		gtkPopoverPopdown(w.popover) // reports the one before closed
 	}
-	if keyboard {
+	if keyboard && !w.menuFocusPending {
 		w.menuFocus, w.menuFocusPending = gtkWindowGetFocus(w.toplevel()), true
 		if w.menuFocus != 0 {
 			gObjectRefSink(w.menuFocus)
@@ -808,18 +808,22 @@ func popoverClosedCallback(popover, data uintptr) {
 	id := w.popoverID
 	if w.popover == popover {
 		w.popover, w.popoverID = 0, 0
-		if id == 0 {
-			w.restoreMenuFocus()
-		}
+		w.restoreMenuFocus()
 	}
 	if !w.post(func() {
-		gtkWidgetUnparent(popover)
+		dropPopover(popover)
 		if !w.closing.Load() && id != 0 {
 			w.engine.Dispatch(driver.Event{Kind: driver.EventMenuClosed, Count: id})
 		}
 	}) {
-		gtkWidgetUnparent(popover)
+		dropPopover(popover)
 	}
+}
+
+// dropPopover takes a closed popover off its parent. A pointer event on its way when the popover closed makes GTK take it for what is under the pointer again, and at the window's next layout GTK before 4.16.13 reads the surface of that widget without checking that it still has one (GTK issue 6817). A widget that turns insensitive makes GTK look again, which finds the window.
+func dropPopover(popover uintptr) {
+	gtkWidgetSetSensitive(popover, 0)
+	gtkWidgetUnparent(popover)
 }
 
 // colorScheme reports whether GTK has gtk-interface-color-scheme, 4.20
@@ -974,7 +978,16 @@ func (w *window) setFrame(f driver.WindowFrame) {
 	if f.Height > 0 {
 		height = int32(f.Height)
 	}
-	if c := w.chrome.constraints; windowFixedSize(c) {
+	w.limits.sizeSeq++
+	w.limits.chromeDirty = false
+	if w.limits.holdContent {
+		w.limits.holdContent = false
+		if !w.fixedContent() {
+			minW, minH := w.contentMinRequest()
+			gtkWidgetSetSizeRequest(w.surface, minW, minH)
+		}
+	}
+	if c := w.chrome.constraints; w.fixedContent() {
 		// A fixed window is as large as its content asks for.
 		chromeWidth, chromeHeight := w.frameChrome()
 		size := c.Clamp(driver.Size{Width: driver.Points(max(width-chromeWidth, 1)), Height: driver.Points(max(height-chromeHeight, 1))})
@@ -1017,6 +1030,7 @@ func (w *window) toggleMaximize() {
 	if gtkWindowIsMaximized(w.win) != 0 {
 		gtkWindowUnmaximize(w.win)
 	} else if !w.chrome.constraints.NoMaximize {
+		w.releaseHeldContentRequest()
 		gtkWindowMaximize(w.win)
 	}
 }
@@ -1029,6 +1043,7 @@ func (w *window) setMaximized(on bool) {
 	if !on {
 		gtkWindowUnmaximize(w.win)
 	} else if !w.chrome.constraints.NoMaximize {
+		w.releaseHeldContentRequest()
 		gtkWindowMaximize(w.win)
 	}
 }
@@ -1043,24 +1058,10 @@ func (w *window) setConstraints(c driver.WindowConstraints) {
 	if w.win == 0 {
 		return
 	}
-	w.chrome.constraints = c
 	size := c.Clamp(w.restoredContent())
+	w.chrome.constraints = c
 	w.updateWindowLimits()
-	// The content asks for its whole size first, to measure the window around it: the limits may have given it a header.
-	gtkWidgetSetSizeRequest(w.surface, int32(size.Width), int32(size.Height))
-	around := minimumSize(w.win)
-	gtkWindowSetDefaultSize(w.win, int32(around.Width), int32(around.Height))
-	fixed := windowFixedSize(c)
-	request := func(p driver.Points) int32 {
-		if p > 0 {
-			return int32(p)
-		}
-		return -1 // no minimum
-	}
-	if !fixed {
-		gtkWidgetSetSizeRequest(w.surface, request(c.MinWidth), request(c.MinHeight))
-	}
-	gtkWindowSetResizable(w.win, boolInt(!fixed))
+	w.setContentSize(size)
 	w.updateDecorationLayout()
 	w.applyMaximumHints()
 	w.updatePointerCursor()

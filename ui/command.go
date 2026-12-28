@@ -55,22 +55,31 @@ type Command struct {
 	// OnCancel hears Escape with no query.
 	OnCancel func()
 	// Label names the list for assistive technology.
-	Label  string
-	TestID string
+	Label     string
+	LabelFunc func() string
+	TestID    string
 	// Style merges over the palette's.
 	Style core.Style
 }
+
+var (
+	commandItemFocusStyle   = core.Style{Background: Alpha(core.ColorText, 0.1)}
+	commandItemCheckedStyle = core.Style{Background: Alpha(core.ColorText, 0.04)}
+	commandMessageTextStyle = core.Style{
+		FontSize:   TypeBody.FontSize,
+		LineHeight: TypeBody.LineHeight,
+		TextAlign:  core.TextAlignCenter,
+		Color:      core.ColorTextMuted,
+	}
+)
 
 // Render implements core.Node.
 func (c Command) Render(cx *core.Scope) core.Node {
 	placeholder, placeholderFunc := textBinding(c.Placeholder, c.PlaceholderFunc, "", func() string { return locales.CommandSearchPlaceholder(cx) })
 	searchLabel, searchLabelFunc := textBinding(c.SearchLabel, c.SearchLabelFunc, "", func() string { return locales.CommandSearch(cx) })
 	loading, loadingFunc := textBinding(c.LoadingText, c.LoadingTextFunc, "", func() string { return locales.CommandLoading(cx) })
-	label := c.Label
-	if label == "" {
-		label = locales.CommandList(cx)
-	}
-	style, expanded := core.Style{MinHeight: core.Pt(0)}.Merge(c.Style), core.Style{}
+	label, labelFunc := textBinding(c.Label, c.LabelFunc, "", func() string { return locales.CommandList(cx) })
+	style, expanded := mergeStyle(core.Style{MinHeight: core.Pt(0)}, c.Style), core.Style{}
 	if c.ExpandOnSearch {
 		style.Height, expanded.Height = core.Length{}, style.Height
 	}
@@ -88,7 +97,7 @@ func (c Command) Render(cx *core.Scope) core.Node {
 	return base.Command{Items: c.Items, Query: c.Query, DefaultQuery: c.DefaultQuery, OnQueryChange: c.OnQueryChange, Filter: c.Filter, NoFilter: c.NoFilter,
 		Placeholder: placeholder, PlaceholderFunc: placeholderFunc, SearchLabel: searchLabel, SearchLabelFunc: searchLabelFunc, AutoFocus: c.AutoFocus, Ref: c.Ref, OnSelect: c.OnSelect, OnHighlightChange: c.OnHighlightChange,
 		OnCancel: c.OnCancel, ExpandOnSearch: c.ExpandOnSearch, ExpandedStyle: expanded, Loading: c.Loading, Error: c.Error,
-		InputSource: c.InputSource, KeepInputSource: c.KeepInputSource, Label: label, TestID: c.TestID, Style: style,
+		InputSource: c.InputSource, KeepInputSource: c.KeepInputSource, Label: label, LabelFunc: labelFunc, TestID: c.TestID, Style: style,
 		SearchBarStyle: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, Padding: core.All(18), FlexShrink: core.NoShrink},
 		Header:         c.Header, Footer: c.Footer, SearchPrefix: core.Icon{SVGFunc: lucide.Search, Style: core.Style{Width: core.Pt(20), Height: core.Pt(20), Color: core.ColorTextMuted}}, SearchSuffix: c.SearchSuffix,
 		SearchField: func(in core.Input) core.Node {
@@ -98,7 +107,7 @@ func (c Command) Render(cx *core.Scope) core.Node {
 		},
 		ListStyle: core.Style{FlexGrow: 1, Padding: core.Edges{Right: 8, Bottom: 12, Left: 8}},
 		ItemStyle: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, Padding: core.All(10), CornerRadius: RadiusCard, Disabled: Dimmed(),
-			Focus: &core.Style{Background: Alpha(core.ColorText, 0.1)}, Checked: &core.Style{Background: Alpha(core.ColorText, 0.04)}},
+			Focus: &commandItemFocusStyle, Checked: &commandItemCheckedStyle},
 		GroupStyle: group, NoSeparator: true,
 		Empty: empty, Pending: commandMessage(cx, loading, loadingFunc),
 		RenderError: func(message string) core.Node { return commandMessage(cx, message, nil) },
@@ -109,7 +118,7 @@ func (c Command) Render(cx *core.Scope) core.Node {
 func commandMessage(_ *core.Scope, text string, textFunc func() string) core.Node {
 	return core.View{Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), Padding: core.All(16), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 		Children: []core.Node{core.Text{Content: text, ContentFunc: textFunc, LiveRegion: core.LiveRegionPolite,
-			Style: TypeBody.Merge(core.Style{TextAlign: core.TextAlignCenter, Color: core.ColorTextMuted})}}}
+			Style: commandMessageTextStyle}}}
 }
 
 // CommandRow draws what a Command's row shows: the entry's icon or Leading, its label over its description, then its Trailing and shortcut. A RenderItem can wrap it or put it beside what it adds.

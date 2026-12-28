@@ -12,6 +12,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/caption"
+	"github.com/nsgo-dev/nsgo/internal/platform/menutext"
 )
 
 // Keyvals GTK uses for named keys.
@@ -615,7 +616,7 @@ func dragUpdateCallback(gesture uintptr, offsetX, offsetY float64, data uintptr)
 		w.endPress(now)
 		g.lastPage = now
 		g.lastScreen = screen
-		w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureBegan, Point: d, Position: g.v.local(now), PagePosition: now, ScreenPosition: screen, Pointer: g.pointer})
+		w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureBegan, Point: d, Position: g.v.surfacePoint(now), PagePosition: now, ScreenPosition: screen, Pointer: g.pointer})
 	} else {
 		screen = w.panScreenPoint(now, gesture)
 	}
@@ -627,7 +628,7 @@ func dragUpdateCallback(gesture uintptr, offsetX, offsetY float64, data uintptr)
 	g.last, g.lastTime, g.velocity = now, time.Now(), velocity
 	g.lastPage = now
 	g.lastScreen = screen
-	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureChanged, Point: d, Position: g.v.local(now), PagePosition: now, ScreenPosition: screen, Velocity: velocity, Pointer: g.pointer})
+	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureChanged, Point: d, Position: g.v.surfacePoint(now), PagePosition: now, ScreenPosition: screen, Velocity: velocity, Pointer: g.pointer})
 }
 
 func dragEndCallback(gesture uintptr, offsetX, offsetY float64, data uintptr) {
@@ -673,9 +674,9 @@ func dragEndCallback(gesture uintptr, offsetX, offsetY float64, data uintptr) {
 	if !g.active {
 		g.active = true
 		w.endPress(now)
-		w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureBegan, Point: d, Position: g.v.local(now), PagePosition: now, ScreenPosition: screen, Pointer: g.pointer})
+		w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureBegan, Point: d, Position: g.v.surfacePoint(now), PagePosition: now, ScreenPosition: screen, Pointer: g.pointer})
 	}
-	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureEnded, Point: d, Position: g.v.local(now), PagePosition: now, ScreenPosition: screen, Velocity: g.velocity, Pointer: g.pointer})
+	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureEnded, Point: d, Position: g.v.surfacePoint(now), PagePosition: now, ScreenPosition: screen, Velocity: g.velocity, Pointer: g.pointer})
 }
 
 func dragCancelCallback(gesture, sequence, data uintptr) {
@@ -702,7 +703,7 @@ func (w *window) cancelPan() {
 		ID:             g.v.id,
 		Phase:          driver.GestureCancelled,
 		Point:          d,
-		Position:       g.v.local(g.lastPage),
+		Position:       g.v.surfacePoint(g.lastPage),
 		PagePosition:   g.lastPage,
 		ScreenPosition: g.lastScreen,
 		Pointer:        g.pointer,
@@ -1068,7 +1069,7 @@ func keyPressedCallback(controller uintptr, keyval, keycode, state uint32, data 
 	}
 	if keyval < gdkShiftL || keyval > gdkHyperR {
 		// A shortcut keeps the modality; AltGr is Level 3, no Alt.
-		if !modifiers(state).HoldsShortcut(false) {
+		if w.engine != nil && !modifiers(state).HoldsShortcut(false) {
 			w.engine.InputModality(driver.ModalityKeyboard)
 		}
 		w.blinkCaret(w.focus)
@@ -1081,6 +1082,11 @@ func keyPressedCallback(controller uintptr, keyval, keycode, state uint32, data 
 			w.chrome.altAlone = false
 			return 1
 		}
+	}
+	if !composing && w.fullScreenKey(keyval, state, repeat) {
+		w.chrome.altAlone = false
+		w.keyMatcher.Reset()
+		return 1
 	}
 	if w.inputMenuKey(keyval, state) {
 		return 1
@@ -1096,12 +1102,6 @@ func keyPressedCallback(controller uintptr, keyval, keycode, state uint32, data 
 		return 1
 	}
 	if w.menuBarKey(keyval, state, true, repeat) {
-		return 1
-	}
-	if keyval == gdkF11 && state&(gdkControl|gdkAlt|gdkShift|gdkSuper|gdkMeta) == 0 && w.ownWindow() {
-		if !repeat {
-			w.toggleFullScreen()
-		}
 		return 1
 	}
 	if (keyval == gdkTab || keyval == gdkISOLeftTab) && state&(gdkControl|gdkAlt|gdkSuper|gdkMeta) == 0 && w.focusedWeb() == nil && w.tab(state&gdkShift != 0 || keyval == gdkISOLeftTab) {
@@ -1148,6 +1148,20 @@ func keyPressedCallback(controller uintptr, keyval, keycode, state uint32, data 
 		}
 	}
 	return 0
+}
+
+// fullScreenKey toggles full screen on F11 alone, the window's own shortcut before the app's views and keymap, in a window of the app's own that can go full screen now (canGoFullScreen), reporting whether it took the key; an auto-repeat is taken without toggling again. Elsewhere F11 goes on to the app, and so it does when one of the app's menu items has F11 as its shortcut: one with OnSelect, which replaces the full screen role's action, or one for another command (menuShortcut).
+func (w *window) fullScreenKey(keyval, state uint32, repeat bool) bool {
+	if keyval != gdkF11 || state&(gdkControl|gdkAlt|gdkShift|gdkSuper|gdkMeta) != 0 || !w.canGoFullScreen() {
+		return false
+	}
+	if ref, _, ok := w.lookupMenuShortcut("f11"); ok && (ref.id != 0 || ref.role != driver.MenuToggleFullScreen) {
+		return false
+	}
+	if !repeat {
+		w.toggleFullScreen()
+	}
+	return true
 }
 
 // holdEscape records Escape as held where a native menu or the pointer's lock takes its press, so its repeats do not go back once that is gone.
@@ -2274,7 +2288,7 @@ func (w *window) menuChosen(ref menuRef) bool {
 }
 
 func (w *window) menuChosenFor(ref menuRef, owner *window) bool {
-	if (ref.role.EditsText() || ref.role == driver.MenuPasteAndMatchStyle) && w.menuEdit(ref.role) {
+	if menutext.IsEditingRole(ref.role) && w.menuEdit(ref.role, ref.id != 0) {
 		return true
 	}
 	if ref.id != 0 {
@@ -2296,6 +2310,9 @@ func (w *window) menuChosenFor(ref menuRef, owner *window) bool {
 	case driver.MenuZoom:
 		w.toggleMaximize()
 	case driver.MenuToggleFullScreen:
+		if !w.canGoFullScreen() {
+			return false
+		}
 		w.toggleFullScreen()
 	case driver.MenuUndo, driver.MenuRedo, driver.MenuCut, driver.MenuCopy, driver.MenuPaste, driver.MenuPasteAndMatchStyle, driver.MenuDelete, driver.MenuSelectAll:
 		// Nothing took the edit; the item still takes its key, as it does with an editor.
@@ -2309,8 +2326,8 @@ func (w *window) menuChosenFor(ref menuRef, owner *window) bool {
 	return true
 }
 
-// menuEdit carries out an editing role in the focused field, else the focused page, else the text selection (Copy and Select All), reporting whether one of them took it.
-func (w *window) menuEdit(role driver.MenuRole) bool {
+// menuEdit carries out an editing role in the focused field, else the focused page, else, for an item with no OnSelect of its own (fallback), with the app's key binding for its shortcut, else on the text selection (Copy and Select All), reporting whether one of them took it.
+func (w *window) menuEdit(role driver.MenuRole, fallback bool) bool {
 	if w.focus != nil {
 		if role == driver.MenuSelectAll && w.focus.textView == 0 {
 			gtkEditableSelectRegion(w.focus.entry, 0, -1)
@@ -2322,11 +2339,19 @@ func (w *window) menuEdit(role driver.MenuRole) bool {
 			driver.MenuPaste: "clipboard.paste", driver.MenuPasteAndMatchStyle: "clipboard.paste",
 			driver.MenuDelete: "selection.delete", driver.MenuSelectAll: "selection.select-all",
 		}[role]
-		gtkWidgetActivateAction(w.focus.entry, cstr(action), 0)
+		gtkWidgetActivateAction(editorWidget(w.focus), cstr(action), 0)
 		return true
 	}
 	if wh := webViews.Load(); wh != nil && wh.edit(w, role) {
 		return true
+	}
+	if !fallback {
+		if id, ok := w.editBinding(role); ok {
+			if id != 0 {
+				w.engine.Dispatch(driver.Event{Kind: driver.EventKey, Count: id})
+			}
+			return true
+		}
 	}
 	return w.selectionEdit(role)
 }
@@ -2381,16 +2406,19 @@ func (w *window) shield(event uintptr) bool {
 
 func (w *window) shieldEvent(event uintptr, fromPopup bool) bool {
 	typ := gdkEventGetEventType(event)
+	w.pressing = entryPress{}
 	if typ == gdkGrabBroken {
 		w.selectUp()
 		return false
 	}
 	if typ == gdkTouchBegin {
+		w.pressing.button = 1
 		w.engine.InputModality(driver.ModalityPointer)
 		w.shieldScroll.reset()
 		return false
 	}
 	if typ == gdkButtonPress {
+		w.pressing = entryPress{gdkButtonEventGetButton(event), gdkEventGetModifierState(event)&gdkShift != 0}
 		w.shieldScroll.reset()
 	}
 	if typ == gdkButtonPress || typ == gdkMotionNotify {

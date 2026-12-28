@@ -58,7 +58,8 @@ type NumberInput struct {
 	Precision float64
 	// IncrementLabel and DecrementLabel name the buttons for assistive
 	// technology, which otherwise steps the field itself.
-	IncrementLabel, DecrementLabel string
+	IncrementLabel, DecrementLabel         string
+	IncrementLabelFunc, DecrementLabelFunc func() string
 	// Scrub is a handle a drag across steps the value with, a step each
 	// ScrubDistance points, 4 when 0.
 	Scrub          core.Node
@@ -514,17 +515,22 @@ func (n NumberInput) Render(cx *core.Scope) core.Node {
 	invalidPart := func() core.PartStates { return core.PartStates{Invalid: is(n.Invalid)} }
 	// The buttons step the field and never take the focus; with a hardware
 	// keyboard a press moves it to the field. Screen readers step the field itself.
-	button := func(up bool, label, class string, style core.Style, content core.Node) core.Node {
+	button := func(up bool, label string, labelFunc func() string, class string, style core.Style, content core.Node) core.Node {
 		var children []core.Node
 		if content != nil {
 			children = []core.Node{content}
 		}
 		role := core.RoleNone
-		if label != "" {
+		if label != "" || labelFunc != nil {
 			role = core.RoleButton
 		}
-		return core.View{Class: class, Style: style, StyleFunc: n.ButtonLook, Role: role, Label: label, NoFocus: true, Children: children,
-			AccessibilityElementsHidden: func() bool { return label == "" }, PartStates: invalidPart,
+		return core.View{Class: class, Style: style, StyleFunc: n.ButtonLook, Role: role, Label: label, LabelFunc: labelFunc, NoFocus: true, Children: children,
+			AccessibilityElementsHidden: func() bool {
+				if labelFunc != nil {
+					return labelFunc() == ""
+				}
+				return label == ""
+			}, PartStates: invalidPart,
 			Disabled: func() bool {
 				if c.locked() {
 					return true
@@ -539,8 +545,8 @@ func (n NumberInput) Render(cx *core.Scope) core.Node {
 				}
 			}}
 	}
-	inc := button(true, n.IncrementLabel, n.IncrementButtonClass, n.IncrementButtonStyle, n.IncrementButton)
-	dec := button(false, n.DecrementLabel, n.DecrementButtonClass, n.DecrementButtonStyle, n.DecrementButton)
+	inc := button(true, n.IncrementLabel, n.IncrementLabelFunc, n.IncrementButtonClass, n.IncrementButtonStyle, n.IncrementButton)
+	dec := button(false, n.DecrementLabel, n.DecrementLabelFunc, n.DecrementButtonClass, n.DecrementButtonStyle, n.DecrementButton)
 	prefix := withDisabled(n.Prefix, n.Disabled)
 	suffix := withDisabled(n.Suffix, n.Disabled)
 	if n.Scrub != nil {

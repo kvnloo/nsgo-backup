@@ -92,6 +92,16 @@ public class View {
 
     protected void onScrollChanged(int l, int t, int oldl, int oldt) {}
 
+    public boolean onKeyDown(int keyCode, KeyEvent event) { return false; }
+    public boolean onKeyUp(int keyCode, KeyEvent event) { return false; }
+
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event == null) return false;
+        return event.getAction() == KeyEvent.ACTION_UP
+                ? onKeyUp(event.getKeyCode(), event)
+                : onKeyDown(event.getKeyCode(), event);
+    }
+
     public boolean post(Runnable action) {
         posted.add(action);
         return true;

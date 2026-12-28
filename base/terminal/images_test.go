@@ -9,6 +9,8 @@ import (
 	stdcolor "image/color"
 	"image/png"
 	"math"
+	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -179,6 +181,70 @@ func TestTerminalGraphicsPlaceholders(t *testing.T) {
 		}
 	}
 	app.Screenshot("terminal-graphics-placeholder")
+}
+
+// Images relative to a virtual placement, one through another, are drawn where its placeholder cells are, move and are clipped with them, and go when it is deleted.
+func TestTerminalGraphicsRelativeToPlaceholders(t *testing.T) {
+	term, ref, app := graphicsView(t, Options{}, nil)
+	placeholders := func(row, col int) string {
+		return fmt.Sprintf("\x1b[%d;%dH\x1b[38;5;1m%c%c\x1b[0m", row+1, col+1, vt.ImagePlaceholder, vt.ImagePlaceholder)
+	}
+	// The virtual placement's own image is transparent, as programs that anchor others to it send it.
+	term.Feed([]byte(kittyImage(1, ",U=1,p=1,c=2,r=1", make([]byte, 16)...) +
+		kittyImage(2, ",p=1,P=1,Q=1,H=1,V=1,c=3,r=2,X=2,Y=3,x=1,w=1", redImage...) +
+		kittyImage(3, ",p=1,P=2,Q=1,H=2,V=-2,c=2,r=2,z=-1", greenImage...) +
+		placeholders(2, 4)))
+	red, green := stdcolor.RGBA{255, 0, 0, 255}, stdcolor.RGBA{0, 255, 0, 255}
+	// want checks where the images of a color are drawn, in cells, those below the text a row at a time.
+	want := func(what string, color stdcolor.RGBA, offX, offY float32, cells ...[4]float32) {
+		t.Helper()
+		app.Settle()
+		v := ref.v
+		var got []driver.DrawOp
+		d, ops := imageOps(t, app)
+		for _, op := range ops {
+			if d.Image(&op).Pixels.RGBAAt(0, 0) == color {
+				got = append(got, op)
+			}
+		}
+		if len(got) != len(cells) {
+			t.Fatalf("%s: %d drawings, want %d", what, len(got), len(cells))
+		}
+		near := func(a, b float32) bool { return math.Abs(float64(a-b)) < 0.01 }
+		for i, c := range cells {
+			op := got[i]
+			x, y, w, h := v.padX+c[0]*v.cellW+offX, v.padY+c[1]*v.cellH+offY, c[2]*v.cellW-offX, c[3]*v.cellH-offY
+			if !near(op.X, x) || !near(op.Y, y) || !near(op.W, w) || !near(op.H, h) {
+				t.Errorf("%s: drawn at %v,%v %vx%v, want %v,%v %vx%v", what, op.X, op.Y, op.W, op.H, x, y, w, h)
+			}
+		}
+	}
+	xoff, yoff := 2/ref.v.ratio, 3/ref.v.ratio
+	want("child", red, xoff, yoff, [4]float32{5, 3, 3, 2})
+	want("grandchild", green, 0, 0, [4]float32{7, 1, 2, 1}, [4]float32{7, 2, 2, 1})
+	if _, ops := imageOps(t, app); ops[len(ops)-1].X1 != 1 || ops[len(ops)-1].X2 != 1 {
+		t.Errorf("the child shows another part of its image: %+v", ops[len(ops)-1])
+	}
+	app.Screenshot("terminal-graphics-relative-placeholder")
+
+	term.Feed([]byte("\x1b[2J" + placeholders(0, 1)))
+	want("child moved", red, xoff, yoff, [4]float32{2, 1, 3, 2})
+	want("grandchild over the top edge", green, 0, 0, [4]float32{4, 0, 2, 1})
+
+	term.Feed([]byte("\x1b[2J" + placeholders(ref.v.rows-2, ref.v.cols-2)))
+	want("child cut at the right and the end", red, xoff, yoff, [4]float32{float32(ref.v.cols - 1), float32(ref.v.rows - 1), 1, 1})
+	want("grandchild past the right edge", green, 0, 0)
+
+	term.Feed([]byte("\x1b[2J" + placeholders(2, 4) + kittyImage(2, ",p=1,P=1,Q=1,V=1,c=1,r=1", greenImage...)))
+	want("image replaced", red, 0, 0)
+	want("its new placement", green, 0, 0, [4]float32{4, 3, 1, 1})
+
+	term.Feed([]byte("\x1b[2J"))
+	want("cells erased", green, 0, 0)
+	term.Feed([]byte(placeholders(3, 4)))
+	want("cells written again", green, 0, 0, [4]float32{4, 4, 1, 1})
+	term.Feed([]byte("\x1b_Ga=d,d=i,i=1,p=1,q=2\x1b\\"))
+	want("virtual placement deleted", green, 0, 0)
 }
 
 // The areas of a picture that text cuts out of are drawn apart, each with its part of the image.
@@ -656,5 +722,88 @@ func TestTerminalConnKittyProbeDirectOnly(t *testing.T) {
 		if strings.Contains(got, ";OK\x1b\\") || !strings.Contains(got, "EINVAL") {
 			t.Errorf("local medium t=%s over Conn = %q, want EINVAL", medium, got)
 		}
+	}
+
+	// Feature queries over Conn report direct transmission, PNG and Unicode
+	// placeholders, while omitting local-only mediums.
+	clearPipe()
+	term.Feed([]byte("\x1b_Ga=q,i=33,e=T,t=d,f=100,U=1\x1b\\"))
+	if got := waitReply("i=33,e=T,f=100,t=d,U=1;OK\x1b\\"); !strings.Contains(got, "\x1b_Gi=33,e=T,f=100,t=d,U=1;OK\x1b\\") {
+		t.Fatalf("feature query over Conn = %q", got)
+	}
+	for _, medium := range []string{"f", "t", "s"} {
+		clearPipe()
+		term.Feed([]byte("\x1b_Ga=q,i=34,e=t,t=" + medium + "\x1b\\"))
+		if got := waitReply("i=34,e=t;OK\x1b\\"); !strings.Contains(got, "\x1b_Gi=34,e=t;OK\x1b\\") {
+			t.Errorf("feature query t=%s over Conn = %q, want t= omitted", medium, got)
+		}
+	}
+}
+
+func TestTerminalLocalAndDisabledFeatureQueries(t *testing.T) {
+	// Disabled graphics (ImageLimit < 0) ignores feature queries before DA1.
+	dp := newPipe()
+	disabled := protocolTerminal(t, Options{Conn: dp, ImageLimit: -1})
+	disabled.Feed([]byte("\x1b_Ga=q,i=31,e=T,U=1\x1b\\\x1b[c"))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		dp.mu.Lock()
+		got := string(dp.sent)
+		dp.mu.Unlock()
+		if strings.Contains(got, "\x1b[?") {
+			if strings.Contains(got, "\x1b_G") {
+				t.Fatalf("disabled graphics answered feature query: %q", got)
+			}
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" || runtime.GOOS == "js" {
+		return
+	}
+	// A local session enables local file and temp-file mediums (and shared
+	// memory on macOS and Linux) before its program even launches.
+	local, err := New(Options{Command: []string{os.Args[0]}})
+	if err != nil {
+		if !vt.Supported {
+			t.Skip(err)
+		}
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { local.Close() })
+	local.mu.Lock()
+	if local.timer != nil {
+		local.timer.Stop()
+	}
+	local.launch = nil
+	local.mu.Unlock()
+
+	local.Feed([]byte(
+		"\x1b_Ga=q,i=1,e=t,t=f\x1b\\" +
+			"\x1b_Ga=q,i=2,e=t,t=t\x1b\\" +
+			"\x1b_Ga=q,i=3,e=t,t=s\x1b\\"))
+	var queued bytes.Buffer
+	local.in.mu.Lock()
+	for i := range local.in.count {
+		c := local.in.buf[(local.in.head+i)%len(local.in.buf)]
+		queued.Write(c.data)
+	}
+	local.in.mu.Unlock()
+	got := queued.String()
+	for _, want := range []string{
+		"\x1b_Gi=1,e=t,t=f;OK\x1b\\",
+		"\x1b_Gi=2,e=t,t=t;OK\x1b\\",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("local session replies %q missing %q", got, want)
+		}
+	}
+	wantShm := "\x1b_Gi=3,e=t;OK\x1b\\"
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		wantShm = "\x1b_Gi=3,e=t,t=s;OK\x1b\\"
+	}
+	if !strings.Contains(got, wantShm) {
+		t.Errorf("local session shm reply in %q, want %q", got, wantShm)
 	}
 }

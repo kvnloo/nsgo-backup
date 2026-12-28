@@ -3795,3 +3795,31 @@ func TestATakenReleaseEndsTheMirroredCursor(t *testing.T) {
 		t.Errorf("after the release: widget %d, cursor %d, state %d; want none", w.grabCursorWidget, cursors[101], w.pointerState)
 	}
 }
+
+func TestAccessDescriptionIncludesCurrentState(t *testing.T) {
+	for _, tc := range []struct {
+		lang string
+		p    driver.ViewProps
+		want string
+	}{
+		{"en", driver.ViewProps{}, ""},
+		{"en", driver.ViewProps{Hint: "Opens page"}, "Opens page"},
+		{"en", driver.ViewProps{Current: driver.AccessibilityCurrentTrue}, "current"},
+		{"en", driver.ViewProps{Current: driver.AccessibilityCurrentPage}, "current page"},
+		{"en", driver.ViewProps{Current: driver.AccessibilityCurrentStep}, "current step"},
+		{"en", driver.ViewProps{Current: driver.AccessibilityCurrentLocation}, "current location"},
+		{"en", driver.ViewProps{Current: driver.AccessibilityCurrentDate}, "current date"},
+		{"en", driver.ViewProps{Current: driver.AccessibilityCurrentTime}, "current time"},
+		{"en", driver.ViewProps{Current: driver.AccessibilityCurrentPage, Hint: "Opens page"}, "current page, Opens page"},
+		{"zh-Hans", driver.ViewProps{Current: driver.AccessibilityCurrentPage, Description: "第 2 页"}, "当前页面，第 2 页"},
+		{"zh-Hant", driver.ViewProps{Current: driver.AccessibilityCurrentStep}, "目前步驟"},
+		{"ja", driver.ViewProps{Current: driver.AccessibilityCurrentDate, Hint: "今日"}, "現在の日付、今日"},
+	} {
+		if got := accessDescription(&tc.p, tc.lang); got != tc.want {
+			t.Errorf("accessDescription(%+v, %q) = %q, want %q", tc.p, tc.lang, got, tc.want)
+		}
+	}
+	if got := roleNick(driver.KindView, &driver.ViewProps{Current: driver.AccessibilityCurrentStep}, false); got != "group" {
+		t.Errorf("roleNick for bare current view = %q, want group", got)
+	}
+}

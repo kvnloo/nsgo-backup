@@ -42,7 +42,7 @@ dragdrop.Area{Children: []core.Node{
 
 Kéo là lối tắt: hãy cung cấp mục menu hoặc nút cho cùng hành động. Kiểm thử bằng `app.DragTo("id:poster", "id:playlist")` ([kiểm thử](testing.md)).
 
-Tệp thả vào từ ứng dụng khác đến qua `OnFileDrop`.
+Tệp thả vào từ ứng dụng khác đến qua `OnFileDrop`. `core.FileFromURL` mở URL của một tệp thành `core.File`, và trên máy tính `core.DirectoryFromURL` mở URL của một thư mục thành `core.Directory`, đọc được như thư mục đã chọn.
 
 ## Tệp ra khỏi ứng dụng
 

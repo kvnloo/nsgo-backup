@@ -149,3 +149,42 @@ func TestReducedMotionKeyframes(t *testing.T) {
 		}
 	})
 }
+
+func TestKeyframeFrameRateAppliesAndSurvivesResizeAndReducedMotion(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		vs := driver.DefaultViewStyle
+		vs.Animation = driver.KeyframeAnimation{Keyframes: driver.KeyframesSpin, FrameRate: 24}
+		s, set := styledSurface(t, vs)
+		defer closeStyledSurface(s)
+
+		anim := layerAnimation(s, "kf.transform")
+		if anim == 0 {
+			t.Fatal("nsgo.kf.transform did not start")
+		}
+		if !objc.Send[bool](anim, sel("respondsToSelector:"), sel("setPreferredFrameRateRange:")) {
+			t.Skip("preferredFrameRateRange unavailable on this OS")
+		}
+		want := apple.CAFrameRateRange{Minimum: 24, Maximum: 24, Preferred: 24}
+		check := func(what string) {
+			t.Helper()
+			for _, key := range []string{"kf.transform", "kf.opacity"} {
+				a := layerAnimation(s, key)
+				if a == 0 {
+					t.Fatalf("%s: %s missing", what, key)
+				}
+				if got := objc.Send[apple.CAFrameRateRange](a, sel("preferredFrameRateRange")); got != want {
+					t.Errorf("%s: %s preferredFrameRateRange = %+v, want %+v", what, key, got, want)
+				}
+			}
+		}
+		check("initial")
+		set(vs, 200)
+		check("after resize")
+		s.env.ReduceMotion = true
+		s.reviseKeyframes()
+		s.env.ReduceMotion = false
+		s.reviseKeyframes()
+		check("after reduced motion toggle")
+	})
+}

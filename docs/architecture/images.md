@@ -113,7 +113,7 @@ Memory pressure (`Scope.OnMemoryPressure`, `ItemTrimMemory`) drops every unkept 
 
 `nsgotest` models retained encoded and canvas bytes through `ImageBytes`, `ImageCached`, `ImageCacheBytes`, `UnkeptImageCacheBytes` and `CanvasImageCacheBytes`. These report the model's cache, rather than native process memory.
 
-`imageload` turns a `file:` URL into a path by the rules `core.FileFromURL` uses (`driver.FileURLPath`): on Windows `file:///C:/...` keeps its drive letter and `file://server/share/...` becomes a UNC path; elsewhere the path is the URL's decoded path, and a host other than `localhost` fails rather than read a local file of the same path.
+`imageload` turns a `file:` URL into a path by the rules `core.FileFromURL` and `core.DirectoryFromURL` use (`driver.FileURLPath`): on Windows `file:///C:/...` keeps its drive letter and `file://server/share/...` becomes a UNC path; elsewhere the path is the URL's decoded path, and a host other than `localhost` fails rather than read a local file of the same path.
 
 ## Request headers and disk cache
 

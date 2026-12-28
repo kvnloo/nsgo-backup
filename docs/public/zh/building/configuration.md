@@ -17,7 +17,7 @@ build:
   targets: [macos, windows, linux, ios, android_arm64, web]
 ```
 
-`nsgo` 拒绝未知的键，所以拼写错误会报错。`apple.info` 这样的自由映射保持开放。Go 工具可以用 `github.com/nsgo-dev/nsgo/project` 的 `project.Load(dir)` 读取这个文件。
+`nsgo` 拒绝未知的键，所以拼写错误会报错。`apple.info` 这样的自由映射保持开放。`apple.info` 拒绝由 NSGo 自己写入的键，比如 `UIDeviceFamily`，并指出应改用的设置。Go 工具可以用 `github.com/nsgo-dev/nsgo/project` 的 `project.Load(dir)` 读取这个文件。
 
 ## 目标
 
@@ -158,6 +158,7 @@ build:
 # apple: { sign_in_with_apple: true }  # 「通过 Apple 登录」的授权，用于 iOS、tvOS 和 Mac App Store 构建
 # apple: { purchases: true }  # App 内购买所经由的 StoreKit 库，放进 macOS、iOS 和 tvOS 包
 # apple: { privacy: { accessed_apis: { NSPrivacyAccessedAPICategoryDiskSpace: [E174.1] }, tracking: false } }  # 向 PrivacyInfo.xcprivacy 添加应用使用的 API 和跟踪声明
+# apple: { devices: [iphone] }  # iOS App 及其扩展和 App Clip 支持的设备；省略时 iphone 和 ipad 都支持
 # apple: { requires_full_screen: false }  # 让 iPad 在分屏、侧拉和台前调度中运行 App，支持全部四种方向
 # apple: { orientations: [portrait, landscape_left] }  # 全屏 App 在 iPad 上支持的方向
 # apple: { multiple_scenes: true }  # 允许在 iPad 上打开 App 的多个窗口，每个窗口显示主视图并有各自的状态
@@ -171,6 +172,7 @@ build:
 # android: { allow_backup: false }  # 不让应用的数据进入 Android 的备份和设备间迁移（android:allowBackup="false" 和数据提取规则）
 # android: { min_sdk: 30 }  # APK、App Bundle 和开发宿主可安装的最低 API 级别（minSdkVersion），从默认的 28 到 target_sdk
 # android: { screen_orientation: landscape }  # 启动 activity 从冷启动起的 android:screenOrientation，取 Android 的值，如 portrait、sensorLandscape 或 fullUser
+# harmonyos: { min_sdk: 23, orientation: landscape }  # HAP 的最低 API 版本（compatibleSdkVersion，20 到 26）和 EntryAbility 冷启动方向，如 portrait 或 auto_rotation_landscape
 # macos: { entitlements: { com.apple.security.hypervisor: true } }  # 在 nsgo dev、nsgo test -target macos 和 nsgo build（临时签名、Developer ID 和 Mac App Store）中应用的 macOS 授权（见“签名与公证”）
 # windows: { command_line: true }  # 添加 <name>.com 控制台伴侣，把参数和标准流转给 <name>.exe；store 构建不含
 # windows: { publisher: Example Ltd }  # Windows 可执行文件的详细信息、安装程序和卸载项显示的发布者；省略时为 windows.store.publisher_name

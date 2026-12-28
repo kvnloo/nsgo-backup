@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -524,7 +525,7 @@ fn fs_main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> {
 }
 `
 
-// TestViewDrawsAddTheirBases draws one pixel with each kind of draw, from vertices and instances past the first. Each leaves a third of its first vertex's index, its last instance's index and what a vertex buffer that steps by instance holds for that (#6214). It is the only such check of Android's renderer.
+// TestViewDrawsAddTheirBases draws one pixel with each kind of draw, from vertices and instances past the first. Each leaves a third of its first vertex's index, its last instance's index and what a vertex buffer that steps by instance holds for that (#6214). It is the only such check of Android's renderer. The Android emulator loses the first vertex of some draws itself, which it logs (#6732).
 func TestViewDrawsAddTheirBases(t *testing.T) {
 	mod := gpu.MustCompileWGSL(drawBasesWGSL)
 	words := func(v ...uint32) (data []byte) {
@@ -560,7 +561,8 @@ func TestViewDrawsAddTheirBases(t *testing.T) {
 	}
 	results := make(chan result, 8)
 	refusals := make(chan error, 8)
-	var supported bool
+	var supported, compute bool
+	var adapter string
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		supported = cx.Env().SupportsGPU()
 		var draw func(f *gpu.Frame)
@@ -575,6 +577,7 @@ func TestViewDrawsAddTheirBases(t *testing.T) {
 			},
 			OnReady: func(dev *gpu.Device) {
 				t.Logf("%+v", dev.Capabilities().Adapter)
+				compute, adapter = dev.Features().Compute, dev.Capabilities().Adapter.Description
 				var failed error
 				check := func(err error) { failed = errors.Join(failed, err) }
 				buffer := func(usage gpu.BufferUsage, data []byte) *gpu.Buffer {
@@ -640,18 +643,41 @@ func TestViewDrawsAddTheirBases(t *testing.T) {
 	if r.err != nil || len(r.data) < 4*len(draws) {
 		t.Fatalf("read %d bytes, %v", len(r.data), r.err)
 	}
+	// A refused draw leaves the clear color.
+	refused, reports := map[string]bool{}, 0
 	if nsgotest.Target() == "android" {
-		// OpenGL ES gives an indirect draw no first instance, so the last two, whose vertex buffer needs it, are refused and leave the clear color.
-		app.WaitUntil(10*time.Second, func() bool { return len(refusals) > 0 })
-		for i := range draws[len(draws)-2:] {
-			draws[len(draws)-2+i].want = [3]byte{255, 255, 255}
+		// OpenGL ES gives an indirect draw no first instance, which the vertex buffer of these two needs. One error reports a frame's.
+		refused["stepped DrawIndirect"], refused["stepped DrawIndexedIndirect"] = true, true
+		reports++
+		if !compute {
+			// OpenGL ES 3.0 has no indirect draws, nor compute shaders. Each has an error.
+			refused["DrawIndirect"], refused["DrawIndexedIndirect"] = true, true
+			reports += 2
 		}
-	} else if len(refusals) > 0 {
-		t.Error(<-refusals)
+	}
+	app.WaitUntil(10*time.Second, func() bool { return len(refusals) >= reports })
+	if len(refusals) != reports {
+		t.Errorf("%d errors of refused draws, want %d", len(refusals), reports)
+	}
+	for len(refusals) > 0 {
+		t.Log(<-refusals)
+	}
+	// The emulator starts gl_VertexID at 0 in a plain OpenGL ES program too: in draws without a vertex array and, on its OpenGL ES 3.0, in every draw without indexes. No other driver is excused.
+	emulator := map[string]bool{}
+	if strings.Contains(adapter, "Android Emulator OpenGL ES Translator") {
+		emulator["Draw"], emulator["DrawInstanced"], emulator["stepped DrawInstanced"] = true, true, !compute
 	}
 	for i, d := range draws {
-		if got := [3]byte(r.data[4*i:]); got != d.want {
-			t.Errorf("%s: vertex, instance and step %v, want %v", d.name, got, d.want)
+		got, want := [3]byte(r.data[4*i:]), d.want
+		if refused[d.name] {
+			want = [3]byte{255, 255, 255}
+		}
+		switch {
+		case got == want:
+		case emulator[d.name] && got == [3]byte{0, want[1], want[2]}:
+			t.Logf("%s: the emulator's driver lost the first vertex: vertex, instance and step %v, want %v", d.name, got, want)
+		default:
+			t.Errorf("%s: vertex, instance and step %v, want %v", d.name, got, want)
 		}
 	}
 }

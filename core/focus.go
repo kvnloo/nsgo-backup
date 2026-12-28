@@ -279,7 +279,7 @@ func (t *Tree) overlaysAbove() []*node {
 
 func nodeHiddenForFocus(n *node) bool {
 	return n == nil || n.deleted || n.hidden || n.style.Display == DisplayNone || n.style.Visibility == VisibilityHidden ||
-		(n.hoist != nil && n.hoist.dismissed)
+		(n.hoist != nil && n.hoist.dismissed) || (n.screen != nil && (n.screen.under || n.screen.leaving || n.screen.popped))
 }
 
 // nodeVisibleInHost reports whether n lies inside host (or is host) with every node on the path up to host visible.

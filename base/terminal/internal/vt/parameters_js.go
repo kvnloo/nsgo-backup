@@ -20,6 +20,7 @@ func wasmParameters(name string, args []uintptr) []wasmParameter {
 		"ghostty_terminal_free", "ghostty_terminal_reset", "ghostty_terminal_resize",
 		"ghostty_render_state_free", "ghostty_render_state_begin_update", "ghostty_render_state_end_update", "ghostty_render_state_clean",
 		"ghostty_render_state_row_iterator_free", "ghostty_render_state_row_iterator_next", "ghostty_render_state_row_cells_free", "ghostty_render_state_row_cells_select",
+		"ghostty_render_state_image_iterator_free", "ghostty_render_state_image_iterator_next",
 		"ghostty_key_encoder_free", "ghostty_key_encoder_set_from_terminal", "ghostty_key_event_free",
 		"ghostty_key_event_set_action", "ghostty_key_event_set_key", "ghostty_key_event_set_mods", "ghostty_key_event_set_consumed_mods", "ghostty_key_event_set_composing", "ghostty_key_event_set_unshifted_codepoint",
 		"ghostty_mouse_encoder_free", "ghostty_mouse_encoder_set_from_terminal", "ghostty_mouse_encoder_reset", "ghostty_mouse_event_free", "ghostty_mouse_event_set_action", "ghostty_mouse_event_set_button", "ghostty_mouse_event_clear_button", "ghostty_mouse_event_set_mods",
@@ -27,7 +28,7 @@ func wasmParameters(name string, args []uintptr) []wasmParameter {
 		"ghostty_kitty_graphics_image", "ghostty_kitty_graphics_placement_iterator_free", "ghostty_kitty_graphics_placement_next",
 		"ghostty_formatter_free", "ghostty_search_free", "ghostty_search_feed", "ghostty_search_select_next", "ghostty_search_select_prev":
 		return nil
-	case "ghostty_terminal_new", "ghostty_render_state_new", "ghostty_render_state_row_iterator_new", "ghostty_render_state_row_cells_new",
+	case "ghostty_terminal_new", "ghostty_render_state_new", "ghostty_render_state_row_iterator_new", "ghostty_render_state_row_cells_new", "ghostty_render_state_image_iterator_new",
 		"ghostty_key_encoder_new", "ghostty_key_event_new", "ghostty_mouse_encoder_new", "ghostty_mouse_event_new",
 		"ghostty_selection_gesture_new", "ghostty_selection_gesture_event_new", "ghostty_kitty_graphics_placement_iterator_new",
 		"ghostty_formatter_terminal_new", "ghostty_search_new":
@@ -79,7 +80,7 @@ func wasmParameters(name string, args []uintptr) []wasmParameter {
 	case "ghostty_terminal_grid_ref":
 		return two(1, "GhosttyPoint", 2, "GhosttyGridRef")
 	case "ghostty_render_state_get":
-		typ := map[uintptr]string{rsDataCols: "u16", rsDataRows: "u16", rsDataDirty: "i32", rsDataRowIterator: "pointer", rsDataCursor: "GhosttyRenderStateCursor", rsDataColors: "GhosttyRenderStateColors"}[args[1]]
+		typ := map[uintptr]string{rsDataCols: "u16", rsDataRows: "u16", rsDataDirty: "i32", rsDataRowIterator: "pointer", rsDataCursor: "GhosttyRenderStateCursor", rsDataColors: "GhosttyRenderStateColors", rsDataImageIterator: "pointer"}[args[1]]
 		if typ != "" {
 			return one(2, typ)
 		}
@@ -88,6 +89,9 @@ func wasmParameters(name string, args []uintptr) []wasmParameter {
 		if typ != "" {
 			return one(2, typ)
 		}
+	case "ghostty_render_state_image_get":
+		// Every value read is 32 bits wide, signed or not.
+		return one(2, "u32")
 	case "ghostty_render_state_row_cells_get":
 		if args[1] == cellDataStyle {
 			return one(2, "GhosttyStyle")

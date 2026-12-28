@@ -939,6 +939,11 @@ func readGPUEvent(r *reader, features uint64) (uint32, driver.Event) {
 		if len(r.buf) >= 1 {
 			ge.Features.InstanceStepRate = r.byte()&1 != 0
 		}
+		// A runtime that does not say how many samples its surface has draws one, whatever the view asks for (#5285).
+		ge.SurfaceSamples = 1
+		if len(r.buf) >= 1 {
+			ge.SurfaceSamples = int(r.byte())
+		}
 	case driver.GPUEventResize:
 		ge.Width = int(r.u32())
 		ge.Height = int(r.u32())

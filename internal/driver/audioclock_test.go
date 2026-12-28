@@ -78,3 +78,96 @@ func TestAudioClockSchedulesOnTheRunningClock(t *testing.T) {
 		})
 	}
 }
+
+// coarseClock is the time of a context whose output takes 2048 frames at a time, 42.7 ms at 48 kHz, as Chrome's does on some Linux outputs: it stands at base until start, renders lead buffers at once to fill the output, and then one per buffer's duration, every other one late after its due time, as under load.
+func coarseClock(start time.Time, base float64, lead int, late time.Duration) func(time.Time) float64 {
+	const buffer = 2048.0 / 48000
+	return func(w time.Time) float64 {
+		if w.Before(start) {
+			return base
+		}
+		since := w.Sub(start).Seconds()
+		n := math.Floor(since / buffer)
+		if math.Mod(n, 2) == 1 && since-n*buffer < late.Seconds() {
+			n--
+		}
+		return base + (float64(lead)+n)*buffer
+	}
+}
+
+// TestAudioClockKeepsSpacingOnACoarseOutput schedules two starts 500 ms apart in different turns, at every phase of an output that takes large buffers, and checks that the anchor holds between them: neither the steps, which come late under load, nor the burst that fills the output is drift.
+func TestAudioClockKeepsSpacingOnACoarseOutput(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	for _, tc := range []struct {
+		name string
+		// clock is the context's time, and from and to bound when the first start is scheduled.
+		clock    func(time.Time) float64
+		from, to time.Duration
+	}{
+		{"coarse steps", coarseClock(t0, 3, 1, 10*time.Millisecond), 200 * time.Millisecond, 300 * time.Millisecond},
+		// The first start is scheduled after the first callback and before the ones that fill the output.
+		{"a burst at the start", coarseClock(t0.Add(5*time.Millisecond), 2048.0/48000, 2, 0), 0, 100 * time.Millisecond},
+		{"a burst after a resume", coarseClock(t0.Add(5*time.Millisecond), 7, 2, 0), 0, 100 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			worst := 0.0
+			for at := tc.from; at < tc.to; at += time.Millisecond {
+				for between := time.Millisecond; between < 400*time.Millisecond; between += time.Millisecond {
+					var c AudioClock
+					w := t0.Add(at)
+					first := w.Add(600 * time.Millisecond)
+					c.Update(w, tc.clock(w), true)
+					when := c.Time(first)
+					w = w.Add(between)
+					c.Update(w, tc.clock(w), true)
+					if off := c.Time(first.Add(500*time.Millisecond)) - when - 0.5; math.Abs(off) > math.Abs(worst) {
+						worst = off
+					}
+				}
+			}
+			if math.Abs(worst) > 0.001 {
+				t.Errorf("starts %.4fs apart, want 0.5s within 1ms", 0.5+worst)
+			}
+		})
+	}
+}
+
+// TestAudioClockMovesAfterAStop stops a context's clock between two updates that both find it running, as a suspension and resume in between do, and checks that the next start lands on the clock as it runs now.
+func TestAudioClockMovesAfterAStop(t *testing.T) {
+	const buffer = 2048.0 / 48000
+	t0 := time.Unix(1000, 0)
+	for _, stop := range []time.Duration{200 * time.Millisecond, time.Second, time.Hour} {
+		var c AudioClock
+		c.Update(t0, 3, true)
+		w := t0.Add(time.Second + stop)
+		clock := coarseClock(t0.Add(stop), 3, 1, 0)
+		c.Update(w, clock(w), true)
+		at := w.Add(300 * time.Millisecond)
+		if got, want := c.Time(at), clock(at); math.Abs(got-want) > buffer {
+			t.Errorf("after a stop of %v: a start at context time %.4f, where the clock reaches its time at %.4f", stop, got, want)
+		}
+	}
+}
+
+// TestAudioClockFollowsDrift schedules a start every 500 ms for an hour on a coarse output whose clock runs fast or slow against Go's, and checks that the starts stay near the times the clock reaches and evenly spaced, with no jump.
+func TestAudioClockFollowsDrift(t *testing.T) {
+	const buffer = 2048.0 / 48000
+	t0 := time.Unix(1000, 0)
+	for _, ppm := range []float64{-300, -50, 50, 300} {
+		var c AudioClock
+		last := 0.0
+		for d := time.Duration(0); d < time.Hour; d += 500 * time.Millisecond {
+			exact := func(d time.Duration) float64 { return 3 + d.Seconds()*(1+ppm/1e6) }
+			c.Update(t0.Add(d), math.Floor(exact(d)/buffer)*buffer, true)
+			at := d + 600*time.Millisecond
+			when := c.Time(t0.Add(at))
+			if off := when - exact(at); math.Abs(off) > 0.05+buffer {
+				t.Fatalf("%v ppm: the start at %v is %.1f ms from its time", ppm, at, off*1000)
+			}
+			if d > 0 && math.Abs(when-last-0.5) > 0.001 {
+				t.Fatalf("%v ppm: the start at %v is %.4fs after the last, want 0.5s within 1ms", ppm, at, when-last)
+			}
+			last = when
+		}
+	}
+}

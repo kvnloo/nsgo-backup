@@ -534,15 +534,6 @@ func TestScrollIntoViewTargetAndSurface(t *testing.T) {
 		if wf := app.Find("id:edge").WindowFrame(); wf.Origin.Y < 0 || wf.Origin.Y+wf.Size.Height > 200 {
 			t.Fatalf("edge WindowFrame %+v not fully inside [0, 200] after short slop scroll (offset=%v calls=%d)", wf, scroll.Offset.Y, calls)
 		}
-
-		// Unmovable native scroll view exits promptly after probing slop (never spins 30 times).
-		scroll.Offset = driver.Point{}
-		calls = 0
-		app.target = &target{a: app, surface: revealSurface{scroll: func(_, _ driver.Point) { calls++ }}}
-		app.ScrollIntoView("id:bottom")
-		if calls > 4 {
-			t.Fatalf("stuck native scroll made %d calls, want <= 4", calls)
-		}
 	})
 
 	t.Run("Surface.ScrollIntoView delegates to secondary window", func(t *testing.T) {

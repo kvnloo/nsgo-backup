@@ -71,6 +71,7 @@ var (
 	gtkTextBufferRemoveTag          func(uintptr, uintptr, *textIter, *textIter)
 	gtkTextTagNew                   func(*byte) uintptr
 	gtkTextTagTableAdd              func(uintptr, uintptr) int32
+	gtkTextTagTableLookup           func(uintptr, *byte) uintptr
 	gtkTextIterGetOffset            func(uintptr) int32
 	gtkScrolledWindowNew            func() uintptr
 	gtkScrolledWindowSetChild       func(uintptr, uintptr)
@@ -147,6 +148,7 @@ func bindEditing() {
 		{&gtkTextBufferRemoveTag, "gtk_text_buffer_remove_tag"},
 		{&gtkTextTagNew, "gtk_text_tag_new"},
 		{&gtkTextTagTableAdd, "gtk_text_tag_table_add"},
+		{&gtkTextTagTableLookup, "gtk_text_tag_table_lookup"},
 		{&gtkTextIterGetOffset, "gtk_text_iter_get_offset"},
 		{&gtkScrolledWindowNew, "gtk_scrolled_window_new"},
 		{&gtkScrolledWindowSetChild, "gtk_scrolled_window_set_child"},
@@ -169,6 +171,10 @@ func bindEditing() {
 		{&gtkLabelSetAttributes, "gtk_label_set_attributes"},
 		{&gtkLabelSetXalign, "gtk_label_set_xalign"},
 		{&gtkLabelSetYalign, "gtk_label_set_yalign"},
+		{&gtkWidgetGetAncestor, "gtk_widget_get_ancestor"},
+		{&gtkPopoverMenuGetType, "gtk_popover_menu_get_type"},
+		{&gdkSeatGetKeyboard, "gdk_seat_get_keyboard"},
+		{&gdkDeviceGetDirection, "gdk_device_get_direction"},
 		{&gtkStyleContextAddForDisplay, "gtk_style_context_add_provider_for_display"},
 		{&gtkStyleContextRemoveDisplay, "gtk_style_context_remove_provider_for_display"},
 	} {
@@ -373,14 +379,7 @@ func (w *window) configure(v *view, in *driver.InputConfig) {
 		if label := entryPlaceholder(v.entry); label != 0 {
 			setWidgetAttributes(label, in, in.Placeholder, w.runRises(in, in.Placeholder, driver.Auto), true)
 		}
-		switch in.Style.Align {
-		case driver.TextAlignCenter:
-			gtkEntrySetAlignment(v.entry, 0.5)
-		case driver.TextAlignEnd:
-			gtkEntrySetAlignment(v.entry, 1)
-		default:
-			gtkEntrySetAlignment(v.entry, 0)
-		}
+		w.alignEntry(v, w.editorText(v))
 	}
 	if in.Disabled && w.focus == v {
 		// GTK takes the focus from an editor it makes insensitive without its focus controller's leave, and that controller then reports no enter as the field takes the focus again, so the focus leaves first.
@@ -480,6 +479,8 @@ func (w *window) makeEditor(v *view, multiline bool) {
 		gtkWidgetSetFocusable(v.hint, 0)
 		gtkWidgetSetCanTarget(v.hint, 0)
 		gtkLabelSetWrap(v.hint, 1)
+		// As applyLayout breaks the lines the field is measured with.
+		gtkLabelSetWrapMode(v.hint, pangoWrapWordChar)
 		// At the top of the content box, where the text view's first line is: a label centers its lines in its box.
 		gtkLabelSetYalign(v.hint, 0)
 		gtkWidgetSetName(v.hint, cstr(editorName(v)+"-hint"))
@@ -546,6 +547,7 @@ func (w *window) makeEditor(v *view, multiline bool) {
 			gSignalConnect(text, "paste-clipboard", cbPasteClipboard, w.handle)
 			w.entries[text] = v
 			trackAccessText(v, v.entry, text)
+			w.watchEntryAlign(text)
 		}
 		gtkWidgetSetName(v.entry, cstr(editorName(v)))
 	}
@@ -574,6 +576,10 @@ func (w *window) dropEditor(v *view) {
 	if w.caret.v == v {
 		w.stopCaretBlink()
 	}
+	if w.awake == v {
+		w.awake = nil
+	}
+	delete(w.resting, v)
 	v.preedit.Reset()
 	w.setNativeTarget(v, false)
 	for k, e := range w.entries {
@@ -596,14 +602,14 @@ func (w *window) dropEditor(v *view) {
 	v.editorPlaceholder.reset()
 }
 
-// setWidgetAttributes gives a GtkLabel or GtkEntry showing text in in's style the attributes its CSS does not carry: the language, a Korean label's keep-all word breaks, and rises.
+// setWidgetAttributes gives a GtkLabel or GtkEntry showing text in in's style the attributes its CSS does not carry: the language, a Korean label's keep-all word breaks, no hyphens where a label breaks a word, and rises.
 func setWidgetAttributes(widget uintptr, in *driver.InputConfig, text string, rises []runRise, label bool) {
 	set := gtkEntrySetAttributes
 	if label {
 		set = gtkLabelSetAttributes
 	}
 	language := in.Style.Font.Language
-	if language == "" && len(rises) == 0 {
+	if language == "" && len(rises) == 0 && !label {
 		set(widget, 0)
 		return
 	}
@@ -616,6 +622,9 @@ func setWidgetAttributes(widget uintptr, in *driver.InputConfig, text string, ri
 	}
 	if language != "" {
 		add(pangoAttrLanguageNew(pangoLanguageFromString(cstr(language))), 0, ^uint32(0))
+	}
+	if label {
+		add(pangoAttrInsertHyphensNew(0), 0, ^uint32(0))
 	}
 	if label && driver.KeepAllWords(language) && text != "" {
 		for _, r := range driver.KeepAllWordRanges(text) {
@@ -682,12 +691,7 @@ func (w *window) alignParagraphs(v *view, text string, start, end *textIter) {
 		justify = justifyLeft
 	}
 	gObjectSetBool(v.alignTag, cstr("justification"), justify, 0)
-	var a, b textIter
-	for _, r := range other {
-		gtkTextBufferGetIterAtOffset(v.buffer, &a, int32(r[0]))
-		gtkTextBufferGetIterAtOffset(v.buffer, &b, int32(r[1]))
-		gtkTextBufferApplyTag(v.buffer, v.alignTag, &a, &b)
-	}
+	v.tagRanges(v.alignTag, other)
 }
 
 // oppositeParagraphs returns the paragraphs of text, in characters with their line breaks, that GTK lays out against rtl. One without letters follows the one before it, else the one after.
@@ -714,6 +718,16 @@ func oppositeParagraphs(text string, rtl bool) (out [][2]int) {
 	return out
 }
 
+// tagRanges applies tag to ranges of the text view's characters.
+func (v *view) tagRanges(tag uintptr, ranges [][2]int) {
+	var a, b textIter
+	for _, r := range ranges {
+		gtkTextBufferGetIterAtOffset(v.buffer, &a, int32(r[0]))
+		gtkTextBufferGetIterAtOffset(v.buffer, &b, int32(r[1]))
+		gtkTextBufferApplyTag(v.buffer, tag, &a, &b)
+	}
+}
+
 // applyBufferStyle updates language, word breaks, alignment and baselines after edits and reflow.
 func (w *window) applyBufferStyle(v *view, text string) {
 	lang := v.inputConfig().Style.Font.Language
@@ -734,6 +748,17 @@ func (w *window) applyBufferStyle(v *view, text string) {
 		gObjectSetBool(v.langTag, cstr("language-set"), 0, 0)
 		gtkTextBufferRemoveTag(v.buffer, v.langTag, &start, &end)
 	}
+	tags, name := gtkTextBufferGetTagTable(v.buffer), cstr("no-hyphens")
+	noHyphens := gtkTextTagTableLookup(tags, name)
+	if noHyphens == 0 {
+		noHyphens = gtkTextTagNew(name)
+		gObjectSetBool(noHyphens, cstr("insert-hyphens"), 0, 0)
+		gtkTextTagTableAdd(tags, noHyphens)
+		gObjectUnref(noHyphens)
+	} else {
+		gtkTextBufferRemoveTag(v.buffer, noHyphens, &start, &end)
+	}
+	v.tagRanges(noHyphens, runeRanges(text, unhyphenatedRanges(text)))
 	if v.keepAllTag != 0 {
 		gtkTextBufferRemoveTag(v.buffer, v.keepAllTag, &start, &end)
 	}
@@ -747,12 +772,7 @@ func (w *window) applyBufferStyle(v *view, text string) {
 				gObjectUnref(tag)
 				v.keepAllTag = tag
 			}
-			var a, b textIter
-			for _, r := range ranges {
-				gtkTextBufferGetIterAtOffset(v.buffer, &a, int32(r[0]))
-				gtkTextBufferGetIterAtOffset(v.buffer, &b, int32(r[1]))
-				gtkTextBufferApplyTag(v.buffer, v.keepAllTag, &a, &b)
-			}
+			v.tagRanges(v.keepAllTag, ranges)
 		}
 	}
 }
@@ -840,7 +860,7 @@ func (w *window) setText(v *view, text string) {
 		gtkTextBufferSelectRange(v.buffer, &it, &it)
 		runtime.KeepAlive(&it)
 	} else {
-		gtkEditableSelectRegion(v.entry, int32(at), int32(at))
+		w.placeCaret(v, at, at)
 	}
 	v.setting = false
 	v.fs.SetSelection(driver.TextRange{Start: u, End: u})
@@ -875,6 +895,9 @@ func (w *window) selection(v *view) (start, end int) {
 		runtime.KeepAlive(&s)
 		runtime.KeepAlive(&e)
 		return so, eo
+	}
+	if r := w.resting[v]; r != nil {
+		return min(r.bound, r.at), max(r.bound, r.at)
 	}
 	var s, e int32
 	gtkEditableGetSelectionBounds(v.entry, &s, &e)
@@ -912,7 +935,7 @@ func (w *window) selectRange(v *view, r driver.TextRange) {
 		gtkTextBufferGetIterAtOffset(v.buffer, &e, int32(start))
 		gtkTextBufferSelectRange(v.buffer, &s, &e)
 	} else {
-		gtkEditableSelectRegion(v.entry, int32(start), int32(end))
+		w.placeCaret(v, start, end)
 	}
 	v.setting = false
 	v.fs.SetSelection(driver.TextRange{Start: unitsOf(text, start), End: unitsOf(text, end)})
@@ -1012,6 +1035,7 @@ func (w *window) insertText(v *view, text string) {
 	if v.buffer != 0 {
 		replaceInBuffer(v.buffer, startChar, endChar, edit.Text)
 	} else {
+		delete(w.resting, v)
 		gtkEditableSelectRegion(v.entry, int32(startChar), int32(endChar))
 		if delegate := gtkEditableGetDelegate(v.entry); delegate != 0 {
 			if startChar != endChar {
@@ -1029,8 +1053,8 @@ func (w *window) insertText(v *view, text string) {
 				gtkEditableInsertText(v.entry, cstr(edit.Text), int32(len(edit.Text)), uintptr(unsafe.Pointer(&pos)))
 			}
 		}
-		if sNow, eNow := w.selection(v); sNow != caretChar || eNow != caretChar {
-			gtkEditableSelectRegion(v.entry, int32(caretChar), int32(caretChar))
+		if sNow, eNow := w.selection(v); sNow != caretChar || eNow != caretChar || w.entryRests(v) {
+			w.placeCaret(v, caretChar, caretChar)
 		}
 	}
 	v.setting = false
@@ -1076,9 +1100,15 @@ func (w *window) edited(v *view) {
 		v.showHint(text)
 	} else {
 		w.styleEntryText(v, text, false)
+		if entryFollowsLetters() {
+			w.alignEntry(v, text)
+		}
 	}
 	if v.setting {
 		return
+	}
+	if w.entryRests(v) {
+		w.post(func() { w.restCaret(v) }) // edited without the focus, as by a paste the app asked for
 	}
 	if v.acting {
 		v.changed = true
@@ -1113,6 +1143,9 @@ func (w *window) focusEntry(v *view) {
 			gtkWidgetGrabFocus(v.textView)
 		} else {
 			gtkEntryGrabFocusWithoutSelecting(v.entry)
+			if !w.entryRests(v) {
+				w.wakeCaret(v)
+			}
 		}
 		return
 	}
@@ -1197,6 +1230,9 @@ func entryDeleteCallback(entry uintptr, start, end int32, data uintptr) {
 
 func entrySelectionCallback(entry uintptr, pspec uintptr, data uintptr) {
 	if w, v := editorOf(entry, data); v != nil {
+		if !v.setting {
+			delete(w.resting, v) // GTK moved its caret
+		}
 		w.reportSelection(v)
 	}
 }

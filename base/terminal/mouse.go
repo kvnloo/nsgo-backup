@@ -142,7 +142,9 @@ func (v *view) hitView() core.Node {
 				OnPressDown: v.pressDown, OnPressUp: v.pressUp,
 				OnMouseDown: v.mouseDown, OnMouseUp: v.mouseUp,
 				OnMouseMove: v.mouseMove, OnMouseLeave: v.mouseLeave,
-				OnLongPress: v.longPress, DelayLongPress: 200 * time.Millisecond}
+				OnLongPress: v.longPress, DelayLongPress: 200 * time.Millisecond,
+				// Watched, never claimed: a finger still scrolls the terminal.
+				OnTouch: v.touch, TouchPassive: true}
 			props.OnWheel = v.wheel
 			if st.wheel == wheelScrollback {
 				props.WheelActivation = core.WheelActivation{Source: core.WheelNotches}
@@ -287,6 +289,9 @@ func (v *view) mouseDown(e core.MouseButtonEvent) {
 	}
 	if e.Button < 8 {
 		v.mouseBypassed &^= 1 << e.Button
+	}
+	if v.tapping(e.Pointer) {
+		return
 	}
 	col, row, _, _ := v.cellAt(e.Position)
 	if e.Button == core.MouseButtonLeft && v.opensLinks(e.Modifiers) && v.linkAt(col, row).url != "" {

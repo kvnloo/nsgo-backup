@@ -54,7 +54,8 @@ func (v *view) canvasNodesEqual(nodes []driver.CanvasNode) bool {
 
 // setCanvasNodes reconciles v's drawing's nodes as its accessibility elements
 // in place (so VoiceOver keeps focus across value, state, bounds, and sibling
-// updates) and announces live-region changes.
+// updates). The batch announces their live-region changes once applied
+// (viewtree.AnnounceCanvasLive).
 func (v *view) setCanvasNodes(nodes []driver.CanvasNode) {
 	if v.canvasNodesEqual(nodes) {
 		return
@@ -106,9 +107,6 @@ func (v *view) setCanvasNodes(nodes []driver.CanvasNode) {
 		} else {
 			v.native.Send(sel("setAccessibilityElements:"), nsArray(v.axNodes))
 		}
-	}
-	for _, a := range driver.CanvasLiveChanges(prev, nodes) {
-		uiAccessibilityPost(announcement, apple.NSString(a.Text))
 	}
 }
 

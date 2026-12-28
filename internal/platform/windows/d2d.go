@@ -30,6 +30,7 @@ var (
 	iidDWriteFactory          = parseGUID("b859ee5a-d838-4b5b-a2e8-1adc7d93db48")
 	iidDWriteFactory1         = parseGUID("30572f99-dac6-41db-a16e-0486307e606a")
 	iidDWriteFactory2         = parseGUID("0439fc60-ca44-4994-8dee-3a9af7b732ec")
+	iidDWriteFactory4         = parseGUID("4b0b5bd3-0797-4549-8ac5-fe915cc53856")
 	iidDWriteRenderingParams  = parseGUID("2f0da53a-2add-47cd-82ee-d9ec34688e75")
 	iidDWriteRenderingParams1 = parseGUID("94413cf4-a6fc-4248-8b50-6674348fcad3")
 	iidDWriteRenderingParams2 = parseGUID("f9d711c3-9777-40ae-87e8-3e5af9bf0948")
@@ -151,11 +152,12 @@ const (
 	// IDWriteFactory1
 	dw1CreateCustomRenderingParams = 25
 
-	// IDWriteFactory2
+	// IDWriteFactory2, IDWriteFactory4
 	dw2GetSystemFontFallback       = 26
 	dw2CreateFontFallbackBuilder   = 27
 	dw2TranslateColorGlyphRun      = 28
 	dw2CreateCustomRenderingParams = 29
+	dw4TranslateColorGlyphRun      = 40 // after IDWriteFactory2's CreateGlyphRunAnalysis (30) and IDWriteFactory3's nine
 
 	// IDWriteRenderingParams, IDWriteRenderingParams1, IDWriteRenderingParams2
 	rpGetGamma                      = 3
@@ -258,6 +260,7 @@ const (
 	d2dSweepClockwise          = 1
 	d2dPropertyFloat           = 5
 	d2dPropertyVector4         = 8
+	d2dDrawTextNoSnap          = 1
 	d2dDrawTextEnableColorFont = 4
 	d2dCapFlat                 = 0
 	d2dCapSquare               = 1
@@ -267,7 +270,10 @@ const (
 	d2dJoinRound               = 2
 	d2dJoinMiterOrBevel        = 3
 
-	dwriteErrNoColor = 0x8898500C
+	eInvalidArg                      = 0x80070057
+	dwriteErrNoColor                 = 0x8898500C
+	dwGlyphImageFormatsColor         = 0xfc
+	dwGlyphImageFormatsCOLRPaintTree = 0x100
 
 	dwFactoryShared      = 0
 	dwStretchNormal      = 5

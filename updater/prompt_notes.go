@@ -11,9 +11,9 @@ import (
 )
 
 // promptNotesText renders release notes from textview's Markdown parser alone.
-// It deliberately does not mount textview.TextView: that component draws
-// images and link menus, which would link image decoding and menu-icon
-// services into every app that carries the update window.
+// It deliberately does not mount the textview package's view component: that
+// widget draws images and link menus, which would link image decoding and
+// menu-icon services into every app that carries the update window.
 func promptNotesText(cx *core.Scope, markdown string) core.Node {
 	doc := textview.Parse(markdown)
 	children := noteBlocks(cx, doc.Blocks)

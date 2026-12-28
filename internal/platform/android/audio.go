@@ -67,16 +67,25 @@ func writeAudioWith(w *writer, id uint32, r *driver.AudioRequest, sendSoundRegio
 		w.flags(r.Loop)
 		w.byte(byte(r.Session))
 		w.u64(uint64(r.ProgressInterval.Milliseconds()))
-		w.u64(uint64(r.Position.Milliseconds()))
-		w.u64(uint64(r.LoopStart.Milliseconds()))
-		w.u64(uint64(r.LoopEnd.Milliseconds()))
+		writeAudioTime(w, r.Position)
+		writeAudioTime(w, r.LoopStart)
+		writeAudioTime(w, r.LoopEnd)
 	case driver.AudioSeek:
-		w.u64(uint64(r.Position.Milliseconds()))
+		writeAudioTime(w, r.Position)
 	case driver.AudioSet:
 		w.float(r.Volume)
 		w.float(r.Rate)
 		w.flags(r.Loop)
 	}
+}
+
+// writeAudioTime writes a player's position or loop point, rounded to the nearest microsecond, or millisecond for a runtime without featAudioMicros.
+func writeAudioTime(w *writer, d time.Duration) {
+	unit := time.Millisecond
+	if w.audioMicros {
+		unit = time.Microsecond
+	}
+	w.u64(uint64(d.Round(unit) / unit))
 }
 
 // soundPoolVolume is a sound playback's volume as SoundPool plays it, at most 1: SoundPool hands its streams' volumes to the native AudioTrack::setVolume, which refuses a gain above 1 and leaves the stream at its earlier gain, so a louder playback plays at 1 rather than at whatever gain the stream had.

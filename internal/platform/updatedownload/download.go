@@ -166,9 +166,9 @@ func Download(ctx context.Context, update driver.Update, dir string, progress fu
 	return download(ctx, update, dir, progress, true)
 }
 
-// DownloadBinary checks the signed length and digest of a standalone executable. It neither interprets it as an installer nor registers it for installation.
-func DownloadBinary(ctx context.Context, update driver.Update, dir string) (string, error) {
-	return download(ctx, update, dir, nil, false)
+// DownloadUnregistered checks the signed length and digest of a file that is no update of the running app, such as a standalone executable or another app's installer. It neither reads its package metadata nor registers it for installation.
+func DownloadUnregistered(ctx context.Context, update driver.Update, dir string, progress func(driver.UpdateDownloadProgress)) (string, error) {
+	return download(ctx, update, dir, progress, false)
 }
 
 func download(ctx context.Context, update driver.Update, dir string, progress func(driver.UpdateDownloadProgress), installer bool) (string, error) {

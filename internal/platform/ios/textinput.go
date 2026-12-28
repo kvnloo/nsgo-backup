@@ -451,6 +451,9 @@ func (v *view) updateOwnSelection() {
 		v.tsel = &textSelection{}
 		v.tsel.interaction = objc.ID(interaction).Send(sel("textInteractionForMode:"), 1) // non-editable
 		v.tsel.interaction.Send(sel("setTextInput:"), v.native)
+		if contextMenuDelegate != 0 {
+			v.tsel.interaction.Send(selSetDeleg, contextMenuDelegate)
+		}
 		v.native.Send(sel("addInteraction:"), v.tsel.interaction)
 	case !on && v.tsel != nil:
 		v.resignText()

@@ -162,6 +162,49 @@ func TestTextViewTakesTheLineHeight(t *testing.T) {
 	})
 }
 
+// TestPlaceholderBreaksALongWord checks that a multiline input's placeholder breaks a word wider than the field over the lines the field is measured with, rather than leave them empty.
+func TestPlaceholderBreaksALongWord(t *testing.T) {
+	if testing.Short() {
+		t.Skip("opens a window")
+	}
+	const title, word = "nsgo-long-placeholder", "Donaudampfschifffahrtsgesellschaft"
+	app := func(cx *core.Scope) core.Node {
+		cx.SetTitle(title)
+		return core.View{Style: core.Style{Width: driver.Pt(320), Height: driver.Pt(240), AlignItems: core.AlignStart}, Children: []core.Node{
+			core.Input{Multiline: true, Placeholder: word, Style: core.Style{Width: driver.Pt(120), FontSize: 16, LineHeight: 26}},
+		}}
+	}
+	w := startTestWindow(t, app, Options{Title: title, Width: 320, Height: 240})
+	waitForTitle(t, w, title)
+	var measure func(widget uintptr, orientation, forSize int32, min, nat, minBaseline, natBaseline *int32)
+	purego.RegisterLibFunc(&measure, gtkLib, "gtk_widget_measure")
+	deadline := time.Now().Add(10 * time.Second)
+	for done := false; !done; time.Sleep(50 * time.Millisecond) {
+		w.onLoop(t, func() {
+			for _, v := range w.entries {
+				if done || v.textView == 0 {
+					continue
+				}
+				done = true
+				text := driver.AttributedText{Text: word, Style: v.inputConfig().Style}
+				p := w.Prepare(&text)
+				defer p.Release()
+				for _, width := range []int32{60, 90, 120, 180} {
+					var lo, nat, b1, b2 int32
+					gtkLabelSetLines(v.hint, 20)
+					measure(v.hint, 1, width, &lo, &nat, &b1, &b2)
+					if want := int32(p.Measure(driver.Points(width)).Height); nat != want || want < 2*26 {
+						t.Errorf("at %d points the placeholder is %d px tall, the field measured for %d", width, nat, want)
+					}
+				}
+			}
+		})
+		if !done && time.Now().After(deadline) {
+			t.Fatal("the input did not show")
+		}
+	}
+}
+
 // Compare the ink rather than the top of each widget. The editor may
 // round a line's position, but both scripts should move together.
 func TestMultilineInputSharesTextBaseline(t *testing.T) {

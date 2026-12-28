@@ -696,8 +696,13 @@ func (w *window) reportFrameWindow() {
 		return
 	}
 	foreground, _, _ := getForegroundWindow.Call()
-	visible := w.kind != driver.SurfaceTrayIcon && w.windowLifecycle() != driver.LifecycleBackground
-	w.engine.SetFrameWindow(visible, visible && foreground == w.owner())
+	window := w.kind != driver.SurfaceTrayIcon
+	w.engine.SetFrameWindow(window && w.windowLifecycle() != driver.LifecycleBackground, window && (foreground == w.owner() || w.opensForeground()))
+}
+
+// opensForeground reports whether the window waits for its first batch to show and become the foreground window (presentFirst), as it does in the active app.
+func (w *window) opensForeground() bool {
+	return (w.showFirst.pending || w.showFirst.showing) && w.kind == driver.SurfaceWindow && *appActive()
 }
 
 // blendsCaption reports whether the default title bar takes the color along the top of the content: the core knows one, and DWM draws the caption of a framed window of the app's own, with no backdrop material showing through it.
@@ -708,6 +713,9 @@ func (w *window) blendsCaption() bool {
 
 // applyCaption has DWM draw the title bar as captionLookFor says: blending with the content in its color on Windows 11, and on Windows 10, which has no caption colors, in the dark mode that color reads in; else the system's in the window's appearance.
 func (w *window) applyCaption() {
+	if w.chrome.bar != 0 && w.hwnd != 0 {
+		drawMenuBar.Call(w.hwnd)
+	}
 	if dwmSetWindowAttribute.Find() != nil {
 		return
 	}

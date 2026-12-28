@@ -31,6 +31,7 @@ import java.util.HashMap;
 class View {
     static final int IMPORTANT_FOR_ACCESSIBILITY_AUTO = 0, IMPORTANT_FOR_ACCESSIBILITY_YES = 1, IMPORTANT_FOR_ACCESSIBILITY_NO = 2, IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS = 4;
     int importance;
+    int getImportantForAccessibility() { return importance; }
     ViewGroup parent;
     void setImportantForAccessibility(int i) { importance = i; }
     ViewGroup getParent() { return parent; }
@@ -41,9 +42,9 @@ class ViewGroup extends View {
     int indexOfChild(View v) { return kids.indexOf(v); }
 }
 final class CanvasStub { boolean hidden; void setAccessibilityHidden(boolean h) { hidden = h; } }
-final class Protocol { static final int ACCESSIBLE_NO = 2, ACCESSIBLE_YES = 1; }
+final class Protocol { static final int ACCESSIBLE_NO = 2, ACCESSIBLE_YES = 1, CURRENT_NONE = 0, CURRENT_PAGE = 2; }
 final class Node {
-    int id, accessibleMode;
+    int id, accessibleMode, current;
     boolean hidden, accessCovered;
     CanvasStub canvas;
     ViewGroup view = new ViewGroup();
@@ -53,6 +54,7 @@ public final class ModalAccessCheck extends ViewGroup {
     final HashMap<View, Node> byView = new HashMap<>();
     final HashMap<Integer, Node> nodes = new HashMap<>();
     ArrayList<Node> accessCovers = new ArrayList<>();
+    final ArrayList<View> batchShown = new ArrayList<>();
     View modal;
     View newestModal() { return modal; }
 `+methods.String()+`
@@ -78,6 +80,7 @@ public final class ModalAccessCheck extends ViewGroup {
         s.coverAccessibility();
         for (Node n : new Node[] {page, label, beside}) check("open", n, 4);
         for (Node n : new Node[] {root, holder, modal, sheet, inSheet}) check("open", n, 0);
+        if (!s.batchShown.isEmpty()) throw new AssertionError("opening a modal shows views again");
         for (Node n : new Node[] {page, label, beside, sheet, inSheet}) {
             if (isAbove(n.view, modal.view) == n.accessCovered && n != inSheet || inSheet.accessCovered) throw new AssertionError("node " + n.id + " is above the modal and covered, or neither");
         }
@@ -86,6 +89,7 @@ public final class ModalAccessCheck extends ViewGroup {
         check("closed", page, 0);
         check("closed", label, 1);
         check("closed", beside, 0);
+        for (Node n : new Node[] {page, label, beside}) if (!s.batchShown.contains(n.view)) throw new AssertionError("closing the modal does not show node " + n.id + " again");
         System.out.println("ok");
     }
 }

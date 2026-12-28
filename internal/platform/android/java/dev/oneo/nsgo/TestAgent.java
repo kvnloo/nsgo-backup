@@ -700,6 +700,9 @@ final class TestAgent {
                 viewParent.addView(view);
                 viewParent = null;
                 break;
+            case "late-view-safe-area":
+                lateViewSafeArea(id);
+                return;
             case "widget-pin":
                 view.testReply(id, "", Boolean.toString(AppWidgets.pin(activity(),op.getString("kind"))));
                 return;
@@ -765,6 +768,34 @@ final class TestAgent {
         } finally {
             ownsEngine.setBoolean(view, owned);
         }
+    }
+
+    /**
+     * Adds a second view over the app's in its window, long after the window gave out its insets, as a host does behind
+     * its own loading screen, and answers with the safe area both have. The second starts no app.
+     */
+    private void lateViewSafeArea(int id) {
+        NsgoView late = new NsgoView(view.getContext());
+        late.detachFromEngine();
+        ViewGroup parent = (ViewGroup) view.getParent();
+        parent.addView(late, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        whenLaidOut(id, () -> {
+            try {
+                JSONObject safe = new JSONObject().put("late", safeArea(late)).put("shown", safeArea(view));
+                view.testReply(id, "", safe.toString());
+            } catch (Exception e) {
+                view.testReply(id, e.toString(), "");
+            } finally {
+                parent.removeView(late);
+            }
+        });
+    }
+
+    /** The safe area v last took from its window, in pixels. */
+    private static JSONArray safeArea(NsgoView v) throws Exception {
+        JSONArray edges = new JSONArray();
+        for (String edge : new String[] {"safeTop", "safeRight", "safeBottom", "safeLeft"}) edges.put(field(v, edge));
+        return edges;
     }
 
     /** Reads the real native tree, including while its Go graph is detached. */
@@ -1322,8 +1353,26 @@ final class TestAgent {
             case "down": return KeyEvent.KEYCODE_DPAD_DOWN;
             case "home": return KeyEvent.KEYCODE_MOVE_HOME;
             case "end": return KeyEvent.KEYCODE_MOVE_END;
+            case "insert": return KeyEvent.KEYCODE_INSERT;
+            case "pageup": return KeyEvent.KEYCODE_PAGE_UP;
+            case "pagedown": return KeyEvent.KEYCODE_PAGE_DOWN;
+            case "`": return KeyEvent.KEYCODE_GRAVE;
+            case "-": return KeyEvent.KEYCODE_MINUS;
+            case "=": return KeyEvent.KEYCODE_EQUALS;
+            case "[": return KeyEvent.KEYCODE_LEFT_BRACKET;
+            case "]": return KeyEvent.KEYCODE_RIGHT_BRACKET;
+            case "\\": return KeyEvent.KEYCODE_BACKSLASH;
+            case ";": return KeyEvent.KEYCODE_SEMICOLON;
+            case "'": return KeyEvent.KEYCODE_APOSTROPHE;
+            case ",": return KeyEvent.KEYCODE_COMMA;
+            case ".": return KeyEvent.KEYCODE_PERIOD;
+            case "/": return KeyEvent.KEYCODE_SLASH;
+            case "printscreen": throw new IllegalArgumentException("Android takes the printscreen key for its own screenshot: no app hears it");
             default:
-                if (name.matches("f([1-9]|1[0-2])")) return KeyEvent.KEYCODE_F1 + Integer.parseInt(name.substring(1)) - 1;
+                if (name.matches("f([1-9]|1\\d|2[0-4])")) {
+                    int fn = Integer.parseInt(name.substring(1));
+                    return fn <= 12 ? KeyEvent.KEYCODE_F1 + fn - 1 : 326 + fn - 13;
+                }
                 if (name.length() == 1) {
                     char c = name.charAt(0);
                     if (c >= 'a' && c <= 'z') return KeyEvent.KEYCODE_A + (c - 'a');
@@ -1359,11 +1408,13 @@ final class TestAgent {
         // A key with Control is offered to the keymap first, as NsgoView.dispatchKeyEvent offers it before the window's input stage tries it as a shortcut, so a KeyAlways binding takes Control+A before the field selects all. A consumed key is released at once so its consumed state cannot leak into the next test.
         view.inputGate.enterScripted();
         try {
-            if ((meta & KeyEvent.META_CTRL_ON) != 0 && view.keyBindingShortcut(down)) {
-                view.keyBindingShortcut(up);
-                return;
+            if ((meta & KeyEvent.META_CTRL_ON) != 0 && !view.capturesHardwareKey(down)) {
+                if (view.keyBindingShortcut(down)) {
+                    view.keyBindingShortcut(up);
+                    return;
+                }
+                if (a.dispatchKeyShortcutEvent(down)) return;
             }
-            if ((meta & KeyEvent.META_CTRL_ON) != 0 && a.dispatchKeyShortcutEvent(down)) return;
             if (!a.dispatchKeyEvent(down)) view.searchFocus(down);
             a.dispatchKeyEvent(up);
         } finally {

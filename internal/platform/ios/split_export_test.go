@@ -34,6 +34,10 @@ type SplitState struct {
 	ButtonLabel string
 	// Bars counts the navigation bars UIKit shows of its own in the split.
 	Bars int
+	// Moving is a compact stack transition under way, and Behind the color
+	// behind the columns, 0xRRGGBBAA, UIKit's own at rest and 0 for clear.
+	Moving bool
+	Behind uint32
 }
 
 // Split reads the surface's split view.
@@ -63,7 +67,9 @@ func Split() SplitState {
 		}
 		for i, name := range []string{"minimum%sColumnWidth", "preferred%sColumnWidth", "maximum%sColumnWidth"} {
 			st.Primary[i] = objc.Send[float64](c, sel(sprintf(name, "Primary")))
-			st.Supplementary[i] = objc.Send[float64](c, sel(sprintf(name, "Supplementary")))
+			if sp.triple { // UIKit throws for a split of two columns.
+				st.Supplementary[i] = objc.Send[float64](c, sel(sprintf(name, "Supplementary")))
+			}
 		}
 		if sp.item != 0 {
 			st.ButtonLabel = apple.GoString(sp.item.Send(sel("accessibilityLabel")))
@@ -78,6 +84,8 @@ func Split() SplitState {
 			}
 		}
 		st.Reported = sp.reported
+		st.Moving = sp.compactMoving
+		st.Behind = compactNavBehind(sp)
 		var count func(objc.ID)
 		count = func(v objc.ID) {
 			if objc.Send[bool](v, sel("isKindOfClass:"), apple.Class("UINavigationBar")) && !objc.Send[bool](v, sel("isHidden")) {
@@ -92,6 +100,38 @@ func Split() SplitState {
 		count(c.Send(sel("view")))
 	})
 	return st
+}
+
+// SplitColumnsInWindow returns how many of the split's three column boxes are in a window, also once the split closed, until release.
+func SplitColumnsInWindow() (columns func() int, release func()) {
+	var boxes []objc.ID
+	onMainSync(func() {
+		for _, sp := range splitsOf {
+			for _, id := range sp.boxes {
+				if v := sp.s.viewOf(id); v != nil {
+					boxes = append(boxes, v.native.Send(sel("retain")))
+				}
+			}
+			return
+		}
+	})
+	columns = func() (n int) {
+		onMainSync(func() {
+			for _, b := range boxes {
+				if b.Send(sel("window")) != 0 {
+					n++
+				}
+			}
+		})
+		return n
+	}
+	return columns, func() {
+		onMainSync(func() {
+			for _, b := range boxes {
+				b.Send(selRelease)
+			}
+		})
+	}
 }
 
 // SplitToggleSidebar presses the expanded split's sidebar button.

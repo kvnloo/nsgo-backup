@@ -27,6 +27,7 @@ type ColorArea struct {
 	Class          string
 	Style          core.Style
 	Label          string
+	LabelFunc      func() string
 	TestID         string
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
 	OnLayout              func(core.Bounds)
@@ -157,7 +158,7 @@ func (a ColorArea) Render(cx *core.Scope) core.Node {
 			return s
 		},
 		PartStates: func() core.PartStates { return dragStates(dragging.Get()) },
-		Disabled:   disabled, Invalid: invalid, Accessible: true, Role: core.RoleAdjustable, Label: a.Label,
+		Disabled:   disabled, Invalid: invalid, Accessible: true, Role: core.RoleAdjustable, Label: a.Label, LabelFunc: a.LabelFunc,
 		AccessibilityValue: func() core.AccessibilityValue {
 			m := picker.model.Get()
 			return core.AccessibilityValue{Max: 100, Now: float32(m.channel(ColorHSB, ChannelBrightness)), Text: m.format(ColorFormatHex)}

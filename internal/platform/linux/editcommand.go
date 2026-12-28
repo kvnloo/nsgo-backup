@@ -4,6 +4,7 @@ package linux
 
 import (
 	"runtime"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -90,10 +91,15 @@ func (w *window) editCommand(v *view, act driver.EditAction) {
 		return
 	}
 	if act == driver.EditSelectAll && v.textView == 0 {
-		gtkEditableSelectRegion(v.entry, 0, -1)
+		w.placeCaret(v, 0, utf8.RuneCountInString(w.editorText(v)))
+		w.reportSelection(v)
 		return
 	}
+	w.wakeCaret(v)
 	gtkWidgetActivateAction(widget, cstr(name), 0)
+	if act != driver.EditPaste { // which reads the clipboard first and rests as it edits
+		w.post(func() { w.restCaret(v) })
+	}
 }
 
 // inputSelectionBounds returns the surface-coordinate bounding box of v's

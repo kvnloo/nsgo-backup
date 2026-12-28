@@ -22,6 +22,7 @@ func Run(app engine.App, opts Options) {
 	s.text = NewTextEngine(measurer{s.bridge})
 	s.m = newMounter(s)
 	s.m.frame = func() { s.engine.Frame() }
+	s.m.clock = func() time.Duration { return time.Since(s.started) }
 	s.appearance = opts.Appearance
 	s.env = s.environment()
 	s.m.reduce = s.env.ReduceMotion

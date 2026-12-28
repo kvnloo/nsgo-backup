@@ -11,6 +11,7 @@ import (
 
 	"github.com/ebitengine/purego"
 
+	"github.com/nsgo-dev/nsgo/desktop/locales"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 )
@@ -257,10 +258,26 @@ func roleNick(kind driver.ViewKind, p *driver.ViewProps, pressable bool) string 
 		return "button"
 	case kind == driver.KindImage && p.Label != "":
 		return "img"
-	case p.Label != "":
+	case p.Label != "" || p.Current != driver.AccessibilityCurrentNone:
 		return "group"
 	}
 	return "generic"
+}
+
+// accessDescription combines any localized current-item state word with p's
+// help text for GTK_ACCESSIBLE_PROPERTY_DESCRIPTION, which AT-SPI exposes via
+// GetDescription and Orca speaks across all roles.
+func accessDescription(p *driver.ViewProps, lang string) string {
+	cur := locales.CurrentState(lang, p.Current)
+	help := p.HelpText()
+	switch {
+	case cur == "":
+		return help
+	case help == "":
+		return cur
+	default:
+		return cur + locales.In(lang).SpokenSeparator() + help
+	}
 }
 
 func pressable(m driver.EventMask) bool {
@@ -398,7 +415,7 @@ func (w *window) updateAccess(v *view) bool {
 		label = v.plain
 	}
 	old := v.access
-	n := accessState{label: label, description: p.HelpText(), valueText: p.Value.Text, level: max(p.Level, 0), position: p.Position, multiSelectable: p.MultiSelectable, orientation: p.Orientation, set: true, testID: p.TestID}
+	n := accessState{label: label, description: accessDescription(p, w.language), valueText: p.Value.Text, level: max(p.Level, 0), position: p.Position, multiSelectable: p.MultiSelectable, orientation: p.Orientation, set: true, testID: p.TestID}
 	if p.Value.IsRange() {
 		n.ranged, n.noNow, n.min, n.max, n.now = true, p.Value.NoNow, p.Value.Min, p.Value.Max, p.Value.Now
 	}
@@ -432,7 +449,7 @@ func (w *window) updateAccess(v *view) bool {
 	if p.Expandable {
 		n.states[4] = bit(p.Expanded)
 	}
-	n.states[5] = bit(p.ElementsHidden || v.viewStyle().Hidden || v.accessCovered)
+	n.states[5] = bit(v.HidesAccess())
 	n.states[6] = bit(p.Busy)
 	n.states[7] = bit(p.Invalid)
 	if n == old {
@@ -728,6 +745,17 @@ func (w *window) coverAccess() {
 	}
 }
 
+// CanvasDrawing implements viewtree.LiveNode.
+func (v *view) CanvasDrawing() *driver.Drawing { return v.drawing }
+
+// AccessParent implements viewtree.LiveNode.
+func (v *view) AccessParent() *view { return v.parent }
+
+// HidesAccess implements viewtree.LiveNode, and is what GTK's hidden state says.
+func (v *view) HidesAccess() bool {
+	return v.viewProps().ElementsHidden || v.viewStyle().Hidden || v.accessCovered
+}
+
 // accessChanged follows a change of what v tells assistive technology:
 // a changed label or text inside a live region is announced.
 func (w *window) accessChanged(v *view) {
@@ -760,7 +788,7 @@ func statusText(v *view) string {
 				parts = append(parts, n.plain)
 			}
 		default:
-			for _, c := range n.children {
+			for _, c := range n.treeChildren() {
 				if !c.viewProps().ElementsHidden && !c.viewStyle().Hidden && !c.deleted {
 					walk(c)
 				}
@@ -893,8 +921,8 @@ func (v *view) canvasPartsEqual(nodes []driver.CanvasNode) bool {
 
 // setCanvasParts reconciles a canvas's named parts as its accessible children
 // in place (keeping existing GTK/AT-SPI widgets alive across value, state,
-// bounds, and sibling updates whenever their role is unchanged) and announces
-// live-region updates.
+// bounds, and sibling updates whenever their role is unchanged). The batch
+// announces their live-region changes once applied (viewtree.AnnounceCanvasLive).
 func (w *window) setCanvasParts(v *view, nodes []driver.CanvasNode) {
 	if v.canvasPartsEqual(nodes) {
 		return
@@ -1005,9 +1033,6 @@ func (w *window) setCanvasParts(v *view, nodes []driver.CanvasNode) {
 	}
 	if boundsChanged {
 		w.queueAllocate(v.widget)
-	}
-	for _, a := range driver.CanvasLiveChanges(prev, nodes) {
-		w.announce(a.Text, a.Live == driver.LiveRegionAssertive)
 	}
 }
 

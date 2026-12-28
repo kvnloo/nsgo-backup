@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/nsgo/desktop/locales"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
+	"github.com/nsgo-dev/nsgo/internal/platform/menutext"
 )
 
 // A selection area (a view with SelectionArea, or a selectable text
@@ -477,7 +478,7 @@ func (s *surface) menuBinding(role driver.MenuRole, fire bool) bool {
 	if fire && keyDownInFlight() {
 		return false
 	}
-	id, ok := matchEditMenuBinding(s.keys, role, s.focusKeyUse(), s.composing())
+	id, ok := menutext.MatchEditBinding(s.keys, role, s.focusKeyUse(), s.composing(), true)
 	if !ok {
 		return false
 	}
@@ -563,11 +564,19 @@ func surfaceRedo(self objc.ID, cmd objc.SEL, sender objc.ID) {
 }
 
 func historyMenuCommand(self objc.ID, role driver.MenuRole, action objc.SEL, sender objc.ID) {
-	if s := surfaceOfView(self); s != nil && s.menuBinding(role, true) {
+	s := surfaceOfView(self)
+	if s != nil && s.menuBinding(role, true) {
 		return
 	}
 	if next := self.Send(sel("nextResponder")); next != 0 {
 		next.Send(sel("tryToPerform:with:"), action, sender)
+	}
+	// TextKit 2 NSTextView undo/redo updates text storage without posting
+	// textDidChange:; report the edit if the active editor's text changed.
+	if s != nil {
+		if in := pasteInput(s.firstResponder()); in != nil && !in.applying && in.text() != in.fs.Known() {
+			in.changed()
+		}
 	}
 }
 

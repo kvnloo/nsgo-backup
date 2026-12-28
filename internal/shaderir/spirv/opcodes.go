@@ -214,6 +214,7 @@ const (
 	capImageQuery                     uint32 = 50
 	capStorageImageReadWithoutFormat  uint32 = 55
 	capStorageImageWriteWithoutFormat uint32 = 56
+	capSignedZeroInfNanPreserve       uint32 = 4466
 	capRayQueryKHR                    uint32 = 4472
 )
 
@@ -225,8 +226,9 @@ const (
 
 // SPIR-V execution models and modes.
 const (
-	execModelGLCompute uint32 = 5
-	execModeLocalSize  uint32 = 17
+	execModelGLCompute               uint32 = 5
+	execModeLocalSize                uint32 = 17
+	execModeSignedZeroInfNanPreserve uint32 = 4461
 )
 
 // SPIR-V storage classes.

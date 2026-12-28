@@ -201,7 +201,7 @@ func (r *gpuRender) loadTextureSource(srcCtx context.Context, dev objc.ID, gen u
 		return
 	}
 
-	isBGRA := ts.Format == driver.GPUFormatBGRA8Unorm || ts.Format == driver.GPUFormatBGRA8UnormSRGB
+	isBGRA := ts.Format.IsBGRA()
 	if err := rasterizeCGImageInto(cgImg, ptr, w, h, isBGRA, ts.AlphaMode == driver.GPUAlphaStraight); err != nil {
 		staging.Send(selRelease)
 		emitErr(driver.GPUErrorFailed, driver.ImageDecode, err.Error())

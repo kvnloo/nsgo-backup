@@ -367,7 +367,7 @@ func icns(img image.Image) []byte {
 	return out.Bytes()
 }
 
-// writeIOSAssets compiles the icon and launch screen into one asset catalog's output and returns the Info.plist entries naming the icon. tvOS uses its own layered icon and top shelf art.
+// writeIOSAssets compiles the icon and launch screen into one asset catalog's output and returns the Info.plist entries naming the icon. The app's device families choose the idioms, so an iPhone's app holds no iPad images. tvOS uses its own layered icon and top shelf art.
 func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, simulator bool) (string, error) {
 	minimum, err := p.appleMinimum(sys)
 	if err != nil {
@@ -377,6 +377,7 @@ func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, s
 	if sys == tvOS {
 		return writeTVOSIcon(ctx, p, app, sdk)
 	}
+	_, idioms := p.appleDevices(sys)
 	var inputs []string
 	var name string
 	var img image.Image
@@ -396,7 +397,7 @@ func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, s
 		if len(inputs) == 0 {
 			return "", nil
 		}
-		return compileIcon(ctx, inputs[0], app, sdk, minimum, sys.idioms)
+		return compileIcon(ctx, inputs[0], app, sdk, minimum, idioms)
 	}
 	tmp, err := os.MkdirTemp("", "nsgo-assets-")
 	if err != nil {
@@ -419,7 +420,7 @@ func writeIOSAssets(ctx context.Context, p *project, sys *appleOS, app string, s
 		}
 	}
 	inputs = append(inputs, catalog)
-	return compileAssets(ctx, inputs, name, app, sdk, minimum, sys.idioms)
+	return compileAssets(ctx, inputs, name, app, sdk, minimum, idioms)
 }
 
 // fullBleedIcon is img as iOS wants an app icon: opaque and filling its square. iOS rounds an icon itself and draws transparent pixels black, so the shared PNG, often a desktop tile inset on transparent corners as macOS's grid draws it, would show inside a black frame. A tile is cropped to fill the square, and its rounded corners take the color along its edge, which iOS's own mask then cuts away; artwork on a transparent background, with no tile, is laid on white. An opaque image is returned as it is.
@@ -983,6 +984,11 @@ func (p *project) linuxDesktopEntry(execPath string, mimeTypes []string) ([]byte
 	if err := projectcfg.ValidateLinuxDesktop(p.Linux.Desktop); err != nil {
 		return nil, err
 	}
+	if len(p.Shortcuts) > 0 {
+		if _, ok := p.Linux.Desktop["Actions"]; ok {
+			return nil, fmt.Errorf("shortcuts and linux.desktop.Actions both declare Linux desktop actions")
+		}
+	}
 	n, err := p.appNames()
 	if err != nil {
 		return nil, err
@@ -994,6 +1000,7 @@ func (p *project) linuxDesktopEntry(execPath string, mimeTypes []string) ([]byte
 		MIMETypes:  mimeTypes,
 		URLSchemes: p.URLSchemes,
 		Categories: p.linuxCategories(),
+		Actions:    linuxDesktopActions(p.Shortcuts),
 	}
 	if n != nil {
 		entry.Name = n.names[n.source]
@@ -1018,6 +1025,7 @@ type desktopData struct {
 	MIMETypes      []string
 	URLSchemes     []string
 	Categories     []string
+	Actions        []desktopActionData
 	Extra          [][2]string
 }
 
@@ -1032,12 +1040,16 @@ func desktopExec(s string) string {
 	if strings.Contains(s, "%") {
 		prefix = "env -- "
 	}
+	return prefix + desktopExecArg(s)
+}
+
+func desktopExecArg(s string) string {
 	s = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`, `%`, `%%`).Replace(s)
-	return prefix + desktopString(`"`+s+`"`)
+	return desktopString(`"` + s + `"`)
 }
 
 var desktopEntry = template.Must(template.New("desktop").Funcs(template.FuncMap{
-	"s": desktopString, "exec": desktopExec,
+	"s": desktopString, "exec": desktopExec, "execArg": desktopExecArg,
 }).Parse(`[Desktop Entry]
 Type=Application
 Name={{s .Name}}
@@ -1054,8 +1066,20 @@ StartupWMClass={{.ID}}
 {{- if .Categories}}
 Categories={{range .Categories}}{{.}};{{end}}
 {{- end}}
+{{- if .Actions}}
+Actions={{range .Actions}}{{.ID}};{{end}}
+{{- end}}
 {{- range .Extra}}
 {{index . 0}}={{s (index . 1)}}
+{{- end}}
+{{- range .Actions}}
+
+[Desktop Action {{.ID}}]
+Name={{s .Name}}
+{{- if .Icon}}
+Icon={{s .Icon}}
+{{- end}}
+Exec={{exec $.Exec}} {{execArg (print "--nsgo-shortcut=" .Link)}}
 {{- end}}
 `))
 

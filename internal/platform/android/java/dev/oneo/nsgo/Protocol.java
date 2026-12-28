@@ -197,6 +197,8 @@ final class Protocol {
                 return true;
             case EXT_DECODERS:
                 return true;
+            case EXT_SYSTEM_PROXY:
+                return true;
             default:
                 return false;
         }
@@ -311,7 +313,7 @@ final class Protocol {
     static final int EXT_ENGINE_HANDSHAKE = 21;
     /** Carries an in-app purchase request as JSON to the embedded host's NsgoBillingBridge (purchases.go, Purchases), answered by PURCHASE_REPLY. */
     static final int EXT_PURCHASE = 22;
-    /** Puts text on the clipboard, with its HTML or not, marked sensitive or not, or clears it if it still holds the text this runtime last put there (Services.setClipboardText, clipboard.go); sent where FEAT_CLIPBOARD was negotiated. */
+    /** Puts text on the clipboard, with its HTML or not, marked sensitive or not, and answers in CLIPBOARD_REPLY when flag bit 2 carries surface and count, or clears it if it still holds the text this runtime last put there (Clipboard, clipboard.go); sent where FEAT_CLIPBOARD or CAP_CLIPBOARD_WRITE_RESULT is set. */
     static final int EXT_CLIPBOARD = 23;
     /** EXT_CLIPBOARD's operations (clipboardSet and clipboardClear in clipboard.go). */
     static final int CLIPBOARD_SET = 1;
@@ -336,6 +338,8 @@ final class Protocol {
     static final int EXT_IMAGE_DECODE = 31;
     /** Asks for MediaCodecList's decoders and the types ImageDecoder reads (Decoders) for core.CanPlayMedia, core.MediaDecoders and core.NativeRuntime: request ID, answered by DECODERS_REPLY. */
     static final int EXT_DECODERS = 32;
+    /** Asks ProxySelector (SystemProxy) for the proxies of a URL for package systemproxy: request ID and URL, answered by SYSTEM_PROXY_REPLY. */
+    static final int EXT_SYSTEM_PROXY = 33;
 
     // Engine protocol version handshake constants (kept in sync with handshake.go).
     static final int PROTOCOL_VERSION = 2;
@@ -395,13 +399,18 @@ final class Protocol {
     static final long FEAT_CLIP_PATH = 1L << 28;
     /** Reads a mip level and an array layer after the texture of each bind group entry in EXT_GPU_FRAME (GpuView; featGPUBindGroupSubresource in handshake.go). */
     static final long FEAT_GPU_BIND_GROUP_SUBRESOURCE = 1L << 29;
+    /** Reads EXT_SYSTEM_PROXY and answers with SYSTEM_PROXY_REPLY (featSystemProxy in handshake.go). */
+    static final long FEAT_SYSTEM_PROXY = 1L << 30;
+    /** Reads AudioOpen's and AudioSeek's positions and loop points in microseconds, not milliseconds (Audio.command; featAudioMicros in handshake.go). */
+    static final long FEAT_AUDIO_MICROS = 1L << 31;
     static final long SUPPORTED_FEATURES = FEAT_EXTENDED_MESSAGES | FEAT_BULK_TRANSFER | FEAT_MULTI_SURFACE
             | FEAT_GENERATION_FENCING | FEAT_PROCESS_CHANNEL | FEAT_NATIVE_CHECKPOINT | FEAT_TEXT_BATCH | FEAT_CLIPBOARD
             | FEAT_APP_SHORTCUTS | FEAT_VIDEO_FRAMES | FEAT_INSERT_TEXT | FEAT_EDIT_COMMAND | FEAT_ASSET_PACKS
             | FEAT_POPUP_MENU | FEAT_COMMIT_COMPOSITION | FEAT_SELECTION_HIGHLIGHT | FEAT_KEYFRAME_FRAME_RATE
             | FEAT_WORD_BREAK | FEAT_IMAGE_DECODE | FEAT_DECODERS | FEAT_CLEAR_TEXT_SELECTION | FEAT_WHEEL_ACTIVATION
             | FEAT_MASK_IMAGE | FEAT_MODAL_BACK_PREVIEW | FEAT_STYLE_SHADOW | FEAT_KEYFRAME_FILL | FEAT_SOUND_REGION
-            | FEAT_GPU_FRAME_DONE | FEAT_CLIP_PATH | FEAT_GPU_BIND_GROUP_SUBRESOURCE;
+            | FEAT_GPU_FRAME_DONE | FEAT_CLIP_PATH | FEAT_GPU_BIND_GROUP_SUBRESOURCE | FEAT_SYSTEM_PROXY
+            | FEAT_AUDIO_MICROS;
 
     /** Decoded Go reply to ENGINE_HANDSHAKE (EXT_ENGINE_HANDSHAKE payload after the sub-kind byte). */
     static final class HandshakeReply {
@@ -546,6 +555,14 @@ final class Protocol {
     static final int CAP_ACCESSIBILITY_DOCUMENT = 64;
     /** The environment's seventh capability byte's bit for a runtime that reads FadingEdge.Start and FadingEdge.End at the end of ITEM_SCROLL_CONFIG and the Pinned flag on each ITEM_STICKY_CELLS entry (capScrollFadingAndPin in protocol.go). */
     static final int CAP_SCROLL_FADING_AND_PIN = 128;
+    /** The environment's eighth capability byte's bit, written after the short date pattern, for a runtime that reads EXT_CLIPBOARD's reply flag (bit 2) with its surface and count and answers CLIPBOARD_SET in CLIPBOARD_REPLY with whether ClipboardManager.setPrimaryClip took the text (capClipboardWriteResult in protocol.go). */
+    static final int CAP_CLIPBOARD_WRITE_RESULT = 1;
+    /** The environment's eighth capability byte's bit for a runtime that reads View.AccessibilityCurrent after ViewProps's wheel activation fields and reports its localized state word to TalkBack (capAccessibilityCurrent in protocol.go). */
+    static final int CAP_ACCESSIBILITY_CURRENT = 2;
+    /** The environment's eighth capability byte's bit for a runtime that reads ITEM_TREE_ORDER in mount batches and orders accessibility children by the logical tree order (capTreeOrder in protocol.go). */
+    static final int CAP_TREE_ORDER = 4;
+    /** The environment's eighth capability byte's bit for a runtime whose CanvasNode, CanvasSplit and CanvasDamage read bit 4 of DRAW_FILL_TEXT and DRAW_STROKE_TEXT's flags byte and the trailing language tag, setting Paint.setTextLocale from it (capCanvasTextLanguage in protocol.go). */
+    static final int CAP_CANVAS_TEXT_LANGUAGE = 8;
     /** What follows the seventh capability byte, ending the environment: no dynamic colors, Material 3's roles in light and dark (Android 14 and later), or the five tonal palettes they come from (Android 12 and 13), as DynamicColors writes them (dynamicColors* in protocol.go). */
     static final int DYNAMIC_COLORS_NONE = 0;
     static final int DYNAMIC_COLORS_ROLES = 1;
@@ -687,6 +704,10 @@ final class Protocol {
     static final int DECODERS_REPLY = 57;
     /** Answers an EXT_GPU_FRAME's done token, a long, once the GPU has finished the frame or the frame was dropped (GpuView, gpu_runtime.go). */
     static final int GPU_FRAME_DONE = 58;
+    /** Answers an EXT_CLIPBOARD CLIPBOARD_SET that asked (flag bit 2): surface, request count and error ("" for none). */
+    static final int CLIPBOARD_REPLY = 59;
+    /** Answers EXT_SYSTEM_PROXY: request ID, error ("" for none), then the proxies' URLs in the order to try them (SystemProxy, systemproxy.go). */
+    static final int SYSTEM_PROXY_REPLY = 60;
 
     // MemoryPressure levels, matching driver.MemoryPressure.
     static final int MEMORY_PRESSURE_WARNING = 1;
@@ -830,6 +851,7 @@ final class Protocol {
     static final int CALL_CALL = 1;
     static final int CALL_OPEN_URL = 2;
     static final int CALL_ERROR = 3;
+    static final int CALL_STOPPED = 4;
 
     // The parts of an image request an IMAGE message carries.
     static final int IMAGE_PLACEHOLDER = 0;
@@ -984,6 +1006,7 @@ final class Protocol {
     static final int ITEM_INSERT_TEXT = 144;
     static final int ITEM_EDIT_COMMAND = 147;
     static final int ITEM_COMMIT_COMPOSITION = 150;
+    static final int ITEM_TREE_ORDER = 151;
 
     // Bitmask carried in ITEM_EDIT_MENU, EVENT_EDIT_ACTION, ITEM_EDIT_COMMAND and an input's EVENT_CONTEXT_MENU, as driver.EditAction.
     static final int EDIT_CUT = 1;
@@ -1255,6 +1278,15 @@ final class Protocol {
     static final int ACCESSIBLE_YES = 1;
     static final int ACCESSIBLE_NO = 2;
 
+    // View.AccessibilityCurrent values, as driver.AccessibilityCurrent.
+    static final int CURRENT_NONE = 0;
+    static final int CURRENT_TRUE = 1;
+    static final int CURRENT_PAGE = 2;
+    static final int CURRENT_STEP = 3;
+    static final int CURRENT_LOCATION = 4;
+    static final int CURRENT_DATE = 5;
+    static final int CURRENT_TIME = 6;
+
     // The words ITEM_DIRECTION carries, in the language the app shows, for what TalkBack has no word of its own: roles and states, by their index, as protocol.go's spoken words.
     static final int SPOKEN_LINK = 0;
     static final int SPOKEN_TAB = 1;
@@ -1289,6 +1321,12 @@ final class Protocol {
     static final int SPOKEN_BUSY = 30;
     static final int SPOKEN_TREE_GRID = 31;
     static final int SPOKEN_ROW_HEADER = 32;
+    static final int SPOKEN_CURRENT = 33;
+    static final int SPOKEN_CURRENT_PAGE = 34;
+    static final int SPOKEN_CURRENT_STEP = 35;
+    static final int SPOKEN_CURRENT_LOCATION = 36;
+    static final int SPOKEN_CURRENT_DATE = 37;
+    static final int SPOKEN_CURRENT_TIME = 38;
 
     // Keyboard types, as in core/mount.go.
     static final int KEYBOARD_EMAIL = 1;
@@ -1450,6 +1488,35 @@ final class Protocol {
     static long gpuDoneToken(byte[] frame) {
         if (frame == null || frame.length < 21 || !flag(frame[12] & 0xff, 1)) return 0;
         return ((long) readIntAt(frame, 13) << 32) | (readIntAt(frame, 17) & 0xffffffffL);
+    }
+
+    /** Encodes a CLIPBOARD_REPLY payload: surface, request count and error ("" when written). */
+    static byte[] encodeClipboardReply(int surface, int count, String error) {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(16);
+        DataOutputStream out = new DataOutputStream(bytes);
+        try {
+            out.writeInt(surface);
+            out.writeInt(count);
+            writeString(out, error == null ? "" : error);
+        } catch (IOException impossible) {
+            throw new AssertionError(impossible);
+        }
+        return bytes.toByteArray();
+    }
+
+    /** Encodes a CLIPBOARD_REPLY for an unrouted EXT_CLIPBOARD payload (starting at offset, past the sub-kind byte) when it asked for a reply, or null when none was requested. */
+    static byte[] unroutedClipboardReply(byte[] payload, int offset, String error) throws IOException {
+        if (payload == null || payload.length <= offset + 2) return null;
+        DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(payload, offset, payload.length - offset));
+        int op = in.readUnsignedByte();
+        int flags = in.readUnsignedByte();
+        if (op != CLIPBOARD_SET || !flag(flags, 2)) return null;
+        readString(in);
+        if (flag(flags, 1)) readString(in);
+        int from = in.readInt();
+        int count = in.readInt();
+        if (count == 0) return null;
+        return encodeClipboardReply(from, count, error);
     }
 
     /** Whether bit i of a flags byte is set; Go writes the first flag lowest. */

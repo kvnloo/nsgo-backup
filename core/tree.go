@@ -110,17 +110,19 @@ type Tree struct {
 	// pictured are the nodes whose shaders read pictures; shaderStarts
 	// the transitions starting in the next batch, which come first in it;
 	// navTops each stack's top screen as the last commit showed it.
-	pictured     []*node
-	shaderStarts []NodeID
-	navTops      map[*node]*node
-	pagesTurned  []*node // the pages that came to the top in this commit and may take the focus (turnPageFocus)
-	pageMotions  map[*node]*pageMotion
-	backPage     *node
-	lists        []*node
-	scrolls      []*node
-	cull         cullState
-	pips         []*node
-	accessories  []*node
+	pictured         []*node
+	shaderStarts     []NodeID
+	navTops          map[*node]*node
+	pagesTurned      []*node // the pages that came to the top in this commit and may take the focus (turnPageFocus)
+	pageMotions      map[*node]*pageMotion
+	discardedScreens int
+	blurLeaving      []NodeID
+	backPage         *node
+	lists            []*node
+	scrolls          []*node
+	cull             cullState
+	pips             []*node
+	accessories      []*node
 	// labels registers elements declaring label associations; labelled also holds controls named by those labels in the previous round.
 	labels, labelled []*node
 	labelScratch     *labelScratch
@@ -288,6 +290,7 @@ type Tree struct {
 	devNative          *devGeometryState
 	devSource          func(func(driver.GeometrySnapshot))
 	webDispatch        func(*Tree, *node, driver.Event)
+	webClose           func(*Tree, *node)
 	updateListsFn      func() bool
 	flushListsFn       func()
 	listContentChanged []*node
@@ -498,8 +501,9 @@ type nodeExtra struct {
 	yields, yielded bool
 
 	labels *labelRelations
-	// viewMenu is the system's menu a tap on the view opens (IOSViewProps.Menu).
-	viewMenu *viewMenu
+	// viewMenu is the system's menu a tap on the view opens (IOSViewProps.Menu);
+	// contextMenu is the system's context menu a long press or secondary click opens (IOSViewProps.ContextMenu).
+	viewMenu, contextMenu *viewMenu
 	// cellRecycle counts how many times a core.List cell wrapper has been spared or recycled,
 	// so active-descendant references never linger onto a cell reused for another row.
 	cellRecycle uint64
@@ -1423,6 +1427,9 @@ type spanNode struct {
 	press       func(PressEvent)
 	long        func(PressEvent)
 	contextMenu func(ContextMenuEvent)
+	iosMenu     func() []MenuItem
+	menu        []driver.MenuEntry
+	menuIDs     []uint32
 	enter       func(MouseEvent)
 	leave       func(MouseEvent)
 	tip         Node
@@ -1689,6 +1696,10 @@ func newTree(root *Scope, text driver.TextEngine, id uint32) *Tree {
 		devtools.Register(t.devSurface, t.listed())
 		root.addCleanup(func() { devtools.Unregister(t.devSurface) })
 	}
+	if root.rt.windows != nil || root.rt.platformMain {
+		// The platform says which of the app's windows has the keyboard.
+		t.SetWindowFocused(false)
+	}
 	return t
 }
 
@@ -1708,6 +1719,9 @@ func (t *Tree) Mount(app func(cx *Scope) Node) {
 		t.mount(t.root, t.view, Func(app))
 	})
 }
+
+// Empty reports whether nothing is mounted: neither an element nor a region that may show one later.
+func (t *Tree) Empty() bool { return len(t.view.children) == 0 }
 
 func (t *Tree) mountDevOverlay() {
 	if !devtools.Available || t.overlayMounted {
@@ -1923,6 +1937,13 @@ func (t *Tree) SetEnvironment(env Environment) {
 		t.markAll()
 	}
 	t.recordDevWindowState(env)
+}
+
+// SetWindowFocused records whether the tree's window is the one that takes the keyboard, on a platform that tells the app's windows apart. On others it is the app's being active (SetEnvironment).
+func (t *Tree) SetWindowFocused(on bool) {
+	e := t.root.Env()
+	e.focusReported = true
+	e.windowFocused.Set(on)
 }
 
 // environmentNeedsFullRound reports whether env changes from previous in a field that resolving or emitting the tree reads directly. The fields below reach only what reads their Env signals (#178).
@@ -2278,6 +2299,13 @@ func (t *Tree) discard(n *node) {
 		n.parent = nil
 		return
 	}
+	if t.holdLeavingScreen(n) {
+		return
+	}
+	if n.screen != nil && n.screen.discarded {
+		n.screen.discarded = false
+		t.discardedScreens--
+	}
 	n.deleted = true
 	if d := t.drag; d != nil {
 		delete(d.checked, n)
@@ -2599,7 +2627,7 @@ func (t *Tree) restyle(n *node) bool {
 	// Fast path: static view sharing its interned base style directly, or a
 	// classed view with no inline style sharing its resolved normal class style.
 	if n.dyn == nil && !n.hasFlag(flagBaseOwned) && n.env == nil &&
-		(n.screen == nil || !n.screen.hidden && !n.screen.under) && len(t.suspended) == 0 && !n.hasParentSpacing() {
+		(n.screen == nil || !n.screen.hidden && !n.screen.under && !n.screen.leaving) && len(t.suspended) == 0 && !n.hasParentSpacing() {
 		var shared *Style
 		switch {
 		case n.cls == nil:
@@ -2677,8 +2705,8 @@ func (t *Tree) restyle(n *node) bool {
 	if n.covered {
 		t.sscratch.Display = DisplayNone
 	}
-	if n.screen != nil && n.screen.under {
-		// A page a push covers shows until the motion ends but takes no input.
+	if n.screen != nil && (n.screen.under || n.screen.leaving) {
+		// A page a push covers or a pop takes away shows until the motion ends without input.
 		t.sscratch.PointerEvents = PointerEventsNone
 	}
 	if len(t.suspended) > 0 && t.suspendedIn(n) {
@@ -3130,7 +3158,7 @@ func (t *Tree) updatePointerEvents() {
 	}
 	var mark func(n *node, none bool) bool
 	mark = func(n *node, none bool) bool {
-		if n.hoist != nil && n.hoist.closing {
+		if n.hoist != nil && n.hoist.closing || n.screen != nil && (n.screen.under || n.screen.leaving) {
 			n.pointerNone, n.pointerTarget = true, false
 			return false
 		}
@@ -3155,10 +3183,16 @@ func (t *Tree) updatePointerEvents() {
 	}
 	var apply func(n *node, covered bool)
 	apply = func(n *node, covered bool) {
-		if n.hoist != nil && n.hoist.closing {
+		if n.hoist != nil && n.hoist.closing || n.screen != nil && (n.screen.under || n.screen.leaving) {
 			if n.props.PointerEvents != PointerEventsNone {
 				n.ownProps().PointerEvents = PointerEventsNone
 				t.touch(n)
+			}
+			for _, k := range n.children {
+				if k.headerView && k.props.PointerEvents != PointerEventsNone {
+					k.ownProps().PointerEvents = PointerEventsNone
+					t.touch(k)
+				}
 			}
 			return
 		}
@@ -3343,6 +3377,9 @@ func (t *Tree) mountView(cx *Scope, parent *node, v *View) {
 	if menu := v.IOS.Menu; menu != nil {
 		t.bindViewMenu(cx, n, menu)
 	}
+	if menu := v.IOS.ContextMenu; menu != nil {
+		t.bindViewContextMenu(cx, n, menu)
+	}
 }
 
 // liveRegion is the live region of a view or text with role and live: a status is a polite one unless it says otherwise, as ARIA's status is.
@@ -3460,6 +3497,7 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 		noScale: v.NoFontScaling, maxScale: v.MaxFontSizeMultiplier,
 		fit: v.AdjustsFontSizeToFit, minScale: max(v.MinimumFontScale, 0.1), lines: v.OnTextLayout, stale: true,
 		selectable: v.Selectable, minWidth: -1}
+	hasSpanMenus := false
 	for i, sp := range v.Spans {
 		if sp.Attachment != nil {
 			w := t.newNode(driver.KindView, n, cx)
@@ -3503,9 +3541,26 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 				}
 			})
 		}
+		if sp.IOS.ContextMenu != nil && sp.Attachment == nil && cx.Env().hostUntracked() == OSIOS && confinement(n.owner) == nil {
+			hasSpanMenus = true
+			cx.renderEffect(func() {
+				prev := n.text.spans[i].menu
+				next := t.resolveSpanMenu(cx, n, &n.text.spans[i])
+				if n.text.resolved && !sameMenuExact(prev, next) {
+					n.text.stale = true
+					t.markResolve(n)
+				}
+			})
+		}
+	}
+	if hasSpanMenus {
+		cx.Cleanup(func() { t.forgetSpanMenus(n.text) })
 	}
 	t.followSpanClasses(n)
 	if spansFn := v.SpansFunc; spansFn != nil {
+		if cx.Env().hostUntracked() == OSIOS && confinement(n.owner) == nil {
+			cx.Cleanup(func() { t.forgetSpanMenus(n.text) })
+		}
 		cx.renderEffect(func() {
 			spans := spansFn()
 			for i, sp := range spans {
@@ -3529,18 +3584,27 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 					(spans[i].OnPress == nil) == (old.press == nil) &&
 					(spans[i].OnLongPress == nil) == (old.long == nil) &&
 					(spans[i].OnContextMenu == nil) == (old.contextMenu == nil) &&
+					(spans[i].IOS.ContextMenu == nil) == (old.iosMenu == nil) &&
 					(spans[i].OnMouseEnter == nil) == (old.enter == nil) &&
 					(spans[i].OnMouseLeave == nil) == (old.leave == nil) &&
 					(spans[i].Tooltip == nil) == (old.tip == nil)
 			}
 			if same {
 				// The handlers and tooltips cannot be compared: the latest take them.
+				menuChanged := false
 				for i, sp := range spans {
 					if sp.Attachment == nil {
 						old := &n.text.spans[i]
-						old.press, old.long, old.contextMenu, old.enter, old.leave, old.tip = sp.OnPress, sp.OnLongPress, sp.OnContextMenu, sp.OnMouseEnter, sp.OnMouseLeave, sp.Tooltip
+						old.press, old.long, old.contextMenu, old.iosMenu, old.enter, old.leave, old.tip = sp.OnPress, sp.OnLongPress, sp.OnContextMenu, sp.IOS.ContextMenu, sp.OnMouseEnter, sp.OnMouseLeave, sp.Tooltip
+						prev := old.menu
+						next := t.resolveSpanMenu(cx, n, old)
+						menuChanged = menuChanged || !sameMenuExact(prev, next)
 						t.listenForSpan(cx, n, old)
 					}
+				}
+				if menuChanged {
+					n.text.stale = true
+					t.markResolve(n)
 				}
 				return
 			}
@@ -3552,6 +3616,7 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 					olds = append(olds, sp)
 				}
 			}
+			t.forgetSpanMenus(n.text)
 			kept := make([]bool, len(olds))
 			moved := false // the attachments' views, or their order, changed
 			k := 0         // the attachments so far
@@ -3561,7 +3626,9 @@ func (t *Tree) mountText(cx *Scope, parent *node, v *Text) {
 				if sp.Attachment == nil {
 					style, cls := t.spanStyle(n, sp.Class, sp.Style)
 					n.text.spans = append(n.text.spans, textSpan(sp, sp.Content, style, cls))
-					t.listenForSpan(cx, n, &n.text.spans[len(n.text.spans)-1])
+					sn := &n.text.spans[len(n.text.spans)-1]
+					t.resolveSpanMenu(cx, n, sn)
+					t.listenForSpan(cx, n, sn)
 					continue
 				}
 				j := keptAttachment(olds, kept, sp)
@@ -4063,13 +4130,13 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		t.changed = true
 		return
 	case driver.EventScreenHeader:
-		if n := t.node(ev.ID); n != nil && n.screen != nil {
+		if n := t.node(ev.ID); n != nil && n.screen != nil && !n.screen.discarded {
 			t.invalidatePageOrigins()
 			t.screenHeader(n, Points(ev.Value), ev.Size.Width)
 		}
 		return
 	case driver.EventScreenInsets:
-		if n := t.node(ev.ID); n != nil && n.screen != nil {
+		if n := t.node(ev.ID); n != nil && n.screen != nil && !n.screen.discarded {
 			t.invalidatePageOrigins()
 			if r := n.screen.reported.GetUntracked(); r == nil || *r != ev.Insets {
 				in := ev.Insets
@@ -4078,7 +4145,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		}
 		return
 	case driver.EventScreenSearch:
-		if n := t.node(ev.ID); n != nil && n.screen != nil {
+		if n := t.node(ev.ID); n != nil && n.screen != nil && !n.screen.popped && !n.screen.leaving && !n.screen.under {
 			t.screenSearch(n, ev)
 		}
 		return
@@ -4169,7 +4236,12 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		return
 	}
 	n := t.node(ev.ID)
-	if n == nil {
+	if n == nil || t.inDiscardedScreen(n) {
+		return
+	}
+	if t.inInactiveScreen(n) && ev.Kind != driver.EventBlur &&
+		ev.Kind != driver.EventLoadStart && ev.Kind != driver.EventProgress &&
+		ev.Kind != driver.EventLoad && ev.Kind != driver.EventLoadEnd && ev.Kind != driver.EventError {
 		return
 	}
 	switch ev.Kind {
@@ -4667,7 +4739,7 @@ func (t *Tree) Dispatch(ev driver.Event) {
 // styled style.
 func textSpan(sp Span, content string, style Style, cls *spanClasses) spanNode {
 	return spanNode{content: content, testID: sp.TestID, style: style, press: sp.OnPress, long: sp.OnLongPress,
-		contextMenu: sp.OnContextMenu, enter: sp.OnMouseEnter, leave: sp.OnMouseLeave, tip: sp.Tooltip, cls: cls}
+		contextMenu: sp.OnContextMenu, iosMenu: sp.IOS.ContextMenu, enter: sp.OnMouseEnter, leave: sp.OnMouseLeave, tip: sp.Tooltip, cls: cls}
 }
 
 func (tn *textNode) hasSpanContextMenu() bool {
@@ -4856,7 +4928,7 @@ func (t *Tree) Wheel(ev driver.Event) bool {
 		}
 	}
 	n := t.node(ev.ID)
-	if n == nil {
+	if n == nil || t.inInactiveScreen(n) {
 		return false
 	}
 	return t.wheel(n, ev)
@@ -4935,6 +5007,9 @@ func (t *Tree) keyDown(ev driver.Event) bool {
 	}
 	t.observeKeyCode(ev.KeyCode, ev.Text)
 	n := t.node(ev.ID)
+	if n != nil && t.inInactiveScreen(n) {
+		return false
+	}
 	if n != nil && n.kind == driver.KindInput {
 		return t.passKeyDown(n, ev)
 	}
@@ -4992,6 +5067,9 @@ func (t *Tree) passKeyUp(ev driver.Event) {
 func (t *Tree) keyUp(ev driver.Event) {
 	t.holdKey(ev.Text, ev.KeyCode, -1)
 	n := t.node(ev.ID)
+	if n != nil && t.inInactiveScreen(n) {
+		return
+	}
 	if n != nil && n.kind == driver.KindInput {
 		t.passKeyUp(ev)
 		return
@@ -5041,7 +5119,7 @@ func (t *Tree) valueDropEvent(ev driver.Event, includePayload bool) ValueDropEve
 func (t *Tree) mouseButton(ev driver.Event, down bool) {
 	t.holdMouseButton(ev.Button, down)
 	n := t.node(ev.ID)
-	if n == nil {
+	if n == nil || t.inInactiveScreen(n) {
 		return
 	}
 	t.activated = n.owner

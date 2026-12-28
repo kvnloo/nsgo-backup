@@ -28,6 +28,8 @@ func inputStepsApplyHeldUpdates(t *testing.T) {
 	defer func() {
 		window.Send(sel("close"))
 		window.Send(selRelease)
+		// The steps post clicks to NSApp's queue, which nothing reads here.
+		discardEvents()
 	}()
 
 	var scope *core.Scope

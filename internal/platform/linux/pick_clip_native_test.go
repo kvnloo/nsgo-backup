@@ -65,18 +65,20 @@ func TestClippedScrollChildDoesNotStealGtkPick(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	pickedView := func(x, y float64) *view {
-		var picked uintptr
-		w.onLoop(t, func() { picked = gtkWidgetPick(w.surface, x, y, gtkPickDefault) })
-		for pw := picked; pw != 0; pw = gtkWidgetGetParent(pw) {
-			if v := w.entries[pw]; v != nil {
-				return v
+	pickedView := func(x, y float64) (picked *view) {
+		w.onLoop(t, func() {
+			for pw := gtkWidgetPick(w.surface, x, y, gtkPickDefault); pw != 0; pw = gtkWidgetGetParent(pw) {
+				if v := w.entries[pw]; v != nil {
+					picked = v
+					return
+				}
+				if r, ok := lookupWidget(pw); ok && r.v != nil {
+					picked = r.v
+					return
+				}
 			}
-			if r, ok := lookupWidget(pw); ok && r.v != nil {
-				return r.v
-			}
-		}
-		return nil
+		})
+		return picked
 	}
 
 	// The scroll child is allocated above its viewport and overlaps the input.

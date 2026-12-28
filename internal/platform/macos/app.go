@@ -208,6 +208,8 @@ func (o *surface) openSurface(cfg driver.SurfaceConfig) {
 			s.setWindowFrame(s.openFrame)
 		} else if s.windowParent != nil {
 			s.centerOverParent()
+		} else if front := o.windowInFront(); front != nil && !cfg.Main {
+			s.cascadeFrom(front)
 		} else {
 			window.Send(sel("center"))
 		}
@@ -216,6 +218,8 @@ func (o *surface) openSurface(cfg driver.SurfaceConfig) {
 			s.setMaximized(true)
 		}
 	}
+	// Shown before its first batch, the window would show AppKit's title bar and no content until the app's title bar, frame and views come.
+	s.showFirst = !cfg.Hidden && (s.test == nil || s.test.offscreen == nil)
 	// Attach once the frame is set so the app's first layout sees the
 	// window's opening screen and content size.
 	s.attach(o.engine)
@@ -223,9 +227,39 @@ func (o *surface) openSurface(cfg driver.SurfaceConfig) {
 		s.test.main.Store(s)
 	}
 	s.devFrame.start(s)
-	// Shown before its first batch, the window would show AppKit's title
-	// bar and no content until the app's title bar, frame and views come.
-	s.showFirst = !cfg.Hidden && (s.test == nil || s.test.offscreen == nil)
+}
+
+// windowInFront returns the app's window in front, which the next one opens beside: the newest still waiting for its first batch, which shows in front of the others, else the frontmost shown. A window over its parent does not count, nor one in full screen, whose corner is the screen's.
+func (o *surface) windowInFront() *surface {
+	beside := func(s *surface) bool {
+		return s != nil && s.windowOwner == o && s.kind == driver.SurfaceWindow && s.windowParent == nil && !s.closed && !s.windowFullScreen
+	}
+	var front *surface
+	for s := range surfaces {
+		if beside(s) && s.showFirst && (front == nil || s.id > front.id) {
+			front = s
+		}
+	}
+	if front != nil {
+		return front
+	}
+	windows := nsApp().Send(sel("orderedWindows"))
+	for i := range objc.Send[int](windows, sel("count")) {
+		w := windows.Send(sel("objectAtIndex:"), i)
+		if s := windowSurface(w); beside(s) && objc.Send[bool](w, sel("isVisible")) {
+			return s
+		}
+	}
+	return nil
+}
+
+// cascadeFrom places the window a step down and to the right of front's, where AppKit cascades it, starting over where it would leave the screen.
+func (s *surface) cascadeFrom(front *surface) {
+	cascade := sel("cascadeTopLeftFromPoint:")
+	frame := objc.Send[apple.CGRect](front.window, sel("frame"))
+	// From front's own corner AppKit says where the next window goes, without moving front.
+	next := objc.Send[apple.CGPoint](s.window, cascade, apple.CGPoint{X: frame.Origin.X, Y: frame.Origin.Y + frame.Size.Height})
+	objc.Send[apple.CGPoint](s.window, cascade, next)
 }
 
 // newPanel returns a panel of cfg's size, above the windows of every space: titled for its rounded corners and shadow, with no title bar or controls; or, transparent, borderless, clear and without a shadow, so that only what the app draws shows, its own corners and shadow among it.
@@ -237,12 +271,14 @@ func newPanel(cfg driver.SurfaceConfig, backgroundTest bool) objc.ID {
 		classPanel = register("NsgoPanel", panelSuper, nil, []objc.MethodDef{
 			{Cmd: sel("canBecomeKeyWindow"), Fn: yes},
 			{Cmd: sel("sendEvent:"), Fn: panelSendEvent},
+			{Cmd: selAccessibilityChildrenInNavigationOrder, Fn: windowNavigationChildren},
 			{Cmd: sel("forwardInvocation:"), Fn: unconstrainedFrameForward},
 		})
 		installUnconstrainedFrame(classPanel, panelSuper)
 		classStillPanel = register("NsgoStillPanel", panelSuper, nil, []objc.MethodDef{
 			{Cmd: sel("canBecomeKeyWindow"), Fn: no},
 			{Cmd: sel("canBecomeMainWindow"), Fn: no},
+			{Cmd: selAccessibilityChildrenInNavigationOrder, Fn: windowNavigationChildren},
 			{Cmd: sel("forwardInvocation:"), Fn: unconstrainedFrameForward},
 		})
 		installUnconstrainedFrame(classStillPanel, panelSuper)

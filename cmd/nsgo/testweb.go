@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -169,12 +170,23 @@ func webTestRunner(ctx context.Context, p *project, dir string) (targetRunner, e
 	}
 	srv := &http.Server{Handler: http.FileServer(http.Dir(dir))}
 	go srv.Serve(ln)
-	browser, err := startBrowser(ctx)
+	var flags []string
+	if p.testWebGPU {
+		flags = webGPUArgs
+	}
+	browser, err := startBrowser(ctx, flags...)
 	if err != nil {
 		srv.Close()
 		return targetRunner{}, err
 	}
 	origin := fmt.Sprintf("http://%s", ln.Addr())
+	if p.testWebGPU {
+		if adapter, err := webGPUAdapter(browser, origin+"/wasm_exec.js"); err != nil {
+			warn("no WebGPU adapter in %s, so the tests of the WebGPU backend fail: %v", browserVersion(browser), err)
+		} else {
+			note("WebGPU adapter: %s, in %s", adapter, browserVersion(browser))
+		}
+	}
 	base := origin + "/test.html"
 	pool := newWebTestPool(browser, origin, origin+"/wasm-cache.html")
 	return targetRunner{
@@ -190,6 +202,51 @@ func webTestRunner(ctx context.Context, p *project, dir string) (targetRunner, e
 		},
 		parallel: webTestWorkers(),
 	}, nil
+}
+
+// webGPUAdapter names the WebGPU adapter b gives the page at url, which must be a secure context, as 127.0.0.1 is.
+func webGPUAdapter(b *cdp, url string) (string, error) {
+	page, cleanup, err := openWebPage(b, webPageOptions{url: url, width: 1, height: 1})
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	raw, err := b.call(page.session, "Runtime.evaluate", map[string]any{
+		"expression": `(async () => {
+			if (!navigator.gpu) throw "the browser has no navigator.gpu";
+			const adapter = await navigator.gpu.requestAdapter();
+			if (!adapter) throw "requestAdapter gave none";
+			const { vendor, architecture, description } = adapter.info ?? {};
+			return [vendor, architecture, description].filter(Boolean).join(" ") || "unnamed";
+		})()`,
+		"awaitPromise": true, "returnByValue": true,
+	})
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		Result           struct{ Value string }
+		ExceptionDetails *struct {
+			Exception struct{ Value, Description string }
+		}
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", err
+	}
+	if e := res.ExceptionDetails; e != nil {
+		return "", errors.New(cmp.Or(e.Exception.Value, e.Exception.Description, "requestAdapter failed"))
+	}
+	return res.Result.Value, nil
+}
+
+// browserVersion is b's product and version, such as Chrome/159.0.8154.112.
+func browserVersion(b *cdp) string {
+	raw, err := b.call("", "Browser.getVersion", nil)
+	var version struct{ Product string }
+	if err != nil || json.Unmarshal(raw, &version) != nil || version.Product == "" {
+		return "the browser"
+	}
+	return version.Product
 }
 
 // webTestPool keeps one BrowserContext per concurrent worker so app.wasm is
@@ -1087,8 +1144,9 @@ var cdpKeys = map[string]cdpKey{
 	"delete": {"Delete", "Delete", 46, ""}, "left": {"ArrowLeft", "ArrowLeft", 37, ""}, "up": {"ArrowUp", "ArrowUp", 38, ""},
 	"right": {"ArrowRight", "ArrowRight", 39, ""}, "down": {"ArrowDown", "ArrowDown", 40, ""},
 	"home": {"Home", "Home", 36, ""}, "end": {"End", "End", 35, ""}, "pageup": {"PageUp", "PageUp", 33, ""},
-	"pagedown": {"PageDown", "PageDown", 34, ""}, "shift": {"Shift", "ShiftLeft", 16, ""},
-	"ctrl": {"Control", "ControlLeft", 17, ""}, "control": {"Control", "ControlLeft", 17, ""},
+	"pagedown": {"PageDown", "PageDown", 34, ""}, "insert": {"Insert", "Insert", 45, ""}, "printscreen": {"PrintScreen", "PrintScreen", 44, ""},
+	"shift": {"Shift", "ShiftLeft", 16, ""},
+	"ctrl":  {"Control", "ControlLeft", 17, ""}, "control": {"Control", "ControlLeft", 17, ""},
 	"alt": {"Alt", "AltLeft", 18, ""}, "option": {"Alt", "AltLeft", 18, ""},
 	"meta": {"Meta", "MetaLeft", 91, ""}, "cmd": {"Meta", "MetaLeft", 91, ""}, "command": {"Meta", "MetaLeft", 91, ""},
 }
@@ -1224,6 +1282,12 @@ func parseWebKey(key string) (k cdpKey, name string, mods int, err error) {
 			mods |= 8
 		default:
 			return k, "", 0, fmt.Errorf("unknown modifier %q in %q", m, key)
+		}
+	}
+	if name == "mod" {
+		name = "ctrl"
+		if runtime.GOOS == "darwin" {
+			name = "meta"
 		}
 	}
 	k, ok := cdpKeys[name]

@@ -55,9 +55,17 @@ type TextSpan struct {
 	Copy string
 	// CopyItem holds extra clipboard representations offered alongside Copy when a selection copies this single attachment, such as a formula's MathML and text/x-tex source.
 	CopyItem *ClipboardItem
+	// menu is the span's iOS context menu (core.IOSSpanProps.ContextMenu), read with SpanMenu: MenuEntry is no part of the public API, which TextSpan is.
+	menu []MenuEntry
 	// TestID is the span's (core.Span.TestID), for tests; backends ignore it.
 	TestID string
 }
+
+// SpanMenu is sp's context menu on iOS, which a UIContextMenuInteraction opens; other backends ignore it.
+func SpanMenu(sp *TextSpan) []MenuEntry { return sp.menu }
+
+// SetSpanMenu gives sp the menu SpanMenu returns.
+func SetSpanMenu(sp *TextSpan, entries []MenuEntry) { sp.menu = entries }
 
 // SpanCursor returns the cursor a span names over byte offset i (-1 off the text's glyphs), and false where none does.
 func SpanCursor(spans []TextSpan, i int) (Cursor, bool) {

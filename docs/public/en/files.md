@@ -24,6 +24,7 @@ cx.PickImages(core.PickOptions{Limit: 1, MaxDimension: 2048}, func(files []core.
 - `cx.ChooseSaveDestination` shows the save dialog as `cx.SaveFile` does but answers the chosen path without writing, for an app that writes the file itself, such as a download; macOS, Windows and Linux answer one, and elsewhere it answers an unavailable error.
 - `PickDirectoriesOptions.Persist` keeps access to a folder across launches: save its `Token`, then reopen it with `cx.OpenDirectory`.
 - `PickDirectoriesOptions.Write` lets the app write into the folder with the `Directory`'s `Create`, `Mkdir`, `Rename` and `Remove`, which work on Android too, where the folder has no `Path`; there, call them off the app's goroutine and rename only within one folder. Without `Write` they fail with `fs.ErrPermission`, and the web cannot write into a folder.
+- On Android a folder may hold files whose provider does not say how large they are, such as some in the cloud: `Size()` of their `fs.FileInfo` is -1, and 0 only for an empty file. Leave such a file out of a total, or show its progress without one.
 - `cx.PickScreenColor` picks a color from anywhere on screen.
 
 Tests answer pickers in place of the system UI, through `app.PickImages`, `app.PickMedia`, `app.PickFiles` and the like.

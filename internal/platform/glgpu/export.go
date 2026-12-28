@@ -143,11 +143,12 @@ func (c *glGPUContext) ImportedTextureCount() int {
 }
 
 func (c *glGPUContext) ExecuteFrame(frame driver.GPUFrame, defaultFBO uint32, surfaceW, surfaceH int32) ([]Readback, []Error) {
-	return c.ExecuteFrameResolved(frame, defaultFBO, defaultFBO, surfaceW, surfaceH)
+	return c.ExecuteFrameResolved(frame, nil, defaultFBO, surfaceW, surfaceH)
 }
 
-func (c *glGPUContext) ExecuteFrameResolved(frame driver.GPUFrame, drawFBO, resolveFBO uint32, surfaceW, surfaceH int32) ([]Readback, []Error) {
-	rbs, errs := c.executeFrameResolved(frame, drawFBO, resolveFBO, surfaceW, surfaceH)
+// ExecuteFrameResolved executes frame, drawing the swapchain's passes into msaa and resolving it into resolveFBO. They draw into resolveFBO while msaa has no framebuffer.
+func (c *glGPUContext) ExecuteFrameResolved(frame driver.GPUFrame, msaa *SwapchainMSAA, resolveFBO uint32, surfaceW, surfaceH int32) ([]Readback, []Error) {
+	rbs, errs := c.executeFrameResolved(frame, msaa, resolveFBO, surfaceW, surfaceH)
 	var outRB []Readback
 	if len(rbs) > 0 {
 		outRB = make([]Readback, len(rbs))
@@ -189,11 +190,15 @@ func (c *glGPUContext) DestroyAll() {
 func (m *glSwapchainMSAA) FBO() uint32    { return m.fbo }
 func (m *glSwapchainMSAA) Reset()         { m.reset() }
 func (m *glSwapchainMSAA) Release(gl API) { m.release(gl) }
-func (m *glSwapchainMSAA) Ensure(c *Context, width, height int32, samples int, colorFmt, depthFmt driver.GPUTextureFormat) uint32 {
-	return m.ensure(c, width, height, samples, colorFmt, depthFmt)
+
+// Ensure readies m at width × height and reports whether it has a framebuffer. Where OpenGL refuses it, it tries again only once an argument changes.
+func (m *glSwapchainMSAA) Ensure(c *Context, width, height int32, samples int, colorFmt, depthFmt driver.GPUTextureFormat) bool {
+	return m.ensure(c, width, height, samples, colorFmt, depthFmt) != 0
 }
-func (m *glSwapchainMSAA) ResolveTo(gl API, dstFBO uint32, width, height int32) {
-	m.resolveTo(gl, dstFBO, width, height)
+
+// ResolveTo resolves m into dstFBO again, as a host does whose framebuffer lost the last frame. Context.RanOutOfMemory says whether it could.
+func (m *glSwapchainMSAA) ResolveTo(c *Context, dstFBO uint32, width, height int32) {
+	_ = m.resolveTo(c, dstFBO, width, height)
 }
 
 // MergeLimits combines driver-queried GL limits with NSGo defaults.

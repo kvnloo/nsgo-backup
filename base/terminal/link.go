@@ -39,6 +39,7 @@ type Link struct {
 type link struct {
 	url    string
 	path   string // local file, opened through Scope.OpenFile
+	found  bool   // path was found in the text, not in a program's hyperlink
 	line   int
 	column int
 	spans  []linkSpan
@@ -160,6 +161,7 @@ func linkAtDirectory(term *vt.Terminal, col, row int, dir string, allow func(str
 		return link{}
 	}
 	var uri, path string
+	var found bool
 	var line, column int
 	start, end := i, i+1
 	if uri = term.Hyperlink(ref); uri != "" {
@@ -178,6 +180,7 @@ func linkAtDirectory(term *vt.Terminal, col, row int, dir string, allow func(str
 	}
 	if uri == "" && dir != "" {
 		start, end, path, line, column = findPath(text, i, dir)
+		found = true
 	} else if strings.HasPrefix(strings.ToLower(uri), "file:") && dir != "" {
 		path = existingPath(uri, dir)
 	}
@@ -191,7 +194,7 @@ func linkAtDirectory(term *vt.Terminal, col, row int, dir string, allow func(str
 		return link{}
 	}
 	_, rows := term.Size()
-	return link{url: uri, path: path, line: line, column: column, spans: linkSpans(term, cells[start:end], y-row, rows)}
+	return link{url: uri, path: path, found: found, line: line, column: column, spans: linkSpans(term, cells[start:end], y-row, rows)}
 }
 
 // wrappedText returns the text of the line that screen row y is a row of,

@@ -6,6 +6,7 @@ package richeditor
 
 import (
 	"maps"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
@@ -151,8 +152,34 @@ func image(cx *core.Scope, p richeditor.NodeProps) core.Node {
 			}}}}
 }
 
+const maxRichEditorStyleCacheLen = 32
+
+type richEditorStyleKey struct {
+	palette        ui.Palette
+	dark           bool
+	popupMaterials bool
+	reduceMotion   bool
+}
+
+var (
+	richEditorStylesMu    sync.RWMutex
+	richEditorStylesCache = map[richEditorStyleKey]*richeditor.Styles{}
+)
+
 func styles(cx *core.Scope) richeditor.Styles {
-	c := ui.ColorsOf(cx).Now()
+	key := richEditorStyleKey{
+		palette:        ui.ColorsOf(cx).Now(),
+		dark:           cx.Dark(),
+		popupMaterials: cx.Env().PopupMaterials(),
+		reduceMotion:   cx.Env().ReduceMotion(),
+	}
+	richEditorStylesMu.RLock()
+	cached := richEditorStylesCache[key]
+	richEditorStylesMu.RUnlock()
+	if cached != nil {
+		return *cached
+	}
+	c := key.palette
 	heading := func(size core.Points, top core.Points) core.Style {
 		return core.Style{FontSize: size, LineHeight: size * 1.3, FontWeight: core.FontWeightSemibold, Margin: core.Edges{Top: top}}
 	}
@@ -161,7 +188,7 @@ func styles(cx *core.Scope) richeditor.Styles {
 	// Blocks stand apart by their containers' gaps, so a cell's or an
 	// item's one paragraph takes no margin.
 	list := core.Style{Padding: core.Edges{Left: 24}, Gap: 4}
-	return richeditor.Styles{
+	built := richeditor.Styles{
 		Content: ui.TypeBody.Merge(core.Style{Color: c.Text, FontSize: 14, LineHeight: 22, Padding: core.Symmetric(12, 16), Gap: 8}),
 		Nodes: map[string]core.Style{
 			"heading[level=1]": heading(26, 12),
@@ -219,6 +246,17 @@ func styles(cx *core.Scope) richeditor.Styles {
 		BubbleMenu:         bubbleMenu(cx),
 		BubbleMenuEnding:   core.Style{Opacity: core.Alpha(0)},
 	}
+	richEditorStylesMu.Lock()
+	if existing := richEditorStylesCache[key]; existing != nil {
+		richEditorStylesMu.Unlock()
+		return *existing
+	}
+	if len(richEditorStylesCache) >= maxRichEditorStyleCacheLen {
+		clear(richEditorStylesCache)
+	}
+	richEditorStylesCache[key] = &built
+	richEditorStylesMu.Unlock()
+	return built
 }
 
 // merge is app's parts over base's.
@@ -250,6 +288,9 @@ func merge(base, app richeditor.Styles) richeditor.Styles {
 }
 
 func mergeMap(base, app map[string]core.Style) map[string]core.Style {
+	if len(app) == 0 {
+		return base
+	}
 	out := maps.Clone(base)
 	for k, s := range app {
 		out[k] = out[k].Merge(s)

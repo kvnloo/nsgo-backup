@@ -27,6 +27,7 @@ func App(app *core.Scope) {
 - `desktop.SetWindowConstraints` limits the size and turns off resizing, minimizing or maximizing.
 - `desktop.SetWindowFrame` moves and sizes the current window; `Window.SetFrame` moves and sizes any open window handle from another scope, and `desktop.Frame` or `Window.Frame` reads it. Wayland places windows itself, so check `desktop.CanPlaceWindows` inside a window or `desktop.Capabilities(cx).Place` before opening one.
 - `Window.Scope` returns an open window's surface scope, `Window.Mount` mounts, replaces or unmounts its content from any scope while sharing the same reactive graph, `Window.OnClose` runs when the window closes, and `Window.Visible` tracks visibility across `Show`, `Hide`, `Focus`, blur and `Close`.
+- `Window.Focused` tracks which of the app's windows and panels takes the keyboard, so that macOS's one menu bar can act on the window in front. `cx.Env().WindowFocused()` is the same for the window the content is in, as for a title bar drawn as inactive, and works on phones and the web too.
 - `desktop.SetMaximized` maximizes; `nsgo.WindowMaximized()` opens the main window that way, and `desktop.SetMainWindowMaximized` does from the app function, before `nsgo.SetMainView`, with a state the app saved.
 - `desktop.SetWindowLevel` floats a window above others, or with `WindowLevelScreenSaver` above other apps' open menus too, as a screenshot overlay needs; `desktop.SetWindowWorkspaces` keeps it on every workspace, as for a timer.
 - `WindowOptions.Parent` makes a child window that closes with its parent.
@@ -53,7 +54,7 @@ Keep resize handlers quick: a resize waits up to 16 ms for your layout.
 
 ## Title bars
 
-The default title bar takes the color along the top of your content, so it blends in. `desktop.TitleBarSystem` keeps the system's opaque bar.
+The default title bar takes the color along the top of your content, so it blends in, and so does the menu bar below it on Windows and Linux. `desktop.TitleBarSystem` keeps the system's opaque bars.
 
 `desktop.TitleBarHidden` removes the title bar, as a game or immersive app wants; the window controls stay. Mark your own bar with `Desktop.WindowDrag` so the window still moves:
 
@@ -173,7 +174,7 @@ None of these work on most Wayland compositors, phones or the web.
 
 ## Full screen
 
-`desktop.CanFullScreen(cx)` reports whether the surface can enter full screen: true on desktop windows and on the web when `document.fullscreenEnabled` allows it. `desktop.SetFullScreen(cx, true, displayID)` fills a display; `false` leaves full screen. On the web, call it from a press, and register `desktop.OnFullScreenError(cx, fn)` to hear refusals (`desktop.ErrFullScreenNotAllowed`, such as no user activation or an iframe without `allow="fullscreen"`) or unsupported browsers (`desktop.ErrFullScreenUnsupported`). `cx.Env().FullScreen()` follows the state. On Windows, F11 toggles full screen in the window that has the keyboard before its views and keymap see the key, except in a panel or a minimized window, or when one of the app's menu items has F11 as its shortcut.
+`desktop.CanFullScreen(cx)` reports whether the surface can enter full screen: true on desktop windows and on the web when `document.fullscreenEnabled` allows it. `desktop.SetFullScreen(cx, true, displayID)` fills a display; `false` leaves full screen. On the web, call it from a press, and register `desktop.OnFullScreenError(cx, fn)` to hear refusals (`desktop.ErrFullScreenNotAllowed`, such as no user activation or an iframe without `allow="fullscreen"`) or unsupported browsers (`desktop.ErrFullScreenUnsupported`). `cx.Env().FullScreen()` follows the state. On Windows and Linux, F11 toggles full screen in the window that has the keyboard before its views and keymap see the key, except in a panel or a minimized window, or when one of the app's menu items has F11 as its shortcut.
 
 ## Displays
 

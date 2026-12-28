@@ -44,6 +44,12 @@ type CompileOptions struct {
 	// NoContraction so drivers do not fuse separate multiply/add/sub operations
 	// into contracted FMA instructions.
 	PreciseMath bool
+
+	// PreserveNaNInf declares the SignedZeroInfNanPreserve execution mode for
+	// 32-bit floats, the only width shaderir has, without which a driver may
+	// assume that no operand or result is a NaN or an infinity. Only a device
+	// that reports shaderSignedZeroInfNanPreserveFloat32 accepts the module.
+	PreserveNaNInf bool
 }
 
 // CompileCompute emits a SPIR-V 1.4 compute shader module from p.
@@ -78,6 +84,7 @@ func CompileComputeWithOptions(p *shaderir.Program, opts CompileOptions) (Comput
 
 	b := newBuilder(p)
 	b.preciseMath = opts.PreciseMath
+	b.preserveNaNInf = opts.PreserveNaNInf
 	if err := b.compileCompute(entry, ws); err != nil {
 		return ComputeModule{}, err
 	}
@@ -106,8 +113,10 @@ type builder struct {
 	p            *shaderir.Program
 	usesRayQuery bool
 	preciseMath  bool
-	nextID       uint32
-	glslExtID    uint32
+	// preserveNaNInf is CompileOptions.PreserveNaNInf.
+	preserveNaNInf bool
+	nextID         uint32
+	glslExtID      uint32
 
 	// SPIR-V module sections in logical layout order.
 	capsAdded     map[uint32]bool
@@ -256,6 +265,10 @@ func (b *builder) compileCompute(entry string, ws [3]uint32) error {
 		b.addCapability(capRayQueryKHR)
 		b.addExtension("SPV_KHR_ray_query")
 	}
+	if b.preserveNaNInf {
+		// Core since SPIR-V 1.4, so it needs no SPV_KHR_float_controls.
+		b.addCapability(capSignedZeroInfNanPreserve)
+	}
 
 	b.glslExtID = b.allocID()
 	emitOp(&b.extInstImport, opExtInstImport, append([]uint32{b.glslExtID}, encodeString("GLSL.std.450")...)...)
@@ -308,6 +321,9 @@ func (b *builder) compileCompute(entry string, ws [3]uint32) error {
 	epWords = append(epWords, b.interfaceIDs...)
 	emitOp(&b.entryPoints, opEntryPoint, epWords...)
 	emitOp(&b.execModes, opExecutionMode, entryID, execModeLocalSize, ws[0], ws[1], ws[2])
+	if b.preserveNaNInf {
+		emitOp(&b.execModes, opExecutionMode, entryID, execModeSignedZeroInfNanPreserve, 32)
+	}
 
 	return nil
 }

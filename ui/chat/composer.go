@@ -360,10 +360,14 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 		}
 		editor = in
 	}
-	var row []core.Node
+	rowCap := 2
+	if m.Trailing != nil {
+		rowCap = 3
+	}
+	row := make([]core.Node, 0, rowCap)
 	var accessory []core.Node
 	if m.Accessory != nil {
-		accessory = append(accessory, core.Func(m.Accessory))
+		accessory = []core.Node{core.Func(m.Accessory)}
 	}
 	row = append(row, core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 4}, Children: accessory})
 	if m.Trailing != nil {
@@ -395,7 +399,14 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 			return core.ColorTextMuted
 		}}
 	}))
-	var body []core.Node
+	bodyCap := 2
+	if m.Attachments != nil {
+		bodyCap++
+	}
+	if suggest != nil {
+		bodyCap++
+	}
+	body := make([]core.Node, 0, bodyCap)
 	if m.Attachments != nil {
 		body = append(body, core.Show{When: func() bool { return is(m.HasAttachments) }, Then: func(*core.Scope) core.Node {
 			return core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, Padding: core.Edges{Right: 10, Bottom: 6, Left: 10}}, Children: []core.Node{core.Func(m.Attachments)}}
@@ -452,24 +463,27 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 	}
 	body = append(body, core.View{Style: core.Style{Direction: core.Row, MinWidth: core.Pt(0), Margin: core.Edges{Top: 8}, Padding: core.Symmetric(0, 10), AlignItems: core.AlignCenter, Gap: 8}, Children: row})
 	card := core.View{Style: core.Style{MinWidth: core.Pt(0), Padding: core.Symmetric(10, 0), CornerRadius: 13, BorderWidth: 1, FlexShrink: core.NoShrink,
-		Shadows: []core.BoxShadow{ui.Shadow(0, 2, 8, 0, ui.Black(0.04))}},
+		Shadows: chatCardShadows},
 		StyleFunc: func() core.Style {
 			surface := core.ColorSurface
-			if dragging.Get() {
+			isDragging := dragging.Get()
+			if isDragging {
 				surface = ui.Mix(surface, core.ColorText, 0.09)
 			}
 			border := core.ColorBorder
 			switch {
-			case dragging.Get():
+			case isDragging:
 				border = ui.Alpha(core.ColorAccent, 0.7)
 			case focused.Get():
 				border = chatStrongBorder
 			}
 			s := core.Style{Background: surface, BorderColor: border}
 			if m.Glass {
-				s = s.Merge(chatGlass(ui.Alpha(surface, 0.6)))
+				s.Background = ui.Alpha(surface, 0.6)
+				s.BackdropFilters = chatGlassBackdrop
+				s.GlassEffect = core.GlassRegular
 				// A dragged file still lights the edge the glass otherwise draws.
-				if !dragging.Get() {
+				if !isDragging {
 					s.BorderColor = chatGlassEdge(cx, border)
 				}
 			}
@@ -497,12 +511,14 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 		card.OnFileDragLeave = func() { dragging.Set(false) }
 		card.OnFileDrop = func(uris []string) { dragging.Set(false); m.OnDropFiles(uris) }
 	}
-	children := []core.Node{card}
+	var children []core.Node
 	if m.Footer != nil {
-		children = append(children, core.Show{When: func() bool { return cx.Env().KeyboardHeight() == 0 }, Then: func(*core.Scope) core.Node {
+		children = []core.Node{card, core.Show{When: func() bool { return cx.Env().KeyboardHeight() == 0 }, Then: func(*core.Scope) core.Node {
 			return core.View{Style: core.Style{Direction: core.Row, MinWidth: core.Pt(0), Height: core.Pt(FooterHeight), Padding: core.Edges{Top: 4, Right: 10, Left: 10}, AlignItems: core.AlignCenter, Gap: 2},
 				Children: []core.Node{core.Func(m.Footer)}}
-		}})
+		}}}
+	} else {
+		children = []core.Node{card}
 	}
 	return core.View{TestID: m.TestID, Style: core.Style{MinWidth: core.Pt(0), FlexShrink: core.NoShrink}, Children: children}
 }
@@ -513,14 +529,26 @@ const FooterHeight core.Points = 28
 // chatEditorLine is a line of the composer's editor.
 const chatEditorLine core.Points = 20
 
+var (
+	chatCardShadows       = []core.BoxShadow{ui.Shadow(0, 2, 8, 0, ui.Black(0.04))}
+	chatGlassBackdrop     = []core.Filter{core.Blur(24)}
+	chatPillHoverStyle    = core.Style{Opacity: core.Alpha(0.9)}
+	chatPillActiveStyle   = core.Style{Opacity: core.Alpha(0.8)}
+	chatPillDisabledStyle = core.Style{Cursor: core.CursorDefault}
+	chatActionGroupStyle  = core.GroupStyle{Name: "chat-action", Hover: &chatColorTextStyle}
+	chatActionHoverStyle  = core.Style{Background: core.ColorText.Faded(0.05)}
+)
+
 // defaultTokenChip draws the styled chip face for an inline token inside
 // Composer when RenderToken is not provided.
 func defaultTokenChip(_ *core.Scope, token Token, selected bool) core.Node {
 	var inner []core.Node
+	labelNode := core.Text{Content: token.Label, MaxLines: 1, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: core.ColorAccent}}
 	if icon := tokenKindIcon(token.Kind); icon != nil {
-		inner = append(inner, core.Icon{SVGFunc: icon, Style: core.Style{Width: core.Pt(11), Height: core.Pt(11), Color: core.ColorAccent}})
+		inner = []core.Node{core.Icon{SVGFunc: icon, Style: core.Style{Width: core.Pt(11), Height: core.Pt(11), Color: core.ColorAccent}}, labelNode}
+	} else {
+		inner = []core.Node{labelNode}
 	}
-	inner = append(inner, core.Text{Content: token.Label, MaxLines: 1, Style: core.Style{FontSize: 12, FontWeight: ui.Medium, Color: core.ColorAccent}})
 	bg, border := ui.Alpha(core.ColorAccent, 0.12), ui.Alpha(core.ColorAccent, 0.28)
 	if selected {
 		bg, border = ui.Alpha(core.ColorAccent, 0.24), core.ColorAccent
@@ -543,14 +571,14 @@ func defaultTokenChip(_ *core.Scope, token Token, selected bool) core.Node {
 }
 
 func tokenKindIcon(kind string) func() *core.SVG {
-	switch strings.ToLower(kind) {
-	case "file":
+	switch {
+	case strings.EqualFold(kind, "file"):
 		return lucide.FileText
-	case "agent":
+	case strings.EqualFold(kind, "agent"):
 		return lucide.Bot
-	case "quote":
+	case strings.EqualFold(kind, "quote"):
 		return lucide.Quote
-	case "mention":
+	case strings.EqualFold(kind, "mention"):
 		return lucide.AtSign
 	}
 	return nil
@@ -573,8 +601,8 @@ func (p chatPill) Render(_ *core.Scope) core.Node {
 		}
 	},
 		Style: core.Style{Height: core.Pt(26), Padding: core.Symmetric(0, 12), FlexShrink: core.NoShrink, CornerRadius: 13, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-			Hover: &core.Style{Opacity: core.Alpha(0.9)}, Active: &core.Style{Opacity: core.Alpha(0.8)}, FocusVisible: ui.FocusRing(2),
-			Disabled: &core.Style{Cursor: core.CursorDefault}},
+			Hover: &chatPillHoverStyle, Active: &chatPillActiveStyle, FocusVisible: ui.FocusRing(2),
+			Disabled: &chatPillDisabledStyle},
 		StyleFunc: func() core.Style {
 			return core.Style{Background: p.Background()}
 		},
@@ -608,7 +636,7 @@ func (a IconAction) Render(_ *core.Scope) core.Node {
 		name = a.Icon
 	}
 	iconWrap := core.View{
-		Style:    core.Style{Color: core.ColorTextMuted, GroupStyle: &core.GroupStyle{Name: "chat-action", Hover: &core.Style{Color: core.ColorText}}},
+		Style:    core.Style{Color: core.ColorTextMuted, GroupStyle: &chatActionGroupStyle},
 		Children: []core.Node{core.Icon{SVGFunc: name, Style: core.Style{Width: core.Pt(14), Height: core.Pt(14)}}},
 	}
 	if a.Active != nil && a.Tint != nil {
@@ -625,7 +653,7 @@ func (a IconAction) Render(_ *core.Scope) core.Node {
 		}
 	},
 		Style: core.Style{Group: "chat-action", Width: core.Pt(26), Height: core.Pt(26), FlexShrink: core.NoShrink, CornerRadius: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
-			Hover: &core.Style{Background: core.ColorText.Faded(0.05)}, FocusVisible: ui.FocusRing(2), Disabled: ui.Dimmed()},
+			Hover: &chatActionHoverStyle, FocusVisible: ui.FocusRing(2), Disabled: ui.Dimmed()},
 		Children: []core.Node{iconWrap}}
 	return ui.Tooltip{Text: a.Label, TextFunc: a.LabelFunc, Trigger: button}
 }

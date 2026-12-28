@@ -47,7 +47,7 @@ func (p Press) Render(cx *core.Scope) core.Node {
 	}
 	style := p.Style
 	style.Animated = &core.AnimatedStyle{Scale: s}
-	style.Disabled = &core.Style{Opacity: core.Alpha(0.4)}
+	style.Disabled = &buttonDisabledStyle
 	return base.Button{OnPress: onPress, OnLongPress: onLongPress, Disabled: p.Disabled, Selected: p.Selected,
 		OnPressDown: func(core.PressEvent) { Spring(cx, s, scale, pressSpring) },
 		OnPressUp:   func(core.PressEvent) { Spring(cx, s, 1, pressSpring) },

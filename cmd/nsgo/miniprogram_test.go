@@ -201,7 +201,7 @@ func TestMiniProgramTreeAccessibilityUpdates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, attr := range []string{"aria-label=", "aria-description=", "aria-disabled=", "aria-invalid=", "aria-hidden=", "aria-role="} {
+		for _, attr := range []string{"aria-label=", "aria-description=", "aria-disabled=", "aria-invalid=", "aria-current=", "aria-hidden=", "aria-role="} {
 			if !strings.Contains(string(src), attr) {
 				t.Errorf("%s missing %s", file, attr)
 			}
@@ -1344,6 +1344,7 @@ func TestMiniProgramBuildTagUnsupportedChecks(t *testing.T) {
 	}{
 		{"shaders_nsgo_noshader", []string{"test", "-tags=nsgo_noshader", "-run", "^TestShadersReportErrUnsupported$", "./core"}},
 		{"chat_effort_nsgo_noshader", []string{"test", "-tags=nsgo_noshader", "-run", "^TestEffort", "./ui/chat"}},
+		{"woff_nsgo_nowoff", []string{"test", "-tags=nsgo_nowoff", "-run", "^TestWOFFIsRefusedWithoutItsDecoder$", "./internal/driver"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -97,6 +97,9 @@ func TestTouch(t *testing.T) {
 	app.LongPress("id:term-screen")
 	app.WaitUntil(2*time.Second, ref.Selected)
 
+	if nsgotest.Target() != "" {
+		return // the platform reports its own keyboard's height, and none shows
+	}
 	kb := phone
 	kb.KeyboardHeight = 300
 	app.SetEnvironment(kb)

@@ -13,12 +13,12 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/engine"
 )
 
-// standInGLHost is a mini game's host for WebGL: createCanvas makes canvases whose webgl2 context records every call it takes as "name" in host.calls[canvas], reports host.version as its VERSION, compiles and links as host.links says, signals its fence syncs as host.signaled says and is lost as host.lost says; 2D contexts count what they draw in host.drawn and set host.sharedDrawn when they draw a canvas marked shared. The screen is host.canvases[0].
+// standInGLHost is a mini game's host for WebGL: createCanvas makes canvases whose webgl2 context records every call it takes as "name" in host.calls[canvas], reports host.version as its VERSION, compiles and links as host.links says, signals its fence syncs as host.signaled says, refuses framebuffers of several samples as host.single says and is lost as host.lost says; 2D contexts count what they draw in host.drawn and set host.sharedDrawn when they draw a canvas marked shared. The screen is host.canvases[0].
 const standInGLHost = `
-const host = { version: 'WebGL 2.0 (OpenGL ES 3.0 Chromium)', links: true, signaled: false, lost: false, canvases: [], calls: [], drawn: 0, contexts: [] }
+const host = { version: 'WebGL 2.0 (OpenGL ES 3.0 Chromium)', links: true, signaled: false, single: false, lost: false, canvases: [], calls: [], drawn: 0, contexts: [] }
 function makeGL(i) {
   const consts = {}
-  let next = 0x1000
+  let next = 0x1000, multisampled = false
   const fns = {
     getParameter: (p) => p === consts.VERSION ? host.version : 0,
     getShaderParameter: () => host.links,
@@ -26,6 +26,10 @@ function makeGL(i) {
     getShaderInfoLog: () => 'stand-in',
     getProgramInfoLog: () => 'stand-in',
     isContextLost: () => host.lost,
+    getError: () => 0,
+    createFramebuffer: () => { multisampled = false; return {} },
+    renderbufferStorageMultisample: () => { multisampled = true },
+    checkFramebufferStatus: () => host.single && multisampled ? 0x8CD6 : 0x8CD5,
     fenceSync: () => host.lost ? null : {},
     clientWaitSync: () => host.lost ? 0x911D : host.signaled ? 0x911A : 0x911B,
     getExtension: (name) => name === 'WEBGL_lose_context' ? { loseContext: () => host.calls[i].push('loseContext') } : null,
@@ -316,8 +320,8 @@ func TestMiniGameDrawsTheRankingAsATexture(t *testing.T) {
 	}
 }
 
-// gpuView mounts a GPU view as node 2, ready to take frames.
-func (h *glHarness) gpuView() {
+// gpuView mounts a GPU view of samples samples as node 2, ready to take frames.
+func (h *glHarness) gpuView(samples int) {
 	h.t.Helper()
 	gm := h.gm
 	gm.engine = engine.Start(idleGamePlatform{}, func(*core.Scope) core.Node { return core.View{} }, engine.Options{})
@@ -330,7 +334,7 @@ func (h *glHarness) gpuView() {
 		{Kind: driver.ItemCreate, ID: 2, View: driver.KindGPU},
 		{Kind: driver.ItemInsert, ID: 2, Parent: 1},
 		frame(1, 0, 0, 300, 150), frame(2, 0, 0, 100, 50),
-		{Kind: driver.ItemGPU, ID: 2, Payload: &driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm, SampleCount: 1}},
+		{Kind: driver.ItemGPU, ID: 2, Payload: &driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm, DepthFormat: driver.GPUFormatDepth24Plus, SampleCount: samples}},
 	}})
 	gm.stepGL()
 	if g := gm.gl.views[gm.m.view(2)]; g == nil || g.gpu == nil || g.gpu.backend == nil {
@@ -358,7 +362,7 @@ func waitDone(t *testing.T, done *int) {
 // TestMiniGameFrameCompletesAfterTheGPU checks that a GPU view's frame completes (gpu.FrameFence) once its fence sync signals, rather than as SubmitGPU returns (#6045).
 func TestMiniGameFrameCompletesAfterTheGPU(t *testing.T) {
 	h := newGLHarness(t)
-	h.gpuView()
+	h.gpuView(1)
 	first, second := h.submit(2), h.submit(2)
 	time.Sleep(20 * time.Millisecond)
 	if *first != 0 || *second != 0 {
@@ -375,7 +379,7 @@ func TestMiniGameFrameCompletesAfterTheGPU(t *testing.T) {
 // TestMiniGameFramesCompleteWithoutASignal checks the frames no fence will complete: those of a lost context, of a view that goes or does not take them, and those a handler blocking the event loop must not leave waiting.
 func TestMiniGameFramesCompleteWithoutASignal(t *testing.T) {
 	h := newGLHarness(t)
-	h.gpuView()
+	h.gpuView(1)
 	gm := h.gm
 
 	if gone := h.submit(9); *gone != 1 {
@@ -415,5 +419,36 @@ func TestMiniGameFramesCompleteWithoutASignal(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if *held != 1 || *during != 1 || *lost != 1 || *removed != 1 {
 		t.Fatalf("completions after settling: %d, %d, %d, %d, want 1 each", *held, *during, *lost, *removed)
+	}
+}
+
+// TestMiniGameDrawsTheSamplesItAsksFor checks that a GPU view of 4 samples draws into a 4x framebuffer of its own, resolved into the texture the screen shows, and that one of 1 sample, or refused 4, draws into that texture (#6722).
+func TestMiniGameDrawsTheSamplesItAsksFor(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		samples    int
+		refuse     bool
+		made, blit int // 4x renderbuffers made, and blits of a frame
+	}{{"1", 1, false, 0, 0}, {"4", 4, false, 2, 2}, {"4 refused", 4, true, 2, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newGLHarness(t)
+			h.host.Set("single", tc.refuse)
+			h.gpuView(tc.samples)
+			if got := count(h.calls(0), "renderbufferStorageMultisample"); got != tc.made {
+				t.Errorf("the view made %d multisampled renderbuffers, want %d", got, tc.made)
+			}
+			for frame := range 2 {
+				before := count(h.calls(0), "blitFramebuffer")
+				h.gm.SubmitGPU(driver.GPUFrame{ViewID: 2, Present: true, Passes: []driver.GPUPass{{
+					ColorAttachments: []driver.GPUColorAttachment{{LoadOp: driver.GPULoadClear}},
+				}}})
+				if got := count(h.calls(0), "blitFramebuffer") - before; got != tc.blit {
+					t.Errorf("frame %d blitted %d times, want %d", frame, got, tc.blit)
+				}
+			}
+			if got := count(h.calls(0), "renderbufferStorageMultisample"); got != tc.made {
+				t.Errorf("drawing made %d more multisampled renderbuffers", got-tc.made)
+			}
+		})
 	}
 }

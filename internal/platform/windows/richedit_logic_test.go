@@ -575,3 +575,96 @@ func TestRichEditDisablesSystemBeep(t *testing.T) {
 		}
 	}
 }
+
+func TestRichEditCursorHandle(t *testing.T) {
+	const (
+		arrow  uintptr = 0x1001
+		ibeam  uintptr = 0x1002
+		selBar uintptr = 0x2001
+	)
+	for _, tc := range []struct {
+		name       string
+		hcur       uintptr
+		isText     bool
+		wantMargin bool
+		wantHandle uintptr
+	}{
+		{"text-null-handle", 0, true, false, ibeam},
+		{"text-explicit-handle", selBar, true, false, ibeam},
+		{"selection-arrow", arrow, false, false, arrow},
+		{"explicit-ibeam", ibeam, false, false, ibeam},
+		{"margin-reverse-arrow", selBar, false, true, ibeam},
+		{"null-non-text", 0, false, false, 0},
+	} {
+		if got := richEditMarginCursor(tc.hcur, tc.isText, arrow, ibeam); got != tc.wantMargin {
+			t.Errorf("%s: richEditMarginCursor(%#x, %v) = %v, want %v", tc.name, tc.hcur, tc.isText, got, tc.wantMargin)
+		}
+		if got := richEditCursorHandle(tc.hcur, tc.isText, arrow, ibeam); got != tc.wantHandle {
+			t.Errorf("%s: richEditCursorHandle(%#x, %v) = %#x, want %#x", tc.name, tc.hcur, tc.isText, got, tc.wantHandle)
+		}
+	}
+}
+
+func TestClampRichEditPressX(t *testing.T) {
+	// LTR right-aligned text occupying [165, 240): [0, 165) is margin.
+	ltrRight := func(x int32) bool { return x < 165 }
+	for _, tc := range []struct {
+		px         int32
+		wantX      int32
+		wantMargin bool
+	}{
+		{-10, 165, true},
+		{0, 165, true},
+		{80, 165, true},
+		{164, 165, true},
+		{165, 165, false},
+		{200, 200, false},
+		{245, 245, false},
+	} {
+		gotX, gotM := clampRichEditPressX(tc.px, 240, false, ltrRight)
+		if gotX != tc.wantX || gotM != tc.wantMargin {
+			t.Errorf("LTR right px=%d: got (%d, %v), want (%d, %v)", tc.px, gotX, gotM, tc.wantX, tc.wantMargin)
+		}
+	}
+
+	// LTR left-aligned text occupying [0, 100): no margin inside [0, 240), only negative padding x < 0.
+	ltrLeft := func(int32) bool { return false }
+	if gotX, gotM := clampRichEditPressX(-8, 240, false, ltrLeft); gotX != 0 || !gotM {
+		t.Errorf("LTR left negative padding: got (%d, %v), want (0, true)", gotX, gotM)
+	}
+	if gotX, gotM := clampRichEditPressX(50, 240, false, ltrLeft); gotX != 50 || gotM {
+		t.Errorf("LTR left inside: got (%d, %v), want (50, false)", gotX, gotM)
+	}
+
+	// Empty LTR right-aligned line: entire [0, 240) is margin.
+	allMargin := func(int32) bool { return true }
+	if gotX, gotM := clampRichEditPressX(20, 240, false, allMargin); gotX != 240 || !gotM {
+		t.Errorf("LTR empty line: got (%d, %v), want (240, true)", gotX, gotM)
+	}
+
+	// RTL left-aligned (TextAlignEnd) text occupying [0, 66): [66, 240) is margin.
+	rtlEnd := func(x int32) bool { return x >= 66 }
+	for _, tc := range []struct {
+		px         int32
+		wantX      int32
+		wantMargin bool
+	}{
+		{-5, -5, false},
+		{10, 10, false},
+		{65, 65, false},
+		{66, 65, true},
+		{180, 65, true},
+		{239, 65, true},
+		{250, 65, true},
+	} {
+		gotX, gotM := clampRichEditPressX(tc.px, 240, true, rtlEnd)
+		if gotX != tc.wantX || gotM != tc.wantMargin {
+			t.Errorf("RTL end px=%d: got (%d, %v), want (%d, %v)", tc.px, gotX, gotM, tc.wantX, tc.wantMargin)
+		}
+	}
+
+	// Empty RTL left-aligned line: entire [0, 240) is margin -> clamps to 0.
+	if gotX, gotM := clampRichEditPressX(200, 240, true, allMargin); gotX != 0 || !gotM {
+		t.Errorf("RTL empty line: got (%d, %v), want (0, true)", gotX, gotM)
+	}
+}

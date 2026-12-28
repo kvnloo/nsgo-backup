@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "蘋果，每公斤 12 元", Children: []core
 - `AccessibilityValue` 給出值，比如滑桿的數字。
 - `AccessibilityOrientation` 說明控制項的方向，比如垂直的滑桿；`base.Slider` 會設定它。
 - `Checked`、`Selected`、`Expanded`、`Busy` 和 `Invalid` 報告控制項的狀態。
+- `AccessibilityCurrent` 標記一組項目中的目前項目，比如分頁的頁碼或精靈的步驟；`base.Pagination`、`base.Link`、`ui.Breadcrumbs` 和 `ui.Stepper` 會設定它。
 
 ## 可見標籤
 

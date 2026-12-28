@@ -262,11 +262,85 @@ func (v *view) latched() string {
 	return mods
 }
 
+// linkTap is a finger's press on a link, which opens it as a tap: ended says the finger lifted on the link, pressed that the platform took the touch for a press. Either comes first, and a tap that only stops a gliding scroll view is no press.
+type linkTap struct {
+	link           Link
+	ended, pressed bool
+}
+
+// touch follows a lone finger that goes down on a link, as no key can be held to open one. Another finger, or a scroll taking the touch, lets go of the link.
+func (v *view) touch(e core.TouchEvent) {
+	switch e.Phase {
+	case core.TouchStart:
+		v.linkTap = linkTap{}
+		if len(e.Touches) == 1 && v.fingerlike(e.Touches[0].Pointer) {
+			v.linkTap.link = v.tappableLink(e.Touches[0].Position)
+		}
+	case core.TouchEnd:
+		if v.linkTap.link.URL == "" || len(e.Touches) != 1 {
+			return
+		}
+		if v.tappableLink(e.Touches[0].Position) != v.linkTap.link {
+			v.linkTap = linkTap{}
+			return
+		}
+		v.linkTap.ended = true
+		v.openTapped()
+	case core.TouchCancel:
+		v.linkTap = linkTap{}
+	}
+}
+
+// fingerlike reports whether pointer presses as a finger does: a pen too, but on desktops, where it is a mouse.
+func (v *view) fingerlike(pointer core.PointerKind) bool {
+	return pointer == core.PointerTouch || pointer == core.PointerPen && !core.Untracked(v.cx, v.cx.Env().Desktop)
+}
+
+// tappableLink returns the link a tap at p opens: a program's hyperlink or a URL, but no path found in the text, or a tap meant for the keyboard would open whichever file a listing names there.
+func (v *view) tappableLink(p core.Point) Link {
+	t := v.t
+	if t == nil || v.cellW <= 0 || v.cellH <= 0 {
+		return Link{}
+	}
+	col, row, _, _ := v.cellAt(p)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.term == nil {
+		return Link{}
+	}
+	l := v.linkAt(col, row)
+	if l.found {
+		return Link{}
+	}
+	return l.target()
+}
+
+// tapping reports whether a press by pointer is that of a finger on a link, letting go of one whose touch never became a press once the mouse presses.
+func (v *view) tapping(pointer core.PointerKind) bool {
+	if pointer == core.PointerMouse {
+		v.linkTap = linkTap{}
+	}
+	return v.linkTap.link.URL != ""
+}
+
+// openTapped opens the link a finger pressed once its touch was a tap.
+func (v *view) openTapped() {
+	if tap := v.linkTap; tap.ended && tap.pressed {
+		v.linkTap = linkTap{}
+		v.openLink(tap.link)
+	}
+}
+
 // longPress selects the word under a finger, as a double click does.
 func (v *view) longPress(e core.PressEvent) {
 	t := v.t
 	if t == nil || v.cx.Env().Desktop() {
 		return
+	}
+	if v.linkTap.link.URL != "" {
+		// No tap on the link after all: it takes the focus pressDown left.
+		v.linkTap = linkTap{}
+		v.focusSink()
 	}
 	needMain, needOverlay, selChanged, anySel := false, false, false, false
 	t.mu.Lock()

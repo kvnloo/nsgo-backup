@@ -42,7 +42,7 @@ dragdrop.Area{Children: []core.Node{
 
 Il trascinamento è una scorciatoia: offri una voce di menu o un pulsante per la stessa azione. Testalo con `app.DragTo("id:poster", "id:playlist")` ([test](testing.md)).
 
-I file rilasciati da altre app arrivano tramite `OnFileDrop`.
+I file rilasciati da altre app arrivano tramite `OnFileDrop`. `core.FileFromURL` apre l'URL di un file come `core.File` e, su desktop, `core.DirectoryFromURL` apre quello di una cartella come `core.Directory`, che si legge come una cartella scelta.
 
 ## File fuori dall'app
 

@@ -181,3 +181,70 @@ func BenchmarkDiffViewMount120Files(b *testing.B) {
 		b.StartTimer()
 	}
 }
+
+func makeBenchSingleFileGo(lines int) (oldText, newText string) {
+	var ob, nb strings.Builder
+	ob.Grow(lines * 64)
+	nb.Grow(lines * 64)
+	ob.WriteString("package bench\n\nimport \"fmt\"\n\n")
+	nb.WriteString("package bench\n\nimport \"fmt\"\n\n")
+	for i := 4; i < lines; i++ {
+		if i%20 == 0 {
+			fmt.Fprintf(&ob, "func Handler%04d(input string, limit int) (string, error) {\n", i)
+			fmt.Fprintf(&nb, "func Handler%04d(input string, limit int) (string, error) {\n", i)
+		} else if i%20 == 19 {
+			ob.WriteString("}\n")
+			nb.WriteString("}\n")
+		} else if i%20 == 10 {
+			fmt.Fprintf(&ob, "\treturn fmt.Sprintf(\"old:%%s:%%d\", input, limit+%d), nil\n", i)
+			fmt.Fprintf(&nb, "\treturn fmt.Sprintf(\"new:%%s:%%d\", input, limit+%d), nil\n", i+1)
+		} else {
+			fmt.Fprintf(&ob, "\tvalue%d := limit + %d // compute step %d\n", i, i, i)
+			fmt.Fprintf(&nb, "\tvalue%d := limit + %d // compute step %d\n", i, i, i)
+		}
+	}
+	return ob.String(), nb.String()
+}
+
+func BenchmarkDiffViewMountSingleFile1000Lines(b *testing.B) {
+	oldText, newText := makeBenchSingleFileGo(1000)
+	var show *core.Signal[bool]
+	var ref *Ref
+	app := nsgotest.Start(b, func(cx *core.Scope) core.Node {
+		show = core.NewSignal(cx, false)
+		return core.Show{
+			When: show.Get,
+			Then: func(*core.Scope) core.Node {
+				ref = &Ref{}
+				return DiffView{
+					Ref:        ref,
+					OldValue:   func() string { return oldText },
+					NewValue:   func() string { return newText },
+					Language:   "go",
+					ExpandAll:  true,
+					LineHeight: 20,
+					Style:      core.Style{Width: core.Pt(800), Height: core.Pt(600)},
+				}
+			},
+		}
+	}, nsgotest.Size(800, 600))
+	app.Settle()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		app.Post(func() { show.Set(true) })
+		app.Settle()
+		app.WaitUntil(10*time.Second, func() bool {
+			if ref == nil || ref.v == nil || len(ref.v.hlNew) == 0 {
+				return false
+			}
+			v := ref.v
+			return !v.highlightActive() && len(v.hlNew[0]) > 0
+		})
+		b.StopTimer()
+		app.Post(func() { show.Set(false) })
+		app.Settle()
+		b.StartTimer()
+	}
+}

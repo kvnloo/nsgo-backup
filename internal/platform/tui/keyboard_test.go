@@ -23,6 +23,8 @@ func TestTerminalKeysIncludeLegacyControlCodes(t *testing.T) {
 		{tcell.NewEventKey(tcell.KeyRune, " ", 0), "space", " "},
 		{tcell.NewEventKey(tcell.KeyRune, "界", 0), "界", "界"},
 		{tcell.NewEventKey(tcell.KeyBackspace2, "", 0), "backspace", ""},
+		{tcell.NewEventKey(tcell.KeyInsert, "", 0), "insert", ""},
+		{tcell.NewEventKey(tcell.KeyPrint, "", 0), "printscreen", ""},
 	} {
 		if name, text := keyOf(tc.event); name != tc.name || text != tc.text {
 			t.Errorf("%s decoded as %q %q, want %q %q", tc.event.Name(), name, text, tc.name, tc.text)

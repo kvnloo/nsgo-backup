@@ -240,6 +240,19 @@ func syncGTKMenuItems(ops gtkMenuOps, parent uintptr, old, next []gtkMenuNode) {
 	}
 }
 
+// eachGTKMenuLeaf calls f with every item of items and their submenus that is not a submenu.
+func eachGTKMenuLeaf(items []gtkMenuNode, f func(*gtkMenuNode)) {
+	for i := range items {
+		if n := &items[i]; !n.submenu {
+			f(n)
+		} else {
+			for j := range n.sections {
+				eachGTKMenuLeaf(n.sections[j].items, f)
+			}
+		}
+	}
+}
+
 func syncGTKMenuSections(ops gtkMenuOps, parent uintptr, old, next []gtkMenuSection) {
 	common := min(len(old), len(next))
 	pos := int32(0)

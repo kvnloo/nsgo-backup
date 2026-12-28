@@ -51,6 +51,8 @@ func (h *heard) expect(t *testing.T, what string, want ...string) {
 
 // xtestMouse drives the X server's pointer over a window, so its events take the whole path through GDK and GTK.
 type xtestMouse struct {
+	// aim returns a function that sends a move to x, y without waiting for GTK, and that may run on its thread.
+	aim    func(x, y float64) func()
 	move   func(x, y float64)
 	button func(number uint32, down bool)
 }
@@ -115,22 +117,23 @@ func startPointerWindow(t *testing.T, app func(cx *core.Scope) core.Node) (*wind
 	})
 	time.Sleep(200 * time.Millisecond) // the first frame's input regions
 	settle := func() { sync(display, 0); time.Sleep(20 * time.Millisecond) }
+	aim := func(x, y float64) func() {
+		var xid uintptr
+		var sx, sy, scale float64
+		w.onLoop(t, func() {
+			native := gtkWidgetGetNative(w.surface)
+			xid = gdkX11SurfaceGetXID(gtkNativeGetSurface(native))
+			sx, sy = w.gdkPosition(driver.Point{X: driver.Points(x), Y: driver.Points(y)})
+			scale = float64(max(gtkWidgetGetScaleFactor(w.surface), 1))
+		})
+		var rootX, rootY int32
+		var child uintptr
+		translate(display, xid, x11LevelRoot(display), int32(sx*scale), int32(sy*scale), &rootX, &rootY, &child)
+		return func() { motion(display, -1, rootX, rootY, 0); sync(display, 0) }
+	}
 	return w, xtestMouse{
-		move: func(x, y float64) {
-			var xid uintptr
-			var sx, sy, scale float64
-			w.onLoop(t, func() {
-				native := gtkWidgetGetNative(w.surface)
-				xid = gdkX11SurfaceGetXID(gtkNativeGetSurface(native))
-				sx, sy = w.gdkPosition(driver.Point{X: driver.Points(x), Y: driver.Points(y)})
-				scale = float64(max(gtkWidgetGetScaleFactor(w.surface), 1))
-			})
-			var rootX, rootY int32
-			var child uintptr
-			translate(display, xid, x11LevelRoot(display), int32(sx*scale), int32(sy*scale), &rootX, &rootY, &child)
-			motion(display, -1, rootX, rootY, 0)
-			settle()
-		},
+		aim:    aim,
+		move:   func(x, y float64) { aim(x, y)(); settle() },
 		button: func(number uint32, down bool) { button(display, number, boolInt(down), 0); settle() },
 	}
 }
@@ -214,4 +217,44 @@ func TestHoverFollowsAScrollUnderAStillPointer(t *testing.T) {
 	if log.got[0] != "-a" || log.got[1] == "+a" {
 		t.Errorf("a wheel turned under a still pointer: heard %v", log.got)
 	}
+}
+
+// TestClosedPopoverUnderThePointerIsDropped takes a closed popover off its parent between the pointer's arrival over it and its leaving, as an app short of processor time may, and lays the window out again: GTK 4.14 crashed on the surface of the popover, which was gone.
+func TestClosedPopoverUnderThePointerIsDropped(t *testing.T) {
+	w, m := startPointerWindow(t, func(*core.Scope) core.Node { return page() })
+	var containsPointer func(controller uintptr) int32
+	purego.RegisterLibFunc(&containsPointer, gtkLib, "gtk_event_controller_motion_contains_pointer")
+	var popover, pointer uintptr
+	w.onLoop(t, func() {
+		menu := gMenuNew()
+		gMenuAppend(menu, cstr("Copy"), cstr("popup.copy"))
+		popover, pointer = gtkPopoverMenuNewFromModel(menu), gtkEventControllerMotionNew()
+		gObjectUnref(menu)
+		gtkWidgetAddController(popover, pointer)
+		gtkWidgetSetParent(popover, w.surface)
+		gtkPopoverSetPointingTo(popover, &gdkRectangle{200, 290, 1, 1})
+		gtkPopoverPopup(popover)
+	})
+	pointerWait(t, "the popover", func() bool {
+		var shown bool
+		w.onLoop(t, func() { shown = gtkWidgetGetMapped(popover) != 0 })
+		return shown
+	})
+	time.Sleep(200 * time.Millisecond) // the X server's window
+	move := m.aim(200, 320)
+	var over bool
+	w.onLoop(t, func() {
+		move() // GTK reads it only after the popover has closed
+		gtkPopoverPopdown(popover)
+		for deadline := time.Now().Add(2 * time.Second); !over && time.Now().Before(deadline); over = containsPointer(pointer) != 0 {
+			gMainContextIteration(0, 0)
+		}
+		dropPopover(popover)
+		gtkWidgetQueueAllocate(w.win)
+	})
+	if !over {
+		t.Fatal("the pointer never arrived over the closed popover")
+	}
+	time.Sleep(100 * time.Millisecond) // the layout
+	w.onLoop(t, func() {})
 }

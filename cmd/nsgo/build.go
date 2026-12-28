@@ -1154,6 +1154,8 @@ type coreFeatureUsage struct {
 	glass           bool
 	imageDecode     bool
 	downloads       bool
+	// userAuth is no build tag: the Linux packages of an app that uses it install its polkit policy.
+	userAuth bool
 }
 
 // listedPackagesCoreFeatures scans non-standard NSGo-importing packages in pkgs
@@ -1217,6 +1219,11 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 	}
 	authNeedles := [][]byte{
 		[]byte("AuthSession"),
+	}
+	userAuthNeedles := [][]byte{
+		[]byte("AuthenticateUser"),
+		[]byte("DeviceCredentialAvailable"),
+		[]byte("BiometricAvailability"),
 	}
 	speakNeedles := [][]byte{
 		[]byte("Speak"),
@@ -1305,9 +1312,9 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 	allSet := func() bool {
 		return out.selectionFormat && out.tailwind && out.customCursor &&
 			out.shaders && out.kageCompile && out.grid && out.scanCode && out.buttonBusy && out.hostBridge &&
-			out.authSession && out.speak && out.webView && out.glass && out.imageDecode && out.downloads
+			out.authSession && out.speak && out.webView && out.glass && out.imageDecode && out.downloads && out.userAuth
 	}
-	scanFile := func(path string, checkSel, checkTW, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkSpeak, checkWebView, checkGlass, checkImg, checkDownloads bool) {
+	scanFile := func(path string, checkSel, checkTW, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkUserAuth, checkSpeak, checkWebView, checkGlass, checkImg, checkDownloads bool) {
 		if (!checkSel || out.selectionFormat) &&
 			(!checkTW || out.tailwind) &&
 			(!checkCur || out.customCursor) &&
@@ -1318,6 +1325,7 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 			(!checkBusy || out.buttonBusy) &&
 			(!checkHost || out.hostBridge) &&
 			(!checkAuth || out.authSession) &&
+			(!checkUserAuth || out.userAuth) &&
 			(!checkSpeak || out.speak) &&
 			(!checkWebView || out.webView) &&
 			(!checkGlass || out.glass) &&
@@ -1356,6 +1364,9 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 			}
 			if checkAuth {
 				out.authSession = true
+			}
+			if checkUserAuth {
+				out.userAuth = true
 			}
 			if checkSpeak {
 				out.speak = true
@@ -1404,6 +1415,9 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 		if checkAuth && !out.authSession && containsAny(data, authNeedles) {
 			out.authSession = true
 		}
+		if checkUserAuth && !out.userAuth && containsAny(data, userAuthNeedles) {
+			out.userAuth = true
+		}
 		if checkSpeak && !out.speak && containsAny(data, speakNeedles) {
 			out.speak = true
 		}
@@ -1447,12 +1461,10 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 			continue
 		}
 		imports := importsNSGo(pkg)
-		// base/textview is imported by ui (for ui.TextView) and updater (for the
-		// update window's release notes) even when an app never constructs
-		// TextView; skip base/textview itself, ui/textview.go and updater while
+		// base/textview is imported by ui (for ui.TextView) even when an app never
+		// constructs TextView; skip base/textview itself and ui/textview.go while
 		// still checking every other package for "TextView".
-		inTextView := p == nsgoModule+"/base/textview" || strings.HasPrefix(p, nsgoModule+"/base/textview/") ||
-			p == nsgoModule+"/updater" || strings.HasPrefix(p, nsgoModule+"/updater/")
+		inTextView := p == nsgoModule+"/base/textview" || strings.HasPrefix(p, nsgoModule+"/base/textview/")
 		checkSel := imports && !inTextView
 		// base, ui, desktop, mobile, icons and updater are NSGo's built-in
 		// component/platform/icon packages; they reference optional core
@@ -1477,6 +1489,7 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 		checkBusy := !inFramework
 		checkHost := !inFramework
 		checkAuth := !inFramework
+		checkUserAuth := !inFramework
 		checkSpeak := !inFramework
 		checkWebView := !inFramework
 		checkImg := !inFramework
@@ -1492,14 +1505,14 @@ func listedPackagesCoreFeatures(pkgs []licensePackage, overlayFiles map[string]s
 					path = mapped
 				}
 			}
-			scanFile(path, fSel, checkStyles, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkSpeak, checkWebView, checkStyles, checkImg, checkDownloads)
+			scanFile(path, fSel, checkStyles, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkUserAuth, checkSpeak, checkWebView, checkStyles, checkImg, checkDownloads)
 		}
 		if !pkg.DepOnly {
 			for name, mapped := range overlayFiles {
 				if !strings.HasSuffix(name, ".go") {
 					continue
 				}
-				scanFile(mapped, checkSel, checkStyles, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkSpeak, checkWebView, checkStyles, checkImg, checkDownloads)
+				scanFile(mapped, checkSel, checkStyles, checkCur, checkShader, checkKage, importsCore, importsGPU, checkGrid, checkScan, checkBusy, checkHost, checkAuth, checkUserAuth, checkSpeak, checkWebView, checkStyles, checkImg, checkDownloads)
 			}
 		}
 	}
@@ -1911,15 +1924,20 @@ func buildHarmonyHAP(ctx context.Context, p *project, dir, site string, code int
 	if mode == "" {
 		mode = "auto"
 	}
+	opts := harmony.Options{
+		Permissions: p.Harmonyos.Permissions,
+		MinSDK:      p.Harmonyos.MinSDK,
+		Orientation: p.Harmonyos.Orientation,
+	}
 	exact := func(output string) (string, error) {
-		hostDir, err := harmony.CompileHost(ctx, p.ID)
+		hostDir, err := harmony.CompileHost(ctx, p.ID, opts)
 		if err != nil {
 			return "", err
 		}
-		return harmony.PackageWithHost(output, site, hostDir, p.Name, p.ID, p.Version, code, p.Harmonyos.Permissions)
+		return harmony.PackageWithHost(output, site, hostDir, p.Name, p.ID, p.Version, code, opts)
 	}
 	padded := func() (string, error) {
-		return harmony.Package(dir, site, p.Name, p.ID, p.Version, code, p.Harmonyos.Permissions)
+		return harmony.Package(dir, site, p.Name, p.ID, p.Version, code, opts)
 	}
 	report := func(name string) {
 		if name != "" {
@@ -2053,21 +2071,24 @@ func buildWeb(ctx context.Context, p *project, dir string, dev bool) error {
 		defer func() { p.site, p.pluginWeb = false, nil }()
 	}
 	lazySpecs, _ := wasmLazySpecs(ctx, p, env, nil)
-	lazyWOFF := !dev && p.Wasm.Split != "off" && !webHasShippedWOFF(p) && !hasLazyChunkSpec(lazySpecs, woffChunkName)
+	noWOFF := !dev && p.webNeedsNoWOFF(ctx, env)
+	lazyWOFF := !dev && !noWOFF && p.Wasm.Split != "off" && !webHasShippedWOFF(p) && !hasLazyChunkSpec(lazySpecs, woffChunkName)
 	if lazyWOFF {
 		lazySpecs = append(lazySpecs, woffLazyChunkSpec())
 	}
 	wantSplit := shouldSplitWeb(p, lazySpecs)
+	var extra buildExtra
+	if noWOFF {
+		extra.tags = []string{"nsgo_nowoff"}
+	} else if lazyWOFF {
+		extra.tags = []string{"nsgo_lazy_woff"}
+	}
 	if wantSplit {
-		var extra buildExtra
-		if lazyWOFF {
-			extra.tags = []string{"nsgo_lazy_woff"}
-		}
 		if err := goBuildWith(ctx, p, wasm, env, extra, "-s=false"); err != nil {
 			return err
 		}
 	} else {
-		if err := goBuild(ctx, p, wasm, env); err != nil {
+		if err := goBuildWith(ctx, p, wasm, env, extra); err != nil {
 			return err
 		}
 	}
@@ -2740,6 +2761,16 @@ func writePlist(path string, p *project, t *template.Template, extra string) err
 	}
 	plist := out.String()
 	if extra = strings.TrimSpace(extra); extra != "" {
+		// What Config.Validate cannot tell from nsgo.yaml alone, such as the icon's keys and those the catalogs write.
+		written, err := decodePartialPlist(extra)
+		if err != nil {
+			return err
+		}
+		for _, key := range slices.Sorted(maps.Keys(p.Apple.Info)) {
+			if _, ok := written[key]; ok {
+				return fmt.Errorf("nsgo.yaml: apple.info sets %s, which NSGo writes from the project's other settings; leave it out", key)
+			}
+		}
 		end := strings.LastIndex(plist, "</dict>")
 		plist = plist[:end] + "\t" + extra + "\n" + plist[end:]
 	}

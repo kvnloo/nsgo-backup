@@ -354,9 +354,10 @@ func (w *window) buildEnvironment(lazy bool) driver.Environment {
 		CustomCursor:        true,
 		HardwareKeyboard:    true,
 
-		// A window or panel cleared of its background shows through only while the display composites (look.go), and a window material only where Wayland can blur behind it (material.go).
+		// A window or panel cleared of its background shows through only while the display composites (look.go), a window material only where Wayland can blur behind it (material.go), and a popup material where the compositor blurs behind popovers (popupblur.go).
 		WindowTransparent: w.transparent && displayComposites(),
 		WindowMaterial:    w.material,
+		PopupMaterials:    w.kind != driver.SurfaceTrayIcon && popupBlurSupported(),
 		Lazy:              lazyMask,
 	}
 }
@@ -725,6 +726,7 @@ func mappedCallback(widget, data uintptr) {
 			w.watchedRoot = root
 			// The host's window may outlive this surface. GTK disconnects these broadcasts when either endpoint goes.
 			gSignalConnectObj(root, cstr("notify::is-active"), cbActivity, w.surface, 0)
+			gSignalConnectObj(root, cstr("notify::focus-widget"), cbEntryFocus, w.surface, 0)
 			if native := gtkWidgetGetNative(w.surface); native != 0 {
 				if top := gtkNativeGetSurface(native); top != 0 {
 					gSignalConnectObj(top, cstr("notify::state"), cbActivity, w.surface, 0)
@@ -884,6 +886,7 @@ func settingsChangedCallback(settings, pspec, data uintptr) {
 		w.recoverBrokenTheme()
 		w.updateEnvironment()
 		w.refreshMaterial()
+		w.queuePopupSync()
 	}
 }
 
@@ -924,7 +927,7 @@ func windowStateCallback(window, pspec, data uintptr) {
 	if fullScreen := gtkWindowIsFullscreen(w.win) != 0; fullScreen != w.chrome.fullScreen {
 		w.chrome.fullScreen = fullScreen
 		w.chrome.fullScreenRequest = nil
-		w.showMenuBar()
+		w.syncMenuBar()
 	}
 	if w.win != 0 && gtkWidgetGetVisible(w.win) == 0 {
 		if w.visible && w.parentVisible() {

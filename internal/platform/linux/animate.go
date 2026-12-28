@@ -78,6 +78,7 @@ func (w *window) setStyle(v *view, s *driver.ViewStyle) {
 	restart := false
 	if !s.Animation.Equal(v.viewStyle().Animation) || !styled {
 		v.keyframeStart, restart = time.Now(), true
+		w.resetKeyframePacer(v, s.Animation)
 	}
 	cursorChanged := v.viewStyle().Cursor != s.Cursor || v.viewStyle().CursorImage != s.CursorImage
 	v.style, v.styled, v.transition = s, true, nil
@@ -110,6 +111,7 @@ func (w *window) startKeyframes(v *view) {
 	switch {
 	case !a.Active() || w.motionReduced():
 		delete(w.hiddenKeyframes, v)
+		delete(w.keyframePacers, v)
 	case a.Iterations <= 0 && !w.viewVisible(v.id):
 		w.parkHiddenKeyframe(v)
 	default:
@@ -120,13 +122,54 @@ func (w *window) startKeyframes(v *view) {
 
 // reviseKeyframes stops or resumes the views' keyframes after reduced motion changed.
 func (w *window) reviseKeyframes() {
+	reduced := w.motionReduced()
 	for _, v := range w.views {
 		if v != nil && !v.deleted && v.viewStyle().Animation.Active() {
+			if !reduced {
+				w.wakeKeyframePacer(v)
+			}
 			w.startKeyframes(v)
 			w.moved(v)
 			w.changed(v)
 		}
 	}
+}
+
+func (w *window) keyframePacer(v *view) *driver.KeyframePacer {
+	if w.keyframePacers == nil {
+		w.keyframePacers = map[*view]*driver.KeyframePacer{}
+	}
+	p := w.keyframePacers[v]
+	if p == nil {
+		p = &driver.KeyframePacer{}
+		w.keyframePacers[v] = p
+	}
+	return p
+}
+
+func (w *window) resetKeyframePacer(v *view, a driver.KeyframeAnimation) {
+	if driver.KeyframeRate(a) > 0 {
+		w.keyframePacer(v).Reset()
+	} else {
+		delete(w.keyframePacers, v)
+	}
+}
+
+func (w *window) wakeKeyframePacer(v *view) {
+	if driver.KeyframeRate(v.viewStyle().Animation) > 0 {
+		w.keyframePacer(v).Wake(time.Since(v.keyframeStart))
+	} else {
+		delete(w.keyframePacers, v)
+	}
+}
+
+func (w *window) stepKeyframe(v *view, a driver.KeyframeAnimation, elapsed time.Duration) (due, running bool) {
+	if driver.KeyframeRate(a) > 0 {
+		return w.keyframePacer(v).Step(a, elapsed)
+	}
+	delete(w.keyframePacers, v)
+	_, running = a.At(elapsed)
+	return true, running
 }
 
 // scrollAnimated scrolls v to offset over a moment, or at once when the
@@ -226,6 +269,7 @@ func (w *window) wakeHiddenKeyframes() {
 		}
 		if w.viewVisible(v.id) {
 			delete(w.hiddenKeyframes, v)
+			w.wakeKeyframePacer(v)
 			w.animate(v)
 		}
 	}
@@ -466,24 +510,33 @@ func (w *window) step(v *view, now time.Time, displayFrame bool) bool {
 		if a.Iterations <= 0 && !keep && !w.viewVisible(v.id) {
 			w.parkHiddenKeyframe(v)
 		} else {
-			switch w.keyframeDraw(v) {
-			case keyframeReallocate:
-				w.moved(v)
-			default:
-				w.changed(v)
+			due, running := w.stepKeyframe(v, a, now.Sub(v.keyframeStart))
+			if due {
+				switch w.keyframeDraw(v) {
+				case keyframeReallocate:
+					w.moved(v)
+				default:
+					w.changed(v)
+				}
+				if a.Keyframes.MovesBounds() {
+					w.redrawCanvasesUnder(v)
+				}
+			} else {
+				w.keyframeChanged(v)
 			}
-			if a.Keyframes.MovesBounds() {
-				w.redrawCanvasesUnder(v)
-			}
-			if _, running := a.At(now.Sub(v.keyframeStart)); running {
+			if running {
 				keep = true
 			}
 		}
-	} else if v.setKeyframeDrawn(false) {
-		// The animation stopped or its style left it: v's placement takes the
-		// keyframe again, with one allocation of its parent.
-		w.moved(v)
-		w.redrawCanvasesUnder(v)
+	} else {
+		hadPacer := w.keyframePacers[v] != nil
+		delete(w.keyframePacers, v)
+		if v.setKeyframeDrawn(false) || hadPacer {
+			// The animation stopped or its style left it: v's placement takes the
+			// keyframe again, with one allocation of its parent.
+			w.moved(v)
+			w.redrawCanvasesUnder(v)
+		}
 	}
 	if w.wheelGesture && w.wheeled == v {
 		// Fingers resting on the touchpad hold the view, which settles once they lift (wheelEnd).

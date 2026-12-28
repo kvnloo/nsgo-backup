@@ -477,6 +477,21 @@ public final class MultiSurfaceLifecycleCheck {
             gd.writeInt(0); // passes
             writeFrame(wireOut, Protocol.EXTENDED, gpuReq.toByteArray());
         }
+
+        // 7. EXT_CLIPBOARD without reply flag -> not answered; with reply flag (bit 2) -> CLIPBOARD_REPLY.
+        for (int count : new int[] {0, 106}) {
+            ByteArrayOutputStream clipReq = new ByteArrayOutputStream();
+            DataOutputStream cd = new DataOutputStream(clipReq);
+            cd.writeByte(Protocol.EXT_CLIPBOARD);
+            cd.writeByte(Protocol.CLIPBOARD_SET);
+            cd.writeByte(count != 0 ? 4 : 0);
+            Protocol.writeString(cd, "hello");
+            if (count != 0) {
+                cd.writeInt(2); // surface
+                cd.writeInt(count);
+            }
+            writeFrame(wireOut, Protocol.EXTENDED, clipReq.toByteArray());
+        }
         wireOut.flush();
 
         // Read TEST_REPLY
@@ -526,6 +541,14 @@ public final class MultiSurfaceLifecycleCheck {
         check(kind == Protocol.GPU_FRAME_DONE, "expected GPU_FRAME_DONE, got " + kind);
         DataInputStream r6 = new DataInputStream(new ByteArrayInputStream(payload));
         check(payload.length == 8 && r6.readLong() == 0x8102030485060708L, "bad GPU_FRAME_DONE token");
+
+        // Read CLIPBOARD_REPLY
+        kind = wireIn.readUnsignedByte();
+        payload = new byte[wireIn.readInt()];
+        wireIn.readFully(payload);
+        check(kind == Protocol.CLIPBOARD_REPLY, "expected CLIPBOARD_REPLY, got " + kind);
+        DataInputStream r7 = new DataInputStream(new ByteArrayInputStream(payload));
+        check(r7.readInt() == 2 && r7.readInt() == 106 && !Protocol.readString(r7).isEmpty(), "bad CLIPBOARD_REPLY error");
 
         toEngine.close();
         engine.destroy();

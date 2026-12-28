@@ -13,6 +13,8 @@ import (
 type cell struct {
 	text                            string
 	fg, bg                          driver.Color
+	underlineColor                  driver.Color
+	underlineStyle                  driver.TextDecorationStyle
 	bold, italic, underline, strike bool
 	// reverse and dim are the terminal's own marks: a focused or chosen
 	// row, and lines and disabled items.
@@ -67,6 +69,13 @@ func (g *grid) put(x, y int, text string, width int, style driver.TextStyle) {
 	c.reverse, c.dim = false, false
 	c.bold, c.italic = style.Font.Weight >= driver.FontWeightSemibold, style.Font.Italic
 	c.underline = style.Decoration&driver.TextDecorationUnderline != 0
+	if c.underline {
+		c.underlineStyle = style.DecorationStyle
+		c.underlineColor = style.DecorationColor
+	} else {
+		c.underlineStyle = 0
+		c.underlineColor = 0
+	}
 	c.strike = style.Decoration&driver.TextDecorationLineThrough != 0
 	for k := 1; k < width; k++ {
 		c := g.at(x+k, y)

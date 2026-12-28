@@ -78,7 +78,7 @@ func bindPaste() {
 
 // caretMoved reports where v's caret is, while its editor has the focus.
 func (w *window) caretMoved(v *view) {
-	if w.focus != v || v.entry == 0 || !v.events.Has(driver.EventCaretMove) {
+	if w.focus != v || v.entry == 0 || w.resting[v] != nil || !v.events.Has(driver.EventCaretMove) {
 		return
 	}
 	var at grapheneRect

@@ -17,7 +17,7 @@ build:
   targets: [macos, windows, linux, ios, android_arm64, web]
 ```
 
-`nsgo` refuses unknown keys, so typos fail. Free-form maps such as `apple.info` stay open. Go tools can read the file with `project.Load(dir)` from `github.com/nsgo-dev/nsgo/project`.
+`nsgo` refuses unknown keys, so typos fail. Free-form maps such as `apple.info` stay open. `apple.info` refuses keys NSGo writes itself, such as `UIDeviceFamily`, and names the setting to use instead. Go tools can read the file with `project.Load(dir)` from `github.com/nsgo-dev/nsgo/project`.
 
 ## Targets
 
@@ -168,12 +168,13 @@ build:
 # apple: { purchases: true }  # StoreKit's library, which in-app purchases go through, in macOS, iOS and tvOS packages
 # ios: { declared_age_range: true }  # Apple Declared Age Range helper framework and com.apple.developer.declared-age-range entitlement on iOS 26+
 # apple: { privacy: { accessed_apis: { NSPrivacyAccessedAPICategoryDiskSpace: [E174.1] }, tracking: false } }  # add required-reason APIs and tracking declarations to PrivacyInfo.xcprivacy
+# apple: { devices: [iphone] }  # the devices the iOS app, its extensions and its App Clip support; both iphone and ipad when left out
 # apple: { requires_full_screen: false }  # let an iPad run the app in Split View, Slide Over and Stage Manager, in all four orientations
 # apple: { orientations: [portrait, landscape_left] }  # the orientations a full-screen app takes on an iPad
 # apple: { multiple_scenes: true }  # let an iPad open more than one window of the app, each showing the main view with its own state
 # apple: { info: { UIBackgroundModes: [audio] } }  # background playback for iOS Picture in Picture
 # background: { refresh: true, processing: true }  # core.OnBackgroundRefresh and core.OnBackgroundProcessing on iOS, tvOS and Android: BGTaskScheduler tasks/modes in Info.plist, BackgroundRefreshService in the Android manifest (background.md)
-# shortcuts: [{ id: new, title: New Note, subtitle: Blank note, icon: square.and.pencil, link: myapp://notes/new }]  # static home-screen quick actions on iOS (UIApplicationShortcutItems) and Android (res/xml/shortcuts.xml)
+# shortcuts: [{ id: new, title: New Note, subtitle: Blank note, icon: square.and.pencil, link: myapp://notes/new }]  # static shortcuts on iOS (UIApplicationShortcutItems), Android (res/xml/shortcuts.xml), macOS Dock, Windows Jump Lists and Linux .desktop Actions
 # android: { permissions: [REQUEST_INSTALL_PACKAGES] }  # manifest permissions beyond the runtime's
 # android: { recording: true }  # the microphone service microphone.RecordWAV records in, with RECORD_AUDIO, the foreground-service permissions and POST_NOTIFICATIONS, which RecordWAV asks for so its notification shows from Android 13; a refusal still records
 # android: { uses_cleartext_traffic: true }  # allow plain HTTP to any host in the APK and App Bundle
@@ -185,6 +186,7 @@ build:
 # android: { allow_backup: false }  # keep the app's data out of Android's backups and device-to-device transfers (android:allowBackup="false" and data extraction rules)
 # android: { min_sdk: 30 }  # the oldest API level the APK, App Bundle and development host install on (minSdkVersion), from 28, the default, to target_sdk
 # android: { screen_orientation: landscape }  # the launcher activity's android:screenOrientation from a cold launch, one of Android's values such as portrait, sensorLandscape or fullUser
+# harmonyos: { min_sdk: 23, orientation: landscape }  # the HAP's minimum API version (compatibleSdkVersion, 20 to 26) and EntryAbility's launch orientation, such as portrait or auto_rotation_landscape
 # android: { play_integrity_project: 123456789012 }  # Google Cloud project number for attest.IntegrityToken (Play Integrity Standard API)
 # android: { play_games: { server_client_id: 1234567890-abc.apps.googleusercontent.com } }  # OAuth 2.0 web client ID for gameservices.IdentityProof on Android
 # android: { channels: { appgallery: { app_id: "100123456" }, xiaomi: { min_sdk: 29, exclude_resources: [play-only/] }, oppo: {}, vivo: {}, taptap: {} } }  # per-store Android APK channels for -android-channel and mobile.InstallChannel

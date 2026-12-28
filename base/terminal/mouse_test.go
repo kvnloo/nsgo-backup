@@ -553,13 +553,19 @@ func TestViewAppliesOSC22MouseShape(t *testing.T) {
 // modifier under a resting pointer without moving it: the hovered link arms
 // and unarms at once, lying over the program's cursor shape again after.
 func TestViewLinkHoverFollowsModifierKeys(t *testing.T) {
-	for _, tc := range []struct {
+	type keyboard struct {
 		name string
 		env  core.Environment
-	}{
+	}
+	keyboards := []keyboard{
 		{"command", core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}},
 		{"control", core.Environment{OS: core.OSLinux, Idiom: core.IdiomDesktop}},
-	} {
+	}
+	if nsgotest.Target() == "web" {
+		// The browser has its system's keyboard whatever the environment names.
+		keyboards = []keyboard{{"browser", core.Environment{Idiom: core.IdiomDesktop}}}
+	}
+	for _, tc := range keyboards {
 		t.Run(tc.name, func(t *testing.T) {
 			app, term, _, ref := mouseAppIn(t, tc.env, nil)
 			const screen = "id:terminal-screen"

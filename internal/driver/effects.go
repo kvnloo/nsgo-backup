@@ -541,8 +541,11 @@ type KeyframeAnimation struct {
 	Delay      time.Duration
 	Easing     Curve
 	Iterations int
-	// FrameRate caps how many times a second the animation updates its view,
-	// on platforms that can lower it; 0 runs at the display's rate.
+	// FrameRate is how many times a second the animation updates its view at
+	// most; 0 runs at the display's rate. Android, Windows and Linux hold it
+	// to that. On macOS, iOS and tvOS it is a preference, which Core Animation
+	// may ignore while anything uncapped moves beside it. It has no effect in
+	// browsers, in mini programs or on watchOS.
 	FrameRate float64
 	Fill      KeyframeFill
 }
@@ -572,6 +575,99 @@ func (f KeyframeFill) Backwards() bool { return f == FillBackwards || f == FillB
 
 // Active reports whether a runs a keyframe animation.
 func (a KeyframeAnimation) Active() bool { return a.Keyframes.Active() }
+
+// KeyframeRate returns a's positive finite frame-rate cap in Hz, or 0 when a
+// runs at the display's full rate.
+func KeyframeRate(a KeyframeAnimation) float64 {
+	if !(a.FrameRate > 0) || math.IsInf(a.FrameRate, 0) {
+		return 0
+	}
+	return a.FrameRate
+}
+
+// KeyframePacer paces style keyframe sampling and invalidation on drawn
+// backends to KeyframeAnimation.FrameRate, always showing the initial and
+// final settled frames of finite animations.
+type KeyframePacer struct {
+	elapsed   time.Duration
+	period    int64
+	sampled   bool
+	hasPeriod bool
+	settled   bool
+}
+
+// Reset prepares p for a newly started or restarted keyframe animation so
+// immediate paints before the first frame tick sample elapsed = 0 and the
+// first tick updates at the current clock time.
+func (p *KeyframePacer) Reset() {
+	*p = KeyframePacer{sampled: true}
+}
+
+// Wake updates p's sampled time when a parked or reduced-motion keyframe
+// resumes, leaving hasPeriod clear so the next tick updates too.
+func (p *KeyframePacer) Wake(elapsed time.Duration) {
+	*p = KeyframePacer{elapsed: max(elapsed, 0), sampled: true}
+}
+
+// Step advances p to elapsed since the keyframe animation started, reporting
+// whether the view must redraw at elapsed and whether the animation is still
+// running.
+func (p *KeyframePacer) Step(a KeyframeAnimation, elapsed time.Duration) (due, running bool) {
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	_, running = a.At(elapsed)
+	rate := KeyframeRate(a)
+	if rate == 0 || rate >= 1e6 {
+		p.sampled = false
+		if !running {
+			if p.settled {
+				return false, false
+			}
+			p.settled = true
+			return true, false
+		}
+		p.settled = false
+		return true, true
+	}
+	if !running {
+		if p.settled {
+			return false, false
+		}
+		p.elapsed = elapsed
+		p.sampled = true
+		p.settled = true
+		return true, false
+	}
+	p.settled = false
+	var period int64
+	delay := max(a.Delay, 0)
+	if elapsed < delay {
+		period = -1
+	} else {
+		active := elapsed - delay
+		slack := min(0.0005*rate, 0.1)
+		period = int64(math.Floor(active.Seconds()*rate + slack))
+	}
+	if p.hasPeriod && period == p.period {
+		return false, true
+	}
+	p.period = period
+	p.hasPeriod = true
+	p.elapsed = elapsed
+	p.sampled = true
+	return true, true
+}
+
+// At samples a at p's last paced step when a is rate-capped and p has
+// sampled a frame, or at time.Since(start) otherwise.
+func (p *KeyframePacer) At(a KeyframeAnimation, start time.Time) (Keyframe, bool) {
+	rate := KeyframeRate(a)
+	if rate > 0 && rate < 1e6 && p.sampled {
+		return a.At(p.elapsed)
+	}
+	return a.At(time.Since(start))
+}
 
 // KeyframeGate stops a view's keyframes under reduced motion for backends whose animations the platform runs: when the setting turns off again an endless one resumes, and a finite one is over, at what its fill holds then, instead of playing late.
 type KeyframeGate struct {

@@ -42,7 +42,7 @@ dragdrop.Area{Children: []core.Node{
 
 Menyeret adalah jalan pintas: sediakan item menu atau tombol untuk aksi yang sama. Uji dengan `app.DragTo("id:poster", "id:playlist")` ([pengujian](testing.md)).
 
-File yang dilepas dari aplikasi lain tiba lewat `OnFileDrop`.
+File yang dilepas dari aplikasi lain tiba lewat `OnFileDrop`. `core.FileFromURL` membuka URL sebuah file sebagai `core.File`, dan di desktop `core.DirectoryFromURL` membuka URL sebuah folder sebagai `core.Directory`, yang dibaca seperti folder yang dipilih.
 
 ## File keluar dari aplikasi
 

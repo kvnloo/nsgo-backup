@@ -15,6 +15,9 @@ const FirstFrame = 50 * time.Millisecond
 // HandleBand is the width of the band that takes a drag to resize.
 const HandleBand core.Points = 3
 
+// HandleStep is how far a key or an action of assistive technology moves a handle.
+const HandleStep core.Points = 10
+
 // Part is the class and styles the app gives one of a component's parts.
 type Part struct {
 	Class string

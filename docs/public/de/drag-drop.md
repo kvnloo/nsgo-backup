@@ -42,7 +42,7 @@ dragdrop.Area{Children: []core.Node{
 
 Ziehen ist eine Abkürzung: Biete für dieselbe Aktion einen Menüeintrag oder Button an. Teste es mit `app.DragTo("id:poster", "id:playlist")` ([Testen](testing.md)).
 
-Aus anderen Apps abgelegte Dateien kommen über `OnFileDrop` an.
+Aus anderen Apps abgelegte Dateien kommen über `OnFileDrop` an. `core.FileFromURL` öffnet die URL einer Datei als `core.File`, und auf Desktops öffnet `core.DirectoryFromURL` die eines Ordners als `core.Directory`, das sich wie ein ausgewählter Ordner lesen lässt.
 
 ## Dateien aus der App heraus
 

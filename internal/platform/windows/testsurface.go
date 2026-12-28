@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -524,8 +525,6 @@ func (t *testSurface) Type(text string) error {
 var (
 	immSetCompositionStringW = imm32.NewProc("ImmSetCompositionStringW")
 	immSetOpenStatus         = imm32.NewProc("ImmSetOpenStatus")
-	immGetOpenStatus         = imm32.NewProc("ImmGetOpenStatus")
-	immIsIME                 = imm32.NewProc("ImmIsIME")
 )
 
 const scsSetStr = 0x0009 // SCS_SETSTR: GCS_COMPREAD | GCS_COMPSTR
@@ -606,7 +605,7 @@ func (t *testSurface) Commit(text string) error {
 var virtualKeys = map[string]uintptr{
 	"enter": vkReturn, "return": vkReturn, "escape": 0x1B, "backspace": 0x08, "tab": 0x09, "space": 0x20,
 	"left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28, "home": 0x24, "end": 0x23, "pageup": 0x21,
-	"pagedown": 0x22, "delete": 0x2E,
+	"pagedown": 0x22, "delete": 0x2E, "insert": 0x2D, "printscreen": 0x2C,
 	"shift": vkShift, "ctrl": vkControl, "control": vkControl, "mod": vkControl, "alt": vkMenu, "option": vkMenu,
 	"meta": vkLWin, "super": vkLWin, "win": vkLWin,
 	"+": vkAdd,
@@ -618,7 +617,17 @@ type keyStroke struct {
 	ctrl, shift, alt, meta bool
 }
 
-// parseKey reads a key a test names, a chord's modifiers before it ("mod+shift+k").
+// punctuationKey returns the virtual key the active keyboard layout types name on without modifiers, as keyName names it, or false for none.
+func punctuationKey(name string) (uintptr, bool) {
+	for vk := uintptr(0xBA); vk <= 0xE2; vk++ { // VK_OEM_1 to VK_OEM_102
+		if keyName(vk) == name {
+			return vk, true
+		}
+	}
+	return 0, false
+}
+
+// parseKey reads a key a test names, a chord's modifiers before it ("mod+shift+k"), on the thread whose keyboard layout the key is for.
 func parseKey(key string) (keyStroke, error) {
 	var k keyStroke
 	modifiers, name := driver.SplitKeyStroke(strings.ToLower(key))
@@ -642,6 +651,9 @@ func parseKey(key string) (keyStroke, error) {
 		if c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' {
 			vk, ok = uintptr(c), true
 		}
+	}
+	if !ok && utf8.RuneCountInString(name) == 1 {
+		vk, ok = punctuationKey(name)
 	}
 	if n, err := strconv.Atoi(strings.TrimPrefix(name, "f")); !ok && err == nil && name[0] == 'f' && n >= 1 && n <= 24 {
 		vk, ok = uintptr(0x6F+n), true
@@ -685,11 +697,12 @@ func (t *testSurface) KeyUp(key string) error { return t.stroke(key, false, true
 
 // stroke sends key going down, coming up, or both, keeping the keys KeyDown and KeyCodeDown hold in the thread's keyboard state between calls, as GetKeyState reads a real keyboard's. A chord's modifiers are held for its key alone.
 func (t *testSurface) stroke(key string, down, up bool) error {
-	k, err := parseKey(key)
-	if err != nil {
-		return err
-	}
+	var err error
 	t.scripted(func() {
+		var k keyStroke
+		if k, err = parseKey(key); err != nil {
+			return
+		}
 		if !down && !t.held[k.vk] {
 			err = fmt.Errorf("key %q is not held", key)
 			return
@@ -820,7 +833,9 @@ func (t *testSurface) deliverKeyDown(vk, lParam uintptr, state *[256]byte, ctrl,
 	if w.keyDown(vk, lParam) || w.shortcut(vk, lParam) {
 		return
 	}
-	w.tryFocusOnTyping(vk, lParam, false)
+	if v := w.typingField(vk, lParam); v != nil {
+		w.setFocus(v.field)
+	}
 	if w.focusedField() != nil && w.editKey(vk, ctrl, shift, alt) {
 		return
 	}
@@ -993,9 +1008,12 @@ func (t *testSurface) SetEnvironment(pin testhost.EnvironmentPin) error {
 func (t *testSurface) ChooseMenu(id uint32) error {
 	var err error
 	t.onMain(func() {
+		t.w.validateMenuBarNow()
 		for i, r := range t.w.chrome.entries {
 			if r.id == id {
-				postMessageW.Call(t.w.hwnd, wmCommand, uintptr(i+1), 0)
+				if !winMenuCommandDisabled(t.w.chrome.tree, uint32(i+1)) {
+					postMessageW.Call(t.w.hwnd, wmCommand, uintptr(i+1), 0)
+				}
 				return
 			}
 		}
@@ -1017,6 +1035,11 @@ func (t *testSurface) ChooseDockMenu(id uint32) error {
 		err = fmt.Errorf("the Jump List has no task %d", id)
 	})
 	return err
+}
+
+// OpenLinks implements testhost.OpenLinksSurface, delivering links to the app's engine.
+func (t *testSurface) OpenLinks(links []string) {
+	t.w.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: links})
 }
 
 // ClickTray implements testhost.TraySurface: sends the shell's version-4 tray

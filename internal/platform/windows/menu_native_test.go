@@ -184,26 +184,16 @@ func TestConsumedAltChordKeepsMenusClosed(t *testing.T) {
 						return true
 					}}
 			}, 300, 200)
-			// startApp returns once the window exists, which can be before the engine commits its first batch; focus the recorder once that batch has mounted it.
-			deadline := time.Now().Add(5 * time.Second)
-			for focused := false; !focused; {
-				onMain(t, hwnd, func(w *window) {
-					w.applyBatches()
-					for _, v := range w.views {
-						if v != nil && !v.deleted && v.viewProps().TestID == "recorder" {
-							w.focusView(v)
-						}
+			onMain(t, hwnd, func(w *window) {
+				for _, v := range w.views {
+					if v != nil && !v.deleted && v.viewProps().TestID == "recorder" {
+						w.focusView(v)
 					}
-					v := w.focusedView()
-					focused = v != nil && v.viewProps().TestID == "recorder"
-				})
-				if !focused {
-					if time.Now().After(deadline) {
-						t.Fatal("the recorder did not mount and take the focus")
-					}
-					time.Sleep(10 * time.Millisecond)
 				}
-			}
+				if v := w.focusedView(); v == nil || v.viewProps().TestID != "recorder" {
+					t.Fatal("the recorder did not take the focus")
+				}
+			})
 			for _, key := range []struct {
 				vk   uintptr
 				want string
@@ -1101,7 +1091,7 @@ func TestWindowShowsWithFirstBatch(t *testing.T) {
 			}
 		}()
 		const title = "nsgo-first-batch-show"
-		hwnd := startAppWith(t, func(cx *core.Scope) core.Node {
+		hwnd := openApp(t, func(cx *core.Scope) core.Node {
 			select {
 			case entered <- struct{}{}:
 			default:

@@ -478,6 +478,7 @@ func (t *Tree) clearTextSpans(n *node, tn *textNode) {
 		tip.cx.Dispose()
 		tn.mouse.tip = nil
 	}
+	t.forgetSpanMenus(tn)
 	if len(tn.spans) > 0 {
 		clear(tn.spans)
 		tn.spans = tn.spans[:0]
@@ -516,7 +517,9 @@ func (t *Tree) setTextSpans(cx *Scope, n *node, tn *textNode, spans []Span) {
 		}
 		style, cls := t.spanStyle(n, sp.Class, style)
 		tn.spans = append(tn.spans, textSpan(sp, s, style, cls))
-		t.listenForSpan(cx, n, &tn.spans[len(tn.spans)-1])
+		sn := &tn.spans[len(tn.spans)-1]
+		t.resolveSpanMenu(cx, n, sn)
+		t.listenForSpan(cx, n, sn)
 	}
 	if n.created && hadCtx != tn.hasSpanContextMenu() {
 		t.mark(n)

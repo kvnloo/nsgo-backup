@@ -13,6 +13,7 @@ type ColorSwatch struct {
 	Style             core.Style
 	StyleFunc         func() core.Style
 	Label             string
+	LabelFunc         func() string
 	TestID            string
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
 	OnLayout              func(core.Bounds)
@@ -33,7 +34,11 @@ func (s ColorSwatch) Render(cx *core.Scope) core.Node {
 		return 0x000000ff
 	}
 	label := func() string {
-		if s.Label != "" {
+		if s.LabelFunc != nil {
+			if l := s.LabelFunc(); l != "" {
+				return l
+			}
+		} else if s.Label != "" {
 			return s.Label
 		}
 		return colorModelOf(shown()).format(ColorFormatHex)

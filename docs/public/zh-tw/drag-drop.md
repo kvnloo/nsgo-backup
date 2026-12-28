@@ -42,7 +42,7 @@ dragdrop.Area{Children: []core.Node{
 
 拖動只是捷徑：請為同一操作提供選單項或按鈕。用 `app.DragTo("id:poster", "id:playlist")` 測試（[測試](testing.md)）。
 
-從其他應用程式拖入的檔案透過 `OnFileDrop` 到達。
+從其他應用程式拖入的檔案透過 `OnFileDrop` 到達。`core.FileFromURL` 把檔案的 URL 開啟為 `core.File`；在桌面上，`core.DirectoryFromURL` 把資料夾的 URL 開啟為 `core.Directory`，讀取方式與使用者選取的資料夾相同。
 
 ## 把檔案拖出應用程式
 

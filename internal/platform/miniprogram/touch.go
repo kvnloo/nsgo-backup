@@ -124,6 +124,9 @@ func (m *mounter) touch(id driver.NodeID, seq int, phase driver.GesturePhase, ch
 		return
 	}
 	t.event = seq
+	if m.clock == nil {
+		m.touchNow, m.hasTouchNow = now, true
+	}
 	if phase == driver.GestureBegan && len(changed) > 0 && m.selecting != nil && !m.selHandleActive && !m.selDragging {
 		if !m.selectionContains(changed[0].page) {
 			m.clearSelection()
@@ -322,10 +325,60 @@ func (m *mounter) shownStyle(v *view) driver.ViewStyle {
 	return *v.viewStyle()
 }
 
+func scaleAroundCenter(size driver.Size, s float64) driver.Matrix3D {
+	cx, cy := float64(size.Width)/2, float64(size.Height)/2
+	return driver.Translate3D(cx, cy, 0).
+		Mul(driver.Matrix3D{s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}).
+		Mul(driver.Translate3D(-cx, -cy, 0))
+}
+
+// keyframeMatrix returns the active render-layer keyframe transform (op ka) for v at now, and false when none moves v.
+func (m *mounter) keyframeMatrix(v *view, size driver.Size, now time.Duration) (driver.Matrix3D, bool) {
+	if m.reduce {
+		return driver.Matrix3D{}, false
+	}
+	if v.kind == driver.KindModal && v.modal == driver.ModalSlide {
+		if pr, ok := m.presenting[v.id]; ok && pr.started && pr.dur > 0 && now < pr.end {
+			t := min(max(1-float64(pr.end-now)/float64(pr.dur), 0), 1)
+			e := (driver.Curve{X1: 0.2, Y1: 0.8, X2: 0.2, Y2: 1}).At(t)
+			if dy := (1 - e) * float64(size.Height); dy != 0 {
+				return driver.Translate3D(0, dy, 0), true
+			}
+		}
+		return driver.Matrix3D{}, false
+	}
+	if v.appearDur > 0 {
+		if v.appearScale && now < v.appearStart+v.appearDur {
+			t := min(max(float64(now-v.appearStart)/float64(v.appearDur), 0), 1)
+			if s := driver.EaseOut.At(t); s != 1 {
+				return scaleAroundCenter(size, s), true
+			}
+		}
+		return driver.Matrix3D{}, false
+	}
+	a := v.viewStyle().Animation
+	if !a.Active() {
+		return driver.Matrix3D{}, false
+	}
+	k, _ := a.At(now - v.animationStart)
+	if k.Scale == 1 && k.Rotate == 0 && k.TranslateX == 0 && k.TranslateY == 0 {
+		return driver.Matrix3D{}, false
+	}
+	if k.Scale == 0 {
+		tx := float64(k.TranslateX) * float64(size.Width)
+		ty := float64(k.TranslateY) * float64(size.Height)
+		return driver.Translate3D(tx, ty, 0).Mul(scaleAroundCenter(size, 0)), true
+	}
+	return k.Matrix(size), true
+}
+
 func (m *mounter) pointerMatrix(v *view) driver.Matrix3D {
 	st := m.shownStyle(v)
 	f := m.shownFrame(v)
 	mat := st.Matrix(f.Size)
+	if km, ok := m.keyframeMatrix(v, f.Size, m.currentTime()); ok {
+		mat = km.Mul(mat)
+	}
 	if p := v.parent; p != nil && v.kind != driver.KindModal {
 		at := f.Origin
 		if p.kind == driver.KindScroll {
@@ -353,6 +406,10 @@ func (m *mounter) surfacePoint(v *view, p driver.Point) (driver.Point, bool) {
 }
 
 func (m *mounter) hasTransformedDescendant(v *view) bool {
+	return m.hasTransformedDescendantAt(v, m.currentTime())
+}
+
+func (m *mounter) hasTransformedDescendantAt(v *view, now time.Duration) bool {
 	for _, c := range v.children {
 		if c == nil || c.kind == driver.KindModal {
 			continue
@@ -361,10 +418,10 @@ func (m *mounter) hasTransformedDescendant(v *view) bool {
 		if st.Hidden {
 			continue
 		}
-		if st.Transform != (driver.Transform{}) || c.shift != (driver.Point{}) {
+		if _, kf := m.keyframeMatrix(c, c.frame.Size, now); kf || st.Transform != (driver.Transform{}) || c.shift != (driver.Point{}) {
 			return true
 		}
-		if !st.Clip && c.kind != driver.KindScroll && m.hasTransformedDescendant(c) {
+		if !st.Clip && c.kind != driver.KindScroll && m.hasTransformedDescendantAt(c, now) {
 			return true
 		}
 	}
@@ -483,8 +540,8 @@ func (m *mounter) panEvent(p *pointer, phase driver.GesturePhase) driver.Event {
 	vx, vy := velocity(p.samples)
 	ev := m.pointer(p.pan, driver.EventPan, p.at)
 	ev.Phase = phase
+	ev.Position = ev.Point
 	ev.Point = driver.Point{X: p.at.X - p.start.X, Y: p.at.Y - p.start.Y}
-	ev.Position = m.pointer(p.pan, driver.EventPan, p.at).Point
 	ev.PagePosition = p.at
 	ev.ScreenPosition = p.at
 	ev.Velocity = driver.Point{X: driver.Points(vx), Y: driver.Points(vy)}

@@ -138,9 +138,12 @@ func normalizeNewlines(s string) string {
 }
 
 func newMDParser(o Options, extensions []Extension) *mdParser {
-	containers := map[string]string{}
+	var containers map[string]string
 	for _, e := range extensions {
 		if e.Container != "" {
+			if containers == nil {
+				containers = map[string]string{}
+			}
 			containers[e.Container] = e.Name
 		}
 	}
@@ -148,10 +151,6 @@ func newMDParser(o Options, extensions []Extension) *mdParser {
 		ext:        extensions,
 		opts:       o,
 		containers: containers,
-		linkDefs:   map[string]mdLinkDef{},
-		fnDefs:     map[string][]string{},
-		fnIndex:    map[string]int{},
-		slugs:      slugs{},
 	}
 }
 
@@ -352,7 +351,13 @@ func stripColumns(line string, n int) string {
 }
 
 func isBlankLine(line string) bool {
-	return strings.Trim(line, " \t\r") == ""
+	for i := range len(line) {
+		b := line[i]
+		if b != ' ' && b != '\t' && b != '\r' {
+			return false
+		}
+	}
+	return true
 }
 
 // --- Block parser ---
@@ -493,6 +498,9 @@ func (p *mdParser) parseBlockLines(lines []string) []mdBlock {
 				}
 				break
 			}
+			if p.fnDefs == nil {
+				p.fnDefs = map[string][]string{}
+			}
 			p.fnDefs[label] = fnLines
 			p.hasDef = true
 			if p.depth > 0 {
@@ -506,6 +514,9 @@ func (p *mdParser) parseBlockLines(lines []string) []mdBlock {
 		// Link reference definition ([label]: url "title").
 		if label, def, consumed, ok := parseLinkRefDef(lines[i:]); ok {
 			norm := normalizeLabel(label)
+			if p.linkDefs == nil {
+				p.linkDefs = map[string]mdLinkDef{}
+			}
 			if _, exists := p.linkDefs[norm]; !exists {
 				p.linkDefs[norm] = def
 			}
@@ -1052,7 +1063,20 @@ func splitTableRow(line string) []string {
 	if strings.HasSuffix(s, "|") && !isEscapedAt(s, len(s)-1) {
 		s = s[:len(s)-1]
 	}
-	var cells []string
+	if strings.IndexByte(s, '`') < 0 && strings.IndexByte(s, '\\') < 0 {
+		cells := make([]string, 0, strings.Count(s, "|")+1)
+		at := 0
+		for {
+			idx := strings.IndexByte(s[at:], '|')
+			if idx < 0 {
+				cells = append(cells, strings.TrimSpace(s[at:]))
+				return cells
+			}
+			cells = append(cells, strings.TrimSpace(s[at:at+idx]))
+			at += idx + 1
+		}
+	}
+	cells := make([]string, 0, strings.Count(s, "|")+1)
 	var cur strings.Builder
 	inCode := 0
 	for i := 0; i < len(s); {
@@ -1406,15 +1430,21 @@ func (p *mdParser) renderBlock(b mdBlock) Block {
 		return l
 	case mdKindTable:
 		t := Table{Align: b.align}
-		for _, c := range b.head {
-			t.Head = append(t.Head, TableCell{Content: p.parseInlineText(c)})
-		}
-		for _, row := range b.rows {
-			var cells []TableCell
-			for _, c := range row {
-				cells = append(cells, TableCell{Content: p.parseInlineText(c)})
+		if len(b.head) > 0 {
+			t.Head = make([]TableCell, len(b.head))
+			for i, c := range b.head {
+				t.Head[i] = TableCell{Content: p.parseInlineText(c)}
 			}
-			t.Rows = append(t.Rows, cells)
+		}
+		if len(b.rows) > 0 {
+			t.Rows = make([][]TableCell, len(b.rows))
+			for r, row := range b.rows {
+				cells := make([]TableCell, len(row))
+				for i, c := range row {
+					cells[i] = TableCell{Content: p.parseInlineText(c)}
+				}
+				t.Rows[r] = cells
+			}
 		}
 		return t
 	case mdKindMath:
@@ -1495,14 +1525,32 @@ type inlineToken struct {
 }
 
 func (p *mdParser) parseInlineText(src string) []Inline {
-	toks := p.tokenizeInlines(src)
-	p.resolveDelimiters(toks)
+	toks, hasDelim := p.tokenizeInlines(src)
+	if !hasDelim {
+		if len(toks) == 0 {
+			return nil
+		}
+		if len(toks) == 1 && toks[0].kind == tokText {
+			t := strings.TrimRightFunc(toks[0].text, unicode.IsSpace)
+			if t == "" {
+				return []Inline{}
+			}
+			out := []Inline{Text{t}}
+			if len(p.ext) == 0 {
+				return out
+			}
+			return applyPatterns(out, p.ext)
+		}
+	} else {
+		p.resolveDelimiters(toks)
+	}
 	out := p.tokensToInlines(toks, 0, len(toks), src)
 	return p.finish(out)
 }
 
-func (p *mdParser) tokenizeInlines(src string) []inlineToken {
+func (p *mdParser) tokenizeInlines(src string) ([]inlineToken, bool) {
 	var toks []inlineToken
+	hasDelim := false
 	// Bracket matches for the whole text, built on the first link
 	// attempt: one pass, so a run of opens with no close costs one
 	// scan, not one scan per open.
@@ -1521,12 +1569,26 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 	}
 	var buf strings.Builder
 	bufStart := 0
+	plainStart := 0
+	usingBuf := false
+	switchToBuf := func(pos int) {
+		if !usingBuf {
+			buf.WriteString(src[plainStart:pos])
+			usingBuf = true
+		}
+	}
 	flush := func(pos int) {
-		if buf.Len() > 0 {
-			flushText(buf.String(), bufStart, pos)
-			buf.Reset()
+		if usingBuf {
+			if buf.Len() > 0 {
+				flushText(buf.String(), bufStart, pos)
+				buf.Reset()
+			}
+			usingBuf = false
+		} else if pos > plainStart {
+			flushText(src[plainStart:pos], plainStart, pos)
 		}
 		bufStart = pos
+		plainStart = pos
 	}
 
 	i := 0
@@ -1544,9 +1606,11 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 					i++
 				}
 				bufStart = i
+				plainStart = i
 				continue
 			}
 			if isASCIIPunct(next) {
+				switchToBuf(i)
 				buf.WriteByte(next)
 				i += 2
 				continue
@@ -1555,12 +1619,19 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 
 		// Line break: 2+ trailing spaces -> hard break, else soft break (" ").
 		if c == '\n' {
-			cur := buf.String()
+			var cur string
+			if usingBuf {
+				cur = buf.String()
+				buf.Reset()
+				usingBuf = false
+			} else {
+				cur = src[plainStart:i]
+			}
 			trimmed := strings.TrimRight(cur, " ")
 			hard := len(cur)-len(trimmed) >= 2
-			buf.Reset()
-			buf.WriteString(trimmed)
-			flush(i)
+			if trimmed != "" {
+				flushText(trimmed, bufStart, i)
+			}
 			if hard {
 				toks = append(toks, inlineToken{kind: tokInline, inline: Break{}, start: i, end: i + 1})
 			} else {
@@ -1571,6 +1642,7 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				i++
 			}
 			bufStart = i
+			plainStart = i
 			continue
 		}
 
@@ -1581,6 +1653,7 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				toks = append(toks, inlineToken{kind: tokInline, inline: Code{code}, start: i, end: end})
 				i = end
 				bufStart = i
+				plainStart = i
 				continue
 			}
 			// Unmatched backtick run: emit literally so inner backticks aren't re-matched.
@@ -1588,7 +1661,9 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 			for i+n < len(src) && src[i+n] == '`' {
 				n++
 			}
-			buf.WriteString(src[i : i+n])
+			if usingBuf {
+				buf.WriteString(src[i : i+n])
+			}
 			i += n
 			continue
 		}
@@ -1600,11 +1675,14 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				toks = append(toks, inlineToken{kind: tokInline, inline: Math{TeX: tex}, start: i, end: end})
 				i = end
 				bufStart = i
+				plainStart = i
 				continue
 			}
 			// Emit the dollar run literally.
 			n := dollarsStr(src, i)
-			buf.WriteString(src[i : i+n])
+			if usingBuf {
+				buf.WriteString(src[i : i+n])
+			}
 			i += n
 			continue
 		}
@@ -1616,6 +1694,7 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				toks = append(toks, inlineToken{kind: tokInline, inline: Link{URL: url, Content: []Inline{Text{label}}}, start: i, end: end})
 				i = end
 				bufStart = i
+				plainStart = i
 				continue
 			}
 			if end, ok := scanInlineHTMLTag(src, i, p.opts.MDX); ok {
@@ -1623,6 +1702,7 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				toks = append(toks, inlineToken{kind: tokRawHTML, text: src[i:end], start: i, end: end})
 				i = end
 				bufStart = i
+				plainStart = i
 				continue
 			}
 		}
@@ -1634,6 +1714,7 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				toks = append(toks, inlineToken{kind: tokInline, inline: img, start: i, end: end})
 				i = end
 				bufStart = i
+				plainStart = i
 				continue
 			}
 		}
@@ -1644,6 +1725,7 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 					toks = append(toks, inlineToken{kind: tokInline, inline: ref, start: i, end: end})
 					i = end
 					bufStart = i
+					plainStart = i
 					continue
 				}
 			}
@@ -1652,6 +1734,7 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				toks = append(toks, inlineToken{kind: tokInline, inline: link, start: i, end: end})
 				i = end
 				bufStart = i
+				plainStart = i
 				continue
 			}
 		}
@@ -1663,6 +1746,7 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				toks = append(toks, inlineToken{kind: tokInline, inline: Link{URL: url, Content: []Inline{Text{label}}}, start: i, end: end})
 				i = end
 				bufStart = i
+				plainStart = i
 				continue
 			}
 		}
@@ -1674,13 +1758,16 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				n++
 			}
 			if c == '~' && n > 2 {
-				buf.WriteString(src[i : i+n])
+				if usingBuf {
+					buf.WriteString(src[i : i+n])
+				}
 				i += n
 				continue
 			}
 			canOpen, canClose := delimiterFlanking(src, i, i+n, c)
 			if canOpen || canClose {
 				flush(i)
+				hasDelim = true
 				toks = append(toks, inlineToken{
 					kind:      tokDelim,
 					text:      src[i : i+n],
@@ -1694,9 +1781,12 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 				})
 				i += n
 				bufStart = i
+				plainStart = i
 				continue
 			}
-			buf.WriteString(src[i : i+n])
+			if usingBuf {
+				buf.WriteString(src[i : i+n])
+			}
 			i += n
 			continue
 		}
@@ -1704,17 +1794,20 @@ func (p *mdParser) tokenizeInlines(src string) []inlineToken {
 		// HTML entity (&amp;, &#123;, &#x1f600;).
 		if c == '&' {
 			if decoded, end, ok := parseHTMLEntity(src, i); ok {
+				switchToBuf(i)
 				buf.WriteString(decoded)
 				i = end
 				continue
 			}
 		}
 
-		buf.WriteByte(c)
+		if usingBuf {
+			buf.WriteByte(c)
+		}
 		i++
 	}
 	flush(i)
-	return toks
+	return toks, hasDelim
 }
 
 func (p *mdParser) resolveDelimiters(toks []inlineToken) {
@@ -1856,6 +1949,9 @@ func (p *mdParser) resolveDelimiters(toks []inlineToken) {
 
 func (p *mdParser) tokensToInlines(toks []inlineToken, start, end int, src string) []Inline {
 	var out []Inline
+	if end > start {
+		out = make([]Inline, 0, end-start)
+	}
 	var closers map[int]int
 	for i := start; i < end; i++ {
 		t := toks[i]
@@ -2001,6 +2097,9 @@ func (p *mdParser) parseFootnoteRef(src string, pos int) (FootnoteReference, int
 	if !ok {
 		p.fnOrder = append(p.fnOrder, label)
 		idx = len(p.fnOrder)
+		if p.fnIndex == nil {
+			p.fnIndex = map[string]int{}
+		}
 		p.fnIndex[label] = idx
 	}
 	if p.traceNotes != nil {
@@ -2031,8 +2130,10 @@ func (p *mdParser) parseLink(src string, pos int, matches map[int]int) (Link, in
 	if !ok {
 		return Link{}, 0, false
 	}
-	toks := p.tokenizeInlines(labelText)
-	p.resolveDelimiters(toks)
+	toks, hasDelim := p.tokenizeInlines(labelText)
+	if hasDelim {
+		p.resolveDelimiters(toks)
+	}
 	content := p.tokensToInlines(toks, 0, len(toks), labelText)
 	return Link{URL: url, Title: title, Content: content}, end, true
 }
@@ -2545,20 +2646,43 @@ func scanInlineHTMLTag(src string, pos int, jsx bool) (int, bool) {
 func delimiterFlanking(src string, start, end int, ch byte) (canOpen, canClose bool) {
 	before := rune(' ')
 	if start > 0 {
-		before, _ = utf8.DecodeLastRuneInString(src[:start])
+		if b := src[start-1]; b < utf8.RuneSelf {
+			before = rune(b)
+		} else {
+			before, _ = utf8.DecodeLastRuneInString(src[:start])
+		}
 	}
 	after := rune(' ')
 	if end < len(src) {
-		after, _ = utf8.DecodeRuneInString(src[end:])
+		if b := src[end]; b < utf8.RuneSelf {
+			after = rune(b)
+		} else {
+			after, _ = utf8.DecodeRuneInString(src[end:])
+		}
 	}
-	beforeSpace := unicode.IsSpace(before)
-	afterSpace := unicode.IsSpace(after)
-	beforePunct := isUnicodePunct(before)
-	afterPunct := isUnicodePunct(after)
-	beforeNonCJKPunct := beforePunct && !isCJKPunct(before)
-	afterNonCJKPunct := afterPunct && !isCJKPunct(after)
-	beforeCJK := isCJK(before)
-	afterCJK := isCJK(after)
+	var beforeSpace, afterSpace, beforePunct, afterPunct, beforeNonCJKPunct, afterNonCJKPunct, beforeCJK, afterCJK bool
+	if before < utf8.RuneSelf {
+		b := byte(before)
+		beforeSpace = b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+		beforePunct = isASCIIPunct(b)
+		beforeNonCJKPunct = beforePunct
+	} else {
+		beforeSpace = unicode.IsSpace(before)
+		beforePunct = isUnicodePunct(before)
+		beforeNonCJKPunct = beforePunct && !isCJKPunct(before)
+		beforeCJK = isCJK(before)
+	}
+	if after < utf8.RuneSelf {
+		b := byte(after)
+		afterSpace = b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+		afterPunct = isASCIIPunct(b)
+		afterNonCJKPunct = afterPunct
+	} else {
+		afterSpace = unicode.IsSpace(after)
+		afterPunct = isUnicodePunct(after)
+		afterNonCJKPunct = afterPunct && !isCJKPunct(after)
+		afterCJK = isCJK(after)
+	}
 
 	leftFlanking := !afterSpace && (!afterNonCJKPunct || beforeSpace || beforePunct || beforeCJK)
 	rightFlanking := !beforeSpace && (!beforeNonCJKPunct || afterSpace || afterPunct || afterCJK)
@@ -2760,7 +2884,19 @@ func (p *mdParser) finish(in []Inline) []Inline {
 // join joins neighboring texts. A run accumulates in a builder, so joining
 // a long run copies its text once instead of on every neighboring text.
 func join(in []Inline) []Inline {
-	var out []Inline
+	hasAdjacent := false
+	for i := 1; i < len(in); i++ {
+		if _, ok1 := in[i-1].(Text); ok1 {
+			if _, ok2 := in[i].(Text); ok2 {
+				hasAdjacent = true
+				break
+			}
+		}
+	}
+	if !hasAdjacent {
+		return in
+	}
+	out := make([]Inline, 0, len(in))
 	var run strings.Builder
 	pending := false
 	flush := func() {
@@ -2788,7 +2924,7 @@ type slugs map[string]int
 
 func (r slugs) clone() slugs {
 	if len(r) == 0 {
-		return slugs{}
+		return nil
 	}
 	out := make(slugs, len(r))
 	maps.Copy(out, r)
@@ -2797,9 +2933,11 @@ func (r slugs) clone() slugs {
 
 // slug returns the next heading's slug as GitHub makes it: lower case,
 // spaces as hyphens, punctuation left out, a count after repeats.
-func (r slugs) slug(text string) string {
+func (r *slugs) slug(text string) string {
 	var b strings.Builder
-	for _, c := range strings.TrimSpace(text) {
+	trimmed := strings.TrimSpace(text)
+	b.Grow(len(trimmed))
+	for _, c := range trimmed {
 		switch {
 		case c == ' ':
 			b.WriteByte('-')
@@ -2809,14 +2947,18 @@ func (r slugs) slug(text string) string {
 	}
 	base := b.String()
 	slug := base
+	if *r == nil {
+		*r = slugs{}
+	}
+	m := *r
 	for {
-		if _, seen := r[slug]; !seen {
+		if _, seen := m[slug]; !seen {
 			break
 		}
-		r[base]++
-		slug = base + "-" + strconv.Itoa(r[base])
+		m[base]++
+		slug = base + "-" + strconv.Itoa(m[base])
 	}
-	r[slug] = 0
+	m[slug] = 0
 	return slug
 }
 

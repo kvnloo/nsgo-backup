@@ -1194,7 +1194,7 @@ func TestTargetPressWhileSynchronizesOnPressDownWithoutSleeping(t *testing.T) {
 		tg := &target{a: a, surface: surf}
 
 		start := time.Now()
-		tg.pressWhile(driver.Point{X: 10, Y: 10}, 2*time.Second, func() {
+		tg.pressWhile(driver.Point{X: 10, Y: 10}, 2*time.Second, func(bool) {
 			surf.order = append(surf.order, "during")
 		})
 		if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
@@ -1231,7 +1231,7 @@ func TestTargetPressWhileSynchronizesOnPressDownWithoutSleeping(t *testing.T) {
 			sync: func() { record("sync") },
 		}
 
-		tg.pressWhile(driver.Point{X: 10, Y: 10}, 60*time.Millisecond, func() {
+		tg.pressWhile(driver.Point{X: 10, Y: 10}, 60*time.Millisecond, func(bool) {
 			record("during")
 			close(duringRan)
 		})
@@ -1248,7 +1248,7 @@ func TestTargetPressWhileSynchronizesOnPressDownWithoutSleeping(t *testing.T) {
 
 		ran := false
 		start := time.Now()
-		tg.pressWhile(driver.Point{X: 5, Y: 5}, 2*time.Second, func() { ran = true })
+		tg.pressWhile(driver.Point{X: 5, Y: 5}, 2*time.Second, func(bool) { ran = true })
 		if !ran {
 			t.Fatal("during did not run")
 		}
@@ -2133,5 +2133,183 @@ func TestTargetPressesTheMiddleOfATextInAPressable(t *testing.T) {
 	a.Press("text:Some bold text")
 	if _, middle := a.Find("text:Some bold text").center(); len(surf.presses) != 1 || surf.presses[0] != middle {
 		t.Errorf("presses at %v, want one at the middle %v", surf.presses, middle)
+	}
+}
+
+// restingSurface reports the platform's long press once a finger has rested for delay of real time.
+type restingSurface struct {
+	noSurface
+	delay time.Duration
+	long  func()
+}
+
+func (s *restingSurface) Sync() {}
+
+func (s *restingSurface) PressWhile(_ driver.Point, _ time.Duration, _ driver.Modifiers, during func()) error {
+	timer := time.AfterFunc(s.delay, s.long)
+	defer timer.Stop()
+	during()
+	return nil
+}
+
+// TestTargetLongPressKeepsTheClockWithTheFinger has the platform time a long press that comes well before a timer of the app's, such as a context menu's hold: the app's must not run first.
+func TestTargetLongPressKeepsTheClockWithTheFinger(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	a := Start(t, func(*core.Scope) core.Node {
+		return core.View{TestID: "pad", OnLongPress: func(core.PressEvent) {},
+			Style: core.Style{Width: core.Pt(100), Height: core.Pt(100)}}
+	})
+	began := a.Clock.Now()
+	var moved atomic.Int64
+	moved.Store(-1)
+	a.target = &target{a: a, surface: &restingSurface{delay: 50 * time.Millisecond, long: func() {
+		moved.Store(int64(a.Clock.Now().Sub(began)))
+	}}}
+	defer func() { a.target = nil }()
+	a.LongPress("id:pad")
+	if at := time.Duration(moved.Load()); at < 0 || at > 300*time.Millisecond {
+		t.Errorf("the app's clock had moved %v as the platform's long press came after 50ms", at)
+	}
+	if rested := a.Clock.Now().Sub(began); rested < defaultLongPress {
+		t.Errorf("the app's clock moved %v over the whole press, want at least %v", rested, defaultLongPress)
+	}
+}
+
+// quietSurface presses a view that hears no press-down, as a phone does: the target learns of the press as it ends.
+type quietSurface struct{ noSurface }
+
+func (quietSurface) Sync() {}
+
+func (quietSurface) Press(_ driver.Point, hold time.Duration, _ driver.Modifiers) error {
+	time.Sleep(hold)
+	return nil
+}
+
+// TestTargetLongPressHoldsOnce has the app's clock catch up at once with a finger that has already lifted, rather than rest as long again.
+func TestTargetLongPressHoldsOnce(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	a := Start(t, func(*core.Scope) core.Node {
+		return core.View{TestID: "pad", DelayLongPress: 2 * time.Second, OnLongPress: func(core.PressEvent) {},
+			Style: core.Style{Width: core.Pt(100), Height: core.Pt(100)}}
+	})
+	a.target = &target{a: a, surface: quietSurface{}}
+	defer func() { a.target = nil }()
+	began, start := a.Clock.Now(), time.Now()
+	a.LongPress("id:pad")
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("a hold of 2.2s took %v", took)
+	}
+	if moved := a.Clock.Now().Sub(began); moved < 2*time.Second {
+		t.Errorf("the app's clock moved %v over the press, want its whole hold", moved)
+	}
+}
+
+// refusedTB keeps apart what a host's refusal reports, which leaves the test running, and what ends it.
+type refusedTB struct {
+	testing.TB
+	reported, ended string
+}
+
+func (r *refusedTB) Helper() {}
+func (r *refusedTB) Errorf(format string, args ...any) {
+	r.reported = fmt.Sprintf(format, args...)
+}
+func (r *refusedTB) Fatalf(format string, args ...any) {
+	r.ended = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// capturingSurface counts the captures and presses the platform was asked for.
+type capturingSurface struct {
+	noSurface
+	asked atomic.Int64
+}
+
+func (*capturingSurface) Sync() {}
+func (s *capturingSurface) Screenshot() ([]byte, error) {
+	s.asked.Add(1)
+	return []byte("blank"), nil
+}
+func (s *capturingSurface) Press(driver.Point, time.Duration, driver.Modifiers) error {
+	s.asked.Add(1)
+	return nil
+}
+
+// TestTargetRefusalEndsTheNextStep has the host refuse an operation on its own thread: the test fails there, and ends where its goroutine next asks for something, with the first operation refused (#6767).
+func TestTargetRefusalEndsTheNextStep(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	for _, c := range []struct {
+		name string
+		next func(*App)
+	}{
+		{"screenshot", func(a *App) { a.Screenshot("input") }},
+		{"capture", func(a *App) { a.CapturePNG() }},
+		{"press", func(a *App) { a.Press("id:button") }},
+		{"find", func(a *App) { a.Find("id:button") }},
+		{"exists", func(a *App) { a.Exists("id:button") }},
+		{"find mounted", func(a *App) { a.FindMounted("id:button") }},
+		{"advance", func(a *App) { a.Advance(time.Millisecond) }},
+		{"fast forward", func(a *App) { a.FastForward(time.Millisecond) }},
+		{"wait", func(a *App) { a.WaitUntil(time.Minute, func() bool { return false }) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := Start(t, func(*core.Scope) core.Node {
+				return core.View{TestID: "button", OnPress: func(core.PressEvent) {},
+					Style: core.Style{Width: core.Pt(100), Height: core.Pt(40)}}
+			}, Size(240, 200))
+			surf := &capturingSurface{}
+			tg := &target{a: a, surface: surf, source: surf}
+			tb := &refusedTB{TB: t}
+			a.t, a.target = tb, tg
+			defer func() { a.t, a.target = t, nil }()
+
+			run := func(fn func()) {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					fn()
+				}()
+				<-done
+			}
+			run(func() {
+				tg.refuse("nsgotest: %s is unavailable with -offscreen", "ItemCreate input")
+				tg.refuse("nsgotest: %s is unavailable with -offscreen", "ItemMenu")
+			})
+			if tb.reported == "" || tb.ended != "" {
+				t.Fatalf("the refusal reported %q and ended the test with %q, want only a report", tb.reported, tb.ended)
+			}
+			run(func() { c.next(a) })
+			if !strings.Contains(tb.ended, "ItemCreate input is unavailable with -offscreen") {
+				t.Errorf("the next step ended the test with %q, want the first operation refused", tb.ended)
+			}
+			if n := surf.asked.Load(); n != 0 {
+				t.Errorf("the platform was asked for %d captures or presses after the refusal, want none", n)
+			}
+		})
+	}
+}
+
+// TestTargetRefusalReachesEverySurface has a step on a second window's model end the test for what the host refused, as the root target keeps it.
+func TestTargetRefusalReachesEverySurface(t *testing.T) {
+	if onTarget() {
+		t.Skip("stands in for the platform")
+	}
+	root := &target{}
+	tb := &refusedTB{TB: t}
+	second := &App{t: tb}
+	second.target = &target{a: second, owner: root, surfaceID: 7, surface: noSurface{}}
+	if err := second.target.refusal(); err != nil {
+		t.Fatalf("refusal before any = %v", err)
+	}
+	root.a = &App{t: tb}
+	root.refuse("nsgotest: %s is unavailable with -offscreen", "ItemCreate input")
+	if err := second.target.refusal(); err == nil || !strings.Contains(err.Error(), "ItemCreate input") {
+		t.Errorf("refusal on the second surface = %v, want the operation", err)
 	}
 }

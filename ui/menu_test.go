@@ -102,6 +102,7 @@ func TestPopupSurfaceOpaqueElsewhereAndMenuGlassOnMacOS(t *testing.T) {
 		{"macos simulated", core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop, Locale: "en-US", Simulated: true, PopupMaterials: true}, false},
 		{"windows 11", core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, Locale: "en-US", PopupMaterials: true}, true},
 		{"windows 10", core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop, Locale: "en-US"}, false},
+		{"linux with popup materials", core.Environment{OS: core.OSLinux, Idiom: core.IdiomDesktop, Locale: "en-US", PopupMaterials: true}, true},
 		{"linux", core.Environment{OS: core.OSLinux, Idiom: core.IdiomDesktop, Locale: "en-US"}, false},
 		{"web", core.Environment{OS: core.OSWeb, Idiom: core.IdiomDesktop, Locale: "en-US"}, false},
 	}

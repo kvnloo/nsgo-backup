@@ -89,6 +89,15 @@ func (e *ed) applyEdits(edits []Edit, recorded bool) {
 		}
 		kept = append(kept, x)
 	}
+	if e.inComposition {
+		head := e.st.r().clamp(e.st.primary().head)
+		for _, x := range kept {
+			if !head.less(x.from) && !x.to.less(head) {
+				e.endCompositionForApp()
+				break
+			}
+		}
+	}
 	run := func() []change {
 		before := slices.Clone(e.st.sels)
 		changes := e.st.buf.apply(kept)

@@ -180,6 +180,7 @@ var (
 	gtkWidgetGrabFocus                     func(uintptr) int32
 	gtkWidgetGetRoot                       func(uintptr) uintptr
 	gtkWidgetSetFocusable                  func(uintptr, int32)
+	gtkWidgetSetCanFocus                   func(uintptr, int32)
 	gtkWidgetGetFocusable                  func(uintptr) int32
 	gtkWidgetGetWidth                      func(uintptr) int32
 	gtkWidgetGetHeight                     func(uintptr) int32
@@ -200,6 +201,7 @@ var (
 	gtkWidgetSetHalign                     func(uintptr, int32)
 	gtkWidgetSetValign                     func(uintptr, int32)
 	gtkWidgetSetOverflow                   func(uintptr, int32)
+	gtkWidgetGetOverflow                   func(uintptr) int32
 	gtkWidgetSetSensitive                  func(uintptr, int32)
 	gtkWidgetSetCursor                     func(uintptr, uintptr)
 	gtkWidgetGetCursor                     func(uintptr) uintptr
@@ -373,6 +375,7 @@ var (
 	pangoLanguageFromString            func(*byte) uintptr
 	pangoAttrLanguageNew               func(uintptr) uintptr
 	pangoAttrAllowBreaksNew            func(int32) uintptr
+	pangoAttrInsertHyphensNew          func(int32) uintptr
 	pangoAttrWeightNew                 func(int32) uintptr
 	pangoAttrStyleNew                  func(int32) uintptr
 	pangoAttrForegroundNew             func(uint16, uint16, uint16) uintptr
@@ -411,6 +414,7 @@ var (
 	pangoLayoutLineGetXRanges          func(uintptr, int32, int32, *uintptr, *int32)
 	pangoCairoCreateLayout             func(uintptr) uintptr
 	pangoCairoShowLayout               func(uintptr, uintptr)
+	pangoCairoShowLayoutLine           func(uintptr, uintptr)
 	pangoCairoShowGlyphItem            func(uintptr, uintptr, uintptr)
 	pangoCairoUpdateLayout             func(uintptr, uintptr)
 	pangoCairoUpdateContext            func(uintptr, uintptr)
@@ -614,6 +618,7 @@ func bind() {
 	purego.RegisterLibFunc(&gtkWidgetGrabFocus, gtkLib, "gtk_widget_grab_focus")
 	bindSyscall(&gtkWidgetGetRoot, gtkLib, "gtk_widget_get_root")
 	bindSyscall(&gtkWidgetSetFocusable, gtkLib, "gtk_widget_set_focusable")
+	bindSyscall(&gtkWidgetSetCanFocus, gtkLib, "gtk_widget_set_can_focus")
 	bindSyscall(&gtkWidgetGetFocusable, gtkLib, "gtk_widget_get_focusable")
 	bindSyscall(&gtkWidgetGetWidth, gtkLib, "gtk_widget_get_width")
 	bindSyscall(&gtkWidgetGetHeight, gtkLib, "gtk_widget_get_height")
@@ -634,6 +639,7 @@ func bind() {
 	purego.RegisterLibFunc(&gtkWidgetSetHalign, gtkLib, "gtk_widget_set_halign")
 	purego.RegisterLibFunc(&gtkWidgetSetValign, gtkLib, "gtk_widget_set_valign")
 	purego.RegisterLibFunc(&gtkWidgetSetOverflow, gtkLib, "gtk_widget_set_overflow")
+	purego.RegisterLibFunc(&gtkWidgetGetOverflow, gtkLib, "gtk_widget_get_overflow")
 	purego.RegisterLibFunc(&gtkWidgetSetSensitive, gtkLib, "gtk_widget_set_sensitive")
 	purego.RegisterLibFunc(&gtkWidgetSetCursor, gtkLib, "gtk_widget_set_cursor")
 	purego.RegisterLibFunc(&gtkWidgetGetCursor, gtkLib, "gtk_widget_get_cursor")
@@ -864,6 +870,7 @@ func bindCanvasLibs() {
 	bindSyscall(&pangoLanguageFromString, pangoLib, "pango_language_from_string")
 	bindSyscall(&pangoAttrLanguageNew, pangoLib, "pango_attr_language_new")
 	bindSyscall(&pangoAttrAllowBreaksNew, pangoLib, "pango_attr_allow_breaks_new")
+	bindSyscall(&pangoAttrInsertHyphensNew, pangoLib, "pango_attr_insert_hyphens_new")
 	bindSyscall(&pangoAttrSizeNewAbsolute, pangoLib, "pango_attr_size_new_absolute")
 	bindSyscall(&pangoAttrWeightNew, pangoLib, "pango_attr_weight_new")
 	bindSyscall(&pangoAttrStyleNew, pangoLib, "pango_attr_style_new")
@@ -901,6 +908,7 @@ func bindCanvasLibs() {
 	bindPango150(pangoLib)
 	bindSyscall(&pangoCairoCreateLayout, pangocairoLib, "pango_cairo_create_layout")
 	bindSyscall(&pangoCairoShowLayout, pangocairoLib, "pango_cairo_show_layout")
+	bindSyscall(&pangoCairoShowLayoutLine, pangocairoLib, "pango_cairo_show_layout_line")
 	bindSyscall(&pangoCairoShowGlyphItem, pangocairoLib, "pango_cairo_show_glyph_item")
 	bindSyscall(&pangoCairoUpdateLayout, pangocairoLib, "pango_cairo_update_layout")
 	bindSyscall(&pangoCairoUpdateContext, pangocairoLib, "pango_cairo_update_context")

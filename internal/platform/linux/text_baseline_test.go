@@ -248,11 +248,7 @@ func TestTextRunsKeepTheBaseline(t *testing.T) {
 // The mask of a text filled with its background has the text's own glyphs, on the same baseline.
 func TestBackgroundClipMaskKeepsTheBaseline(t *testing.T) {
 	w := baselineTestWindow(t)
-	ready := make(chan bool, 1)
-	testWindowCalls() <- func() { ready <- gtkDisplayReady() }
-	if !<-ready {
-		t.Skip("no display")
-	}
+	initGTK(t)
 	st := driver.TextStyle{Font: driver.Font{Size: 48}, Color: driver.RGB(0)}
 	raised := st
 	raised.BaselineShift = 10

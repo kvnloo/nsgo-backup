@@ -219,3 +219,14 @@ func TestWatchAccessTimer(t *testing.T) {
 		t.Errorf("a timer view is one element: %+v", a)
 	}
 }
+
+func TestWatchAccessCurrent(t *testing.T) {
+	a := watchAccessOfIn(driver.KindView, &driver.ViewProps{Role: driver.RoleLink, Label: "Page 2", Current: driver.AccessibilityCurrentPage}, 1<<driver.EventPress, "", false, "en")
+	if a.flags&accessElement == 0 || a.traits&traitLink == 0 || a.value != "current page" {
+		t.Fatalf("current page link = %+v", a)
+	}
+	zh := watchAccessOfIn(driver.KindView, &driver.ViewProps{Current: driver.AccessibilityCurrentStep}, 0, "", false, "zh-Hans")
+	if zh.flags&accessElement == 0 || zh.value != "当前步骤" {
+		t.Fatalf("zh-Hans current step = %+v", zh)
+	}
+}

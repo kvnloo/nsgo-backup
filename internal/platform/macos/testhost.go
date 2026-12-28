@@ -105,9 +105,12 @@ func offscreenRefusal(it *driver.MountItem) string {
 			return ""
 		}
 	case driver.ItemWindow:
-		// The engine matches the title bar to the top of the content.
-		if it.Window() != nil && it.Window().Action == driver.WindowSetBackground {
-			return ""
+		// These only lay out and color the window's own title bar. The engine sends the background to match the bar to the top of the content.
+		if c := it.Window(); c != nil {
+			switch c.Action {
+			case driver.WindowSetBackground, driver.WindowSetTitleBar, driver.WindowSetControls:
+				return ""
+			}
 		}
 	case driver.ItemCreate:
 		switch it.View {
@@ -124,8 +127,6 @@ func offscreenRefusal(it *driver.MountItem) string {
 			return it.Kind.String() + " BeyondWindow"
 		case p.SelectionArea:
 			return it.Kind.String() + " SelectionArea"
-		case p.WindowDrag == driver.WindowDragOn:
-			return it.Kind.String() + " WindowDragOn"
 		case p.DragFiles != nil:
 			return it.Kind.String() + " DragFiles"
 		case p.AcceptsValueDrop:
@@ -141,6 +142,9 @@ func offscreenRefusal(it *driver.MountItem) string {
 		return ""
 	case driver.ItemIdleTime:
 		// Reads how long ago the user's last input was and answers with an event.
+		return ""
+	case driver.ItemAnnounce:
+		// Mount leaves an offscreen test's announcement unsaid, so a running screen reader does not speak it.
 		return ""
 	case driver.ItemAudio:
 		// Observing only registers for interruptions and route changes. The other commands stay refused: they load or play a sound, or open or change the output.

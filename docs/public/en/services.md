@@ -59,7 +59,7 @@ cx.SetClipboard(token, core.ClipboardOptions{Sensitive: true, Expire: time.Minut
 cx.SetClipboard("Hello", core.ClipboardOptions{HTML: "<b>Hello</b>"})
 ```
 
-- `ClipboardOptions.Done` hears what became of a write: `ClipboardWritten` or `ClipboardFailed` where the system says (macOS, Windows and the web), `ClipboardFailed` on tvOS and watchOS, which have no clipboard, `ClipboardRequested` at once where it does not (iOS, Android, Linux, HarmonyOS, mini programs and the terminal). In tests it is `ClipboardWritten`:
+- `ClipboardOptions.Done` hears what became of a write: `ClipboardWritten` or `ClipboardFailed` where the system says (macOS, Windows, Android, the web, HarmonyOS, mini programs and mini games), `ClipboardFailed` on tvOS and watchOS, which have no clipboard, `ClipboardRequested` at once where it does not (iOS, Linux and the terminal). In tests it is `ClipboardWritten`:
 
 ```go
 cx.SetClipboard(link, core.ClipboardOptions{Done: func(w core.ClipboardWrite) { copied.Set(w != core.ClipboardFailed) }})
@@ -261,7 +261,7 @@ if cx.Env().CanIndexItems() {
 
 Opening an indexed item from Spotlight on macOS or iOS delivers its `Link` through `cx.OnOpenLinks` (and updates `mobile.OpenedURL` on iOS). Targets without system search indexing report `Env.CanIndexItems()` false and return `core.ErrSearchIndexUnavailable` (wrapping `errors.ErrUnsupported`).
 
-Declare static home-screen and launcher shortcuts in `nsgo.yaml` under `shortcuts:` (`id`, `title`, `subtitle`, `icon`, `link`), and update dynamic shortcuts at runtime with `core.SetShortcuts` where `cx.Env().CanSetShortcuts()` is true (iOS home-screen quick actions and Android `ShortcutManager`):
+Declare static home-screen and desktop launcher shortcuts in `nsgo.yaml` under `shortcuts:` (`id`, `title`, `subtitle`, `icon`, `link`) — emitted into iOS `UIApplicationShortcutItems`, Android `res/xml/shortcuts.xml`, macOS Dock menus, Windows Jump Lists, and Linux `.desktop` `Actions=` — and update dynamic shortcuts at runtime with `core.SetShortcuts` where `cx.Env().CanSetShortcuts()` is true (iOS home-screen quick actions, Android `ShortcutManager`, macOS Dock menus, Windows Jump Lists, and Linux Unity launcher quicklists when an app ID and session D-Bus are present):
 
 ```go
 if cx.Env().CanSetShortcuts() {
@@ -275,4 +275,4 @@ if cx.Env().CanSetShortcuts() {
 }
 ```
 
-Calling `core.SetShortcuts()` with no arguments clears dynamic shortcuts while keeping static `nsgo.yaml` shortcuts. Opening any static or dynamic shortcut delivers its `Link` through `cx.OnOpenLinks`. Unsupported targets report `Env.CanSetShortcuts()` false and return `core.ErrShortcutsUnavailable`. In headless tests, pass `nsgotest.SearchIndex()` and `nsgotest.AppShortcuts(static...)` and drive launches with `app.OpenIndexedItem` and `app.OpenShortcut`.
+Calling `core.SetShortcuts()` with no arguments clears dynamic shortcuts while keeping static `nsgo.yaml` shortcuts (and coexisting with `desktop.SetDockMenu` and `desktop.AddRecentFile` on desktops). Opening any static or dynamic shortcut delivers its `Link` through `cx.OnOpenLinks`. Unsupported targets (web, tvOS, watchOS, HarmonyOS, mini programs, TUI, embedded views, and Linux sessions without an app ID or session D-Bus) report `Env.CanSetShortcuts()` false and return `core.ErrShortcutsUnavailable`. In headless tests, pass `nsgotest.SearchIndex()` and `nsgotest.AppShortcuts(static...)` and drive launches with `app.OpenIndexedItem` and `app.OpenShortcut`.

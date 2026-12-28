@@ -159,14 +159,12 @@ func (s *surface) paintPicture(pic *fxPicture, host *view, sh *driver.Shader, ov
 			v.gpu.prepareCapture()
 		}
 	}
-	p := painter{ctx: ctx, x0: x0, y0: y0}
+	p := painter{s: s, ctx: ctx, x0: x0, y0: y0}
 	if backdrop {
 		p.stop = host.el
 		p.element(s.root.el, 1)
 	} else {
-		for c := host.content.Get("firstChild"); !c.IsNull(); c = c.Get("nextSibling") {
-			p.node(c, 1)
-		}
+		p.children(host.content, 1)
 	}
 	p.lang.Done(ctx)
 	if hidden {
@@ -189,6 +187,7 @@ type backdropStop struct {
 // its view. stops handles shared backdrop captures for multiple non-overlapping
 // readers in one DOM pass, copying each reader's slice as its element is reached.
 type painter struct {
+	s              *surface
 	ctx            js.Value
 	sharedCanvas   js.Value
 	x0, y0         float64
@@ -303,11 +302,42 @@ func (p *painter) element(el js.Value, alpha float64) {
 		p.box(x, y, w, h, radius)
 		ctx.Call("clip")
 	}
+	p.children(el, alpha)
+	ctx.Call("restore")
+	p.lang.Restored()
+}
+
+func (p *painter) children(el js.Value, alpha float64) {
+	if v := p.s.stackedContentView(el); v != nil {
+		isFxOut := func(n js.Value) bool {
+			return n.Get("nodeType").Int() == 1 && n.Get("classList").Call("contains", "nsgo-fx-out").Bool()
+		}
+		for c := el.Get("firstChild"); !c.IsNull() && !p.stopped; c = c.Get("nextSibling") {
+			if !p.s.isStackedChildNode(v, c) && !isFxOut(c) {
+				p.node(c, alpha)
+			}
+		}
+		for _, child := range v.children {
+			if p.stopped {
+				return
+			}
+			if child.pinnedTrack {
+				continue
+			}
+			if out := child.outer(); out.Truthy() && out.Get("parentNode").Equal(el) {
+				p.node(out, alpha)
+			}
+		}
+		for c := el.Get("firstChild"); !c.IsNull() && !p.stopped; c = c.Get("nextSibling") {
+			if isFxOut(c) {
+				p.node(c, alpha)
+			}
+		}
+		return
+	}
 	for c := el.Get("firstChild"); !c.IsNull() && !p.stopped; c = c.Get("nextSibling") {
 		p.node(c, alpha)
 	}
-	ctx.Call("restore")
-	p.lang.Restored()
 }
 
 // box makes a rounded rectangle the context's path.
@@ -590,6 +620,7 @@ func (s *surface) drawEffects() {
 						}
 					}
 					p := painter{
+						s:            s,
 						ctx:          ctx,
 						sharedCanvas: s.sharedBackdrop,
 						x0:           cut.Union.X,

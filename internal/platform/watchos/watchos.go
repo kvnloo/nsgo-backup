@@ -91,6 +91,7 @@ type surface struct {
 	envPin      func(driver.Environment) driver.Environment
 	started     bool
 	size        driver.Size
+	language    string
 
 	animator *driver.Animator
 	// frameWanted is set while the app waits for a display frame, by the
@@ -538,6 +539,16 @@ func (s *surface) apply(b *driver.MountBatch) {
 			continue
 		case driver.ItemReleaseOffscreen:
 			apple.ReleaseOffscreen(it.OffscreenID)
+			continue
+		case driver.ItemDirection:
+			if it.Language != s.language {
+				s.language = it.Language
+				for _, n := range s.views {
+					if v := viewOf(n); v != nil && v.viewProps().Current != driver.AccessibilityCurrentNone {
+						s.sendAccess(v)
+					}
+				}
+			}
 			continue
 		case driver.ItemInstallPackage:
 			s.engine.Dispatch(driver.NoPackageInstaller(it.Count))
@@ -1004,7 +1015,11 @@ func (s *surface) coverAccess() {
 // sendAccess sends v's accessibility state to the host when it changes.
 func (s *surface) sendAccess(v *view) {
 	inputDisabled := v.field != nil && v.field.Config.Disabled
-	a := watchAccessOf(v.kind, v.viewProps(), v.events, v.plain, inputDisabled)
+	lang := s.language
+	if lang == "" {
+		lang = s.env.Locale
+	}
+	a := watchAccessOfIn(v.kind, v.viewProps(), v.events, v.plain, inputDisabled, lang)
 	a.flags = s.accessCover.flags(v.watchNode, a.flags)
 	if a == v.sentAccess {
 		return

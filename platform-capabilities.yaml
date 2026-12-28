@@ -208,9 +208,9 @@ domains:
       Ref.Focus moves focus only to mounted, enabled, visible, focus-eligible
       views in the active modal; Ref.Blur and unmounting a focused view always
       clear focus and emit EventBlur so no stale NodeID retains focus. Where a
-      platform sets Environment.TreeOrder, ItemTreeOrder keeps Tab in the
-      tree's order when a ZIndex stacks siblings in another or a list's
-      cells took other rows. Where it sets Environment.FocusStart,
+      platform sets Environment.TreeOrder, ItemTreeOrder keeps Tab and screen
+      reader traversal in the tree's order when a ZIndex stacks siblings in
+      another or a list's cells took other rows. Where it sets Environment.FocusStart,
       ItemFocusStart has Tab go on from the place of a focused view that
       left the tree while nothing has the focus.
     items:
@@ -222,7 +222,7 @@ domains:
     targets:
       macos:
         status: supported
-        notes: AppKit's key view loop is geometric; a FocusScope's Tab follows ItemTreeOrder, VoiceOver the stacking order (#5278).
+        notes: AppKit's key view loop is geometric; a FocusScope's Tab and VoiceOver follow ItemTreeOrder.
       ios:
         status: partial
         notes: Text fields and explicitly focused pressable/Focusable views accept Ref.Focus and hardware-keyboard Return/Space activation; general desktop Tab traversal between arbitrary views is platform-gated.
@@ -244,7 +244,6 @@ domains:
         status: supported
       web:
         status: supported
-        notes: Tab follows the DOM, which is the stacking order; ItemTreeOrder is not used yet (#5277).
       tui:
         status: supported
         notes: Full keyboard Tab/Shift+Tab focus traversal across inputs and pressable/Focusable views inside the terminal grid.
@@ -287,10 +286,10 @@ domains:
         status: supported
       ios:
         status: supported
-        notes: Full multi-touch, gestures, hardware keymaps, system gesture deferral, and Core Haptics; desktop-only global hotkeys, pointer lock/watch, cursor point, and idle time are gated off by Env.
+        notes: Full multi-touch, gestures, hardware keymaps, focused and input-passthrough hardware key interception, system gesture deferral, and Core Haptics; desktop-only global hotkeys, pointer lock/watch, cursor point, and idle time are gated off by Env.
       tvos:
         status: partial
-        notes: Supports Siri Remote select, directional focus, indirect scroll pans, and hardware keyboard shortcuts; direct touch, pinch/rotate, haptics, and desktop pointer services are unavailable.
+        notes: Supports Siri Remote select, directional focus, indirect scroll pans, and hardware keyboard shortcuts and focused/input-passthrough key interception; direct touch, pinch/rotate, haptics, and desktop pointer services are unavailable.
         fallback: Unsupported pointer/haptic/desktop items report unavailable or act as safe no-ops gated by Env flags.
       watchos:
         status: partial
@@ -298,7 +297,7 @@ domains:
         fallback: Desktop input items and multi-touch gestures are safe no-ops; modified key steps skip cleanly in nsgotest.
       android:
         status: supported
-        notes: Full touch, multi-touch pinch/pan/rotate, hardware keymaps, haptics, and system gesture exclusion; desktop-only global hotkeys, pointer lock/watch, and idle time are gated off by Env.
+        notes: Full touch, multi-touch pinch/pan/rotate, hardware keymaps, focused and input-passthrough hardware key interception, haptics, and system gesture exclusion; desktop-only global hotkeys, pointer lock/watch, and idle time are gated off by Env.
       windows:
         status: supported
         notes: Full mouse, touch, touchpad scroll, pinch, keymaps, global hotkeys, pointer lock/watch, cursor point, and idle time; haptics are absent on desktop hardware and degrade to no-ops.
@@ -781,7 +780,7 @@ domains:
         notes: Full multi-window, panels, application/popup/dock/tray menus, NSStatusItem tray icons, Dock visibility, the running Dock icon, SMAppService launch at login, Dock task progress, and quit negotiation.
       ios:
         status: partial
-        notes: Shows a view's own menu (ItemViewMenu, base.MenuButton) as a UIMenu from a button over the view, in its items' order; iOS manages scenes at the OS level and has no desktop window frames, menu bar, popup menus at a point, tray icons, or app-initiated quit.
+        notes: Shows a view's own menu (ItemViewMenu, base.MenuButton) as a UIMenu from a button over the view, in its items' order, and the context menu of a view or a text's span (textview.TextView's links) through UIContextMenuInteraction; iOS manages scenes at the OS level and has no desktop window frames, menu bar, popup menus at a point, tray icons, or app-initiated quit.
         fallback: Desktop window/menu/tray/quit items are safe no-ops, PopupMenu answers closed at once, and Env.WindowCapabilities is zero.
       tvos:
         status: unsupported
@@ -797,10 +796,10 @@ domains:
         fallback: Unsupported desktop chrome items are safe no-ops; overlay permission denial ends the overlay with EventWindowEnded.
       windows:
         status: supported
-        notes: Full multi-window, panels, window/popup/tray menus, notification-area tray icons, taskbar progress, the running app icon on every window, launch at login, and quit negotiation; Dock visibility/menu are macOS-only no-ops and workspace assignment is unavailable on Windows.
+        notes: Full multi-window, panels, window/popup/tray menus, Jump List tasks and app shortcuts, notification-area tray icons, taskbar progress, the running app icon on every window, launch at login, and quit negotiation; Dock visibility is a macOS-only no-op and workspace assignment is unavailable on Windows.
       linux:
         status: partial
-        notes: Full GTK 4 multi-window, menus, StatusNotifier tray icons, autostart launch at login, LauncherEntry task progress, and quit negotiation; the running app icon cannot change (Env.CanSetAppIcon is false), and Wayland disallows arbitrary window placement, stacking levels, workspaces, and capture exclusion.
+        notes: Full GTK 4 multi-window, menus, StatusNotifier tray icons, LauncherEntry quicklists and app shortcuts, autostart launch at login, LauncherEntry task progress, and quit negotiation; the running app icon cannot change (Env.CanSetAppIcon is false), and Wayland disallows arbitrary window placement, stacking levels, workspaces, and capture exclusion.
         fallback: Env.WindowCapabilities, Env.CanPlaceWindows, Env.CanSetWindowLevel, Env.CanSetWindowWorkspaces, and Env.CanExcludeFromCapture report exact X11/Wayland session support.
       web:
         status: partial
@@ -882,7 +881,7 @@ domains:
         fallback: Target-specific services are gated by Env flags and return deterministic unavailable results.
       linux:
         status: partial
-        notes: Full GTK alerts, XDG URL opening, freedesktop notifications, GeoClue location, inhibit keep-awake, disk space, Avahi/DNS-SD discovery, updates, loopback OAuth, and package install; biometrics and app-store services are absent.
+        notes: Full GTK alerts, XDG URL opening, freedesktop notifications, GeoClue location, inhibit keep-awake, disk space, Avahi/DNS-SD discovery, updates, loopback OAuth, package install, and user authentication through polkit in installed packages; biometric-only authentication and app-store services are absent.
         fallback: Missing services answer deterministically via driver.NoBiometric and Env capability guards.
       web:
         status: partial

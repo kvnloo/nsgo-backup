@@ -15,6 +15,7 @@ type ColorEyeDropper struct {
 	Style     core.Style
 	StyleFunc func() core.Style
 	Label     string
+	LabelFunc func() string
 	TestID    string
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
 	OnLayout              func(core.Bounds)
@@ -31,7 +32,7 @@ func (e ColorEyeDropper) Render(cx *core.Scope) core.Node {
 	disabled := func() bool {
 		return is(e.Disabled) || !env.CanPickScreenColor() || picker != nil && picker.isDisabled()
 	}
-	return core.View{Class: e.Class, Style: e.Style, StyleFunc: e.StyleFunc, Disabled: disabled, Invalid: invalid, Accessible: true, Role: core.RoleButton, Label: e.Label,
+	return core.View{Class: e.Class, Style: e.Style, StyleFunc: e.StyleFunc, Disabled: disabled, Invalid: invalid, Accessible: true, Role: core.RoleButton, Label: e.Label, LabelFunc: e.LabelFunc,
 		TestID: e.TestID, OnLayout: e.OnLayout, OnFocusIn: e.OnFocusIn, OnFocusOut: e.OnFocusOut, Tooltip: e.Tooltip, Children: e.Children,
 		OnPress: func(core.PressEvent) {
 			if picking || core.Untracked(cx, disabled) {

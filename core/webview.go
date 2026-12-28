@@ -217,7 +217,7 @@ func (wn *webNode) navigationHosts(a Access) string {
 	return strings.Join(hosts, " ")
 }
 
-// narrowedOut reports whether AllowNavigation keeps wn from starting the app's own load of rawURL under c, its config narrowed: one SourceNavigable refuses, which a URL that does not parse and a file: one are. Core asks it itself, as Android does not hold the app's own loads to the config.
+// narrowedOut reports whether AllowNavigation keeps wn from starting the app's own load of rawURL under c, its config narrowed: one SourceNavigable refuses, which a URL that does not parse and a file: one are. Core asks it itself, so the app hears AccessDenied; the backends ask again.
 func (wn *webNode) narrowedOut(c *driver.WebConfig, rawURL string) bool {
 	return wn.hosts != nil && rawURL != "" && !c.SourceNavigable(rawURL)
 }
@@ -280,6 +280,7 @@ func cloneWebHeaders(headers map[string]string) map[string]string {
 func (t *Tree) mountWebView(cx *Scope, parent *node, w WebView) {
 	t.enableWebView()
 	t.webDispatch = (*Tree).dispatchWeb
+	t.webClose = (*Tree).closeWeb
 	n := t.newNode(driver.KindWeb, parent, cx)
 	t.setClasses(n, w.Class)
 	t.bindStyle(cx, n, w.Style, w.StyleFunc)
@@ -1138,6 +1139,10 @@ func (t *Tree) endDownloads(n *node) {
 		p.cleanup.Stop()
 	}
 	wn.pendingDownloads = nil
+}
+
+func (t *Tree) closeWeb(n *node) {
+	t.endEvals(n, ErrWebViewClosed)
 }
 
 // endEvals ends the Evaluates n waits for with err, in call order.

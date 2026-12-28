@@ -673,8 +673,8 @@ func TestFieldMenu(t *testing.T) {
 // TestNativePopupMenu right-clicks the area that shows the platform's own
 // context menu and chooses an item of its submenu there.
 func TestNativePopupMenu(t *testing.T) {
-	if target := nsgotest.Target(); target != "" && target != "macos" && target != "windows" && target != "linux" {
-		t.Skipf("%s has no native context menus", target)
+	if target := nsgotest.Target(); target != "" && target != "macos" && target != "windows" && target != "linux" && target != "web" {
+		t.Skipf("%s has no context menus at a point", target)
 	}
 	app := startDesktop(t)
 	open(app, "Menu")

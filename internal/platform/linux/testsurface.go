@@ -487,7 +487,7 @@ func (t *testSurface) Commit(text string) error {
 var keyvals = map[string]uint32{
 	"enter": 0xff0d, "return": 0xff0d, "escape": 0xff1b, "backspace": 0xff08, "tab": 0xff09, "space": 0x20,
 	"left": 0xff51, "up": 0xff52, "right": 0xff53, "down": 0xff54, "home": 0xff50, "end": 0xff57,
-	"pageup": 0xff55, "pagedown": 0xff56, "delete": 0xffff,
+	"pageup": 0xff55, "pagedown": 0xff56, "delete": 0xffff, "insert": gdkInsert, "printscreen": gdkPrint,
 	"shift": 0xffe1, "ctrl": 0xffe3, "control": 0xffe3, "mod": 0xffe3, "alt": 0xffe9, "option": 0xffe9,
 	"meta": 0xffeb, "super": 0xffeb, "cmd": 0xffeb,
 	"+": gdkKPAdd,
@@ -931,7 +931,10 @@ func (t *testSurface) Animating() bool {
 }
 
 func (t *testSurface) Resize(size driver.Size) error {
-	t.onLoop(func() { gtkWindowSetDefaultSize(t.w.win, int32(size.Width), int32(size.Height)) })
+	t.onLoop(func() {
+		t.w.runTasks()
+		t.w.setContentSize(size)
+	})
 	return nil
 }
 
@@ -954,6 +957,7 @@ func (t *testSurface) ChooseMenu(id uint32) error {
 			err = testhost.ErrNoMenu
 			return
 		}
+		t.w.validateMenuBar()
 		for action, r := range t.w.actionRefs {
 			if r.id == id {
 				gActionActivate(action, 0)
@@ -969,19 +973,25 @@ func (t *testSurface) ChooseMenu(id uint32) error {
 func (t *testSurface) ChooseDockMenu(id uint32) error {
 	var err error
 	t.onLoop(func() {
-		m := t.w.launcherRoot().dockMenu
+		root := t.w.launcherRoot()
+		m := root.dockMenu
 		if m == nil {
 			err = testhost.ErrNoMenu
 			return
 		}
 		for nativeID, item := range m.menu.items {
-			if item.entry.ID == id && m.choose(nativeID) {
+			if item.entry.ID == id && m.choose(root, nativeID) {
 				return
 			}
 		}
 		err = fmt.Errorf("the launcher menu has no item %d", id)
 	})
 	return err
+}
+
+// OpenLinks implements testhost.OpenLinksSurface, delivering links to the app's engine.
+func (t *testSurface) OpenLinks(links []string) {
+	t.w.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: links})
 }
 
 var _ testhost.TraySurface = (*testSurface)(nil)

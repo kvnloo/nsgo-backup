@@ -13,8 +13,7 @@ import (
 // CommandItem is a command of a Command.
 type CommandItem struct {
 	ID, Label string
-	// Description says more of it, for the app's row to draw. Queries do
-	// not match it.
+	// Description says more of it, for the app's row to draw and a screen reader to read after the Label. Queries do not match it.
 	Description string
 	// Keywords are found as its Label is, without showing.
 	Keywords []string
@@ -174,6 +173,7 @@ type Command struct {
 	OnQueryChange     func(query string)
 	OnCancel          func()
 	Label             string
+	LabelFunc         func() string
 	TestID            string
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
 	OnLayout              func(core.Bounds)
@@ -1031,14 +1031,21 @@ func (c Command) Render(cx *core.Scope) core.Node {
 			bar = append(bar, c.SearchPrefix)
 		}
 		label, labelFunc := c.SearchLabel, c.SearchLabelFunc
-		if labelFunc != nil {
+		switch {
+		case labelFunc != nil:
 			read := labelFunc
 			label = ""
 			labelFunc = func() string {
-				return cmp.Or(read(), c.Label)
+				if s := read(); s != "" {
+					return s
+				}
+				if c.LabelFunc != nil {
+					return c.LabelFunc()
+				}
+				return c.Label
 			}
-		} else if label == "" {
-			label = c.Label
+		case label == "":
+			label, labelFunc = c.Label, c.LabelFunc
 		}
 		bar = append(bar, drawnField(c.SearchField, core.Input{Ref: field, Value: query, Placeholder: c.Placeholder, PlaceholderFunc: c.PlaceholderFunc, AutoFocus: c.AutoFocus, Label: label, LabelFunc: labelFunc,
 			ActiveDescendantFunc: p.activeDescendant, Controls: []*core.Ref{p.listboxRef},
@@ -1070,7 +1077,7 @@ func (c Command) Render(cx *core.Scope) core.Node {
 		Row:                   p.row,
 		ViewabilityConfig:     core.ViewabilityConfig{ItemVisiblePercentThreshold: listInView},
 		OnViewableItemsChange: p.viewable}
-	children = append(children, core.Scroll{Ref: p.listboxRef, Role: core.RoleListbox, Label: c.Label, Busy: c.Loading, Class: c.ListClass,
+	children = append(children, core.Scroll{Ref: p.listboxRef, Role: core.RoleListbox, Label: c.Label, LabelFunc: c.LabelFunc, Busy: c.Loading, Class: c.ListClass,
 		Style: core.Style{FlexShrink: core.Shrink(1), MinHeight: core.Pt(0)}.Merge(c.ListStyle),
 		StyleFunc: func() core.Style {
 			if len(p.shown.Get().rows) == 0 {
@@ -1186,6 +1193,7 @@ func (p *palette) itemRow(cx *core.Scope, r core.ListRow, row *core.Memo[command
 	disabled := core.NewMemo(cx, func() bool { it, _ := item(); return it.Disabled })
 	checked := core.NewMemo(cx, func() bool { it, _ := item(); return it.Checked })
 	label := core.NewMemo(cx, func() string { it, _ := item(); return it.Label })
+	description := core.NewMemo(cx, func() string { it, _ := item(); return it.Description })
 	highlighted := core.NewMemo(cx, func() bool { i := index(); return i >= 0 && p.lit[i%listLit].Get() == i })
 	me := new(core.Ref)
 	regItem := -1
@@ -1245,7 +1253,7 @@ func (p *palette) itemRow(cx *core.Scope, r core.ListRow, row *core.Memo[command
 	default:
 		content = core.Text{ContentFunc: label.Get}
 	}
-	return core.View{Ref: me, Role: core.RoleOption, NoFocus: true, Disabled: disabled.Get, Checked: checked.Get, LabelFunc: label.Get,
+	return core.View{Ref: me, Role: core.RoleOption, NoFocus: true, Disabled: disabled.Get, Checked: checked.Get, LabelFunc: label.Get, AccessibilityDescriptionFunc: description.Get,
 		PartStates: func() core.PartStates { return core.PartStates{Focused: highlighted.Get()} },
 		Class:      c.ItemClass, Style: c.ItemStyle, StyleFunc: c.ItemStyleFunc,
 		OnMouseMove: func(e core.MouseEvent) {

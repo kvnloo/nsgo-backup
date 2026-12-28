@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "Apples, $1.20 a kilo", Children: []core.Node
 - `AccessibilityValue` はスライダーの数値などの値を伝えます。
 - `AccessibilityOrientation` は縦のスライダーのように、コントロールの向きを伝えます。`base.Slider` が設定します。
 - `Checked`、`Selected`、`Expanded`、`Busy`、`Invalid` はコントロールの状態を伝えます。
+- `AccessibilityCurrent` はページネーションのページやウィザードのステップなど、一連の項目の中で現在の項目を示します。`base.Pagination`、`base.Link`、`ui.Breadcrumbs`、`ui.Stepper` が設定します。
 
 ## 見えるラベル
 

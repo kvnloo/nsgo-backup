@@ -382,6 +382,7 @@ func scrollLimits(n objc.ID) (start, end apple.CGPoint) {
 
 // pullBackResizedScrolls runs once the batch's scroll commands and the current layout animation step have placed the viewport and its content.
 func (s *surface) pullBackResizedScrolls() {
+	s.followKeyboardRoom()
 	resized := len(s.resizedScrolls) > 0
 	for _, v := range s.resizedScrolls {
 		if s.viewOf(v.id) != v || (v.sc != nil && v.sc.follow.Active()) {
@@ -752,7 +753,8 @@ func scrollTapReceives(self objc.ID, cmd objc.SEL, r, touch objc.ID) bool {
 	return !onInput(under, self)
 }
 
-// onInput reports whether view is in a text field inside scroll.
+// onInput reports whether view is in a text field, looking no further than
+// scroll unless it is 0.
 func onInput(view, scroll objc.ID) bool {
 	for p := view; p != 0 && p != scroll; p = p.Send(selSuperview) {
 		if v := views[p]; v != nil && v.input != nil {
@@ -762,8 +764,8 @@ func onInput(view, scroll objc.ID) bool {
 	return false
 }
 
-// handlesTouches reports whether view or a view around it inside scroll
-// takes presses.
+// handlesTouches reports whether view or a view around it takes presses,
+// looking no further than scroll unless it is 0.
 func handlesTouches(view, scroll objc.ID) bool {
 	for p := view; p != 0 && p != scroll; p = p.Send(selSuperview) {
 		if v := views[p]; v != nil && (v.events.Has(driver.EventPress) || v.events.Has(driver.EventLongPress) ||

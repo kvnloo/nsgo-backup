@@ -141,25 +141,30 @@ func (w *window) originalVirtualKey(vk, lParam uintptr) uintptr {
 	return vk
 }
 
-// focusOnTyping gives the focus to the field that takes typed text (driver.MountItem.Field) as a key message starts some while nothing has it, and reports whether the input method took the key there. Else the message goes on, and its character to the field.
+// focusOnTyping, for a key that nextMessage did not see in the queue, as in a host's own message loop, gives the focus to the field that takes typed text (driver.MountItem.Field) as a key message starts some while nothing has it, and reports whether the input method took the key there. Else the message goes on, and its character to the field.
 func (w *window) focusOnTyping(vk, lParam uintptr) bool {
-	return w.tryFocusOnTyping(vk, lParam, true)
+	v := w.typingField(vk, lParam)
+	if v == nil {
+		return false
+	}
+	w.setFocus(v.field)
+	return vk != processKey && tsfKeyDown(w.originalVirtualKey(vk, lParam), lParam)
 }
 
-func (w *window) tryFocusOnTyping(vk, lParam uintptr, offerTSF bool) bool {
+// typingField returns the view of the field that a key message starts typing into while nothing has the focus, nil when it starts none.
+func (w *window) typingField(vk, lParam uintptr) *view {
 	v := w.view(w.typing)
 	realVK := w.originalVirtualKey(vk, lParam)
 	if v == nil || v.field == nil || realVK == processKey || repeated(lParam) || w.editing() || w.focusedView() != nil || w.alert != nil || !w.focusableView(v) {
-		return false
+		return nil
 	}
 	name, _ := heldName(realVK)
 	mods := keyMessageModifiers(lParam)
 	mods.AltGraph = mods.Control && mods.Alt && !mods.Platform && altGraphTypes(realVK, lParam)
 	if !driver.KeyTypes(name, positionOfKey(realVK, lParam), mods, false) {
-		return false
+		return nil
 	}
-	w.setFocus(v.field)
-	return offerTSF && vk != processKey && tsfKeyDown(realVK, lParam)
+	return v
 }
 
 // controlKey presses the focused pressable stop on Return or Space, once per physical press, after the keymap has had the key. A focusable view without press handlers leaves the key alone.

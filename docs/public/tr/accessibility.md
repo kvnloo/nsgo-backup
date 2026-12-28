@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "Apples, $1.20 a kilo", Children: []core.Node
 - `AccessibilityValue`, bir kaydırıcının sayısı gibi bir değer verir.
 - `AccessibilityOrientation`, dikey bir kaydırıcı gibi bir denetimin yönünü söyler; `base.Slider` bunu ayarlar.
 - `Checked`, `Selected`, `Expanded`, `Busy` ve `Invalid` bir denetimin durumunu bildirir.
+- `AccessibilityCurrent`, sayfalamanın sayfası veya bir sihirbazın adımı gibi bir kümedeki geçerli öğeyi işaretler; `base.Pagination`, `base.Link`, `ui.Breadcrumbs` ve `ui.Stepper` bunu ayarlar.
 
 ## Görünür etiketler
 

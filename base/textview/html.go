@@ -195,7 +195,7 @@ type htmlReader struct {
 }
 
 func newHTMLReader(ext []Extension) *htmlReader {
-	return &htmlReader{ext: ext, slugs: slugs{}}
+	return &htmlReader{ext: ext}
 }
 
 // flow is the blocks being read, and the run of inline content after the

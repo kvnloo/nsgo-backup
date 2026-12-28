@@ -33,10 +33,13 @@ func TestViewSampleCountFallbackWithoutMSAA4x(t *testing.T) {
 		name        string
 		reqSamples  int
 		msaa4x      bool
+		surface     int // GPUEvent.SurfaceSamples
 		wantSamples int
 	}{
 		{name: "4x_without_msaa_falls_back_to_1", reqSamples: 4, msaa4x: false, wantSamples: 1},
 		{name: "4x_with_msaa_stays_4", reqSamples: 4, msaa4x: true, wantSamples: 4},
+		{name: "4x_on_a_surface_of_4_stays_4", reqSamples: 4, msaa4x: true, surface: 4, wantSamples: 4},
+		{name: "4x_on_a_surface_of_1_gives_1", reqSamples: 4, msaa4x: true, surface: 1, wantSamples: 1},
 		{name: "1x_without_msaa_stays_1", reqSamples: 1, msaa4x: false, wantSamples: 1},
 		{name: "0_defaults_to_1", reqSamples: 0, msaa4x: true, wantSamples: 1},
 		{name: "2x_with_msaa_gives_1", reqSamples: 2, msaa4x: true, wantSamples: 1},
@@ -73,6 +76,7 @@ func TestViewSampleCountFallbackWithoutMSAA4x(t *testing.T) {
 				Height:            64,
 				SurfaceFormat:     driver.GPUFormatRGBA8Unorm,
 				SurfaceColorSpace: driver.GPUColorSpaceSRGB,
+				SurfaceSamples:    tc.surface,
 				Limits:            driver.DefaultGPULimits(),
 				Features: driver.GPUFeatures{
 					MSAA4x:       tc.msaa4x,

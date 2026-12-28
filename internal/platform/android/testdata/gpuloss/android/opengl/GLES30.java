@@ -134,11 +134,23 @@ public final class GLES30 {
     public static final int GL_COPY_WRITE_BUFFER = 0x8F37;
     public static final int GL_MAP_READ_BIT = 0x0001;
     public static final int GL_NONE = 0;
+    public static final int GL_NO_ERROR = 0;
+    public static final int GL_OUT_OF_MEMORY = 0x0505;
+    public static final int GL_STENCIL_ATTACHMENT = 0x8D20;
     public static final int GL_DEPTH_BUFFER_BIT = 0x0100;
     public static final int GL_STENCIL_BUFFER_BIT = 0x0400;
     public static final int GL_COLOR_BUFFER_BIT = 0x4000;
 
     private static int nextHandle = 1;
+    /** The storage of each live multisampled renderbuffer, as "4x 8058 64x64". */
+    public static final java.util.TreeMap<Integer, String> renderbuffers = new java.util.TreeMap<>();
+    /** Wider storage runs out of memory. */
+    public static int maxRenderbufferSize = 4096;
+    public static int maxSamples = 4;
+    /** Whether the window's framebuffer refuses copies, as one of another format does. */
+    public static boolean failWindowBlits;
+    public static int storageCalls, windowBlits;
+    private static int renderbuffer, readFramebuffer, drawFramebuffer, error;
     public static int createProgramCount;
     public static int linkProgramCount;
     public static int genTexturesCount;
@@ -183,15 +195,23 @@ public final class GLES30 {
     public static void glBindBuffer(int target, int id) {}
     public static void glBindBufferBase(int target, int idx, int id) {}
     public static void glBindBufferRange(int target, int idx, int id, int off, int size) {}
-    public static void glBindFramebuffer(int target, int id) {}
-    public static void glBindRenderbuffer(int target, int id) {}
+    public static void glBindFramebuffer(int target, int id) {
+        if (target != GL_DRAW_FRAMEBUFFER) readFramebuffer = id;
+        if (target != GL_READ_FRAMEBUFFER) drawFramebuffer = id;
+    }
+    public static void glBindRenderbuffer(int target, int id) { renderbuffer = id; }
     public static void glBindSampler(int unit, int id) {}
     public static void glBindTexture(int target, int id) {}
     public static void glBindVertexArray(int id) {}
     public static void glBlendColor(float r, float g, float b, float a) {}
     public static void glBlendEquationSeparate(int a, int b) {}
     public static void glBlendFuncSeparate(int a, int b, int c, int d) {}
-    public static void glBlitFramebuffer(int a, int b, int c, int d, int e, int f, int g, int h, int mask, int filter) {}
+    public static void glBlitFramebuffer(int a, int b, int c, int d, int e, int f, int g, int h, int mask, int filter) {
+        if (drawFramebuffer == 0) {
+            windowBlits++;
+            if (failWindowBlits) error = 0x0502; // GL_INVALID_OPERATION
+        }
+    }
     public static void glBufferData(int target, int size, Buffer data, int usage) {}
     public static void glBufferSubData(int target, int off, int size, Buffer data) {}
     public static int glCheckFramebufferStatus(int target) { return GL_FRAMEBUFFER_COMPLETE; }
@@ -211,7 +231,7 @@ public final class GLES30 {
     public static void glDeleteBuffers(int n, int[] ids, int off) {}
     public static void glDeleteFramebuffers(int n, int[] ids, int off) {}
     public static void glDeleteProgram(int id) {}
-    public static void glDeleteRenderbuffers(int n, int[] ids, int off) {}
+    public static void glDeleteRenderbuffers(int n, int[] ids, int off) { for (int i = 0; i < n; i++) renderbuffers.remove(ids[off + i]); }
     public static void glDeleteSamplers(int n, int[] ids, int off) {}
     public static void glDeleteShader(int id) {}
     public static void glDeleteTextures(int n, int[] ids, int off) {}
@@ -253,7 +273,7 @@ public final class GLES30 {
             case GL_MAX_UNIFORM_BLOCK_SIZE: out[off] = 16384; break;
             case GL_MAX_VERTEX_ATTRIBS: out[off] = 16; break;
             case GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT: out[off] = 256; break;
-            case GL_MAX_SAMPLES: out[off] = 4; break;
+            case GL_MAX_SAMPLES: out[off] = maxSamples; break;
             default: out[off] = 1; break;
         }
     }
@@ -276,7 +296,20 @@ public final class GLES30 {
         byte[] px = levels.get(attached);
         if (px != null) ((java.nio.ByteBuffer) dst).put(px);
     }
-    public static void glRenderbufferStorageMultisample(int t, int s, int f, int w, int h) {}
+    public static void glRenderbufferStorageMultisample(int t, int s, int f, int w, int h) {
+        storageCalls++;
+        if (w > maxRenderbufferSize) {
+            error = GL_OUT_OF_MEMORY;
+            return;
+        }
+        renderbuffers.put(renderbuffer, s + "x " + Integer.toHexString(f) + " " + w + "x" + h);
+    }
+    public static void glInvalidateFramebuffer(int target, int n, int[] attachments, int off) {}
+    public static int glGetError() {
+        int e = error;
+        error = GL_NO_ERROR;
+        return e;
+    }
     public static void glSamplerParameterf(int s, int p, float v) {}
     public static void glSamplerParameteri(int s, int p, int v) {}
     public static void glScissor(int x, int y, int w, int h) {}

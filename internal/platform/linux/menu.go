@@ -58,9 +58,15 @@ func (w *window) restoreMenuFocus() {
 			break
 		}
 	}
-	if top != 0 {
-		gtkWindowSetFocus(top, target)
+	if top == 0 {
+		return
 	}
+	// A one-line entry keeps its caret and selection, which GTK would change to all of its text.
+	if v := w.editorWith(target); v != nil && v.textView == 0 {
+		gtkEntryGrabFocusWithoutSelecting(v.entry)
+		return
+	}
+	gtkWindowSetFocus(top, target)
 }
 
 // menuPopupKey follows Alt alone, F10 and top-level mnemonics in a window with no bar. Other Alt chords, including the window manager's, keep their keys.
@@ -92,9 +98,10 @@ func (w *window) menuPopupKey(keyval, state uint32, pressed, repeat bool) bool {
 			return false
 		}
 		key := unicode.ToLower(rune(gdkKeyvalToUnicode(keyval)))
+		var edits *menutext.EditState
 		for i := range c.menu {
 			e := &c.menu[i]
-			if e.Separator || e.Disabled || !shown(e) || menutext.Mnemonic(menutext.Label(w.language, e, "")) != key || key == 0 {
+			if e.Separator || e.Disabled || !shown(e) || len(e.Items) == 0 && menutext.IsEditingRole(e.Role) && !w.validEditingRole(&edits, e.Role, e.ID != 0) || menutext.Mnemonic(menutext.Label(w.language, e, "")) != key || key == 0 {
 				continue
 			}
 			if !repeat {
@@ -110,8 +117,22 @@ func (w *window) menuPopupKey(keyval, state uint32, pressed, repeat bool) bool {
 	return false
 }
 
-// showMenuBar shows the application menu as a GTK menu bar over the surface, unless the title bar is hidden, the window is full screen or transparent, or an auto-hiding bar is not revealed. A bar already shown is updated in place: its GMenu models and GSimpleActionGroup stay, and only the items that changed are replaced, so setting the menu again (such as checking an item) neither flashes the bar nor closes a menu the user has open.
+// showMenuBar shows the application menu as a GTK menu bar over the surface, unless the title bar is hidden, the window is full screen or transparent, or an auto-hiding bar is not revealed. Adding or removing the bar keeps the content's size.
 func (w *window) showMenuBar() {
+	if !w.ownWindow() || w.closing.Load() || (!w.started && !w.limits.holdContent && !w.fixedContent()) {
+		w.syncMenuBar()
+		return
+	}
+	hadBar := w.menuBar != 0
+	size := w.restoredContent()
+	w.syncMenuBar()
+	if (w.menuBar != 0) != hadBar && size.Width > 0 && size.Height > 0 {
+		w.setContentSize(size)
+	}
+}
+
+// syncMenuBar updates the GTK menu bar widget in place: its GMenu models and GSimpleActionGroup stay, and only the items that changed are replaced, so setting the menu again (such as checking an item) neither flashes the bar nor closes a menu the user has open.
+func (w *window) syncMenuBar() {
 	if w.popover != 0 && w.popoverID == 0 {
 		gtkPopoverPopdown(w.popover)
 	}
@@ -127,6 +148,10 @@ func (w *window) showMenuBar() {
 		w.menuTree = next
 		// GTK makes rows for inserted items as the model changes; their icons need showing as the first ones did.
 		showMenuIcons(w.menuBar)
+		w.watchBarMenus()
+		if w.barMenuOpen() {
+			w.validateMenuBar()
+		}
 		return
 	}
 	w.clearMenuBar()
@@ -149,10 +174,11 @@ func (w *window) showMenuBar() {
 		return
 	}
 	showMenuIcons(bar)
-	gtkWidgetSetHalign(bar, 1) // start
 	gtkBoxPrepend(w.box, bar)
 	gtkWidgetSetVisible(bar, 1)
 	w.menuBar = bar
+	w.watchBarMenus()
+	w.setBarFocus(false)
 }
 
 // menuIconLook names what a menu icon's pixels depend on besides the icon: their size in pixels and, for a template icon, the appearance it is tinted for.
@@ -163,12 +189,15 @@ func (w *window) menuIconLook() gtkMenuIconLook {
 // clearMenuBar removes the application menu bar and releases its GMenu models, actions and action group.
 func (w *window) clearMenuBar() {
 	if w.menuBar != 0 {
+		if w.popover == 0 {
+			w.restoreMenuFocus()
+		}
 		// Unparenting drops the bar's only reference.
 		gtkWidgetSetVisible(w.menuBar, 0)
 		if w.box != 0 {
 			gtkBoxRemove(w.box, w.menuBar)
 		}
-		w.menuBar = 0
+		w.menuBar, w.pointerTitle, w.titlesHeld = 0, 0, false
 	}
 	if len(w.menuTree) > 0 {
 		releaseGTKMenuTree(gtkMenuBarOps{w}, w.menuTree)
@@ -351,11 +380,12 @@ func (w *window) appendSubmenuItem(menu uintptr, label string, icon driver.MenuI
 // buildItem returns a GMenuItem of e with an action when it has one.
 func (w *window) buildItem(e *driver.MenuEntry) uintptr {
 	label := menuLabel(menutext.Label(w.language, e, ""))
+	disabled := e.Disabled || menutext.IsEditingRole(e.Role) && !w.validEditingRole(&w.building.edits, e.Role, e.ID != 0)
 	action := ""
 	if e.ID != 0 {
-		action = w.addAction(e.ID, e.Role, e.Disabled, e.Checkable, e.Checked, e.Radio)
+		action = w.addAction(e.ID, e.Role, disabled, e.Checkable, e.Checked, e.Radio)
 	} else if e.Role != driver.MenuRoleNone {
-		action = w.addAction(0, e.Role, e.Disabled, false, false, false)
+		action = w.addAction(0, e.Role, disabled, false, false, false)
 	}
 	var item uintptr
 	if action == "" {
@@ -478,6 +508,7 @@ func menuActivateCallback(action, parameter, data uintptr) {
 		return
 	}
 	if ref, ok := w.actionRefs[action]; ok {
+		w.restoreMenuFocus()
 		w.menuChosen(ref)
 	} else if ref, ok := w.popupRefs[action]; ok {
 		w.restoreMenuFocus()

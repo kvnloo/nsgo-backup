@@ -40,9 +40,11 @@ final class KeyEvent {
         KEYCODE_PAGE_UP = 92, KEYCODE_PAGE_DOWN = 93, KEYCODE_ESCAPE = 111, KEYCODE_FORWARD_DEL = 112, KEYCODE_MOVE_HOME = 122,
         KEYCODE_MOVE_END = 123, KEYCODE_INSERT = 124, KEYCODE_F1 = 131, KEYCODE_F12 = 142, KEYCODE_NUMPAD_0 = 144, KEYCODE_NUMPAD_9 = 153,
         KEYCODE_NUMPAD_ENTER = 160;
-    final int code;
-    KeyEvent(int code) { this.code = code; }
+    final int code, scan;
+    KeyEvent(int code) { this(code, 0); }
+    KeyEvent(int code, int scan) { this.code = code; this.scan = scan; }
     int getKeyCode() { return code; }
+    int getScanCode() { return scan; }
     boolean isCtrlPressed() { return true; }
     boolean isAltPressed() { return false; }
     boolean isShiftPressed() { return true; }
@@ -64,6 +66,12 @@ public final class KeyNamesCheck {
         check(KeyEvent.KEYCODE_0, "0"); // French "à"
         check(KeyEvent.KEYCODE_COMMA, "\u0431", ",");
         check(KeyEvent.KEYCODE_SLASH, ".");
+        check(326, "f13");
+        check(337, "f24");
+        java.util.List<String> scanF13 = Arrays.asList(names(new KeyEvent(0, 183)));
+        if (!scanF13.contains("mod+shift+f13")) throw new AssertionError("scan 183 = " + scanF13);
+        java.util.List<String> scanF24 = Arrays.asList(names(new KeyEvent(0, 194)));
+        if (!scanF24.contains("mod+shift+f24")) throw new AssertionError("scan 194 = " + scanF24);
         System.out.println("ok");
     }
 }

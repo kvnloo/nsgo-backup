@@ -959,6 +959,7 @@ Window OverlayEnd
 Window Tree
 Window node
 Window.Close Tree.id
+Window.Focused Tree.root
 Window.Frame Tree.root
 Window.Mount Func
 Window.Mount Node
@@ -980,6 +981,7 @@ Window.endsApp Tree.closed
 Window.endsApp Tree.id
 Window.endsApp Tree.rt
 Window.endsApp Tree.window
+Window.gone Tree.SetWindowFocused
 Window.gone Tree.closed
 Window.gone Tree.id
 Window.gone Tree.rt
@@ -2264,6 +2266,7 @@ node.layoutRounds node.lstate
 node.layoutStyle accessoryNode.width
 node.layoutStyle hoistNode.fixed
 node.layoutStyle hoistNode.held
+node.layoutStyle hoistNode.heldWidth
 node.layoutStyle node
 node.layoutStyle node.covered
 node.layoutStyle node.headerView
@@ -2393,6 +2396,7 @@ node.Measure nativeNode.size
 node.resizeMode resolveMode
 
 reconciler -> services
+IOSSpanProps MenuItem
 IOSViewProps MenuItem
 Image.mountIn Tree.mountImage
 Modal TransitionShader
@@ -2479,6 +2483,7 @@ Tree.baselineDescent emNode.descentAt
 Tree.baselineDescent nativeNode.symbol
 Tree.baselineDescent symbolNode.descentAt
 Tree.childrenChanged Tree.queuePeerParent
+Tree.clearTextSpans Tree.forgetSpanMenus
 Tree.commit Tree.Graph
 Tree.commit Tree.emitOrientation
 Tree.commit Tree.markShaderInputs
@@ -2554,6 +2559,10 @@ Tree.inputSourced Tree.selectInputSource
 Tree.mount devState.component
 Tree.mountDevOverlay devSurface
 Tree.mountModal Tree.navShader
+Tree.mountText Tree.forgetSpanMenus
+Tree.mountText Tree.resolveSpanMenu
+Tree.mountText sameMenuExact
+Tree.mountView Tree.bindViewContextMenu
 Tree.mountView Tree.bindViewMenu
 Tree.pressLabel nativeNode.component
 Tree.resolveNode Tree.inheritSymbol
@@ -2567,6 +2576,7 @@ Tree.resolveNode emNode.fontSize
 Tree.resolveNode iconNode.color
 Tree.resolveNode iconNode.fontSize
 Tree.resolveNode nativeNode.symbol
+Tree.resolveNode sameSpanMenusExact
 Tree.restyle Tree.queuePeerSiblings
 Tree.restyleGroup Tree.queuePeerSiblings
 Tree.setImage alphaThreshold
@@ -2574,6 +2584,7 @@ Tree.setImage cloneImageSource
 Tree.setImage imageNode
 Tree.setImage imageNode.config
 Tree.setImage naturalOf
+Tree.setTextSpans Tree.resolveSpanMenu
 Tree.sizeCanvases canvasNode.size
 Tree.syncInputFocusHandlers Tree.selectInputSource
 Tree.takeView takeViewMenu
@@ -2617,3 +2628,4 @@ nodeExtra videoNode
 nodeExtra viewMenu
 nodeExtra webNode
 replacingTwins Uniforms
+spanNode MenuItem

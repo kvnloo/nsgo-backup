@@ -591,6 +591,12 @@ func (t *Tree) updateTooltipDescriptions() {
 					}
 				}
 			}
+			// The touches above queued their anchors again, for what is up to date now.
+			for _, anchor := range t.dirtyTooltips {
+				if anchor.tip != nil {
+					anchor.tip.dirty = false
+				}
+			}
 			clear(t.dirtyTooltips)
 			t.dirtyTooltips = t.dirtyTooltips[:0]
 			if len(t.tooltips) > 128 {

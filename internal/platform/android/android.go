@@ -180,6 +180,10 @@ const (
 	msgDecodersReply = 57
 	// msgGPUFrameDone answers the done token of an extGPUFrame, a u64, once the GPU has finished the frame or the runtime dropped it, where the runtime negotiated featGPUFrameDone (gpu_runtime.go, GpuView.java).
 	msgGPUFrameDone = 58
+	// msgClipboardReply answers an extClipboard clipboardSet that asked for its outcome (flag bit 2): surface, request count and error ("" when written; clipboard.go, Clipboard.java).
+	msgClipboardReply = 59
+	// msgSystemProxyReply answers extSystemProxy: its request ID, an error ("" for none), then the proxies' URLs in the order to try them (systemproxy.go).
+	msgSystemProxyReply = 60
 )
 
 // Extended Go-to-Java message kinds, the sub-kind byte of a msgExtended message, kept in sync with Protocol.java's EXT_* constants (TestJavaExtendedKindsMatchGo). Each is extName = n, with n from 1 up: 0 is never a kind, so a msgExtended message whose sub-kind was left out is refused rather than read as one.
@@ -240,6 +244,8 @@ const (
 	extImageDecode = 31
 	// extDecoders asks the runtime for MediaCodecList's decoders and the types ImageDecoder reads (Decoders.java) for core.CanPlayMedia, core.MediaDecoders and core.NativeRuntime: request ID, answered by msgDecodersReply (mediasupport.go).
 	extDecoders = 32
+	// extSystemProxy asks the runtime's ProxySelector (SystemProxy.java) for the proxies of a URL for package systemproxy: request ID and URL, answered by msgSystemProxyReply (systemproxy.go).
+	extSystemProxy = 33
 	// extDownload carries a process-wide background download command as JSON, which NsgoEngine hands to BackgroundDownloadService.
 	extDownload = 5
 	// extGPUFrame submits an off-commit 3D GPU frame to GpuView.java, gpu.go's encoding.
@@ -360,13 +366,17 @@ type surface struct {
 	imageStillCap         atomic.Bool
 	imageFileCap          atomic.Bool
 	// alertInputCap is set once the runtime's environment says it reads an alert's text field (capAlertInput).
-	alertInputCap       atomic.Bool
-	deviceCredentialCap atomic.Bool
-	headerSearchCap     atomic.Bool
-	purchasesCap        atomic.Bool
-	purchasePendingMu   sync.Mutex
-	purchasePending     [][]byte
-	nowPlaying          nowPlayingState
+	alertInputCap           atomic.Bool
+	clipboardWriteResultCap atomic.Bool
+	accessibilityCurrentCap atomic.Bool
+	treeOrderCap            atomic.Bool
+	canvasTextLanguageCap   atomic.Bool
+	deviceCredentialCap     atomic.Bool
+	headerSearchCap         atomic.Bool
+	purchasesCap            atomic.Bool
+	purchasePendingMu       sync.Mutex
+	purchasePending         [][]byte
+	nowPlaying              nowPlayingState
 	// perf measures the surface when an app or test asks (-fps).
 	perf *performance
 
@@ -537,6 +547,7 @@ func connect(opts Options) *surface {
 	videoFrames.surface.Store(s)
 	imageDecodes.surface.Store(s)
 	decoderLists.surface.Store(s)
+	systemProxies.surface.Store(s)
 	driver.ConnectDownloads(func(command driver.DownloadCommand) error {
 		msg := marshalDownloadCommandJSON(command)
 		err := s.sendExtended(extDownload, func(w *writer) { w.buf = append(w.buf, msg...) })
@@ -722,8 +733,12 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 		case msgPerfFrame:
 			s.perfFrame(&r)
 		case msgResize:
-			size, g, env := readResize(&r)
+			size, g, env, eighth := readResizeEighth(&r)
 			if env != nil {
+				s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
+				s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
+				s.treeOrderCap.Store(env.TreeOrder)
+				s.canvasTextLanguageCap.Store(eighth&capCanvasTextLanguage != 0)
 				env.Battery = readBattery()
 				fillDeviceHints(env)
 			}
@@ -861,6 +876,13 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			sixth := readSixthCapabilities(&r)
 			seventh := readSeventhCapabilities(&r)
 			readEnvironmentAppearance(&r, &env)
+			eighth := readEighthCapabilities(&r)
+			env.ClipboardWriteResult = clipboardWriteResultSupported(third, eighth)
+			env.TreeOrder = eighth&capTreeOrder != 0
+			s.clipboardWriteResultCap.Store(env.ClipboardWriteResult)
+			s.accessibilityCurrentCap.Store(eighth&capAccessibilityCurrent != 0)
+			s.treeOrderCap.Store(env.TreeOrder)
+			s.canvasTextLanguageCap.Store(eighth&capCanvasTextLanguage != 0)
 			s.webSubresources.Store(fifth&capWebSubresources != 0)
 			env.WebViewCapabilities.RestrictSubresources = fifth&capWebSubresources != 0
 			s.webSnapshots.Store(fifth&capWebSnapshot != 0)
@@ -1003,12 +1025,17 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			deliverImageDecode(payload)
 		case msgDecodersReply:
 			deliverDecoders(payload)
+		case msgSystemProxyReply:
+			deliverSystemProxy(payload)
 		case msgAssetPacks:
 			playPacks.report(payload)
 		case msgGPUEvent:
 			s.gpuEvent(&r)
 		case msgGPUFrameDone:
 			s.gpuFrames.complete(r.u64())
+		case msgClipboardReply:
+			from, ev := readClipboardReply(&r)
+			s.dispatchTo(from, ev)
 		case msgAudioOutputReport:
 			if fn, ok := andAudioOutReport.Get(); ok {
 				fn(s, &r)
@@ -1400,7 +1427,7 @@ func (s *surface) prepare(owner uint32, t *driver.AttributedText) preparedText {
 		p.attachments = append(p.attachments, a.Size)
 	}
 	bp := s.getTextKeyBuf()
-	w := writer{(*bp)[:0]}
+	w := writer{buf: (*bp)[:0]}
 	writeTextPrepare(&w, t, owner)
 	*bp = w.buf
 
@@ -1515,14 +1542,14 @@ func parseMeasureSize(data []byte) (driver.Size, bool) {
 }
 
 func encodePrepareOpBody(id uint32, key string) []byte {
-	w := writer{make([]byte, 0, 4+len(key))}
+	w := writer{buf: make([]byte, 0, 4+len(key))}
 	w.u32(id)
 	w.buf = append(w.buf, key...)
 	return w.buf
 }
 
 func encodeMeasureOpBody(id uint32, maxWidth driver.Points, owner uint32) []byte {
-	w := writer{make([]byte, 0, 12)}
+	w := writer{buf: make([]byte, 0, 12)}
 	w.u32(id)
 	w.points(maxWidth)
 	w.u32(owner)
@@ -1530,7 +1557,7 @@ func encodeMeasureOpBody(id uint32, maxWidth driver.Points, owner uint32) []byte
 }
 
 func encodeLayoutOpBody(prepID, layoutID uint32, width driver.Points, owner uint32) []byte {
-	w := writer{make([]byte, 0, 16)}
+	w := writer{buf: make([]byte, 0, 16)}
 	w.u32(prepID)
 	w.u32(layoutID)
 	w.points(width)
@@ -1539,7 +1566,7 @@ func encodeLayoutOpBody(prepID, layoutID uint32, width driver.Points, owner uint
 }
 
 func encodeLayoutLinesOpBody(layoutID, owner uint32) []byte {
-	w := writer{make([]byte, 0, 8)}
+	w := writer{buf: make([]byte, 0, 8)}
 	w.u32(layoutID)
 	w.u32(owner)
 	return w.buf
@@ -2137,6 +2164,10 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 	b = s.withoutUpdateChecks(v.id, withoutDesktopItems(b))
 	if wh := webViews.Load(); wh != nil {
 		b = wh.withoutCookies(s, v.id, b)
+		if v.webs == nil {
+			v.webs = map[driver.NodeID]*driver.WebConfig{}
+		}
+		b = filterWebHosts(v.webs, b, func(ev driver.Event) { s.dispatchTo(v.id, ev) })
 	}
 	if fn, ok := andCameras.Get(); ok {
 		b = fn(s, v.id, b)
@@ -2147,7 +2178,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 		b = fn(s, v.id, b)
 	}
 	// A runtime that reads extClipboard takes every text write and clear through it, so text writes keep their order among themselves. An image, items or files write stays in the batch, and as each write replaces the clipboard, the commit's last write decides what it holds: when that is text after another kind, the extClipboard messages go after the batch, else before it.
-	clipboardExt := s.protocolFeatures.Load()&featClipboard != 0
+	clipboardExt := s.protocolFeatures.Load()&featClipboard != 0 || s.clipboardWriteResultCap.Load()
 	var clipboardAfter []driver.MountItem
 	if clipboardExt {
 		otherWrite, textLast := false, false
@@ -2172,6 +2203,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 	popupMenuCap := s.protocolFeatures.Load()&featPopupMenu != 0
 	commitCompositionCap := s.protocolFeatures.Load()&featCommitComposition != 0
 	clearTextSelectionCap := s.protocolFeatures.Load()&featClearTextSelection != 0
+	treeOrderCap := s.treeOrderCap.Load()
 	outsideBatch := func(it driver.MountItem) bool {
 		return it.Kind == driver.ItemRevealFile || it.Kind == driver.ItemTrashFile ||
 			it.Kind == driver.ItemOpenDirectory || it.Kind == driver.ItemReleaseDirectory ||
@@ -2185,6 +2217,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 			it.Kind == driver.ItemEditCommand && !editCommandCap ||
 			it.Kind == driver.ItemPopupMenu && !popupMenuCap ||
 			it.Kind == driver.ItemCommitComposition && !commitCompositionCap ||
+			it.Kind == driver.ItemTreeOrder && !treeOrderCap ||
 			it.Kind == driver.ItemImageInfo || it.Kind == driver.ItemImageCacheLimit ||
 			it.Kind == driver.ItemClearClipboard || it.Kind == driver.ItemSetClipboard && clipboardExt ||
 			it.Kind == driver.ItemShowNotification && notifyImgExt && hasNotificationImages(it.Notification()) ||
@@ -2246,7 +2279,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 				if clipboardAfter != nil {
 					clipboardAfter = append(clipboardAfter, it)
 				} else if clipboardExt {
-					s.sendClipboardItem(it)
+					s.sendClipboardItem(v.id, it)
 				}
 			case driver.ItemTrimMemory:
 				imageload.Trim()
@@ -2316,7 +2349,8 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 		err := s.sendBatch(frames, func(w *writer) {
 			w.u32(v.id)
 			feats := s.protocolFeatures.Load()
-			encodeBatchWithClipPath(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
+			w.audioMicros = feats&featAudioMicros != 0
+			encodeBatchWithCanvasTextLanguage(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.canvasTextLanguageCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
 		})
 		if err != nil {
 			sendErr = err
@@ -2336,7 +2370,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 		first, requests, nativeItems, frames, canvasesMap = false, nil, nil, nil, nil
 	}
 	for i := range clipboardAfter {
-		s.sendClipboardItem(clipboardAfter[i])
+		s.sendClipboardItem(v.id, clipboardAfter[i])
 	}
 	s.releasePrograms()
 	if fn, ok := andAudioStage.Get(); ok {
@@ -2388,6 +2422,8 @@ type treeView struct {
 	shaderPixels map[driver.NodeID][]*image.RGBA
 	// shaders are the programs the shader views draw.
 	shaders map[driver.NodeID]*glProgram
+	// webs are the web views' configs, which filterWebHosts holds their loads to.
+	webs map[driver.NodeID]*driver.WebConfig
 }
 
 // target is the Engine of surface id, for the reader goroutine: the first's, else an attached overlay's that has not ended, else nil.
@@ -2721,14 +2757,26 @@ func cloudStorageUnavailable(command []byte) []byte {
 // errNoExtendedMessages is sendExtended's error for a runtime that does not read msgExtended messages, built before them; the caller does without the message.
 var errNoExtendedMessages = errors.New("the Android runtime does not read extended messages")
 
-// sendClipboardItem sends an ItemSetClipboard or ItemClearClipboard as an extClipboard message; only a runtime that negotiated featClipboard gets one.
-func (s *surface) sendClipboardItem(it driver.MountItem) {
+// sendClipboardItem sends an ItemSetClipboard or ItemClearClipboard as an extClipboard message; only a runtime that negotiated featClipboard or advertises capClipboardWriteResult gets one.
+func (s *surface) sendClipboardItem(surface uint32, it driver.MountItem) {
 	op, sensitive := clipboardSet, it.On
+	var count uint32
 	if it.Kind == driver.ItemClearClipboard {
 		op, sensitive = clipboardClear, false
+	} else if s.clipboardWriteResultCap.Load() {
+		count = it.Count
 	}
-	if err := s.sendExtended(extClipboard, func(w *writer) { writeClipboard(w, op, it.Value, it.HTML(), sensitive) }); err != nil {
+	if err := s.sendExtended(extClipboard, func(w *writer) {
+		writeClipboardWithReply(w, op, it.Value, it.HTML(), sensitive, surface, count)
+	}); err != nil {
 		logging.Errorf("nsgo: clipboard: %v", err)
+		if it.Kind == driver.ItemSetClipboard && it.Count != 0 {
+			s.dispatchTo(surface, driver.Event{
+				Kind:  driver.EventClipboard,
+				Count: it.Count,
+				Data:  driver.ClipboardResult{Err: err},
+			})
+		}
 	}
 }
 
@@ -2811,7 +2859,7 @@ func (s *surface) sendBefore(kind byte, deadline time.Time, body func(w *writer)
 	if !deadline.IsZero() && !time.Now().Before(deadline) {
 		return errTextTimeout
 	}
-	w := writer{append(s.buf[:0], kind, 0, 0, 0, 0)}
+	w := writer{buf: append(s.buf[:0], kind, 0, 0, 0, 0)}
 	body(&w)
 	if err := checkMessage(kind, len(w.buf)-5); err != nil {
 		return err
@@ -2846,8 +2894,8 @@ func readMessageInto(r *bufio.Reader, scratch *[]byte) (byte, []byte, error) {
 }
 
 var (
-	defaultsOnce [1024]sync.Once
-	defaultsVal  [1024][]byte
+	defaultsOnce [2048]sync.Once
+	defaultsVal  [2048][]byte
 )
 
 // defaults are a new view's style and props as writeViewStyle and
@@ -2871,6 +2919,10 @@ func defaultsWithAllFeatures(sendScrollTarget, sendPanScrollHandoff, sendActiveD
 }
 
 func defaultsWithClipPath(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath bool) []byte {
+	return defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, false)
+}
+
+func defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, sendAccessibilityCurrent bool) []byte {
 	idx := 0
 	if sendScrollTarget {
 		idx |= 1
@@ -2902,11 +2954,14 @@ func defaultsWithClipPath(sendScrollTarget, sendPanScrollHandoff, sendActiveDesc
 	if sendClipPath {
 		idx |= 512
 	}
+	if sendAccessibilityCurrent {
+		idx |= 1024
+	}
 	defaultsOnce[idx].Do(func() {
 		style, props := driver.DefaultViewStyle, driver.ViewProps{}
 		var sw, pw writer
 		writeViewStyleWithClipPath(&sw, &style, sendKeyframeFrameRate, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath)
-		writeViewPropsWithFeatures(&pw, &props, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendWheelActivation)
+		writeViewPropsWithCurrent(&pw, &props, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendWheelActivation, sendAccessibilityCurrent)
 		var w writer
 		w.u32(uint32(len(sw.buf)))
 		w.buf = append(w.buf, sw.buf...)
@@ -2947,11 +3002,19 @@ func encodeBatchWithAllFeatures(w *writer, b *driver.MountBatch, first, sendScro
 }
 
 func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath bool, ids *eventIDs, lang string, requests []uint32, nativeItems []nativeItem, shaderItems []shaderItem, canvasesMap map[int][]string) {
+	encodeBatchWithCurrent(w, b, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath, false, ids, lang, requests, nativeItems, shaderItems, canvasesMap)
+}
+
+func encodeBatchWithCurrent(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath, sendAccessibilityCurrent bool, ids *eventIDs, lang string, requests []uint32, nativeItems []nativeItem, shaderItems []shaderItem, canvasesMap map[int][]string) {
+	encodeBatchWithCanvasTextLanguage(w, b, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath, sendAccessibilityCurrent, false, ids, lang, requests, nativeItems, shaderItems, canvasesMap)
+}
+
+func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath, sendAccessibilityCurrent, sendCanvasTextLanguage bool, ids *eventIDs, lang string, requests []uint32, nativeItems []nativeItem, shaderItems []shaderItem, canvasesMap map[int][]string) {
 	w.u32(uint32(b.Root))
 	writeLayoutAnimation(w, b.LayoutAnimation)
 	w.flags(first)
 	if first {
-		w.buf = append(w.buf, defaultsWithClipPath(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath)...)
+		w.buf = append(w.buf, defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, sendAccessibilityCurrent)...)
 	}
 	w.u32(uint32(len(b.Items)))
 	for i := range b.Items {
@@ -2978,6 +3041,12 @@ func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollT
 		case driver.ItemInsert:
 			w.u32(uint32(it.Parent))
 			w.u32(uint32(it.Before))
+		case driver.ItemTreeOrder:
+			order := it.TreeOrder()
+			w.u32(uint32(len(order)))
+			for _, id := range order {
+				w.u32(uint32(id))
+			}
 		case driver.ItemFrame:
 			w.bounds(it.Frame)
 			writeLayoutTransition(w, it.Transition())
@@ -3048,7 +3117,7 @@ func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollT
 		case driver.ItemEvents:
 			w.u64(ids.mask(it.Events))
 		case driver.ItemViewProps:
-			writeViewPropsWithFeatures(w, it.ViewProps, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendWheelActivation)
+			writeViewPropsWithCurrent(w, it.ViewProps, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendWheelActivation, sendAccessibilityCurrent)
 		case driver.ItemScrollConfig:
 			writeScrollConfig(w, it.Scroll(), sendScrollFadingAndPin)
 		case driver.ItemScrollContent:
@@ -3092,7 +3161,7 @@ func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollT
 			// The ops' length first: Java keeps them as they are and plays
 			// them on each draw.
 			if ch := canvases.Load(); ch != nil {
-				ch.write(w, it.Drawing)
+				ch.write(w, it.Drawing, sendCanvasTextLanguage)
 			} else {
 				// An empty drawing: no ops, slots or nodes, at full resolution.
 				w.u32(0)
@@ -3220,8 +3289,8 @@ func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollT
 			w.float(r.Quality)
 			w.flags(r.Format == driver.PickCurrent)
 		case driver.ItemPickFiles:
-			// The limit and the media types offered, none for every file.
-			types, _ := it.Files().MIMETypes()
+			// The limit and the media types offered, each followed by its extensions, which FileTypes.java looks up in the device's own table; none for every file.
+			types, _ := it.Files().MIMETypesWithExtensions()
 			w.u32(it.Count)
 			w.u32(uint32(it.Files().Limit))
 			w.u32(uint32(len(types)))
@@ -3230,7 +3299,7 @@ func encodeBatchWithClipPath(w *writer, b *driver.MountBatch, first, sendScrollT
 			}
 		case driver.ItemPickMedia:
 			f := it.Media().FilesRequest()
-			types, _ := f.MIMETypes()
+			types, _ := f.MIMETypesWithExtensions()
 			w.u32(it.Count)
 			w.u32(uint32(f.Limit))
 			w.u32(uint32(len(types)))

@@ -328,6 +328,11 @@ const (
 	hlDone
 )
 
+type hlChunk struct {
+	state  hlState
+	cancel context.CancelFunc
+}
+
 // segment is a file's part of the joined texts.
 type segment struct {
 	file             File
@@ -343,6 +348,14 @@ type segment struct {
 	patch            bool
 	hlState          hlState
 	hlCancel         context.CancelFunc
+	hlOldChunks      []hlChunk
+	hlNewChunks      []hlChunk
+	oldStripped      []string
+	newStripped      []string
+}
+
+func (s *segment) chunked(fitContent bool) bool {
+	return !fitContent && (s.oldLen > hlChunkLines || s.newLen > hlChunkLines)
 }
 
 type dv struct {
@@ -1012,19 +1025,34 @@ const (
 	hlMaxWorkers      = 4
 	hlFlushInterval   = 16 * time.Millisecond
 	hlMinOverscanRows = 16
+	hlChunkLines      = 128
+	hlLookBackLines   = 32
 )
+
+type hlTaskKey struct {
+	seg   int
+	side  int // -1 for whole segment, int(Old) or int(New) for chunked side
+	chunk int
+}
 
 type hlTask struct {
 	seg          int
+	side         int // -1 for whole segment (old+new), int(Old) or int(New) for chunked side
+	chunk        int
 	ctx          context.Context
 	oldAt, newAt int
 	old, new     []string
+	lines        []string
+	from, to     int
+	trim         int
 	lexer        chroma.Lexer
 	app          Highlighter
 }
 
 type hlResult struct {
 	seg          int
+	side         int
+	chunk        int
 	oldAt, newAt int
 	old, new     [][]syntax.Tok
 }
@@ -1054,22 +1082,48 @@ func (v *dv) cancelHighlight() {
 		v.hl = nil
 	}
 	for i := range v.segs {
-		v.segs[i].hlCancel = nil
-		v.segs[i].hlState = hlIdle
+		s := &v.segs[i]
+		s.hlCancel = nil
+		s.hlState = hlIdle
+		s.hlOldChunks = nil
+		s.hlNewChunks = nil
+		s.oldStripped = nil
+		s.newStripped = nil
 	}
 }
 
 func (v *dv) cancelSegmentHighlight(seg int) {
 	s := &v.segs[seg]
-	if s.hlState != hlPending {
-		return
+	changed := false
+	if s.hlState == hlPending {
+		if s.hlCancel != nil {
+			s.hlCancel()
+			s.hlCancel = nil
+		}
+		s.hlState = hlIdle
+		changed = true
 	}
-	if s.hlCancel != nil {
-		s.hlCancel()
-		s.hlCancel = nil
+	for i := range s.hlOldChunks {
+		if s.hlOldChunks[i].state == hlPending {
+			if s.hlOldChunks[i].cancel != nil {
+				s.hlOldChunks[i].cancel()
+				s.hlOldChunks[i].cancel = nil
+			}
+			s.hlOldChunks[i].state = hlIdle
+			changed = true
+		}
 	}
-	s.hlState = hlIdle
-	if v.hl != nil {
+	for i := range s.hlNewChunks {
+		if s.hlNewChunks[i].state == hlPending {
+			if s.hlNewChunks[i].cancel != nil {
+				s.hlNewChunks[i].cancel()
+				s.hlNewChunks[i].cancel = nil
+			}
+			s.hlNewChunks[i].state = hlIdle
+			changed = true
+		}
+	}
+	if changed && v.hl != nil {
 		v.hl.remove(seg)
 	}
 }
@@ -1116,15 +1170,16 @@ func (j *hlJob) remove(seg int) {
 	j.mu.Unlock()
 }
 
-func (j *hlJob) enqueue(tasks []hlTask, keep func(seg int) bool) (evicted []int) {
+func (j *hlJob) enqueue(tasks []hlTask, keep func(hlTaskKey) bool) (evicted []hlTaskKey) {
 	j.mu.Lock()
 	if len(j.queue) > 0 {
 		kept := j.queue[:0]
 		for _, t := range j.queue {
-			if keep(t.seg) {
+			key := hlTaskKey{seg: t.seg, side: t.side, chunk: t.chunk}
+			if keep(key) {
 				kept = append(kept, t)
 			} else {
-				evicted = append(evicted, t.seg)
+				evicted = append(evicted, key)
 			}
 		}
 		clear(j.queue[len(kept):])
@@ -1171,16 +1226,42 @@ func (j *hlJob) postFlush() {
 				continue
 			}
 			s := &v.segs[r.seg]
-			if s.file.Collapsed || s.hlState != hlPending {
+			if s.file.Collapsed {
 				continue
 			}
-			if s.hlCancel != nil {
-				s.hlCancel()
-				s.hlCancel = nil
+			if r.side < 0 {
+				if s.hlState != hlPending {
+					continue
+				}
+				if s.hlCancel != nil {
+					s.hlCancel()
+					s.hlCancel = nil
+				}
+				s.hlState = hlDone
+				copy(v.hlOld[r.oldAt:], r.old)
+				copy(v.hlNew[r.newAt:], r.new)
+				applied = true
+				continue
 			}
-			s.hlState = hlDone
-			copy(v.hlOld[r.oldAt:], r.old)
-			copy(v.hlNew[r.newAt:], r.new)
+			var chunks []hlChunk
+			if r.side == int(Old) {
+				chunks = s.hlOldChunks
+			} else {
+				chunks = s.hlNewChunks
+			}
+			if r.chunk < 0 || r.chunk >= len(chunks) || chunks[r.chunk].state != hlPending {
+				continue
+			}
+			if chunks[r.chunk].cancel != nil {
+				chunks[r.chunk].cancel()
+				chunks[r.chunk].cancel = nil
+			}
+			chunks[r.chunk].state = hlDone
+			if r.side == int(Old) {
+				copy(v.hlOld[r.oldAt:], r.old)
+			} else {
+				copy(v.hlNew[r.newAt:], r.new)
+			}
 			applied = true
 		}
 		if applied {
@@ -1215,25 +1296,56 @@ func (j *hlJob) runWorker() {
 			continue
 		}
 
-		var o, n [][]syntax.Tok
-		var ok bool
-		if t.app != nil {
-			o, ok = highlightAppContext(t.ctx, t.app, t.old)
-			if !ok {
-				continue
+		var res hlResult
+		if t.side < 0 {
+			var o, n [][]syntax.Tok
+			var ok bool
+			if t.app != nil {
+				o, ok = highlightAppContext(t.ctx, t.app, t.old)
+				if !ok {
+					continue
+				}
+				n, ok = highlightAppContext(t.ctx, t.app, t.new)
+				if !ok {
+					continue
+				}
+			} else {
+				o, ok = syntax.LexLinesContext(t.ctx, t.lexer, t.old, maxLineHighlightBytes)
+				if !ok {
+					continue
+				}
+				n, ok = syntax.LexLinesContext(t.ctx, t.lexer, t.new, maxLineHighlightBytes)
+				if !ok {
+					continue
+				}
 			}
-			n, ok = highlightAppContext(t.ctx, t.app, t.new)
-			if !ok {
-				continue
-			}
+			res = hlResult{seg: t.seg, side: -1, oldAt: t.oldAt, newAt: t.newAt, old: o, new: n}
 		} else {
-			o, ok = syntax.LexLinesContext(t.ctx, t.lexer, t.old, maxLineHighlightBytes)
-			if !ok {
-				continue
+			var toks [][]syntax.Tok
+			var ok bool
+			if t.app != nil {
+				toks, ok = highlightAppRangeContext(t.ctx, t.app, t.lines, t.from, t.to)
+				if !ok {
+					continue
+				}
+			} else {
+				toks, ok = syntax.LexLinesContext(t.ctx, t.lexer, t.lines, maxLineHighlightBytes)
+				if !ok {
+					continue
+				}
+				if t.trim > 0 {
+					if t.trim <= len(toks) {
+						toks = toks[t.trim:]
+					} else {
+						toks = nil
+					}
+				}
 			}
-			n, ok = syntax.LexLinesContext(t.ctx, t.lexer, t.new, maxLineHighlightBytes)
-			if !ok {
-				continue
+			res = hlResult{seg: t.seg, side: t.side, chunk: t.chunk, oldAt: t.oldAt, newAt: t.newAt}
+			if t.side == int(Old) {
+				res.old = toks
+			} else {
+				res.new = toks
 			}
 		}
 		if t.ctx.Err() != nil {
@@ -1242,7 +1354,7 @@ func (j *hlJob) runWorker() {
 
 		j.mu.Lock()
 		if j.ctx.Err() == nil && t.ctx.Err() == nil {
-			j.pending = append(j.pending, hlResult{seg: t.seg, oldAt: t.oldAt, newAt: t.newAt, old: o, new: n})
+			j.pending = append(j.pending, res)
 		}
 		needFlush := !j.flushSent && len(j.pending) > 0 && time.Since(j.lastFlush) >= hlFlushInterval
 		if needFlush {
@@ -1257,22 +1369,26 @@ func (j *hlJob) runWorker() {
 }
 
 func highlightAppContext(ctx context.Context, app Highlighter, lines []string) ([][]syntax.Tok, bool) {
+	return highlightAppRangeContext(ctx, app, lines, 0, len(lines))
+}
+
+func highlightAppRangeContext(ctx context.Context, app Highlighter, lines []string, from, to int) ([][]syntax.Tok, bool) {
 	if ctx.Err() != nil {
 		return nil, false
 	}
-	if len(lines) == 0 {
+	if from >= to {
 		return nil, true
 	}
 	const chunk = 512
-	out := make([][]syntax.Tok, len(lines))
-	for start := 0; start < len(lines); start += chunk {
+	out := make([][]syntax.Tok, to-from)
+	for start := from; start < to; start += chunk {
 		if ctx.Err() != nil {
 			return nil, false
 		}
-		end := min(start+chunk, len(lines))
+		end := min(start+chunk, to)
 		part := syntax.HighlightLines(app, lines, start, end)
 		for i, ts := range part {
-			out[start+i] = flattenToks(ts)
+			out[start-from+i] = flattenToks(ts)
 		}
 	}
 	if ctx.Err() != nil {
@@ -1395,7 +1511,7 @@ func (v *dv) highlightRowWindow() (visFirst, visLast, winFirst, winLast int) {
 	if n == 0 {
 		return 0, 0, 0, 0
 	}
-	if v.p.FitContent || len(v.segs) <= 1 {
+	if v.p.FitContent {
 		return 0, n, 0, n
 	}
 	vp := v.viewport.GetUntracked()
@@ -1412,10 +1528,11 @@ func (v *dv) highlightRowWindow() (visFirst, visLast, winFirst, winLast int) {
 	return visFirst, visLast, winFirst, winLast
 }
 
-// scheduleHighlight lexes expanded segments intersecting the viewport (and a
-// nearby overscan buffer) that have not been scheduled yet under the current
-// highlight job, prioritizing visible segments first and deferring far-offscreen
-// files until scrolling brings them near the viewport.
+// scheduleHighlight lexes expanded segments (or line chunks for large
+// scrollable segments) intersecting the viewport and a nearby overscan buffer
+// that have not been scheduled yet under the current highlight job,
+// prioritizing visible work first and deferring far-offscreen lines until
+// scrolling brings them near the viewport.
 func (v *dv) scheduleHighlight(bumpIfEmpty bool) {
 	if v.noHighlight {
 		return
@@ -1428,20 +1545,111 @@ func (v *dv) scheduleHighlight(bumpIfEmpty bool) {
 		return
 	}
 
+	type hlCandidate struct {
+		key  hlTaskKey
+		dist int
+	}
+	var visible, overscan []hlCandidate
+	var neededBuf [16]hlTaskKey
+	neededChunks := neededBuf[:0]
+
 	firstSeg := sort.Search(len(v.segs), func(i int) bool { return v.segs[i].row1 > winFirst })
-	var visibleIdx, overscanIdx []int
 	for i := firstSeg; i < len(v.segs) && v.segs[i].row0 < winLast; i++ {
 		s := &v.segs[i]
-		if s.file.Collapsed || s.hlState != hlIdle || (s.lexer == nil && s.app == nil) || (s.oldLen == 0 && s.newLen == 0) {
+		if s.file.Collapsed || (s.lexer == nil && s.app == nil) || (s.oldLen == 0 && s.newLen == 0) {
 			continue
 		}
-		if s.row1 > visFirst && s.row0 < visLast {
-			visibleIdx = append(visibleIdx, i)
-		} else {
-			overscanIdx = append(overscanIdx, i)
+		if !s.chunked(v.p.FitContent) {
+			if s.hlState != hlIdle {
+				continue
+			}
+			key := hlTaskKey{seg: i, side: -1}
+			if s.row1 > visFirst && s.row0 < visLast {
+				visible = append(visible, hlCandidate{key: key})
+			} else {
+				dist := 0
+				if s.row1 <= visFirst {
+					dist = visFirst - s.row1
+				} else if s.row0 >= visLast {
+					dist = s.row0 - visLast
+				}
+				overscan = append(overscan, hlCandidate{key: key, dist: dist})
+			}
+			continue
+		}
+
+		if s.oldLen > 0 && s.hlOldChunks == nil {
+			s.hlOldChunks = make([]hlChunk, (s.oldLen+hlChunkLines-1)/hlChunkLines)
+		}
+		if s.newLen > 0 && s.hlNewChunks == nil {
+			s.hlNewChunks = make([]hlChunk, (s.newLen+hlChunkLines-1)/hlChunkLines)
+		}
+
+		type seenChunk struct {
+			key     hlTaskKey
+			visible bool
+			dist    int
+		}
+		var seenBuf [16]seenChunk
+		seen := seenBuf[:0]
+		record := func(side, line, base, length int, vis bool, dist int) {
+			if line < base || line >= base+length {
+				return
+			}
+			ci := (line - base) / hlChunkLines
+			key := hlTaskKey{seg: i, side: side, chunk: ci}
+			for j := range seen {
+				if seen[j].key == key {
+					if vis {
+						seen[j].visible = true
+						seen[j].dist = 0
+					} else if !seen[j].visible && dist < seen[j].dist {
+						seen[j].dist = dist
+					}
+					return
+				}
+			}
+			seen = append(seen, seenChunk{key: key, visible: vis, dist: dist})
+		}
+
+		r0 := max(winFirst, s.row0)
+		r1 := min(winLast, s.row1)
+		for ri := r0; ri < r1; ri++ {
+			r := v.rows[ri]
+			if r.kind == rowFile || r.kind == rowSeparator {
+				continue
+			}
+			vis := ri >= visFirst && ri < visLast
+			dist := 0
+			if ri < visFirst {
+				dist = visFirst - ri
+			} else if ri >= visLast {
+				dist = ri - visLast + 1
+			}
+			record(int(Old), r.old, s.oldAt, s.oldLen, vis, dist)
+			record(int(New), r.new, s.newAt, s.newLen, vis, dist)
+		}
+
+		for _, sc := range seen {
+			neededChunks = append(neededChunks, sc.key)
+			var chunks []hlChunk
+			if sc.key.side == int(Old) {
+				chunks = s.hlOldChunks
+			} else {
+				chunks = s.hlNewChunks
+			}
+			if chunks[sc.key.chunk].state != hlIdle {
+				continue
+			}
+			if sc.visible {
+				visible = append(visible, hlCandidate{key: sc.key})
+			} else {
+				overscan = append(overscan, hlCandidate{key: sc.key, dist: sc.dist})
+			}
 		}
 	}
-	total := len(visibleIdx) + len(overscanIdx)
+
+	total := len(visible) + len(overscan)
 	if total == 0 {
 		if bumpIfEmpty {
 			v.hlRev.Update(func(n int) int { return n + 1 })
@@ -1449,65 +1657,133 @@ func (v *dv) scheduleHighlight(bumpIfEmpty bool) {
 		return
 	}
 
-	if len(overscanIdx) > 1 {
-		dist := func(idx int) int {
-			s := v.segs[idx]
-			if s.row1 <= visFirst {
-				return visFirst - s.row1
+	if len(overscan) > 1 {
+		slices.SortFunc(overscan, func(a, b hlCandidate) int {
+			if a.dist != b.dist {
+				return a.dist - b.dist
 			}
-			if s.row0 >= visLast {
-				return s.row0 - visLast
+			if a.key.seg != b.key.seg {
+				return a.key.seg - b.key.seg
 			}
-			return 0
-		}
-		slices.SortFunc(overscanIdx, func(a, b int) int {
-			if da, db := dist(a), dist(b); da != db {
-				return da - db
+			if a.key.chunk != b.key.chunk {
+				return a.key.chunk - b.key.chunk
 			}
-			return a - b
+			return a.key.side - b.key.side
 		})
 	}
 
 	job := v.ensureHighlightJob()
 	tasks := make([]hlTask, 0, total)
-	addTask := func(i int) {
-		s := &v.segs[i]
-		segCtx, segCancel := context.WithCancel(job.ctx)
-		s.hlState = hlPending
-		s.hlCancel = segCancel
-		tasks = append(tasks, hlTask{
-			seg:   i,
-			ctx:   segCtx,
-			oldAt: s.oldAt,
-			newAt: s.newAt,
-			old:   stripTrailingNewlines(v.m.old[s.oldAt : s.oldAt+s.oldLen]),
-			new:   stripTrailingNewlines(v.m.new[s.newAt : s.newAt+s.newLen]),
+	addTask := func(key hlTaskKey) {
+		s := &v.segs[key.seg]
+		taskCtx, taskCancel := context.WithCancel(job.ctx)
+		if key.side < 0 {
+			s.hlState = hlPending
+			s.hlCancel = taskCancel
+			tasks = append(tasks, hlTask{
+				seg:   key.seg,
+				side:  -1,
+				ctx:   taskCtx,
+				oldAt: s.oldAt,
+				newAt: s.newAt,
+				old:   stripTrailingNewlines(v.m.old[s.oldAt : s.oldAt+s.oldLen]),
+				new:   stripTrailingNewlines(v.m.new[s.newAt : s.newAt+s.newLen]),
+				lexer: s.lexer,
+				app:   s.app,
+			})
+			return
+		}
+		cStart := key.chunk * hlChunkLines
+		var cEnd, dstAt int
+		var raw []string
+		var stripped *[]string
+		var chunks []hlChunk
+		if key.side == int(Old) {
+			cEnd = min(cStart+hlChunkLines, s.oldLen)
+			dstAt = s.oldAt + cStart
+			raw = v.m.old[s.oldAt : s.oldAt+s.oldLen]
+			stripped = &s.oldStripped
+			chunks = s.hlOldChunks
+		} else {
+			cEnd = min(cStart+hlChunkLines, s.newLen)
+			dstAt = s.newAt + cStart
+			raw = v.m.new[s.newAt : s.newAt+s.newLen]
+			stripped = &s.newStripped
+			chunks = s.hlNewChunks
+		}
+		chunks[key.chunk].state = hlPending
+		chunks[key.chunk].cancel = taskCancel
+		t := hlTask{
+			seg:   key.seg,
+			side:  key.side,
+			chunk: key.chunk,
+			ctx:   taskCtx,
 			lexer: s.lexer,
 			app:   s.app,
-		})
+		}
+		if key.side == int(Old) {
+			t.oldAt = dstAt
+		} else {
+			t.newAt = dstAt
+		}
+		if s.app != nil {
+			if *stripped == nil && len(raw) > 0 {
+				*stripped = stripTrailingNewlines(raw)
+			}
+			t.lines = *stripped
+			t.from = cStart
+			t.to = cEnd
+		} else {
+			lexStart := max(cStart-hlLookBackLines, 0)
+			t.lines = stripTrailingNewlines(raw[lexStart:cEnd])
+			t.trim = cStart - lexStart
+		}
+		tasks = append(tasks, t)
 	}
-	for _, i := range visibleIdx {
-		addTask(i)
+	for _, c := range visible {
+		addTask(c.key)
 	}
-	for _, i := range overscanIdx {
-		addTask(i)
+	for _, c := range overscan {
+		addTask(c.key)
 	}
 
-	evicted := job.enqueue(tasks, func(seg int) bool {
-		if seg < 0 || seg >= len(v.segs) {
+	evicted := job.enqueue(tasks, func(key hlTaskKey) bool {
+		if key.seg < 0 || key.seg >= len(v.segs) {
 			return false
 		}
-		s := v.segs[seg]
-		return !s.file.Collapsed && s.row1 > winFirst && s.row0 < winLast
+		s := v.segs[key.seg]
+		if s.file.Collapsed {
+			return false
+		}
+		if key.side < 0 {
+			return s.row1 > winFirst && s.row0 < winLast
+		}
+		return slices.Contains(neededChunks, key)
 	})
-	for _, seg := range evicted {
-		s := &v.segs[seg]
-		if s.hlState == hlPending {
-			if s.hlCancel != nil {
-				s.hlCancel()
-				s.hlCancel = nil
+	for _, key := range evicted {
+		s := &v.segs[key.seg]
+		if key.side < 0 {
+			if s.hlState == hlPending {
+				if s.hlCancel != nil {
+					s.hlCancel()
+					s.hlCancel = nil
+				}
+				s.hlState = hlIdle
 			}
-			s.hlState = hlIdle
+			continue
+		}
+		var chunks []hlChunk
+		if key.side == int(Old) {
+			chunks = s.hlOldChunks
+		} else {
+			chunks = s.hlNewChunks
+		}
+		if key.chunk >= 0 && key.chunk < len(chunks) && chunks[key.chunk].state == hlPending {
+			if chunks[key.chunk].cancel != nil {
+				chunks[key.chunk].cancel()
+				chunks[key.chunk].cancel = nil
+			}
+			chunks[key.chunk].state = hlIdle
 		}
 	}
 }

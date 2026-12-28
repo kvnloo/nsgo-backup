@@ -31,6 +31,8 @@ public final class InputFieldCheck {
         boolean trackSelection;
         boolean trackKeys;
         boolean appMenu;
+        boolean ancestorHearsKeys;
+        boolean consumePassedKeys;
 
         Fixture(boolean notifyWatcherOnClear) {
             field = new InputField(new Context(), new InputField.Listener() {
@@ -62,6 +64,16 @@ public final class InputFieldCheck {
                 }
 
                 @Override public boolean keyBinding(KeyEvent event) { return false; }
+                @Override public boolean passKey(KeyEvent event) {
+                    if (!ancestorHearsKeys || !field.hasFocus()) return false;
+                    String name = event.getKeyCode() == KeyEvent.KEYCODE_TAB ? "tab"
+                            : event.getKeyCode() == KeyEvent.KEYCODE_F5 ? "f5"
+                            : event.getKeyCode() == KeyEvent.KEYCODE_F13 ? "f13" : "a";
+                    int mods = (event.isCtrlPressed() ? 1 : 0) | (event.isAltPressed() ? 2 : 0) | (event.isShiftPressed() ? 4 : 0);
+                    if (!field.passesKey(name, mods)) return false;
+                    events.add("pass:" + name + ":" + (event.getAction() == KeyEvent.ACTION_UP ? "up" : "down") + ":" + mods);
+                    return consumePassedKeys;
+                }
                 @Override public void caret(float x, float y, float w, float h) {}
                 @Override public void paste(String text, String data) {}
                 @Override public void scroll(float x, float y, float maxY) {}
@@ -707,6 +719,64 @@ public final class InputFieldCheck {
                     throw new AssertionError("hintLines(" + c[0] + ", " + c[1] + ") = " + got + ", want " + want);
                 }
             }
+        }
+
+        // Focused EditText passes Tab/Shift+Tab (single-line) and F1..F24 to ancestor listeners,
+        // skipping when no ancestor listens or while BaseInputConnection has an active composing span.
+        {
+            Fixture f = new Fixture(false);
+            f.configure(false, 0, false, false);
+            f.consumePassedKeys = true;
+            f.events.clear();
+            // No ancestor listener: nothing passes.
+            if (f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))) {
+                throw new AssertionError("Tab was consumed without an ancestor listener");
+            }
+            expect("no-ancestor", f.events);
+
+            // Single-line with ancestor listener passes Tab, Shift+Tab, F5 and F13, but not Ctrl+Tab.
+            f.ancestorHearsKeys = true;
+            if (!f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))) {
+                throw new AssertionError("single-line Tab was not consumed by ancestor");
+            }
+            f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON));
+            if (f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, KeyEvent.META_CTRL_ON))) {
+                throw new AssertionError("Ctrl+Tab should not pass");
+            }
+            f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F13));
+            expect("single-line-pass", f.events, "pass:tab:down:0", "pass:tab:down:4", "pass:f13:down:0");
+
+            // Active IME composition (both setComposingText and setComposingRegion without TextWatcher) blocks passthrough.
+            f.ic.setComposingText("ni", 1);
+            f.events.clear();
+            if (f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+                    || f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F5))) {
+                throw new AssertionError("composing field passed Tab or F5");
+            }
+            expect("composing-blocked", f.events);
+            f.ic.commitText("你", 1);
+            f.field.getText().setComposingSpan(0, 1); // raw composing span before watcher
+            f.events.clear();
+            if (f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F5))) {
+                throw new AssertionError("raw composing span passed F5");
+            }
+            f.field.getText().clearComposingSpan();
+            if (!f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F5))) {
+                throw new AssertionError("F5 did not resume after composing span cleared");
+            }
+            expect("after-composing", f.events, "pass:f5:down:0");
+
+            // Multiline field rejects Tab/Shift+Tab but passes F5 and F13.
+            f.configure(true, 0, false, false);
+            f.events.clear();
+            if (f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB))
+                    || f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON))) {
+                throw new AssertionError("multiline field passed Tab");
+            }
+            if (!f.field.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F13, KeyEvent.META_CTRL_ON))) {
+                throw new AssertionError("multiline field did not pass Ctrl+F13");
+            }
+            expect("multiline-pass", f.events, "pass:f13:down:1");
         }
     }
 }

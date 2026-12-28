@@ -349,17 +349,19 @@ func TestAppURLBrowserVisualTransitionBackSkipsPopMotion(t *testing.T) {
 			}})
 			h.commit()
 			main := h.find("main")
-			hasFade := main.anim != nil && main.anim.page != nil && main.anim.page.Opacity != nil
+			detail := lookupNode(h, "detail")
+			mainFade := main.anim != nil && main.anim.page != nil && main.anim.page.Opacity != nil
+			leavingFade := detail != nil && detail.anim != nil && detail.anim.page != nil && detail.anim.page.Opacity != nil
 			if visual {
-				if hasFade || len(h.tree.pageMotions) != 0 {
-					t.Fatalf("browser-animated back still ran pop fade: hasFade=%v motions=%d", hasFade, len(h.tree.pageMotions))
+				if mainFade || detail != nil || len(h.tree.pageMotions) != 0 {
+					t.Fatalf("browser-animated back still ran pop fade: mainFade=%v detail=%v motions=%d", mainFade, detail != nil, len(h.tree.pageMotions))
 				}
 				if len(events) != 2 || events[0] != "pop start" || events[1] != "pop end" {
 					t.Fatalf("browser-animated back events = %v, want [pop start pop end]", events)
 				}
 			} else {
-				if !hasFade || len(h.tree.pageMotions) != 1 {
-					t.Fatalf("normal back did not run pop fade: hasFade=%v motions=%d", hasFade, len(h.tree.pageMotions))
+				if !leavingFade || mainFade || len(h.tree.pageMotions) != 1 {
+					t.Fatalf("normal back did not fade leaving page over main: leavingFade=%v mainFade=%v motions=%d", leavingFade, mainFade, len(h.tree.pageMotions))
 				}
 			}
 		})

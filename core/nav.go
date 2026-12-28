@@ -29,6 +29,10 @@ type screenNode struct {
 	// under keeps the screen shown under one pushed over it until that
 	// one's slide or fade ends (pageMotion.under).
 	under bool
+	// leaving keeps a popped screen shown over the stack without input
+	// until its exit motion ends (pageMotion.leaving), and discarded says
+	// the app already removed it so endPageMotion deletes its nodes.
+	leaving, discarded bool
 	// A successful interactive pop already moved the pages.
 	gesturePopped     bool
 	transitionRequest uint32
@@ -545,7 +549,7 @@ func (t *Tree) sizeHeaders() bool {
 	for _, s := range t.stacks {
 		for _, n := range s.flatChildren() {
 			sn := n.screen
-			if sn == nil || !sn.native {
+			if sn == nil || !sn.native || sn.discarded {
 				continue
 			}
 			sc := sn.screen
@@ -691,7 +695,7 @@ func (t *Tree) screenConfig(n *node) driver.ScreenConfig {
 	for _, it := range sn.items {
 		c.RightItems = append(c.RightItems, driver.HeaderItem{View: headerID(it.view), Fill: it.fill})
 	}
-	if sn.searchActive && s.Search != nil {
+	if sn.searchActive && !sn.popped && !sn.leaving && s.Search != nil {
 		c.Search = &driver.ScreenSearchConfig{
 			Text:              sn.searchText,
 			Placeholder:       sn.searchPlaceholder,
@@ -726,7 +730,13 @@ func (t *Tree) screenConfig(n *node) driver.ScreenConfig {
 
 // emitScreen sends screen n's header config when it changed.
 func (t *Tree) emitScreen(n *node) {
-	sn, c := n.screen, t.screenConfig(n)
+	sn := n.screen
+	c := sn.sent
+	if !sn.discarded || !sn.sentOK {
+		c = t.screenConfig(n)
+	} else {
+		c.Search = nil
+	}
 	if sn.sentOK && c.Equal(sn.sent) && sn.transitionRequest == 0 {
 		return
 	}
@@ -765,7 +775,7 @@ func (t *Tree) showTop(n *node) {
 		if c.screen == nil {
 			continue
 		}
-		if hidden := c != top && !c.screen.peek && !c.screen.under; hidden != c.screen.hidden {
+		if hidden := c != top && !c.screen.peek && !c.screen.under && !c.screen.leaving; hidden != c.screen.hidden {
 			c.screen.hidden = hidden
 			if t.restyle(c) {
 				t.markLayout(c)
@@ -900,7 +910,7 @@ func (t *Tree) markScreens(n *node) {
 // screenSearch handles an EventScreenSearch for screen n's native header search field.
 func (t *Tree) screenSearch(n *node, ev driver.Event) {
 	sn := n.screen
-	if sn == nil || !sn.searchActive || sn.screen.Search == nil {
+	if sn == nil || sn.popped || sn.leaving || !sn.searchActive || sn.screen.Search == nil {
 		return
 	}
 	hs := sn.screen.Search
@@ -977,7 +987,7 @@ func (t *Tree) markHeaderScrolls() {
 	}
 	for _, s := range t.stacks {
 		for _, c := range s.flatChildren() {
-			if sn := c.screen; sn != nil && sn.native && sn.pad == 0 {
+			if sn := c.screen; sn != nil && sn.native && !sn.discarded && sn.pad == 0 {
 				if limit = max(sn.header, sn.sent.HeaderHeight); limit > 0 {
 					walk(c, 0)
 				}

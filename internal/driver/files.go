@@ -136,8 +136,7 @@ type DirectoriesRequest struct {
 	Write bool
 }
 
-// Directory is a folder the user picked, which reads what it holds as
-// an fs.FS: names are slash-separated inside it, "." for itself.
+// Directory is a folder the user picked, which reads what it holds as an fs.FS: names are slash-separated inside it, "." for itself. The Size of a file is -1 when the platform does not know it, as on Android for a document whose provider does not say; reading the file to its end tells.
 type Directory struct {
 	// Name is its name as the user saw it.
 	Name string
@@ -674,6 +673,28 @@ func (r FilesRequest) MIMETypes() (types []string, any bool) {
 		}
 		if !slices.Contains(types, t) {
 			types = append(types, t)
+		}
+	}
+	return types, len(types) == 0
+}
+
+// MIMETypesWithExtensions returns r's types as MIMETypes does, each followed by the extensions it stands for, with their dots, for a platform whose own table names files' types: Android calls a .csv text/comma-separated-values, and other versions of it other names. A family has none, as every type in it matches.
+func (r FilesRequest) MIMETypesWithExtensions() (types []string, any bool) {
+	for _, t := range r.Types {
+		named, any := FilesRequest{Types: []string{t}}.MIMETypes()
+		if any {
+			return nil, true
+		}
+		types = append(types, named...)
+		if strings.HasPrefix(t, ".") {
+			types = append(types, strings.ToLower(t))
+			continue
+		}
+		if strings.HasSuffix(t, "/*") {
+			continue
+		}
+		for _, ext := range mimeinfo.Extensions(t) {
+			types = append(types, "."+ext)
 		}
 	}
 	return types, len(types) == 0

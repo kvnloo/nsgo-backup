@@ -375,7 +375,7 @@ type (
 	WebProxy = driver.WebProxy
 	// WebSnapshot is what Ref.Snapshot renders of a web view's page.
 	WebSnapshot = driver.WebSnapshot
-	// PasteEvent is what the user pasted into an input, read from the clipboard as they pasted: its HTML when the clipboard holds it, its plain text (empty without any), files with their bytes, such as an image copied in another app, and the file: URLs of local files copied in a file manager, which FileFromURL opens.
+	// PasteEvent is what the user pasted into an input, read from the clipboard as they pasted: its HTML when the clipboard holds it, its plain text (empty without any), files with their bytes, such as an image copied in another app, and the file: URLs of local files copied in a file manager, which FileFromURL opens, or DirectoryFromURL for a folder.
 	PasteEvent = driver.PasteEvent
 	// PastedFile is a file the clipboard held: its name when it has one, its
 	// MIME type and its bytes.
@@ -503,7 +503,7 @@ type (
 	// WindowConstraints limit a window's size and what the user may do
 	// to it.
 	WindowConstraints = driver.WindowConstraints
-	// WindowControls is how a hidden title bar shows the system's window controls: hidden, or macOS's traffic lights or Windows' caption buttons moved.
+	// WindowControls is how a hidden title bar shows the system's window controls: hidden, or macOS's traffic lights or Windows' and Linux's caption buttons moved.
 	WindowControls = driver.WindowControls
 	// WindowControlsStyle chooses the appearance of the caption buttons NSGo draws on Windows and Linux.
 	WindowControlsStyle = driver.WindowControlsStyle
@@ -529,7 +529,7 @@ type (
 	// File is a file the user picked: its name, type, size, modification
 	// time and where it is on disk.
 	File = driver.File
-	// Directory is a folder the user picked, read as an fs.FS: its name, and where it is on disk where it has a path. One picked with PickDirectoriesOptions.Write is Writable, and its Create, Mkdir, Rename and Remove write into it.
+	// Directory is a folder the user picked, or dropped and DirectoryFromURL opened, read as an fs.FS: its name, and where it is on disk where it has a path. A file's fs.FileInfo.Size is -1 when nobody knows it, as on Android when the file's provider does not say; an empty file's is 0. One picked with PickDirectoriesOptions.Write is Writable, and its Create, Mkdir, Rename and Remove write into it.
 	Directory = driver.Directory
 	// SharedFile is a file the app hands another app, with OpenFile or
 	// Share: its path on disk (or, for Share, its bytes in Data), and the

@@ -933,3 +933,73 @@ func richEditLayoutWidth(cfg driver.InputConfig, w float32) float32 {
 	}
 	return w
 }
+
+// richEditMarginCursor reports whether RichEdit's TxSetCursor / TxSetCursor2
+// arguments represent its internal selection-bar reverse-arrow cursor: a
+// private non-zero cursor handle with isText == false that is neither the
+// standard arrow (shown over an active selection) nor the I-beam.
+func richEditMarginCursor(hcur uintptr, isText bool, arrow, ibeam uintptr) bool {
+	return !isText && hcur != 0 && hcur != arrow && hcur != ibeam
+}
+
+// richEditCursorHandle resolves the cursor handle a plain-text RichEdit host
+// applies: text regions and RichEdit's selection-bar margin use the I-beam,
+// while an explicit arrow over an active selection is preserved.
+func richEditCursorHandle(hcur uintptr, isText bool, arrow, ibeam uintptr) uintptr {
+	if isText || richEditMarginCursor(hcur, isText, arrow, ibeam) {
+		return ibeam
+	}
+	return hcur
+}
+
+// clampRichEditPressX maps a horizontal press coordinate px (in RichEdit's
+// client pixels, for a client rect of [0, width)) out of RichEdit's leading
+// selection-bar margin onto the line's leading edge, reporting whether px fell
+// in that leading margin (or leading padding outside [0, width)).
+func clampRichEditPressX(px, width int32, rtlPara bool, isMargin func(x int32) bool) (clamped int32, inMargin bool) {
+	if width <= 0 {
+		return px, false
+	}
+	if rtlPara {
+		if px < 0 {
+			return px, false
+		}
+		qx := min(px, width-1)
+		if !isMargin(qx) {
+			return qx, px >= width
+		}
+		if qx <= 0 || isMargin(0) {
+			return 0, true
+		}
+		lo, hi := int32(0), qx
+		for lo+1 < hi {
+			mid := lo + (hi-lo)/2
+			if isMargin(mid) {
+				hi = mid
+			} else {
+				lo = mid
+			}
+		}
+		return lo, true
+	}
+	if px >= width {
+		return px, false
+	}
+	qx := max(px, 0)
+	if !isMargin(qx) {
+		return qx, px < 0
+	}
+	if qx >= width-1 || isMargin(width-1) {
+		return width, true
+	}
+	lo, hi := qx, width-1
+	for lo+1 < hi {
+		mid := lo + (hi-lo)/2
+		if isMargin(mid) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return hi, true
+}

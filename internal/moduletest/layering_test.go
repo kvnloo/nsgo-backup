@@ -48,6 +48,8 @@ var layers = []struct {
 	{"gameservices/verify", nil},
 	// Platform game services reach GameKit through purego and objcblock on Apple platforms, Android's runtime through the driver's game services channel, and nsgotest's per-app fake through core.
 	{"gameservices", []string{"core", "internal/driver", "internal/platform/objcblock"}},
+	// The system's proxies come from CFNetwork and GIO through purego and WinHTTP through syscall, and from Android's runtime and nsgotest through internal/driver.
+	{"systemproxy", []string{"internal/driver"}},
 	// Device attestation reaches DeviceCheck (App Attest / DCDevice) through purego and objcblock on Apple platforms, Android's Play Integrity runtime bridge through internal/driver, and nsgotest's per-app fake through core.
 	{"attest", []string{"core", "internal/driver", "internal/platform/objcblock"}},
 	// The App Attest server-side verifier is pure Go standard library alone so servers import it without the UI engine or platform bindings.
@@ -124,7 +126,7 @@ var layers = []struct {
 	{"internal/platform/field", []string{"internal/driver"}},
 	{"internal/platform/finger", []string{"internal/driver"}},
 	{"internal/platform/fontfile", []string{"internal/driver"}},
-	{"internal/platform/gputest", []string{"gpu"}},
+	{"internal/platform/gputest", []string{"core", "gpu", "internal/colorspace"}},
 	{"internal/platform/hover", []string{"internal/driver"}},
 	{"internal/platform/icu", []string{"internal/driver"}},
 	{"internal/platform/imagedecode", []string{"internal/colorspace", "internal/driver", "internal/platform/svgdecode"}},
@@ -196,7 +198,7 @@ var layers = []struct {
 	{"web", []string{"core", "internal/webload"}},
 	// Audio holds iOS's audio session for a library's own output beside the backends' players.
 	{"audio", []string{"core", "internal/audiosession"}},
-	{"audio/stream", []string{"audio"}},
+	{"audio/stream", []string{"audio", "systemproxy"}},
 	{"audio/sequence", nil},
 	// Full-duplex voice I/O reaches Apple VoiceProcessingIO/CoreAudio, Windows WASAPI, Linux GStreamer/PulseAudio, Web AudioWorklet, Android's VoiceSession over internal/driver, iOS's audio session, Apple privacy checks, and nsgotest's per-app fake.
 	{"audio/voice", []string{"core", "internal/audiosession", "internal/driver", "internal/platform/objcblock", "internal/platform/privacy"}},
@@ -212,7 +214,7 @@ var layers = []struct {
 	{"updater/locales", []string{"core", "i18n"}},
 	// Update keys' text is the standard library's alone, so the nsgo tool links it.
 	{"updater/updatekey", nil},
-	{"updater/component", []string{"internal/driver", "internal/platform/updatedownload", "internal/updatemanifest", "updater/updatekey"}},
+	{"updater/component", []string{"internal/appcast", "internal/driver", "internal/platform/updatedownload", "internal/updatemanifest", "updater/updatekey"}},
 	// The update manifest's reader and writer, which the nsgo tool and the apps that verify a manifest share, is the standard library's and the update keys' alone: it links no YAML library.
 	{"internal/updatemanifest", []string{"internal/appcast", "updater/updatekey"}},
 	// Update patches are the standard library's alone, as every app that updates links them.

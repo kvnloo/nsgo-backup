@@ -42,7 +42,7 @@ dragdrop.Area{Children: []core.Node{
 
 Le glissement est un raccourci : proposez un élément de menu ou un bouton pour la même action. Testez-le avec `app.DragTo("id:poster", "id:playlist")` ([tests](testing.md)).
 
-Les fichiers déposés depuis d'autres applications arrivent par `OnFileDrop`.
+Les fichiers déposés depuis d'autres applications arrivent par `OnFileDrop`. `core.FileFromURL` ouvre l'URL d'un fichier en `core.File` et, sur ordinateur, `core.DirectoryFromURL` celle d'un dossier en `core.Directory`, qui se lit comme un dossier choisi.
 
 ## Fichiers hors de l'application
 

@@ -120,6 +120,15 @@ func nativeOf(data, p uintptr) (*window, *view) {
 	return w, v
 }
 
+// nativeOwner is nativeOf for the signals that free what a view holds. They come for the views of a closing window too, and for a view fading out, whose widget goes with that of a view around it before the view does.
+func nativeOwner(data, p uintptr) (*window, *view) {
+	w := windowOf(data)
+	if w == nil {
+		return nil, nil
+	}
+	return w, w.natives[p]
+}
+
 // controlAt returns the view whose hosted control (a page, a video with
 // GTK's controls or a native component) is or holds widget, or nil.
 func (w *window) controlAt(widget uintptr) *view {
@@ -199,6 +208,7 @@ var (
 	gtkLabelNew                    func(*byte) uintptr
 	gtkLabelSetMarkup              func(uintptr, *byte)
 	gtkLabelSetWrap                func(uintptr, int32)
+	gtkLabelSetWrapMode            func(uintptr, int32)
 	gtkLabelSetEllipsize           func(uintptr, int32)
 	gtkLabelSetLines               func(uintptr, int32)
 	gtkLabelSetJustify             func(uintptr, int32)
@@ -243,6 +253,7 @@ func bindNative() {
 	gtk(&gtkLabelNew, "gtk_label_new")
 	gtk(&gtkLabelSetMarkup, "gtk_label_set_markup")
 	gtk(&gtkLabelSetWrap, "gtk_label_set_wrap")
+	gtk(&gtkLabelSetWrapMode, "gtk_label_set_wrap_mode")
 	gtk(&gtkLabelSetEllipsize, "gtk_label_set_ellipsize")
 	gtk(&gtkLabelSetLines, "gtk_label_set_lines")
 	gtk(&gtkLabelSetJustify, "gtk_label_set_justify")

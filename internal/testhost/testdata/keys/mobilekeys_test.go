@@ -350,3 +350,105 @@ func TestAndroidHardwareKeyEscapeGoesBack(t *testing.T) {
 		t.Fatalf("Back left the app %d times, want once", app.BackUnhandled)
 	}
 }
+
+// TestMobileHardwareKeysPassFromFocusedInput verifies that a focused Input on
+// iOS and Android passes F1–F24 (single-line and multiline) and Tab/Shift+Tab
+// (single-line only) to surrounding OnKeyDown/OnKeyUp listeners when not
+// composing, before the field or Tab focus traversal consumes them.
+func TestMobileHardwareKeysPassFromFocusedInput(t *testing.T) {
+	mobileHardwareTarget(t)
+	var mu sync.Mutex
+	var outer, inner, ups []string
+	consumeTab := true
+	var text string
+	app := nsgotest.Start(t, func(*core.Scope) core.Node {
+		return core.View{
+			OnKeyDown: func(e core.KeyEvent) bool {
+				mu.Lock()
+				outer = append(outer, e.Key)
+				mu.Unlock()
+				return false
+			},
+			Children: []core.Node{
+				core.View{
+					OnKeyDown: func(e core.KeyEvent) bool {
+						mu.Lock()
+						inner = append(inner, e.Shortcut())
+						take := e.Key == "f6" || e.Key == "tab" && consumeTab
+						mu.Unlock()
+						return take
+					},
+					OnKeyUp: func(e core.KeyEvent) {
+						mu.Lock()
+						ups = append(ups, e.Key)
+						mu.Unlock()
+					},
+					Children: []core.Node{
+						core.Input{TestID: "line", Style: core.Style{Width: core.Pt(220), Height: core.Pt(40)},
+							OnChange: func(s string) {
+								mu.Lock()
+								text = s
+								mu.Unlock()
+							}},
+						core.Input{TestID: "lines", Multiline: true, Style: core.Style{Width: core.Pt(220), Height: core.Pt(64)}},
+					},
+				},
+				core.Input{TestID: "next", Style: core.Style{Width: core.Pt(220), Height: core.Pt(40)}},
+			},
+		}
+	}, nsgotest.Size(300, 220))
+
+	app.Type("id:line", "ab")
+	app.Key("f6")
+	app.Key("f13")
+	app.Key("tab")
+	if !app.Find("id:line").Focused {
+		t.Fatal("consumed Tab moved focus out of single-line input")
+	}
+	app.Type("id:line", "c")
+
+	mu.Lock()
+	gotText := text
+	gotInner := slices.Clone(inner)
+	gotOuter := slices.Clone(outer)
+	gotUps := slices.Clone(ups)
+	inner, consumeTab = nil, false
+	mu.Unlock()
+
+	if gotText != "abc" || !slices.Equal(gotInner, []string{"f6", "f13", "tab"}) || !slices.Equal(gotOuter, []string{"f13"}) {
+		t.Fatalf("text=%q inner=%v outer=%v, want abc, [f6 f13 tab], [f13]", gotText, gotInner, gotOuter)
+	}
+	if !slices.Equal(gotUps, []string{"f6", "f13", "tab"}) {
+		t.Fatalf("ups=%v, want [f6 f13 tab]", gotUps)
+	}
+
+	// The views leave these Tabs, which go on to the platform's own.
+	app.Key("shift+tab")
+	app.Focus("id:line")
+	app.Key("tab")
+	if nsgotest.Target() == "android" && app.Find("id:line").Focused {
+		t.Fatal("an unconsumed Tab left the focus in the field")
+	}
+	app.Focus("id:line")
+	app.Key("ctrl+f6")
+	mu.Lock()
+	gotInner = slices.Clone(inner)
+	inner = nil
+	mu.Unlock()
+	if !slices.Equal(gotInner, []string{"shift+tab", "tab", "ctrl+f6"}) {
+		t.Fatalf("with modifiers inner=%v, want [shift+tab tab ctrl+f6]", gotInner)
+	}
+
+	app.Focus("id:lines")
+	app.Key("f13")
+	app.Key("tab")
+	app.Compose("id:lines", "ni")
+	app.Key("f6")
+
+	mu.Lock()
+	gotMulti := slices.Clone(inner)
+	mu.Unlock()
+	if !slices.Equal(gotMulti, []string{"f13"}) {
+		t.Fatalf("multiline/composing inner=%v, want [f13]", gotMulti)
+	}
+}

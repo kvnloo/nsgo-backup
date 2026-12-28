@@ -633,6 +633,18 @@ func (c *WebConfig) SourceNavigable(rawURL string) bool {
 	return c.navigable(rawURL, true)
 }
 
+// RefusedSource returns the URL a view may not load of src, the app's own load: its Src, or the BaseURL its HTML loads at, when SourceNavigable refuses it, or "" when the view may load src.
+func (c *WebConfig) RefusedSource(src WebSource) string {
+	rawURL := src.Src
+	if src.HTML != "" {
+		rawURL = src.BaseURL
+	}
+	if rawURL == "" || c.SourceNavigable(rawURL) {
+		return ""
+	}
+	return rawURL
+}
+
 func (c *WebConfig) navigable(rawURL string, source bool) bool {
 	if !c.Restricted {
 		return true

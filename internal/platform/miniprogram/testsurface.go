@@ -361,9 +361,42 @@ func (t *liveSurface) Screenshot() ([]byte, error) {
 func (t *liveSurface) Animating() bool {
 	var busy bool
 	t.exec(func() {
-		busy = t.m.animator.Ending()
+		busy = t.m.ending()
 	})
 	return busy
+}
+
+func (m *mounter) ending() bool {
+	if m.animator.Ending() {
+		return true
+	}
+	now, ok := m.startTime()
+	if !ok || m.reduce {
+		return false
+	}
+	now = m.currentTime()
+	for _, pr := range m.presenting {
+		if pr.started && pr.dur > 0 && now < pr.end {
+			return true
+		}
+	}
+	for _, v := range m.views {
+		if v == nil || !m.shown(v) {
+			continue
+		}
+		if v.appearDur > 0 {
+			if now < v.appearStart+v.appearDur {
+				return true
+			}
+			continue
+		}
+		if a := v.viewStyle().Animation; a.Iterations > 0 && a.Active() {
+			if _, running := a.At(now - v.animationStart); running {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (t *liveSurface) Resize(driver.Size) error { return nil }

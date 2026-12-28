@@ -4,11 +4,10 @@ package web
 
 import (
 	"encoding/binary"
-	"syscall/js"
 	"testing"
-	"time"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/platform/webgl"
 	"github.com/nsgo-dev/nsgo/internal/shader/wgsl"
 )
 
@@ -29,66 +28,23 @@ fn fs_main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> {
 }
 `
 
-// TestWebGPUCopiesIndexBuffers fills an index buffer from a plain one and an indirect one, and a vertex and an indirect buffer from the index buffer, then draws with all of them, on WebGPU, when the browser has it, and on WebGL 2, which copies nothing between an index buffer and another kind itself.
+// TestWebGPUCopiesIndexBuffers fills an index buffer from a plain one and an indirect one, and a vertex and an indirect buffer from the index buffer, then draws with all of them, on WebGPU and on WebGL 2, which copies nothing between an index buffer and another kind itself.
 func TestWebGPUCopiesIndexBuffers(t *testing.T) {
-	doc := js.Global().Get("document")
-	if !doc.Truthy() {
-		t.Skip("no document here: run with nsgo test -target web")
-	}
-	if !webGPUAvailable() {
-		t.Skip("neither WebGPU nor WebGL 2 is available in this browser environment")
-	}
 	prog, err := wgsl.CompilePipeline(indexCopyWGSL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func(prev bool) { gpuForceWebGL2 = prev }(gpuForceWebGL2)
-	for _, tc := range []struct {
-		name   string
-		webgl2 bool
-	}{{"preferred", false}, {"webgl2", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			gpuForceWebGL2 = tc.webgl2
-			s := &surface{doc: doc}
-			s.env.PixelRatio = 1
-			v := s.create(2, driver.KindGPU)
-			v.size = driver.Size{Width: 4, Height: 4}
-			doc.Get("body").Call("appendChild", v.el)
-			defer func() {
-				v.gpu.release()
-				v.el.Call("remove")
-			}()
-			events := make(chan *driver.GPUEvent, 16)
-			v.gpu.onEvent = func(ev *driver.GPUEvent) { events <- ev }
-			s.configureGPU(v, driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm, SampleCount: 1})
-			s.initPendingGPUs()
-			for timeout := time.After(10 * time.Second); ; {
-				select {
-				case ev := <-events:
-					switch ev.Kind {
-					case driver.GPUEventDeviceReady:
-						t.Log(v.gpu.ctrl.Backend)
-						f := indexCopyFrame(ev.Generation, driver.GPUShaderStage{IR: prog.IR})
-						f.ViewID = v.id
-						s.SubmitGPU(f)
-					case driver.GPUEventError:
-						t.Fatalf("GPU error %d: %s", ev.ErrorCode, ev.Message)
-					case driver.GPUEventReadback:
-						if want := [8]byte{10, 20, 30, 255, 10, 20, 30, 255}; ev.Message != "" || len(ev.Pixels) < 8 || [8]byte(ev.Pixels[:8]) != want {
-							t.Errorf("a direct and an indirect draw left %v (%s), want %v", ev.Pixels, ev.Message, want)
-						}
-						return
-					}
-				case <-timeout:
-					t.Fatal("no readback")
-				}
-			}
-		})
-	}
+	onEachGPUBackend(t, func(t *testing.T, backend webgl.BackendKind) {
+		g := newTestGPU(t, backend)
+		g.submit(indexCopyFrame(driver.GPUShaderStage{IR: prog.IR}))
+		if ev, want := g.next(t, driver.GPUEventReadback), [8]byte{10, 20, 30, 255, 10, 20, 30, 255}; ev.Message != "" || len(ev.Pixels) < 8 || [8]byte(ev.Pixels[:8]) != want {
+			t.Errorf("a direct and an indirect draw left %v (%s), want %v", ev.Pixels, ev.Message, want)
+		}
+	})
 }
 
 // indexCopyFrame draws a pixel with an indexed draw and one with an indexed indirect one, whose indexes, color and arguments all went through an index buffer or came out of one in copies of the same frame, and reads both back.
-func indexCopyFrame(generation uint32, shader driver.GPUShaderStage) driver.GPUFrame {
+func indexCopyFrame(shader driver.GPUShaderStage) driver.GPUFrame {
 	const (
 		target driver.GPUID = iota + 1
 		pipeline
@@ -117,7 +73,6 @@ func indexCopyFrame(generation uint32, shader driver.GPUShaderStage) driver.GPUF
 		return driver.GPUCopyOp{Kind: driver.GPUCopyBufferToBuffer, SrcID: src, SrcOffset: srcOffset, DstID: dst, DstOffset: dstOffset, Size: size}
 	}
 	return driver.GPUFrame{
-		Generation: generation,
 		Ops: []driver.GPUResourceOp{
 			{Kind: driver.GPUOpCreateTexture, ID: target, Texture: &driver.GPUTextureDesc{
 				Dimension: driver.GPUDim2D, Width: 2, Height: 1, Format: format,

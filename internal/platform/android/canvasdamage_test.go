@@ -24,7 +24,7 @@ func (n damageTestNode) AnimatedNodeID() uint32 { return uint32(n) }
 // encoded operation byte stream that CanvasNode holds and patches.
 func encodedDrawingOps(d *driver.Drawing) []byte {
 	var w writer
-	writeDrawing(&w, d)
+	writeDrawing(&w, d, true)
 	n := int(binary.BigEndian.Uint32(w.buf[:4]))
 	out := make([]byte, n)
 	copy(out, w.buf[4:4+n])
@@ -268,6 +268,28 @@ func TestAndroidCanvasDamageMatchesDriver(t *testing.T) {
 			name:   "clear_rect",
 			before: d,
 			after:  applyDrawingChange(d, 0, driver.ArgX, 40, 0),
+		})
+	}
+
+	// 10b. DrawFillText and DrawStrokeText with Font.Language, Axes and Features.
+	{
+		font := driver.Font{
+			Family:   "sans-serif",
+			Language: "ja",
+			Size:     24,
+			Weight:   500,
+			Axes:     map[string]float32{"wght": 500},
+			Features: map[string]int{"tnum": 1},
+		}
+		d := driver.NewDrawing(nil).
+			SetFillColor(driver.RGB(0x112233)).
+			FillText("骨直。", 10, 40, font).
+			SetStrokeColor(driver.RGB(0x445566)).
+			StrokeText("骨直。", 10, 80, driver.Font{Size: 24, Language: "zh-Hans"})
+		cases = append(cases, damageCase{
+			name:   "text_with_language_moved",
+			before: d,
+			after:  applyDrawingChange(d, 1, driver.ArgX, 30, 0),
 		})
 	}
 
@@ -699,7 +721,11 @@ public class PartialReplayDriver {
                     int tl = b.getInt(); b.position(b.position() + tl);
                     b.getFloat(); b.getFloat();
                     int fl = b.getInt(); b.position(b.position() + fl);
-                    b.getFloat(); b.getShort(); b.get(); b.get();
+                    b.getFloat(); b.getShort();
+                    int flags = b.get() & 0xff; b.get();
+                    if ((flags & 2) != 0) { int l = b.getInt(); b.position(b.position() + l); }
+                    if ((flags & 4) != 0) { int l = b.getInt(); b.position(b.position() + l); }
+                    if ((flags & 16) != 0) { int l = b.getInt(); b.position(b.position() + l); }
                     break;
                 }
                 default:

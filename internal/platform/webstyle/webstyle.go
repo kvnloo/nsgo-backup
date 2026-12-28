@@ -412,8 +412,8 @@ func TextShadow(s driver.TextShadow) string {
 }
 
 // DecorationStyles are the CSS of the decoration styles. DecorationZigzag maps
-// to "wavy" as a fallback for CSS-only renderers (such as mini programs); the
-// browser backend draws a crisp 45° SVG zigzag via ApplyZigzagDecoration.
+// to "wavy" as a fallback for CSS-only callers; the browser and mini-program
+// backends draw a crisp 45° SVG zigzag via ZigzagDecorationSVG.
 var DecorationStyles = map[driver.TextDecorationStyle]string{
 	0: "solid", driver.DecorationSolid: "solid", driver.DecorationDouble: "double", driver.DecorationDotted: "dotted",
 	driver.DecorationDashed: "dashed", driver.DecorationWavy: "wavy", driver.DecorationZigzag: "wavy",

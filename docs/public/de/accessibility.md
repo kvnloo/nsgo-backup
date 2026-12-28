@@ -37,6 +37,7 @@ core.View{Accessible: true, Label: "Apples, $1.20 a kilo", Children: []core.Node
 - `AccessibilityValue` gibt einen Wert, etwa die Zahl eines Schiebereglers.
 - `AccessibilityOrientation` sagt, in welche Richtung ein Steuerelement läuft, etwa ein senkrechter Schieberegler; `base.Slider` setzt sie.
 - `Checked`, `Selected`, `Expanded`, `Busy` und `Invalid` melden den Zustand eines Steuerelements.
+- `AccessibilityCurrent` markiert das aktuelle Element einer Menge, etwa die Seite einer Seitennummerierung oder den Schritt eines Assistenten; `base.Pagination`, `base.Link`, `ui.Breadcrumbs` und `ui.Stepper` setzen sie.
 
 ## Sichtbare Labels
 

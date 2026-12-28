@@ -786,7 +786,12 @@ type PipelineDesc struct {
 	DepthStencil  *DepthStencilState
 	Targets       []ColorTargetState
 	SampleCount   int
-	// PreciseMath disables unsafe fast-math compiler optimizations (such as assuming no NaN/infinity and contracting a*b - c*d into FMA) where the backend supports it: Metal (MTLMathModeSafe / fastMathEnabled = NO) and Direct3D 11 (D3DCOMPILE_IEEE_STRICTNESS). The software renderer always follows IEEE-754 arithmetic.
+	// PreciseMath keeps float arithmetic as the shader writes it, where the backend can. It stops the compiler from contracting a*b - c*d into FMA, and from assuming that there are no NaNs or infinities:
+	//
+	//   - Metal, Direct3D 11 and the software renderer do both.
+	//   - Vulkan, which runs compute only, does both on a device that can preserve them (shaderSignedZeroInfNanPreserveFloat32); on others it only stops contraction, so inf - inf may be 0.
+	//   - OpenGL 4.3 and later only stops contraction, as GLSL does not require NaNs to be kept.
+	//   - Earlier OpenGL, OpenGL ES, WebGL 2 and WebGPU ignore it.
 	PreciseMath bool
 	Retained    bool // opt in to automatic recreation after device loss
 }
@@ -796,7 +801,12 @@ type ComputePipelineDesc struct {
 	Label   string
 	Compute ShaderStage
 	Layouts []*BindGroupLayout
-	// PreciseMath disables unsafe fast-math compiler optimizations (such as assuming no NaN/infinity and contracting a*b - c*d into FMA) where the backend supports it: Metal (MTLMathModeSafe / fastMathEnabled = NO). The software renderer always follows IEEE-754 arithmetic.
+	// PreciseMath keeps float arithmetic as the shader writes it, where the backend can. It stops the compiler from contracting a*b - c*d into FMA, and from assuming that there are no NaNs or infinities:
+	//
+	//   - Metal, Direct3D 11 and the software renderer do both.
+	//   - Vulkan, which runs compute only, does both on a device that can preserve them (shaderSignedZeroInfNanPreserveFloat32); on others it only stops contraction, so inf - inf may be 0.
+	//   - OpenGL 4.3 and later only stops contraction, as GLSL does not require NaNs to be kept.
+	//   - Earlier OpenGL, OpenGL ES, WebGL 2 and WebGPU ignore it.
 	PreciseMath bool
 	Retained    bool // opt in to automatic recreation after device loss
 }
@@ -819,6 +829,7 @@ const (
 
 // ColorAttachment configures a color target of a RenderPass.
 // Texture == nil targets the view's current swapchain drawable.
+// MipLevel and ArrayLayer pick what of Texture the pass draws to: one level of one layer, cube face or Dim3D depth slice. ResolveTarget receives the resolve in level 0 of its first layer.
 type ColorAttachment struct {
 	Texture       *Texture
 	ResolveTarget *Texture
@@ -880,7 +891,7 @@ type TextureCopy struct {
 	ArrayLayer uint32
 	OriginX    uint32
 	OriginY    uint32
-	OriginZ    uint32 // depth slice offset for Dim3D textures
+	OriginZ    uint32 // depth slice offset for Dim3D textures, whose ArrayLayer is 0
 }
 
 // TextureWrite identifies a texture subresource (mip level, array layer or cubemap face, and optional sub-rectangle or 3D sub-box) for Device.WriteTextureRegion.
@@ -899,8 +910,8 @@ type TextureWrite struct {
 // DataLayout describes linear pixel data layout in a Go byte slice or Buffer.
 type DataLayout struct {
 	Offset       uint64
-	BytesPerRow  uint32
-	RowsPerImage uint32
+	BytesPerRow  uint32 // from one row of texels, or of blocks in a compressed format, to the next; 0 for rows without a gap
+	RowsPerImage uint32 // rows of texels, or of blocks in a compressed format, from one layer or slice to the next; 0 for images without a gap
 }
 
 // TextureRegion selects a rectangular region for Device.ReadTexture.

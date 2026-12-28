@@ -52,11 +52,14 @@ type View struct {
 	// Hovered says the mouse is over the view, as Hover left it.
 	Hovered bool
 	// Menu is the system's menu a tap on the view opens on iOS (core.IOSViewProps.Menu): Press opens it as PopupMenu, and ChoosePopup chooses from it.
-	Menu    []MenuItem
-	menu    []driver.MenuEntry
-	Input   InputConfig
-	Content driver.Size  // a scroll view's content
-	Offset  driver.Point // and its offset
+	Menu []MenuItem
+	menu []driver.MenuEntry
+	// ContextMenu is the system's menu a long press or secondary click on the view opens on iOS (core.IOSViewProps.ContextMenu): LongPress and RightClick open it as PopupMenu, and ChoosePopup chooses from it.
+	ContextMenu []MenuItem
+	contextMenu []driver.MenuEntry
+	Input       InputConfig
+	Content     driver.Size  // a scroll view's content
+	Offset      driver.Point // and its offset
 	// Applied counts the ItemScrollTo and ItemScrollBy items the scroll
 	// view applied, which its reports carry, and Scrolls are those
 	// items, oldest first; Sticky are its sticky cells.
@@ -189,10 +192,14 @@ func (v *View) placed() driver.Bounds {
 	if v.barPlace != nil && v.barPlace.shown {
 		b.Origin = v.barPlace.at
 	}
-	if p := v.Parent; p != nil && p.Kind == KindScroll && len(p.Sticky) > 0 {
-		shift := p.StickyShiftPoint(v.ID)
-		b.Origin.X += shift.X
-		b.Origin.Y += shift.Y
+	// A Position Sticky node sticks in the nearest scroll view above it, however many views lie between.
+	for p := v.Parent; p != nil; p = p.Parent {
+		if p.Kind == KindScroll {
+			shift := p.StickyShiftPoint(v.ID)
+			b.Origin.X += shift.X
+			b.Origin.Y += shift.Y
+			break
+		}
 	}
 	return b
 }
@@ -614,6 +621,7 @@ func (a *App) dispatchOn(tree *core.Tree, ev driver.Event) {
 // (driver.ModalityKeyboard) or a press (ModalityPointer), as it changes,
 // before what it causes, as platforms do.
 func (a *App) inputBy(m uint32) {
+	a.takeKeyboard()
 	if a.target != nil || a.modality == m {
 		return
 	}
@@ -629,7 +637,7 @@ func (a *App) send(v *View, ev driver.Event) {
 	}
 }
 
-// applyAside applies a batch of a surface steps do not act on, the app's own or a window other than the main one: what it asks of the platform, such as alerts, permissions and context menus, which are answered to it, and the app's own application menu, but not its views, keyboard shortcuts, title or window commands, nor another window's menu bar, which the model keeps for the main window.
+// applyAside applies a batch of a surface steps do not act on, the app's own or a window other than the main one: what it asks of the platform, such as alerts, permissions and context menus, which are answered to it, and the app's own application menu, but not its views, keyboard shortcuts, title or window commands, nor another window's menu bar, which that window's own model keeps.
 func (a *App) applyAside(b *driver.MountBatch) {
 	aside := *b
 	aside.LayoutAnimation = nil
@@ -656,7 +664,9 @@ func (a *App) applySurface(b *driver.MountBatch) {
 	window.Items = slices.DeleteFunc(slices.Clone(b.Items), func(it driver.MountItem) bool {
 		return !surfaceItem(it)
 	})
+	a.responseTree = a.tree
 	a.apply(&window)
+	a.responseTree = nil
 }
 
 // setMenu records the application menu tree set, nil restoring the platform's.
@@ -669,7 +679,7 @@ func (a *App) setMenu(tree *core.Tree, menu []driver.MenuEntry) {
 	a.showMenu()
 }
 
-// showMenu shows, on macOS, the menu of the surface that sent one last, as its one menu bar and the core (menuHasKey) do: none once that surface restored the platform's or closed. Other desktops show the main window's menu, else the app's own surface's.
+// showMenu shows, on macOS, the menu of the surface that sent one last, as its one menu bar and the core (menuHasKey) do: none once that surface restored the platform's or closed. Other desktops show the main window's menu, else the app's own surface's, and another window's model its own.
 func (a *App) showMenu() {
 	if a.env != nil && a.env.OS == core.OSMacOS && a.menuBar != nil {
 		a.menu, a.menuTree = a.menus[a.menuBar], a.menuBar
@@ -683,6 +693,14 @@ func (a *App) showMenu() {
 		}
 	}
 	a.Menu = menuItems(a.menu)
+}
+
+// shownMenu is the application menu this surface shows and the surface that set it: its own, except on macOS, whose one menu bar serves every window.
+func (a *App) shownMenu() ([]driver.MenuEntry, *core.Tree) {
+	if a.owner != nil && a.target == nil && a.env != nil && a.env.OS == core.OSMacOS {
+		return a.owner.menu, a.owner.menuTree
+	}
+	return a.menu, a.menuTree
 }
 
 // closed forgets what a surface that closed left in the model: a context menu it showed, its menu, and for the main window its views and keyboard shortcuts, as nothing is left there for steps to reach.
@@ -979,8 +997,13 @@ func (a *App) apply(b *driver.MountBatch) {
 				a.editCommand(v, core.EditAction(it.Count))
 			}
 		case driver.ItemViewMenu:
-			v.menu = it.Menu()
-			v.Menu = menuItems(v.menu)
+			if it.On {
+				v.contextMenu = it.Menu()
+				v.ContextMenu = menuItems(v.contextMenu)
+			} else {
+				v.menu = it.Menu()
+				v.Menu = menuItems(v.menu)
+			}
 		case driver.ItemCommitComposition:
 			a.commitComposition(v)
 		case driver.ItemEditMenu:
@@ -1243,6 +1266,8 @@ func (a *App) apply(b *driver.MountBatch) {
 		case driver.ItemSystemGestures:
 			a.SystemGestures = *it.SystemGestures()
 			a.SystemGestures.AndroidRects = slices.Clone(it.SystemGestures().AndroidRects)
+		case driver.ItemHaptic:
+			a.Haptics = append(a.Haptics, core.Haptic(it.Count))
 		case driver.ItemHapticPattern:
 			var pattern core.HapticPattern
 			if it.HapticPattern() != nil {
@@ -2794,6 +2819,17 @@ func (a *App) Dump() string {
 		walk(r, 0)
 	}
 	return b.String()
+}
+
+// outlineName names v as Dump lists it: its kind, and its test ID or else its text.
+func (v *View) outlineName() string {
+	switch {
+	case v.Props.TestID != "":
+		return fmt.Sprintf("%s id=%s", v.Kind, v.Props.TestID)
+	case v.Text != "":
+		return fmt.Sprintf("%s %q", v.Kind, v.Text)
+	}
+	return fmt.Sprint(v.Kind)
 }
 
 // center returns the middle of v in its own and in surface points.

@@ -83,3 +83,21 @@ func TestBlockNativeCancelsOtherPanAndPreservesOwnPan(t *testing.T) {
 		t.Fatalf("s.touch.blocked = %d after unblock, want 0", s.touch.blocked)
 	}
 }
+
+func TestCancelPanClearsPendingPointers(t *testing.T) {
+	v := &view{id: 2, events: 1 << driver.EventPan}
+	p := &pointer{id: 1, pan: v, panState: 0}
+	s := &surface{gestures: gestures{pointers: []*pointer{p}}}
+	s.pressing.held = true
+
+	s.cancelPan()
+	if len(s.gestures.pointers) != 0 {
+		t.Fatalf("cancelPan left %d pointers, want 0", len(s.gestures.pointers))
+	}
+	if p.pan != nil || p.panState != -1 {
+		t.Fatalf("cancelPan left pending pointer state pan=%v panState=%d", p.pan, p.panState)
+	}
+	if s.pressing.held {
+		t.Fatal("cancelPan left s.pressing.held = true")
+	}
+}

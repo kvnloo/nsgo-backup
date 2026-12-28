@@ -86,7 +86,7 @@ func TestWriteDrawingEncodesFontAxesAndFeatures(t *testing.T) {
 		Axes:     map[string]float32{"wdth": 85},
 		Features: map[string]int{"zero": 1, "ss01": 1},
 	})
-	writeDrawing(&dw, d)
+	writeDrawing(&dw, d, true)
 	dr := reader{dw.buf}
 	_ = dr.u32() // op bytes length
 	if kind := dr.byte(); kind != byte(driver.DrawFillText) {

@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"syscall/js"
 	"testing"
-	"time"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/webgl"
@@ -30,80 +29,37 @@ fn fs_main(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> {
 }
 `
 
-// TestWebGPUIndirectFirstInstance draws indirectly from instances past the first, whose color a vertex buffer holds, on WebGPU, when the browser has it, and on WebGL 2. Without the indirect-first-instance feature WebGPU draws nothing.
+// TestWebGPUIndirectFirstInstance draws indirectly from instances past the first, whose color a vertex buffer holds, on WebGPU and on WebGL 2. Without the indirect-first-instance feature WebGPU draws nothing.
 func TestWebGPUIndirectFirstInstance(t *testing.T) {
-	doc := js.Global().Get("document")
-	if !doc.Truthy() {
-		t.Skip("no document here: run with nsgo test -target web")
-	}
-	if !webGPUAvailable() {
-		t.Skip("neither WebGPU nor WebGL 2 is available in this browser environment")
-	}
 	prog, err := wgsl.CompilePipeline(indirectInstanceWGSL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func(prev bool) { gpuForceWebGL2 = prev }(gpuForceWebGL2)
-	for _, tc := range []struct {
-		name   string
-		webgl2 bool
-	}{{"preferred", false}, {"webgl2", true}} {
-		t.Run(tc.name, func(t *testing.T) {
-			gpuForceWebGL2 = tc.webgl2
-			s := &surface{doc: doc}
-			s.env.PixelRatio = 1
-			v := s.create(2, driver.KindGPU)
-			v.size = driver.Size{Width: 4, Height: 4}
-			doc.Get("body").Call("appendChild", v.el)
-			defer func() {
-				v.gpu.release()
-				v.el.Call("remove")
-			}()
-			events := make(chan *driver.GPUEvent, 16)
-			v.gpu.onEvent = func(ev *driver.GPUEvent) { events <- ev }
-			s.configureGPU(v, driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm, SampleCount: 1})
-			s.initPendingGPUs()
-			for timeout := time.After(10 * time.Second); ; {
-				select {
-				case ev := <-events:
-					switch ev.Kind {
-					case driver.GPUEventDeviceReady:
-						t.Logf("%v, IndirectFirstInstance %t", v.gpu.ctrl.Backend, ev.Features.IndirectFirstInstance)
-						want := true
-						if v.gpu.ctrl.Backend == webgl.BackendWebGPU {
-							adapter, err := await(js.Global().Get("navigator").Get("gpu").Call("requestAdapter"))
-							if err != nil {
-								t.Fatal(err)
-							}
-							want = webgpuHasFeature(adapter, "indirect-first-instance")
-						}
-						if ev.Features.IndirectFirstInstance != want {
-							t.Errorf("IndirectFirstInstance %t, want %t", ev.Features.IndirectFirstInstance, want)
-						}
-						if !want {
-							t.Skip("this WebGPU adapter has no indirect-first-instance")
-						}
-						f := indirectInstanceFrame(ev.Generation, driver.GPUShaderStage{IR: prog.IR})
-						f.ViewID = v.id
-						s.SubmitGPU(f)
-					case driver.GPUEventError:
-						t.Fatalf("GPU error %d: %s", ev.ErrorCode, ev.Message)
-					case driver.GPUEventReadback:
-						if want := [8]byte{10, 20, 30, 255, 40, 50, 60, 255}; ev.Message != "" || len(ev.Pixels) < 8 || [8]byte(ev.Pixels[:8]) != want {
-							t.Errorf("an indirect and an indexed indirect draw left %v (%s), want %v", ev.Pixels, ev.Message, want)
-						}
-						return
-					}
-				case <-timeout:
-					t.Fatal("no readback")
-				}
+	onEachGPUBackend(t, func(t *testing.T, backend webgl.BackendKind) {
+		g := newTestGPU(t, backend)
+		want := true
+		if backend == webgl.BackendWebGPU {
+			adapter, err := await(js.Global().Get("navigator").Get("gpu").Call("requestAdapter"))
+			if err != nil {
+				t.Fatal(err)
 			}
-		})
-	}
+			want = webgpuHasFeature(adapter, "indirect-first-instance")
+		}
+		if got := g.ready.Features.IndirectFirstInstance; got != want {
+			t.Errorf("IndirectFirstInstance %t, want %t", got, want)
+		}
+		if !want {
+			t.Skip("this WebGPU adapter has no indirect-first-instance")
+		}
+		g.submit(indirectInstanceFrame(driver.GPUShaderStage{IR: prog.IR}))
+		if ev, want := g.next(t, driver.GPUEventReadback), [8]byte{10, 20, 30, 255, 40, 50, 60, 255}; ev.Message != "" || len(ev.Pixels) < 8 || [8]byte(ev.Pixels[:8]) != want {
+			t.Errorf("an indirect and an indexed indirect draw left %v (%s), want %v", ev.Pixels, ev.Message, want)
+		}
+	})
 }
 
 // indirectInstanceFrame draws a pixel with an indirect draw of instance 1 and one with an indexed indirect draw of instance 2, and reads both back.
-func indirectInstanceFrame(generation uint32, shader driver.GPUShaderStage) driver.GPUFrame {
+func indirectInstanceFrame(shader driver.GPUShaderStage) driver.GPUFrame {
 	const (
 		target driver.GPUID = iota + 1
 		pipeline
@@ -122,7 +78,6 @@ func indirectInstanceFrame(generation uint32, shader driver.GPUShaderStage) driv
 		return driver.GPUResourceOp{Kind: driver.GPUOpCreateBuffer, ID: id, Buffer: &driver.GPUBufferDesc{Size: uint64(len(data)), Usage: usage, Data: data}}
 	}
 	return driver.GPUFrame{
-		Generation: generation,
 		Ops: []driver.GPUResourceOp{
 			{Kind: driver.GPUOpCreateTexture, ID: target, Texture: &driver.GPUTextureDesc{
 				Dimension: driver.GPUDim2D, Width: 2, Height: 1, Format: format,

@@ -198,6 +198,7 @@ type wglGL struct {
 	compressedTexSubImage2D        uintptr
 	compressedTexImage3D           uintptr
 	compressedTexSubImage3D        uintptr
+	copyImageSubData               uintptr
 	texParameteri                  uintptr
 	genSamplers                    uintptr
 	deleteSamplers                 uintptr
@@ -354,6 +355,7 @@ func loadWGLProcs() (*wglGL, error) {
 	opt(&g.compressedTexSubImage2D, "glCompressedTexSubImage2D")
 	opt(&g.compressedTexImage3D, "glCompressedTexImage3D")
 	opt(&g.compressedTexSubImage3D, "glCompressedTexSubImage3D")
+	opt(&g.copyImageSubData, "glCopyImageSubData")
 	req(&g.texParameteri, "glTexParameteri")
 
 	req(&g.genSamplers, "glGenSamplers")
@@ -645,6 +647,12 @@ func (g *wglGL) CompressedTexSubImage3D(target uint32, level, x, y, z, width, he
 		syscall.SyscallN(g.compressedTexSubImage3D, uintptr(target), uintptr(level), uintptr(x), uintptr(y), uintptr(z), uintptr(width), uintptr(height), uintptr(depth), uintptr(format), uintptr(imageSize), wglSlicePtr(data))
 		runtime.KeepAlive(data)
 	}
+}
+
+// SupportsCopyImage reports whether the function is there, as it is in every OpenGL 4.3 context, the least a wglGL runs on.
+func (g *wglGL) SupportsCopyImage() bool { return g.copyImageSubData != 0 }
+func (g *wglGL) CopyImageSubData(src, srcTarget uint32, srcLevel, srcX, srcY, srcZ int32, dst, dstTarget uint32, dstLevel, dstX, dstY, dstZ, width, height, depth int32) {
+	syscall.SyscallN(g.copyImageSubData, uintptr(src), uintptr(srcTarget), uintptr(srcLevel), uintptr(srcX), uintptr(srcY), uintptr(srcZ), uintptr(dst), uintptr(dstTarget), uintptr(dstLevel), uintptr(dstX), uintptr(dstY), uintptr(dstZ), uintptr(width), uintptr(height), uintptr(depth))
 }
 func (g *wglGL) TexParameteri(target, pname uint32, param int32) {
 	syscall.SyscallN(g.texParameteri, uintptr(target), uintptr(pname), uintptr(param))
@@ -996,6 +1004,7 @@ type wglRunner struct {
 	gl                *glgpu.Context
 	fbo, color, depth uint32
 	msaa              glgpu.SwapchainMSAA
+	single            bool // whether the device's surface has 1 sample a pixel, whatever cfg asks for
 	cfg               driver.GPUViewConfig
 	width, height     int32
 	lost              bool // whether it reported GPUEventDeviceLost
@@ -1169,6 +1178,10 @@ func (r *wglRunner) start() error {
 	if err := r.rebuildSurface(r.width, r.height); err != nil {
 		return err
 	}
+	samples := 4
+	if r.msaa.FBO() == 0 {
+		r.single, samples = true, 1
+	}
 	r.ready = &driver.GPUEvent{
 		Kind:              driver.GPUEventDeviceReady,
 		Generation:        1,
@@ -1176,6 +1189,7 @@ func (r *wglRunner) start() error {
 		Height:            int(r.height),
 		SurfaceFormat:     driver.GPUFormatRGBA8Unorm,
 		SurfaceColorSpace: driver.GPUColorSpaceSRGB,
+		SurfaceSamples:    samples,
 		Limits:            lim,
 		Features:          feat,
 		Adapter: driver.GPUAdapterInfo{
@@ -1251,8 +1265,8 @@ func (r *wglRunner) rebuildSurface(w, h int32) error {
 	if status := gl.CheckFramebufferStatus(glgpu.GLFramebuffer); status != glgpu.GLFramebufferComplete {
 		return fmt.Errorf("OpenGL could not make the %dx%d surface (framebuffer status %#x)", r.width, r.height, status)
 	}
-	if r.cfg.SampleCount == 4 && r.gl.Features().MSAA4x {
-		_ = r.msaa.Ensure(r.gl, r.width, r.height, 4, driver.GPUFormatRGBA8Unorm, r.cfg.DepthFormat)
+	if r.cfg.SampleCount == 4 && r.gl.Features().MSAA4x && !r.single {
+		r.msaa.Ensure(r.gl, r.width, r.height, 4, driver.GPUFormatRGBA8Unorm, r.cfg.DepthFormat)
 		gl.BindFramebuffer(glgpu.GLFramebuffer, r.fbo)
 	}
 	return outOfMemory()
@@ -1287,6 +1301,7 @@ func (r *wglRunner) Resize(width, height uint32) {
 		if w == r.width && h == r.height {
 			return
 		}
+		had := r.msaa.FBO() != 0
 		if err := r.rebuildSurface(w, h); err != nil {
 			r.emit(&driver.GPUEvent{
 				Kind:       driver.GPUEventError,
@@ -1303,6 +1318,9 @@ func (r *wglRunner) Resize(width, height uint32) {
 			Width:      int(r.width),
 			Height:     int(r.height),
 		})
+		if had && r.msaa.FBO() == 0 {
+			r.emit(&driver.GPUEvent{Kind: driver.GPUEventError, Generation: r.gl.Generation(), ErrorCode: driver.GPUErrorOutOfMemory, Message: driver.GPUSamplesLost(int(r.width), int(r.height))})
+		}
 	}
 }
 
@@ -1329,11 +1347,7 @@ func (r *wglRunner) run(frame driver.GPUFrame) {
 	if frame.Generation != 0 && frame.Generation != r.gl.Generation() {
 		return
 	}
-	drawFBO := r.fbo
-	if r.msaa.FBO() != 0 {
-		drawFBO = r.msaa.FBO()
-	}
-	readbacks, errs := r.gl.ExecuteFrameResolved(frame, drawFBO, r.fbo, r.width, r.height)
+	readbacks, errs := r.gl.ExecuteFrameResolved(frame, &r.msaa, r.fbo, r.width, r.height)
 	for _, e := range errs {
 		r.emit(&driver.GPUEvent{Kind: driver.GPUEventError, Generation: r.gl.Generation(), ErrorCode: e.Code, Message: e.Message})
 	}

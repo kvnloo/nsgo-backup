@@ -34,6 +34,8 @@ func TestVulkanABIStructLayouts(t *testing.T) {
 		{"vkPhysicalDeviceFeatures.size", unsafe.Sizeof(vkPhysicalDeviceFeatures{}), 220},
 		{"vkPhysicalDeviceFeatures.textureCompressionBC", unsafe.Offsetof(vkPhysicalDeviceFeatures{}.flags) + 4*vkFeatureTextureCompressionBC, 88},
 		{"vkPhysicalDeviceFeatures2.size", unsafe.Sizeof(vkPhysicalDeviceFeatures2{}), 240},
+		{"vkPhysicalDeviceFloatControlsProps.size", unsafe.Sizeof(vkPhysicalDeviceFloatControlsProps{}), 88},
+		{"vkPhysicalDeviceFloatControlsProps.signedZeroInfNanPreserve", unsafe.Offsetof(vkPhysicalDeviceFloatControlsProps{}.signedZeroInfNanPreserve), 24},
 		{"vkPhysicalDeviceAccelPropsKHR.size", unsafe.Sizeof(vkPhysicalDeviceAccelPropsKHR{}), 64},
 		{"vkPhysicalDeviceAccelPropsKHR.minScratchAlign", unsafe.Offsetof(vkPhysicalDeviceAccelPropsKHR{}.minAccelerationStructureScratchOffsetAlignment), 56},
 		{"vkAccelGeometryTrianglesDataKHR.size", unsafe.Sizeof(vkAccelGeometryTrianglesDataKHR{}), 64},

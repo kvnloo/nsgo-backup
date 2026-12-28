@@ -74,3 +74,23 @@ func (a *App) openViewMenu(v *View) bool {
 	}
 	return false
 }
+
+func spanContextMenuAt(v *View, index int) []driver.MenuEntry {
+	if v == nil || v.Kind != KindText || index < 0 {
+		return nil
+	}
+	for i := range v.Spans {
+		if sp := &v.Spans[i]; !sp.Hidden && len(driver.SpanMenu(sp)) > 0 && index >= sp.Start && index < sp.End {
+			return driver.SpanMenu(sp)
+		}
+	}
+	return nil
+}
+
+func (a *App) openNativeContextMenu(entries []driver.MenuEntry, at core.Point) {
+	if a.popupID != 0 && a.target == nil {
+		a.postTo(a.popupTree, driver.Event{Kind: driver.EventMenuClosed, Count: a.popupID})
+	}
+	a.popupMenu, a.PopupMenu = entries, menuItems(entries)
+	a.PopupAt, a.popupID, a.popupTree = at, 0, a.tree
+}

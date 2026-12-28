@@ -34,7 +34,10 @@ import (
 // core.CheckLinkURL (http, https, mailto, tel, the app's nsgo.yaml
 // url_schemes, and LinkSchemes) open with Scope.OpenURL and existing local
 // paths open with Scope.OpenFile. Relative paths use the shell's OSC 7
-// directory, or Options.Dir before a local shell reports one.
+// directory, or Options.Dir before a local shell reports one. A finger has
+// no key to hold, so its tap opens a hyperlink or a URL the same way, and
+// does all a tap does, the focus included, anywhere else and on local paths
+// found in the text.
 //
 // On touch screens a bar of the keys software keyboards lack shows over
 // the keyboard while the view has the focus, and the grid keeps to what
@@ -334,6 +337,8 @@ type view struct {
 	pressedLink                  Link
 	promptPress                  gridCell
 	promptPressed, promptDragged bool
+	// linkTap is a finger's press on a link, the zero value without one.
+	linkTap linkTap
 
 	// The grid as the last drawing laid it out, in points.
 	cellW, cellH, padX, padY float32
@@ -1617,11 +1622,18 @@ func (v *view) cellAt(p core.Point) (col, row int, px, py float64) {
 	return col, row, float64(x * v.ratio), float64(y * v.ratio)
 }
 
-func (v *view) pressDown(e core.PressEvent) {
-	// A read-only view takes the keys for copying, but no software keyboard.
+// focusSink gives the view the keys as it is pressed. A read-only view takes them for copying, but no software keyboard.
+func (v *view) focusSink() {
 	if !v.p.ReadOnly || core.Untracked(v.cx, v.cx.Env().Desktop) {
 		v.sinkRef.Focus()
 	}
+}
+
+func (v *view) pressDown(e core.PressEvent) {
+	if v.tapping(e.Pointer) {
+		return // a tap opens the link, and brings up no keyboard
+	}
+	v.focusSink()
 	enabled := v.mouseEnabled()
 	t := v.t
 	if t == nil {
@@ -1804,6 +1816,11 @@ func (v *view) dragTo(p core.Point) bool {
 
 func (v *view) pressUp(e core.PressEvent) {
 	t := v.t
+	if v.linkTap.link.URL != "" {
+		v.linkTap.pressed = true
+		v.openTapped()
+		return
+	}
 	if v.promptPressed {
 		v.promptPressed = false
 		col, row, inside := v.promptCell(e.Position)

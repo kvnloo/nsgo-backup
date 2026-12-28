@@ -81,11 +81,14 @@ func (r FormRow) Render(cx *core.Scope) core.Node {
 		},
 			Children: []core.Node{core.Icon{SVGFunc: r.Icon, Style: core.Style{Width: core.Pt(width * 14 / formIconTile), Height: core.Pt(width * 14 / formIconTile), Color: core.ColorAccentText}}}})
 	}
-	texts := []core.Node{core.Text{Content: r.Title, ContentFunc: r.TitleFunc, MaxLines: r.TitleMaxLines, Style: TypeBody.Merge(core.Style{Color: tint}).Merge(r.TitleStyle)}}
+	titleStyle := core.Style{FontSize: TypeBody.FontSize, LineHeight: TypeBody.LineHeight, Color: tint}
+	titleStyle = mergeStyle(titleStyle, r.TitleStyle)
+	texts := make([]core.Node, 1, 3)
+	texts[0] = core.Text{Content: r.Title, ContentFunc: r.TitleFunc, MaxLines: r.TitleMaxLines, Style: titleStyle}
 	if r.Detail != "" || r.DetailFunc != nil {
+		detailStyle := mergeStyle(core.Style{FontSize: 11.5, FontWeight: Regular, LineHeight: 15, Color: core.ColorTextMuted}, r.DetailStyle)
 		texts = append(texts, core.Show{When: func() bool { return textValue(r.Detail, r.DetailFunc) != "" }, Then: func(*core.Scope) core.Node {
-			return core.Text{Content: r.Detail, ContentFunc: r.DetailFunc,
-				Style: core.Style{FontSize: 11.5, FontWeight: Regular, LineHeight: 15, Color: core.ColorTextMuted}.Merge(r.DetailStyle)}
+			return core.Text{Content: r.Detail, ContentFunc: r.DetailFunc, Style: detailStyle}
 		}})
 	}
 	if r.Below != nil {
@@ -133,7 +136,7 @@ func (r FormRow) Render(cx *core.Scope) core.Node {
 		}
 		return core.View{TestID: r.TestID, Role: r.Role, Label: label, LabelFunc: labelFunc, Style: style, Children: children}
 	}
-	style.Active = &core.Style{Background: core.ColorSurfaceHover}
+	style.Active = &surfaceHoverStyle
 	style.FocusVisible = FocusRing(-2)
 	style.Disabled = Dimmed()
 	return base.Button{Role: r.Role, Label: label, LabelFunc: labelFunc, TestID: r.TestID, Disabled: r.Disabled, OnPress: func(core.PressEvent) { r.OnPress() },

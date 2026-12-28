@@ -202,6 +202,12 @@ type d3d11SwapTargets struct {
 
 func (s *d3d11SwapTargets) SurfaceFormat() driver.GPUTextureFormat  { return s.format }
 func (s *d3d11SwapTargets) SurfaceColorSpace() driver.GPUColorSpace { return s.colorSpace }
+func (s *d3d11SwapTargets) SurfaceSamples() int {
+	if s.msaaRTV != nil {
+		return 4
+	}
+	return 1
+}
 
 func (s *d3d11SwapTargets) Release() {
 	if s == nil {
@@ -328,7 +334,9 @@ func (t *d3d11TextureHandle) Release() {
 }
 
 func (t *d3d11TextureHandle) rtvFor(d3d *comObject, desc driver.GPUTextureDesc, mip, layer uint32) *comObject {
-	if mip == 0 && layer == 0 && t.rtv != nil {
+	// A volume's own view spans every slice, which a clear would reach.
+	volume := desc.Dimension == driver.GPUDim3D
+	if mip == 0 && layer == 0 && t.rtv != nil && !volume {
 		return t.rtv
 	}
 	key := uint64(mip)<<32 | uint64(layer)
@@ -345,6 +353,9 @@ func (t *d3d11TextureHandle) rtvFor(d3d *comObject, desc driver.GPUTextureDesc, 
 		layers = 6
 	}
 	rd := d3dRTVDescriptorForSlice(rtvFmt, samples, layers, mip, layer)
+	if volume {
+		rd = d3d11RTVDesc{format: rtvFmt, viewDimension: d3d11RTVDimTexture3D, u0: mip, u1: layer, u2: 1}
+	}
 	var r *comObject
 	if failed(d3d.call(d3dCreateRenderTargetView, t.tex.ptr(), uintptr(unsafe.Pointer(&rd)), uintptr(unsafe.Pointer(&r)))) {
 		return nil
@@ -551,6 +562,15 @@ func (n *d3d11NativeOps) CreateSwapTargets(pw, ph uint32, cfg driver.GPUViewConf
 			samples = 1
 		}
 	}
+	// depthFailed gives up, or falls back to one sample where the adapter has room for 4x color but not for its depth.
+	depthFailed := func(op string, hr uintptr) (d3dReleaser, uint32, error) {
+		st.Release()
+		if samples > 1 {
+			cfg.SampleCount = 1
+			return n.CreateSwapTargets(pw, ph, cfg)
+		}
+		return nil, uint32(hr), hresultError(op, hr)
+	}
 	if cfg.DepthFormat != driver.GPUFormatUndefined {
 		depthTexFmt, _, _, depthDSVFmt := d3dTextureFormats(cfg.DepthFormat, false)
 		depthDesc := d3d11Texture2DDesc{
@@ -564,16 +584,14 @@ func (n *d3d11NativeOps) CreateSwapTargets(pw, ph uint32, cfg driver.GPUViewConf
 			bindFlags:   d3d11BindDepthStencil,
 		}
 		if hr := g.d3d.call(d3dCreateTexture2D, uintptr(unsafe.Pointer(&depthDesc)), 0, uintptr(unsafe.Pointer(&st.depthTex))); failed(hr) {
-			st.Release()
-			return nil, uint32(hr), hresultError("d3d11: CreateTexture2D depth", hr)
+			return depthFailed("d3d11: CreateTexture2D depth", hr)
 		}
 		dsvDesc := d3d11DSVDesc{format: depthDSVFmt, viewDimension: d3d11DSVDimTexture2D}
 		if samples > 1 {
 			dsvDesc.viewDimension = d3d11DSVDimTexture2DMS
 		}
 		if hr := g.d3d.call(d3dCreateDepthStencilView, st.depthTex.ptr(), uintptr(unsafe.Pointer(&dsvDesc)), uintptr(unsafe.Pointer(&st.depthDSV))); failed(hr) {
-			st.Release()
-			return nil, uint32(hr), hresultError("d3d11: CreateDepthStencilView swapchain", hr)
+			return depthFailed("d3d11: CreateDepthStencilView swapchain", hr)
 		}
 	}
 	if st.hdrSwap == nil && n.own == nil {
@@ -1096,18 +1114,24 @@ func (n *d3d11NativeOps) ExecuteCopy(cp driver.GPUCopyOp, lookup *d3dPassLookup)
 				sh.tex.ptr(), uintptr(cp.SrcTex.MipLevel), uintptr(unsafe.Pointer(&box)))
 			return 0, nil
 		}
-		box := d3d11Box{
-			left:   cp.SrcTex.OriginX,
-			top:    cp.SrcTex.OriginY,
-			front:  0,
-			right:  cp.SrcTex.OriginX + cp.Width,
-			bottom: cp.SrcTex.OriginY + cp.Height,
-			back:   1,
-		}
 		for l := range layers {
-			srcSub := d3dCalcSubresource(cp.SrcTex.MipLevel, cp.SrcTex.ArrayLayer+l, st.texDesc.mipLevels)
-			dstSub := d3dCalcSubresource(cp.DstTex.MipLevel, cp.DstTex.ArrayLayer+l, dt.texDesc.mipLevels)
-			ctx.call(ctxCopySubresourceRegion, dh.tex.ptr(), uintptr(dstSub), uintptr(cp.DstTex.OriginX), uintptr(cp.DstTex.OriginY), 0,
+			srcSub, srcZ := d3dCopyImage(st.desc.Dimension, cp.SrcTex, l, st.texDesc.mipLevels)
+			dstSub, dstZ := d3dCopyImage(dt.desc.Dimension, cp.DstTex, l, dt.texDesc.mipLevels)
+			if st.desc.Format.IsDepthStencil() || st.desc.SampleCount > 1 {
+				// Direct3D 11 copies depth and multisampled textures whole, and nothing when given a box.
+				ctx.call(ctxCopySubresourceRegion, dh.tex.ptr(), uintptr(dstSub), uintptr(cp.DstTex.OriginX), uintptr(cp.DstTex.OriginY), uintptr(dstZ),
+					sh.tex.ptr(), uintptr(srcSub), 0)
+				continue
+			}
+			box := d3d11Box{
+				left:   cp.SrcTex.OriginX,
+				top:    cp.SrcTex.OriginY,
+				front:  srcZ,
+				right:  cp.SrcTex.OriginX + cp.Width,
+				bottom: cp.SrcTex.OriginY + cp.Height,
+				back:   srcZ + 1,
+			}
+			ctx.call(ctxCopySubresourceRegion, dh.tex.ptr(), uintptr(dstSub), uintptr(cp.DstTex.OriginX), uintptr(cp.DstTex.OriginY), uintptr(dstZ),
 				sh.tex.ptr(), uintptr(srcSub), uintptr(unsafe.Pointer(&box)))
 		}
 
@@ -1187,27 +1211,34 @@ func (n *d3d11NativeOps) ExecuteCopy(cp driver.GPUCopyOp, lookup *d3dPassLookup)
 			}
 			dboxPtr = uintptr(unsafe.Pointer(&dbox))
 		}
-		// Uniform-only buffers cannot use CopySubresourceRegion; upload directly from cbShadow.
-		if sh.buf == nil {
-			if cp.SrcLayout.Offset+uint64(copyBytes) > uint64(len(sb.cbShadow)) {
-				return 0, nil
-			}
+		upload := func(bytes []byte) {
 			if is3D {
 				ctx.call(ctxUpdateSubresource, dh.tex.ptr(), uintptr(cp.DstTex.MipLevel), dboxPtr,
-					uintptr(unsafe.Pointer(&sb.cbShadow[cp.SrcLayout.Offset])), uintptr(rowPitch), uintptr(sliceBytes))
-				return 0, nil
+					uintptr(unsafe.Pointer(&bytes[0])), uintptr(rowPitch), uintptr(sliceBytes))
+				return
 			}
 			for l := range layers {
 				dstSub := d3dCalcSubresource(cp.DstTex.MipLevel, cp.DstTex.ArrayLayer+l, dt.texDesc.mipLevels)
-				off := cp.SrcLayout.Offset + uint64(l*sliceBytes)
 				ctx.call(ctxUpdateSubresource, dh.tex.ptr(), uintptr(dstSub), dboxPtr,
-					uintptr(unsafe.Pointer(&sb.cbShadow[off])), uintptr(rowPitch), 0)
+					uintptr(unsafe.Pointer(&bytes[l*sliceBytes])), uintptr(rowPitch), 0)
 			}
+		}
+		// Uniform-only buffers cannot use CopySubresourceRegion; upload directly from cbShadow.
+		if sh.buf == nil {
+			if cp.SrcLayout.Offset >= uint64(len(sb.cbShadow)) {
+				return 0, nil
+			}
+			bytes := sb.cbShadow[cp.SrcLayout.Offset:]
+			if len(bytes) < int(copyBytes) {
+				bytes = append(make([]byte, 0, copyBytes), bytes...)[:copyBytes]
+			}
+			upload(bytes)
 			return 0, nil
 		}
-		if cp.SrcLayout.Offset+uint64(copyBytes) > uint64(sb.mainDesc.byteWidth) {
+		if cp.SrcLayout.Offset >= uint64(sb.mainDesc.byteWidth) {
 			return 0, nil
 		}
+		// The staging buffer holds whole images, though the source may end with the last row's last texel.
 		stageDesc := d3d11BufferDesc{
 			byteWidth:      copyBytes,
 			usage:          d3d11UsageStaging,
@@ -1220,7 +1251,7 @@ func (n *d3d11NativeOps) ExecuteCopy(cp driver.GPUCopyOp, lookup *d3dPassLookup)
 		defer stage.release()
 		sbox := d3d11Box{
 			left:   uint32(cp.SrcLayout.Offset),
-			right:  uint32(cp.SrcLayout.Offset) + copyBytes,
+			right:  min(uint32(cp.SrcLayout.Offset)+copyBytes, sb.mainDesc.byteWidth),
 			top:    0,
 			bottom: 1,
 			front:  0,
@@ -1231,21 +1262,18 @@ func (n *d3d11NativeOps) ExecuteCopy(cp driver.GPUCopyOp, lookup *d3dPassLookup)
 		if hr := ctx.call(ctxMap, stage.ptr(), 0, uintptr(d3d11MapRead), 0, uintptr(unsafe.Pointer(&mapped))); failed(hr) {
 			return uint32(hr), hresultError("d3d11: Map staging buffer", hr)
 		}
-		bytes := unsafe.Slice(mapped.pData, copyBytes)
-		if is3D {
-			ctx.call(ctxUpdateSubresource, dh.tex.ptr(), uintptr(cp.DstTex.MipLevel), dboxPtr,
-				uintptr(unsafe.Pointer(&bytes[0])), uintptr(rowPitch), uintptr(sliceBytes))
-		} else {
-			for l := range layers {
-				dstSub := d3dCalcSubresource(cp.DstTex.MipLevel, cp.DstTex.ArrayLayer+l, dt.texDesc.mipLevels)
-				off := l * sliceBytes
-				ctx.call(ctxUpdateSubresource, dh.tex.ptr(), uintptr(dstSub), dboxPtr,
-					uintptr(unsafe.Pointer(&bytes[off])), uintptr(rowPitch), 0)
-			}
-		}
+		upload(unsafe.Slice(mapped.pData, copyBytes))
 		ctx.call(ctxUnmap, stage.ptr(), 0)
 	}
 	return 0, nil
+}
+
+// d3dCopyImage is the subresource and slice of image l of a copy from c on, in a texture of mips levels.
+func d3dCopyImage(dim driver.GPUTextureDimension, c driver.GPUTextureCopy, l, mips uint32) (sub, z uint32) {
+	if dim == driver.GPUDim3D {
+		return c.MipLevel, c.OriginZ + l
+	}
+	return d3dCalcSubresource(c.MipLevel, c.ArrayLayer+l, mips), 0
 }
 
 type d3d11BoundVB struct {
@@ -1880,7 +1908,7 @@ func (n *d3d11NativeOps) ReadTexture(swapHandle d3dReleaser, swapW, swapH uint32
 	}
 	srcBytes := unsafe.Slice(mapped.pData, int(mapped.rowPitch)*int(h))
 	out := make([]byte, int(w*h*bpp))
-	if srcFmt == driver.GPUFormatBGRA8Unorm || srcFmt == driver.GPUFormatBGRA8UnormSRGB {
+	if srcFmt.IsBGRA() {
 		d3dSwizzleBGRAtoRGBA(out, srcBytes, w, h, mapped.rowPitch)
 	} else {
 		d3dCopyPitchedRows(out, srcBytes, w, h, bpp, mapped.rowPitch)

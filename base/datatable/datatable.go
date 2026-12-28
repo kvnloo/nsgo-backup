@@ -624,7 +624,10 @@ type dataTable struct {
 	tipStop func() bool
 	// sizes is the geometry without the offsets, so what reads only sizes
 	// does not run again at each scroll.
-	sizes            *core.Memo[tableGeo]
+	sizes *core.Memo[tableGeo]
+	// looks memoizes StylesFunc so cells share one *Styles per change
+	// instead of heap-allocating a Styles struct on every cell StyleFunc.
+	looks            *core.Memo[*Styles]
 	vscroll, hscroll *core.Ref
 	stripRef         *core.Ref
 	colsWin          *window.Rows
@@ -662,6 +665,12 @@ func newDataTable(cx *core.Scope, p DataTable) *dataTable {
 		drag: core.NewSignal(cx, tableDrag{from: -1}), vscroll: &core.Ref{}, hscroll: &core.Ref{},
 		stripRef: &core.Ref{}, rtl: core.NewSignal(cx, core.Untracked(cx, cx.Env().RTL)),
 		colsWin: window.New(1, 3), resizing: -1, handleTap: -1}
+	if p.StylesFunc != nil {
+		t.looks = core.NewMemoFunc(cx, func() *Styles {
+			s := p.StylesFunc()
+			return &s
+		}, nil)
+	}
 	if p.Ref != nil {
 		p.Ref.t = t
 	}
@@ -677,8 +686,12 @@ func newDataTable(cx *core.Scope, p DataTable) *dataTable {
 
 // styles are the parts' styles, read where they are applied.
 func (t *dataTable) styles() *Styles {
+	if t.looks != nil {
+		return t.looks.Get()
+	}
 	if t.p.StylesFunc != nil {
-		return new(t.p.StylesFunc())
+		s := t.p.StylesFunc()
+		return &s
 	}
 	return &t.p.Styles
 }
@@ -697,7 +710,7 @@ func (t *dataTable) syncColumns() {
 		t.cx.Untrack(func() {
 			st := t.st
 			old := st.defs
-			index := map[string]int{}
+			index := make(map[string]int, len(old))
 			for i, d := range old {
 				index[d.Key] = i
 			}
@@ -882,16 +895,79 @@ func (t *dataTable) cellText(row, def int) string {
 // cellSign is +1 for a rise, -1 for a fall and 0 otherwise: the text's
 // sign, or the number's.
 func cellSign(text string) int {
-	text = strings.TrimSpace(text)
-	switch {
-	case text == "":
+	// Fast ASCII whitespace trim.
+	start, end := 0, len(text)
+	for start < end && (text[start] == ' ' || text[start] == '\t' || text[start] == '\n' || text[start] == '\r') {
+		start++
+	}
+	for end > start && (text[end-1] == ' ' || text[end-1] == '\t' || text[end-1] == '\n' || text[end-1] == '\r') {
+		end--
+	}
+	if start == end {
 		return 0
+	}
+	if text[start] >= 0x80 || text[end-1] >= 0x80 {
+		text = strings.TrimSpace(text[start:end])
+		if text == "" {
+			return 0
+		}
+	} else {
+		text = text[start:end]
+	}
+	switch {
 	case text[0] == '+':
 		return 1
 	case text[0] == '-' || strings.HasPrefix(text, "−"):
 		return -1
 	}
-	if v, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSuffix(text, "%"), ",", ""), 64); err == nil {
+	c0 := text[0]
+	isInf := len(text) >= 3 && (c0 == 'i' || c0 == 'I') && (text[1] == 'n' || text[1] == 'N') && (text[2] == 'f' || text[2] == 'F')
+	if !((c0 >= '0' && c0 <= '9') || c0 == '.' || isInf) {
+		return 0
+	}
+	s := strings.TrimSuffix(text, "%")
+	if len(s) == 0 {
+		return 0
+	}
+	// Fast zero-alloc check for plain decimal numbers (with optional commas)
+	// up to 64 bytes; scientific notation, Inf/Infinity, and very long inputs
+	// fall back to strconv.ParseFloat for exact parity.
+	if len(s) <= 64 && !isInf {
+		sawDigit, sawDot, nonZero, fallback := false, false, false, false
+		for i := range len(s) {
+			c := s[i]
+			switch {
+			case c >= '1' && c <= '9':
+				sawDigit = true
+				nonZero = true
+			case c == '0':
+				sawDigit = true
+			case c == ',':
+			case c == '.':
+				if sawDot {
+					return 0
+				}
+				sawDot = true
+			case c == 'e' || c == 'E':
+				fallback = true
+			default:
+				return 0
+			}
+			if fallback {
+				break
+			}
+		}
+		if !fallback {
+			if sawDigit && nonZero {
+				return 1
+			}
+			return 0
+		}
+	}
+	if strings.IndexByte(s, ',') >= 0 {
+		s = strings.ReplaceAll(s, ",", "")
+	}
+	if v, err := strconv.ParseFloat(s, 64); err == nil {
 		switch {
 		case v > 0:
 			return 1
@@ -1955,17 +2031,63 @@ func (t *dataTable) dump(start, end int) Dump {
 	if end < 0 || end > rows {
 		end = rows
 	}
+	start = max(start, 0)
 	var out Dump
 	t.cx.Untrack(func() {
-		for _, def := range t.st.columns.order {
-			out.Headers = append(out.Headers, t.title(def))
+		order := t.st.columns.order
+		nCols := len(order)
+		out.Headers = make([]string, nCols)
+		for i, def := range order {
+			out.Headers[i] = t.title(def)
 		}
-		for row := max(start, 0); row < end; row++ {
-			cells := make([]string, 0, len(t.st.columns.order))
-			for _, def := range t.st.columns.order {
-				cells = append(cells, t.cellText(row, def))
+		if start >= end {
+			return
+		}
+		nRows := end - start
+		out.Rows = make([][]string, nRows)
+		flat := make([]string, nRows*nCols)
+		if t.p.Data != nil && t.p.Text == nil {
+			data := t.p.Data()
+			if data == nil {
+				for i := range nRows {
+					out.Rows[i] = flat[i*nCols : (i+1)*nCols : (i+1)*nCols]
+				}
+				return
 			}
-			out.Rows = append(out.Rows, cells)
+			ds := t.dataStart()
+			dataLen := data.len
+			cols := make([]rowColumn, nCols)
+			for j, def := range order {
+				if def >= 0 && def < len(t.st.defs) {
+					cols[j] = data.columns[t.st.defs[def].Key]
+				}
+			}
+			for i := range nRows {
+				row := start + i
+				cells := flat[i*nCols : (i+1)*nCols : (i+1)*nCols]
+				dr := row - ds
+				if dr >= 0 && dr < dataLen {
+					for j := range nCols {
+						cells[j] = cols[j].text(dr)
+					}
+				}
+				out.Rows[i] = cells
+			}
+			return
+		}
+		textFn := t.p.Text
+		nDefs := len(t.st.defs)
+		for i := range nRows {
+			row := start + i
+			cells := flat[i*nCols : (i+1)*nCols : (i+1)*nCols]
+			if textFn != nil {
+				for j, def := range order {
+					if def >= 0 && def < nDefs {
+						cells[j] = textFn(row, def)
+					}
+				}
+			}
+			out.Rows[i] = cells
 		}
 	})
 	return out
@@ -1979,10 +2101,63 @@ func (t *dataTable) selectionText() (string, bool) {
 	hasMulti := t.multiRows() && t.st.selectedRows.len() > 0
 	var b strings.Builder
 	t.cx.Untrack(func() {
+		useData := t.p.Data != nil && t.p.Text == nil
+		var data *Rows
+		var ds, dataLen int
+		if useData {
+			data = t.p.Data()
+			if data != nil {
+				ds = t.dataStart()
+				dataLen = data.len
+			}
+		}
+		textFn := t.p.Text
+		nDefs := len(t.st.defs)
+		var numBuf [64]byte
+
+		resolveCols := func(cols []int) []rowColumn {
+			if data == nil {
+				return nil
+			}
+			out := make([]rowColumn, len(cols))
+			for j, def := range cols {
+				if def >= 0 && def < nDefs {
+					out[j] = data.columns[t.st.defs[def].Key]
+				}
+			}
+			return out
+		}
+
+		writeRow := func(row int, cols []int, rcols []rowColumn) {
+			if useData {
+				dr := row - ds
+				valid := data != nil && dr >= 0 && dr < dataLen
+				for j := range cols {
+					if j > 0 {
+						b.WriteByte('\t')
+					}
+					if valid {
+						rcols[j].writeTo(&b, dr, numBuf[:0])
+					}
+				}
+				return
+			}
+			for j, def := range cols {
+				if j > 0 {
+					b.WriteByte('\t')
+				}
+				if textFn != nil && row >= 0 && def >= 0 && def < nDefs {
+					b.WriteString(textFn(row, def))
+				}
+			}
+		}
+
 		switch {
 		case hasMulti:
 			nRows, nCols := copyLimit(t.st.selectedRows.len(), len(t.st.columns.order))
 			cols := t.st.columns.order[:nCols]
+			rcols := resolveCols(cols)
+			b.Grow(nRows * max(nCols*2, 1))
 			remaining := nRows
 			first := true
 			for _, sp := range t.st.selectedRows.spans {
@@ -1992,12 +2167,7 @@ func (t *dataTable) selectionText() (string, bool) {
 						b.WriteByte('\n')
 					}
 					first = false
-					for j, def := range cols {
-						if j > 0 {
-							b.WriteByte('\t')
-						}
-						b.WriteString(t.cellText(row, def))
-					}
+					writeRow(row, cols, rcols)
 				}
 				remaining -= take
 				if remaining == 0 {
@@ -2009,32 +2179,48 @@ func (t *dataTable) selectionText() (string, bool) {
 		case s.kind == selRange:
 			cols := t.rangeColumns(s)
 			nRows, nCols := copyLimit(max(s.r0, s.r1)-min(s.r0, s.r1)+1, len(cols))
+			cols = cols[:nCols]
+			rcols := resolveCols(cols)
+			b.Grow(nRows * max(nCols*2, 1))
+			baseRow := min(s.r0, s.r1)
 			for i := range nRows {
 				if i > 0 {
 					b.WriteByte('\n')
 				}
-				for j, def := range cols[:nCols] {
-					if j > 0 {
-						b.WriteByte('\t')
-					}
-					b.WriteString(t.cellText(min(s.r0, s.r1)+i, def))
-				}
+				writeRow(baseRow+i, cols, rcols)
 			}
 		case s.kind == selRow:
 			_, nCols := copyLimit(1, len(t.st.columns.order))
-			for i, def := range t.st.columns.order[:nCols] {
-				if i > 0 {
-					b.WriteByte('\t')
-				}
-				b.WriteString(t.cellText(s.row, def))
-			}
+			cols := t.st.columns.order[:nCols]
+			rcols := resolveCols(cols)
+			b.Grow(nCols * 2)
+			writeRow(s.row, cols, rcols)
 		case s.kind == selColumn:
 			nRows, _ := copyLimit(t.rowCount(), 1)
-			for row := range nRows {
-				if row > 0 {
-					b.WriteByte('\n')
+			b.Grow(nRows * 2)
+			if useData {
+				var col rowColumn
+				if data != nil && s.col >= 0 && s.col < nDefs {
+					col = data.columns[t.st.defs[s.col].Key]
 				}
-				b.WriteString(t.cellText(row, s.col))
+				for row := range nRows {
+					if row > 0 {
+						b.WriteByte('\n')
+					}
+					dr := row - ds
+					if data != nil && dr >= 0 && dr < dataLen {
+						col.writeTo(&b, dr, numBuf[:0])
+					}
+				}
+			} else {
+				for row := range nRows {
+					if row > 0 {
+						b.WriteByte('\n')
+					}
+					if textFn != nil && s.col >= 0 && s.col < nDefs {
+						b.WriteString(textFn(row, s.col))
+					}
+				}
 			}
 		}
 	})

@@ -182,3 +182,24 @@ base.EmojiPicker{
 ```
 
 `ui.EmojiPicker` 是带主题的形式。`base.EmojiByShortcode` 可将精确的英文短代码（如 `:wave:` 或 `:wave_tone3:`）解析为本地化的 `base.Emoji`。
+
+## 停靠工作区与可调整面板
+
+`dock.Area`（`base/dock`，带主题形式为 `ui.DockArea`）组织标签页组、分割区域以及可选的左、右、底停靠栏，`base.ResizablePanelGroup` 沿单轴调整面板尺寸：
+
+```go
+dock.Area{
+	Layout:         layout.Get,
+	OnLayoutChange: layout.Set,
+	HandleStyle:    core.Style{Background: core.ColorBorder},
+	HandleStyleOf: func(h dock.Handle) core.Style {
+		if h.State.Active() {
+			return core.Style{Background: core.ColorAccent}
+		}
+		return core.Style{}
+	},
+	RenderPanel: renderPanel,
+}
+```
+
+`HandleStyleOf`、`HandleThumbStyleOf`、`RenderHandle` 和 `OnHandleStateChange` 跟踪每条分隔条的 `base.ResizeHandleState`（`HandleIdle`、`HandleHovered`、`HandlePressed`、`HandleDragging`），在指针移出 3 pt 热区后仍保持被拖拽分隔条的高亮；`OnDividerDrag` 报告实时尺寸。

@@ -45,10 +45,12 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/hover"
 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
 	"github.com/nsgo-dev/nsgo/internal/platform/loopback"
+	"github.com/nsgo-dev/nsgo/internal/platform/menutext"
 	"github.com/nsgo-dev/nsgo/internal/platform/queue"
 	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
 	"github.com/nsgo-dev/nsgo/internal/platform/textselect"
 	"github.com/nsgo-dev/nsgo/internal/platform/updates"
+	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
@@ -69,6 +71,8 @@ type Options struct {
 	Name string
 	// InstanceKey scopes the single-instance lock; empty keeps one lock per ID.
 	InstanceKey string
+	// ShortcutLinks are app URLs passed via --nsgo-shortcut=<link> from a .desktop Action.
+	ShortcutLinks []string
 	// LaunchFiles replaces the command-line file scan (nsgo.LaunchFiles).
 	LaunchFiles func(args []string) []string
 	// LaunchData parses app-defined launch payload bytes (nsgo.LaunchData).
@@ -231,6 +235,10 @@ type window struct {
 	// watchedRoot is the window whose focus the surface follows, once
 	// mapped in one.
 	watchedRoot uintptr
+	// awake is the one-line field whose caret GTK has, and pressing the press being handled (entrycaret.go).
+	awake    *view
+	resting  map[*view]*entryCaret // the carets of one-line fields without the focus, kept off the view for its size
+	pressing entryPress
 	// language is what the menus say (driver.ItemDirection).
 	language string
 	// loopback are the auth sessions the default browser shows.
@@ -303,10 +311,19 @@ type window struct {
 	// effects are the views with an effect, a transition or a navigation
 	// shader (effect.go).
 	effects map[*view]bool
-	// backdropStop is the effect host being pictured for sample_backdrop, backdropPath maps each ancestor from root down to the child leading to it, and backdropStopped marks that snapshotView reached it.
-	backdropStop    *view
-	backdropPath    map[*view]*view
-	backdropStopped bool
+	// backdropStop is the effect host being pictured for sample_backdrop (or a
+	// non-nil sentinel during a shared multi-host backdrop pass), backdropPath
+	// maps each ancestor from root down to the child leading to a single host,
+	// backdropTargets and backdropSubtree track unreached hosts during a shared
+	// multi-host backdrop pass, and backdropStopped marks that snapshotView
+	// reached every target host.
+	backdropStop        *view
+	backdropPath        map[*view]*view
+	backdropTargets     map[*view]bool
+	backdropSubtree     map[*view]int
+	backdropStopped     bool
+	sharedBackdrop      []byte
+	backdropRenderCount uint64
 	// backdrops are the views drawn with backdrop filters, each with what
 	// it last drew behind it, and backdropClock the frame clock that
 	// redraws them (backdrop.go).
@@ -342,6 +359,7 @@ type window struct {
 	keyLayoutGroup       int32
 	animating            []*view
 	hiddenKeyframes      map[*view]bool
+	keyframePacers       map[*view]*driver.KeyframePacer
 	ticking              bool
 	// tickID is the surface's tick callback, watchID the timer watching it
 	// while the clock runs, and deadlineID a one-shot timer for suppressed
@@ -509,8 +527,12 @@ type window struct {
 	// focusStart is the view Tab goes on after while nothing has the focus, once the view that had it is gone, and focusStartIn the view that place is in (driver.ItemFocusStart).
 	focusStart, focusStartIn driver.NodeID
 	// treeOrders are the children's ids in the tree's order of the views whose children stack in another (driver.ItemTreeOrder), kept off view, which most never need.
-	treeOrders   map[*view][]driver.NodeID
-	controlFocus *view // the ordinary widget with keyboard focus
+	treeOrders          map[*view][]driver.NodeID
+	accessChains        map[*view][]uintptr
+	accessChainWidgets  map[*view]uintptr
+	customAccessParents map[uintptr]uintptr
+	customAccessNext    map[uintptr]uintptr
+	controlFocus        *view // the ordinary widget with keyboard focus
 	// nativeFocus is the native view whose component holds the focus, focusDir the direction Tab moves the focus to a view in now, and adoptingFocus set while a component's widget took it by itself (nativefocus.go).
 	nativeFocus     *view
 	focusDir        driver.NativeFocusDirection
@@ -539,9 +561,12 @@ type window struct {
 	popover   uintptr
 	popoverID uint32
 	popupRefs map[uintptr]menuRef
-	// menuFocus retains the focus before a keyboard application-menu popup.
+	// menuFocus retains what had the focus before a menu took it, and lastFocus what has it outside menus (menuvalidate.go).
 	menuFocus        uintptr
+	lastFocus        uintptr
 	menuFocusPending bool
+	pointerTitle     uintptr // the title of the bar under the pointer, 0 for none (menutitles.go)
+	titlesHeld       bool    // a menu of the bar shows (holdBarTitles)
 	trays            map[uint32]*linuxTray
 	// transparent is set while the window or panel is undecorated and clear wherever the app draws nothing (look.go).
 	transparent bool
@@ -556,6 +581,8 @@ type menuBuild struct {
 	group  uintptr
 	prefix string
 	refs   map[uintptr]menuRef
+	// edits is what the menu's editing roles can do, once one asked (validEditingRole).
+	edits *menutext.EditState
 }
 
 // updateConfig is how the app Run runs updates. Linux has no updater of its own: a check reads the app's appcast, and package updater hands a verified package to the package manager that installed the app or replaces its AppImage, as the app's update policy chose (ResolveUpdates), or offers the release's page.
@@ -589,6 +616,7 @@ func Run(app engine.App, opts Options) {
 		engine.FailLaunch(err)
 		return
 	}
+	args.Links = append(args.Links, opts.ShortcutLinks...)
 	args.Token = launchToken()
 	// One copy runs per app ID; an app without one, a test's window, or a dev build of an app without single_instance: strict runs as many as it is started.
 	instance, alreadyRunning := claimRunInstance(opts, args)
@@ -698,6 +726,7 @@ func start(app engine.App, opts Options) (*window, error) {
 
 	// Shown once its first batch is applied (presentFirst), as on macOS.
 	w.showFirst.arm(opts.Hidden)
+	w.startAppShortcuts()
 	// Start the engine before setting GTK's color scheme so the engine builds
 	// its first frame in parallel while GTK reloads theme stylesheets.
 	w.startEngine(app, opts, driver.Size{Width: opts.Width, Height: opts.Height})
@@ -1128,6 +1157,7 @@ func (w *window) cancelPinchTimeout() {
 func (w *window) stop() {
 	w.stopMemoryPressure()
 	w.restoreMenuFocus()
+	w.keepLastFocus(0)
 	w.devFrame.close()
 	if !w.closing.Load() {
 		w.closeEngine(false)
@@ -1179,9 +1209,12 @@ func (w *window) createWindow(opts Options) {
 	gtkWindowSetChild(w.win, w.box)
 	if opts.Constraints != (driver.WindowConstraints{}) {
 		w.setConstraints(opts.Constraints)
+	} else if w.ownWindow() {
+		w.setContentSize(driver.Size{Width: opts.Width, Height: opts.Height})
 	}
 	w.setupInputs()
 	gSignalConnect(w.win, "close-request", cbCloseRequest, w.handle)
+	gSignalConnect(w.win, "notify::focus-widget", cbFocusWidget, w.handle)
 	gSignalConnect(w.win, "map", cbWindowMapped, w.handle)
 	for _, name := range []string{"maximized", "fullscreened", "visible", "default-width", "default-height"} {
 		gSignalConnect(w.win, "notify::"+name, cbWindowState, w.handle)
@@ -1537,6 +1570,7 @@ func (w *window) shutdown(forced bool) {
 	}
 	w.clearWaylandParent()
 	w.restoreMenuFocus()
+	w.keepLastFocus(0)
 	w.shieldScroll.reset()
 	w.wheelGesture = false
 	w.wheelLast = time.Time{}
@@ -1607,6 +1641,9 @@ func (w *window) shutdown(forced bool) {
 		}
 	}
 	if fn, ok := linuxAuthClose.Get(); ok {
+		fn(w)
+	}
+	if fn, ok := linuxBiometricClose.Get(); ok {
 		fn(w)
 	}
 	w.visible = false
@@ -1790,6 +1827,7 @@ func (w *window) apply(b *driver.MountBatch) {
 		}
 	}
 	var detached driver.DetachBatch[view]
+	live := viewtree.CanvasLiveChanges(b, w.view)
 	for i := range b.Items {
 		it := &b.Items[i]
 		if it.Kind != driver.ItemRemove && it.Kind != driver.ItemDelete {
@@ -1861,7 +1899,11 @@ func (w *window) apply(b *driver.MountBatch) {
 			}
 			continue
 		case driver.ItemBiometricAvailability, driver.ItemBiometricAuthenticate:
-			w.engine.Dispatch(driver.NoBiometric(it))
+			if fn, ok := linuxBiometrics.Get(); ok {
+				fn(w, it)
+			} else {
+				w.engine.Dispatch(driver.NoBiometric(it))
+			}
 			continue
 		case driver.ItemAuthSession:
 			if fn, ok := linuxAuthSessions.Get(); ok {
@@ -2046,6 +2088,11 @@ func (w *window) apply(b *driver.MountBatch) {
 				if !w.embedded {
 					w.showMenuBar()
 				}
+				for _, v := range w.views {
+					if v != nil && !v.deleted && v.viewProps().Current != driver.AccessibilityCurrentNone {
+						w.updateAccess(v)
+					}
+				}
 			}
 			continue
 		case driver.ItemQuit:
@@ -2082,6 +2129,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			imageload.Trim()
 			pictures.evict(0)
 			w.releaseRasterCache()
+			w.sharedBackdrop = nil
 			if fn, ok := linuxCanvasTrim.Get(); ok {
 				fn(w)
 			}
@@ -2628,6 +2676,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			}
 		}
 	}
+	w.syncAccessOrders()
 	// Bindings change with the batch, and its views exist now.
 	w.animator.InvalidateVisibility()
 	if wasSuppressed && w.animatorWantsFrames() {
@@ -2697,6 +2746,9 @@ func (w *window) apply(b *driver.MountBatch) {
 		}
 		w.checkFocus()
 	}
+	viewtree.AnnounceCanvasLive(live, w.view, func(_ *view, a driver.CanvasLiveAnnouncement) {
+		w.announce(a.Text, a.Live == driver.LiveRegionAssertive)
+	})
 	// Views that moved, appeared or went under a still pointer.
 	if pointerTargetsDirty {
 		w.hoverViews()
@@ -2783,6 +2835,8 @@ func (w *window) delete(v *view) {
 	w.releaseBackdrop(v)
 	w.forgetDestination(v)
 	w.hovered.Forget(v.id)
+	delete(w.hiddenKeyframes, v)
+	delete(w.keyframePacers, v)
 	if w.cursorText == v {
 		w.cursorText = nil
 	}
@@ -2835,6 +2889,7 @@ func (w *window) delete(v *view) {
 	}
 	v.source.reset(driver.ImageSource{})
 	v.placeholder.reset(driver.ImageSource{})
+	w.dropAccessOrder(v)
 	w.dropWidget(v)
 	if w.focusedPartCanvas == v {
 		w.focusedPartCanvas, w.focusedPartID = nil, ""
@@ -2869,17 +2924,25 @@ func (w *window) windowCommand(c *driver.WindowCommand) {
 		activityCallback(0, 0, 0)
 		w.updateEnvironment()
 	case driver.WindowSetTitleBar:
-		w.chrome.titleBar = c.TitleBar
-		w.chrome.height = c.Height
-		w.caption.hover, w.caption.pressed = caption.None, caption.None
-		if w.captionButtons() {
-			w.snapCaptionFade(time.Now(), w.currentCaptionLook())
-		} else {
-			clear(w.caption.fades[:])
+		titleChanged := c.TitleBar != w.chrome.titleBar
+		update := func() {
+			w.chrome.titleBar = c.TitleBar
+			w.chrome.height = c.Height
+			w.caption.hover, w.caption.pressed = caption.None, caption.None
+			if w.captionButtons() {
+				w.snapCaptionFade(time.Now(), w.currentCaptionLook())
+			} else {
+				clear(w.caption.fades[:])
+			}
+			w.redrawCaption()
+			w.applyDecorations()
+			w.syncMenuBar()
 		}
-		w.redrawCaption()
-		w.applyDecorations()
-		w.showMenuBar()
+		if titleChanged {
+			w.keepContentSize(update)
+		} else {
+			update()
+		}
 		w.applyTitleBarColor()
 		w.updateEnvironment()
 		w.updatePointerCursor()

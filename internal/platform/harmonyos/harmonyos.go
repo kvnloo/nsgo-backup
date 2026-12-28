@@ -15,6 +15,7 @@ package harmonyos
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"sync/atomic"
 	"syscall/js"
@@ -127,6 +128,7 @@ func newSurface(opts Options) *surface {
 	s.m.frame = func() { s.frame(time.Time{}) }
 	s.m.clock = s.clock.Elapsed
 	s.env = s.environment()
+	s.setLocale(s.env.Locale)
 	s.size0 = s.size()
 	s.m.packedAtlas = s.device().CanvasAtlas
 	if opts.Perf {
@@ -236,7 +238,11 @@ func (s *surface) MountCommit(_ uint64, b *driver.MountBatch) {
 
 // RequestFrame implements engine.Platform: the host keeps a display frame
 // clock running, which calls nsgoFrame until the animator stops.
-func (s *surface) RequestFrame() { s.bridge.Call("tick") }
+func (s *surface) RequestFrame() {
+	if s.hasBridge("tick") {
+		s.bridge.Call("tick")
+	}
+}
 func (s *surface) SubmitGPU(frame driver.GPUFrame) {
 	if frame.OnComplete != nil {
 		frame.OnComplete()
@@ -316,6 +322,17 @@ func (s *surface) environment() driver.Environment {
 	return buildEnvironment(s.env, s.device())
 }
 
+// setLocale tells the text engine and the mounter the locale ArkUI shapes text in.
+func (s *surface) setLocale(locale string) {
+	if s.text != nil && s.text.locale != locale {
+		s.text.locale = locale
+		s.text.cache = measureCache{}
+	}
+	if s.m != nil {
+		s.m.setLocale(locale)
+	}
+}
+
 // changed reads the environment and the size again, and sends what differs:
 // the system bars or the keyboard moved, or the window resized.
 func (s *surface) changed() {
@@ -325,6 +342,7 @@ func (s *surface) changed() {
 			s.m.key(0, 2, 0, "")
 		}
 		s.env = env
+		s.setLocale(env.Locale)
 		s.engine.SetEnvironment(env)
 		if s.m != nil {
 			s.m.reportScreenInsets()
@@ -573,13 +591,23 @@ func (s *surface) event(args []js.Value) {
 		// button, or -1 for a cancelled one.
 		s.dispatch(driver.Event{Kind: driver.EventAlert, Count: uint32(id), Index: int(num(2))})
 	case "clip":
-		// A clipboard read answered: flag 0 carries its text, 1 whether it
-		// holds text at all.
+		// A clipboard read or write answered: flag 0 carries read text, 1 whether
+		// the pasteboard holds text at all, and 2 whether setData took a text write.
 		switch int(num(2)) {
 		case 0:
 			s.dispatch(driver.Event{Kind: driver.EventClipboard, Count: uint32(id), Text: str(4)})
 		case 1:
 			s.dispatch(driver.Event{Kind: driver.EventClipboard, Count: uint32(id), Finished: str(4) == "1"})
+		case 2:
+			var err error
+			if int(num(3)) != 1 {
+				msg := str(4)
+				if msg == "" {
+					msg = "the pasteboard refused the text"
+				}
+				err = errors.New(msg)
+			}
+			s.dispatch(driver.Event{Kind: driver.EventClipboard, Count: uint32(id), Data: driver.ClipboardResult{Err: err}})
 		}
 	case "openurl":
 		s.dispatch(driver.Event{Kind: driver.EventOpenURL, Count: uint32(id), Finished: num(2) == 1})

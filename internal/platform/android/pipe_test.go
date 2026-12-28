@@ -33,6 +33,11 @@ func TestAndroidProcessReportsExit(t *testing.T) {
 	runJavaEngineCheck(t, "ProcessExitCheck")
 }
 
+// TestAndroidViewsHearTheAppStop runs the shipped engine against real children that end by themselves and one the host destroys (https://github.com/nsgo-dev/nsgo/issues/6657).
+func TestAndroidViewsHearTheAppStop(t *testing.T) {
+	runJavaEngineCheck(t, "AppStoppedCheck")
+}
+
 func TestJavaAudioPhasesMatchDriver(t *testing.T) {
 	testhost.RequireSource(t)
 	data, err := os.ReadFile("java/dev/oneo/nsgo/Audio.java")

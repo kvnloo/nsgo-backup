@@ -123,6 +123,14 @@ func uiaPropertyEventsApp(title string) func(*core.Scope) core.Node {
 			core.View{TestID: "switch", Role: core.RoleSwitch, Style: box, Label: "Wi-Fi", Checked: changed.Get},
 			core.View{TestID: "disclosure", Role: core.RoleButton, Style: box, Label: "More", Expanded: changed.Get},
 			core.View{TestID: "tab", Role: core.RoleTab, Style: box, Label: "Tab", Selected: changed.Get},
+			core.View{TestID: "current", Role: core.RoleLink, Style: box, Label: "Page 1",
+				AccessibilityCurrent: func() core.AccessibilityCurrent {
+					if changed.Get() {
+						return core.AccessibilityCurrentPage
+					}
+					return core.AccessibilityCurrentNone
+				},
+				Invalid: changed.Get},
 			core.View{TestID: "slider", Role: core.RoleAdjustable, Style: box, Label: "Volume", AccessibilityValue: func() core.AccessibilityValue {
 				if changed.Get() {
 					return core.AccessibilityValue{Max: 100, Now: 60}
@@ -175,7 +183,7 @@ func TestUIAPropertyChangedEvents(t *testing.T) {
 			listening <- hresultError("FindAll", hr)
 			return
 		}
-		properties := []int32{propName, propFullDescription, propToggleState, propExpandCollapseState,
+		properties := []int32{propName, propFullDescription, propAriaProperties, propIsDataValidForForm, propToggleState, propExpandCollapseState,
 			propSelectionItemSelected, propRangeValueValue, propValueValue}
 		if hr := automation.call(uiaAddPropertyChangedEventHandlerNativeArr, root.ptr(), treeScopeSubtree, 0,
 			uintptr(unsafe.Pointer(handler)), uintptr(unsafe.Pointer(&properties[0])), uintptr(len(properties))); failed(hr) {
@@ -239,6 +247,8 @@ func TestUIAPropertyChangedEvents(t *testing.T) {
 		{propName, "Pause"},
 		{propName, "Stop"},
 		{propFullDescription, "after"},
+		{propAriaProperties, "current=page;invalid=true"},
+		{propIsDataValidForForm, "0"},
 		{propToggleState, "1"},
 		{propExpandCollapseState, "1"},
 		{propSelectionItemSelected, "-1"},

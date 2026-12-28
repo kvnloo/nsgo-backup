@@ -225,6 +225,38 @@ func TestHiddenScreenReleasesItsContentsAndDrawsAgain(t *testing.T) {
 	})
 }
 
+// The keyboard comes up before the app lays out for it. A scroll view that has moved above it since, as in a sheet, keeps none of the room it took, nor the place it scrolled to for it.
+func TestScrollGivesTheKeyboardsRoomBack(t *testing.T) {
+	onMainSync(func() {
+		window := objc.ID(apple.Class("UIWindow")).Send(selAlloc).Send(sel("initWithFrame:"), apple.Rect(0, 0, 400, 800))
+		defer window.Send(selRelease)
+		s := &surface{native: window, animator: driver.NewAnimator(nil), accessories: map[driver.NodeID]*view{}}
+		v := s.create(driver.KindScroll, 1)
+		s.views, s.root = []*view{nil, v}, 1
+		defer s.delete(v, false)
+		window.Send(selAddSubview, v.native)
+		v.configureScroll(&driver.ScrollConfig{})
+		v.setContent(driver.Size{Width: 400, Height: 500})
+		place := func(y, height float64, want driver.Points) {
+			t.Helper()
+			v.native.Send(selSetFrame, apple.Rect(0, y, 400, height))
+			s.pullBackResizedScrolls()
+			if v.sc.keyboard != want {
+				t.Fatalf("at %v the keyboard takes %v of the scroll view, want %v", y, v.sc.keyboard, want)
+			}
+		}
+
+		s.keyboardState, s.keyboardScroll = keyboardState{phase: keyboardShown, inset: 300}, v
+		place(300, 500, 300)
+		v.native.Send(sel("setContentOffset:"), apple.CGPoint{Y: 200})
+		place(150, 500, 150)
+		place(0, 500, 0)
+		if at := objc.Send[apple.CGPoint](v.native, selContentOffset); at != (apple.CGPoint{}) {
+			t.Errorf("the scroll view stays at %+v with room for all of its content", at)
+		}
+	})
+}
+
 func TestZoomableScrollKeepsOffscreenCanvasBackingStore(t *testing.T) {
 	onMainSync(func() {
 		host := objc.ID(apple.Class("UIView")).Send(selNew)

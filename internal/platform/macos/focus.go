@@ -212,24 +212,8 @@ func (s *surface) tabInFocusScope(current, start *view, backward bool) bool {
 		if v == start {
 			from = len(stops)
 		}
-		// Collect native children plus any adopted overlay panels whose logical
-		// parent is v, splicing TabAfter overlays immediately after their trigger.
-		var kids []*view
-		subs := v.childHost().Send(selSubviews)
-		n := objc.Send[uint](subs, sel("count"))
-		for i := range n {
-			sub := subs.Send(sel("objectAtIndex:"), i)
-			if c := views[sub]; c != nil && c.native == sub && c.up == v {
-				kids = append(kids, c)
-			}
-		}
-		for _, p := range overlayPanels {
-			if p.s == s && p.v != nil && p.v.up == v && !slices.Contains(kids, p.v) {
-				kids = append(kids, p.v)
-			}
-		}
 		// The subviews stack; Tab follows the tree's order.
-		for _, c := range driver.InTreeOrder(kids, s.treeOrders[v], func(c *view) driver.NodeID { return c.id }) {
+		for _, c := range v.treeChildren() {
 			collect(c, dis)
 		}
 	}

@@ -42,7 +42,7 @@ dragdrop.Area{Children: []core.Node{
 
 ドラッグは近道です。同じ操作のメニュー項目かボタンも用意してください。`app.DragTo("id:poster", "id:playlist")` でテストします（[テスト](testing.md)）。
 
-ほかのアプリからドロップされたファイルは `OnFileDrop` に届きます。
+ほかのアプリからドロップされたファイルは `OnFileDrop` に届きます。`core.FileFromURL` はファイルの URL を `core.File` として開き、デスクトップでは `core.DirectoryFromURL` がフォルダの URL を `core.Directory` として開きます。選択したフォルダと同じように読めます。
 
 ## アプリの外へファイルを
 

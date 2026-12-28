@@ -251,8 +251,7 @@ func (in *touchInput) end(t driver.Touch, phase driver.GesturePhase) {
 	if phase == driver.GestureCancelled || p.longed || p.view.deleted {
 		return
 	}
-	at, ok := in.scene.surfacePoint(p.view, t.PagePosition)
-	if self, _ := driver.Reach(driver.Bounds{Size: p.view.frame.Size}, p.view.viewProps(), driver.Bounds{}, at); ok && self {
+	if in.scene.reaches(p.view, t.PagePosition) {
 		in.report(p, driver.EventPress)
 	}
 }
@@ -368,7 +367,10 @@ func (in *touchInput) pressOutside(hit *touchNode, at driver.Point) {
 			continue
 		}
 		if p, ok := in.scene.surfacePoint(n, at); ok && (driver.Bounds{Size: n.frame.Size}).Contains(p) {
-			continue
+			st := in.scene.shownStyle(n)
+			if cp := st.ClipPath(); cp == nil || cp.Contains(n.frame.Size, p) {
+				continue
+			}
 		}
 		ids = append(ids, id)
 	}
@@ -405,7 +407,7 @@ func (n *touchNode) scrolls(horizontal bool) bool {
 // shown reports whether n is in the tree with nothing around it hidden.
 func (s *touchScene) shown(n *touchNode) bool {
 	for ; n != nil; n = n.parent {
-		if n.viewStyle().Hidden {
+		if s.shownStyle(n).Hidden {
 			return false
 		}
 		if n.id == s.root {

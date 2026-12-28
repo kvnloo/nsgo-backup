@@ -55,6 +55,16 @@ func TestClassifyStyleInvalidation(t *testing.T) {
 			wantInv: invalidateDraw,
 		},
 		{
+			name:    "backdrop material change paint only",
+			mutate:  func(_, next *driver.ViewStyle) { next.Material = driver.BackdropRegular },
+			wantInv: invalidateDraw,
+		},
+		{
+			name:    "glass change paint only",
+			mutate:  func(_, next *driver.ViewStyle) { next.Glass = driver.GlassRegular },
+			wantInv: invalidateDraw,
+		},
+		{
 			name:    "transform only repositions without redraw",
 			mutate:  func(_, next *driver.ViewStyle) { next.Transform.TranslateX = 24 },
 			wantInv: invalidateReposition,

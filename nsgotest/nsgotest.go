@@ -39,6 +39,7 @@ import (
 	"io"
 	"maps"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -384,7 +385,9 @@ type App struct {
 	Voices []core.VoiceInfo
 	// microphone is MicrophoneInput's fake recorder.
 	microphone *Microphone
-	widgets    *widgetServices
+	// systemProxy is SystemProxy's stand-in for the system's proxy settings.
+	systemProxy func(target *url.URL) *url.URL
+	widgets     *widgetServices
 	// background is the BackgroundRefresh option's model of the system's schedule.
 	background *backgroundRefresh
 	// backgroundProcessing is the BackgroundProcessing option's model of BGProcessingTask / constrained JobScheduler runs.
@@ -580,6 +583,8 @@ type App struct {
 	BackgroundTimeHolds []BackgroundTimeHold
 	// SystemGestures is the main surface's current system gesture request.
 	SystemGestures core.SystemGestureOptions
+	// Haptics lists the haptics the app played with mobile.PlayHaptic, oldest first. Only an iOS or Android environment plays them.
+	Haptics []core.Haptic
 	// HapticPatterns lists the timed haptics the app played. A nil entry is a cancellation.
 	HapticPatterns []core.HapticPattern
 	// OverlayPermission is what the platform answers whether the app may show overlays over other apps with (mobile.OverlayPermission), denied at first, as Android's special access is. A request while denied opens the setting, which OverlaySettings counts, and makes it OverlayAnswer, which the test sets to OverlayGranted for a user who grants it. Overlay is the overlay the app opened last, kept once it closed; RevokeOverlayPermission takes the grant away.
@@ -679,6 +684,8 @@ type App struct {
 	clear         map[uint32]bool
 	maximized     map[uint32]bool
 	panels        map[uint32]*panelModel
+	// focusOrder are the shown windows and panels that take the keyboard, the frontmost first (reportFocus).
+	focusOrder []*core.Tree
 	// own are the changes SetWindowEnvironment made to one window's environment, by surface, which surfaceEnv applies over the app's until SetEnvironment sets every window's again.
 	own     map[uint32][]func(*driver.Environment)
 	root    *core.Scope
@@ -701,7 +708,7 @@ type App struct {
 	// granted are the permissions GrantPermission turned on, which on a target the test answers from then on (target.syncAnswers); notificationPress is how PressNotification and ChooseNotificationAction reach the app there, set once the test showed a notification in the platform's place.
 	granted           map[core.Permission]bool
 	notificationPress func(driver.Event)
-	// menus are the application menus the surfaces set, by tree, nil under a target; menuBar is the surface that sent one last, menuTree the one Menu came from, dockTree the one that set DockMenu and popupTree the one that shows PopupMenu, where choosing their items goes.
+	// menus are the application menus the surfaces set, by tree, nil under a target; menuBar is the surface that sent one last, menuTree the one Menu came from (shownMenu), dockTree the one that set DockMenu and popupTree the one that shows PopupMenu, where choosing their items goes.
 	menus map[*core.Tree][]driver.MenuEntry
 	// Menu entries keep the handler IDs used by steps and automation.
 	menu      []driver.MenuEntry
@@ -935,6 +942,9 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	}
 	if a.microphone != nil && !onTarget() {
 		a.microphone.connect(t)
+	}
+	if a.systemProxy != nil {
+		connectSystemProxy(t, a.systemProxy)
 	}
 	if a.widgets != nil {
 		a.widgets.connect(a)
@@ -1260,6 +1270,7 @@ func (a *App) Settle() {
 			}
 			post.run()
 		}
+		a.reportFocus()
 		began := time.Now()
 		var batches int
 		commit := func(t *core.Tree) {
@@ -1272,6 +1283,7 @@ func (a *App) Settle() {
 			a.responseTree = t
 			a.setTransparent(t, b)
 			a.placePanel(t, b)
+			a.followFocus(t, b)
 			if s := a.surfaceModels[t.ID()]; s != nil {
 				s.updateTitle(b)
 			}
@@ -1308,6 +1320,9 @@ func (a *App) Settle() {
 					if a.main == nil && surface.Window() != nil && surface.Window() == a.root.MainWindow() {
 						a.main, a.tree = surface, surface
 						a.showMenu()
+					}
+					if !a.surfaceConfig(surface.ID()).Hidden {
+						a.focusWindow(surface)
 					}
 				}
 				s := a.openSurface(a.surfaceConfig(surface.ID()), surface, surface == a.main)
@@ -1410,6 +1425,7 @@ func (a *App) step(format string, args ...any) {
 		a.owner.step(format, args...)
 		return
 	}
+	a.checkRefused(a.stepName)
 	if a.target != nil {
 		a.target.syncAnswers()
 	}
@@ -1600,6 +1616,7 @@ func (a *App) PreferredFrameRate() core.FrameRateRange {
 func (a *App) Advance(d time.Duration) {
 	a.t.Helper()
 	if a.target != nil {
+		a.checkRefused(fmt.Sprintf("advance(%v)", d))
 		a.target.advance(d, true)
 		return
 	}
@@ -1813,6 +1830,7 @@ func (a *App) syncAllAnim() {
 func (a *App) FastForward(d time.Duration) {
 	a.t.Helper()
 	if a.target != nil {
+		a.checkRefused(fmt.Sprintf("fastForward(%v)", d))
 		a.target.advance(d, false)
 		return
 	}
@@ -1893,6 +1911,7 @@ func (a *App) waitUntil(timeout time.Duration, cond func() bool) bool {
 	if a.target != nil || clockApp.manualFrames {
 		deadline := time.Now().Add(timeout)
 		for !cond() {
+			a.checkRefused("wait")
 			if time.Now().After(deadline) {
 				return false
 			}
@@ -2216,7 +2235,11 @@ func (a *App) SetWindowEnvironment(title string, change func(*driver.Environment
 	if a.env == nil || a.appTree == nil {
 		a.t.Fatalf("nsgotest: SetWindowEnvironment needs a desktop environment, where the app opens windows")
 	}
-	window := a.window(title)
+	a.changeEnvironment(a.window(title), change)
+}
+
+// changeEnvironment reports window's environment changed by change (SetWindowEnvironment).
+func (a *App) changeEnvironment(window *core.Tree, change func(*driver.Environment)) {
 	if a.own == nil {
 		a.own = map[uint32][]func(*driver.Environment){}
 	}
@@ -2288,6 +2311,7 @@ func (a *App) FindMounted(selector string) *View {
 // mounted, shown or not, in tree order.
 func (a *App) QueryMounted(selector string) []*View {
 	a.t.Helper()
+	a.checkRefused(fmt.Sprintf("query %q", selector))
 	sel, err := parseSelector(selector)
 	if err != nil {
 		a.t.Fatalf("nsgotest: %v", err)
@@ -2327,6 +2351,7 @@ func (a *App) Enabled(selector string) bool {
 // first, then the rest in tree order.
 func (a *App) Query(selector string) []*View {
 	a.t.Helper()
+	a.checkRefused(fmt.Sprintf("query %q", selector))
 	sel, err := parseSelector(selector)
 	if err != nil {
 		a.t.Fatalf("nsgotest: %v", err)

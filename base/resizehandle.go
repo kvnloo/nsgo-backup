@@ -44,6 +44,33 @@ type handleBandSpec struct {
 // HandleEdge is where a ResizeHandle sits on its container.
 type HandleEdge uint8
 
+var (
+	handlePressedData  = []string{"pressed"}
+	handleDraggingData = []string{"dragging"}
+)
+
+func handlePartStates(s ResizeHandleState) core.PartStates {
+	switch s {
+	case HandlePressed:
+		return core.PartStates{Data: handlePressedData}
+	case HandleDragging:
+		return core.PartStates{Data: handleDraggingData}
+	default:
+		return core.PartStates{}
+	}
+}
+
+func mergeStyleFuncs(fn, over func() core.Style) func() core.Style {
+	switch {
+	case over == nil:
+		return fn
+	case fn == nil:
+		return over
+	default:
+		return func() core.Style { return fn().Merge(over()) }
+	}
+}
+
 const (
 	// HandleCentered straddles the boundary it sits on.
 	HandleCentered HandleEdge = iota
@@ -181,9 +208,10 @@ func handleBandNode(cx *core.Scope, h handleBandSpec) core.Node {
 	v := core.View{
 		Ref:   h.ref,
 		Style: band, Disabled: h.disabled, HitSlop: slop,
-		OnPan: pan, PanActivation: activation,
-		OnMouseEnter: func(core.MouseEvent) {
-			if !core.Untracked(cx, off) && h.state.GetUntracked() == HandleIdle {
+		PartStates: func() core.PartStates { return handlePartStates(h.state.Get()) },
+		OnPan:      pan, PanActivation: activation,
+		OnMouseEnter: func(e core.MouseEvent) {
+			if !core.Untracked(cx, off) && e.PressedButton == core.MouseButtonNone && h.state.GetUntracked() == HandleIdle {
 				set(HandleHovered)
 			}
 		},
@@ -254,13 +282,20 @@ type ResizeHandle struct {
 	// OnStateChange follows the pointer's progression with the handle.
 	OnStateChange func(ResizeHandleState)
 	// Value is what assistive technology says the handle is at.
-	Value          func() core.AccessibilityValue
-	Class          string // the line's
-	Style          core.Style
-	StyleFunc      func() core.Style
+	Value     func() core.AccessibilityValue
+	Class     string // the line's
+	Style     core.Style
+	StyleFunc func() core.Style
+	// StyleOf merges a state-dependent style over Style and StyleFunc.
+	StyleOf        func(ResizeHandleState) core.Style
 	ThumbClass     string
 	ThumbStyle     core.Style
 	ThumbStyleFunc func() core.Style
+	// ThumbStyleOf merges a state-dependent style over ThumbStyle and ThumbStyleFunc.
+	ThumbStyleOf func(ResizeHandleState) core.Style
+	// RenderHandle renders inside the line, drawn again when the handle's
+	// state changes, never as a drag moves.
+	RenderHandle func(cx *core.Scope, state ResizeHandleState) core.Node
 	// Label, or what LabelFunc returns, names it for assistive technology; without either base's own word for resizing does.
 	Label     string
 	LabelFunc func() string
@@ -281,6 +316,12 @@ func (r ResizeHandle) Render(cx *core.Scope) core.Node {
 			if now := state.Get(); now != reported {
 				reported = now
 				cx.Untrack(func() { f(now) })
+			}
+		})
+		cx.Cleanup(func() {
+			if reported != HandleIdle {
+				reported = HandleIdle
+				f(HandleIdle)
 			}
 		})
 	}
@@ -357,15 +398,33 @@ func (r ResizeHandle) Render(cx *core.Scope) core.Node {
 	if thickness <= 0 {
 		thickness = parts.HandleBand
 	}
-	return handleBandNode(cx, handleBandSpec{horizontal: horizontal, edge: r.Edge, thickness: thickness, line: parts.Of(r.Class, r.Style, r.StyleFunc),
-		thumb: parts.Of(r.ThumbClass, r.ThumbStyle, r.ThumbStyleFunc), label: r.Label, labelFunc: r.LabelFunc, testID: r.TestID, disabled: r.Disabled, onPan: pan, onStep: step,
+	lineFn := r.StyleFunc
+	if f := r.StyleOf; f != nil {
+		lineFn = mergeStyleFuncs(lineFn, func() core.Style { return f(state.Get()) })
+	}
+	thumbFn := r.ThumbStyleFunc
+	if f := r.ThumbStyleOf; f != nil {
+		thumbFn = mergeStyleFuncs(thumbFn, func() core.Style { return f(state.Get()) })
+	}
+	return handleBandNode(cx, handleBandSpec{horizontal: horizontal, edge: r.Edge, thickness: thickness, line: parts.Of(r.Class, r.Style, lineFn),
+		thumb: parts.Of(r.ThumbClass, r.ThumbStyle, thumbFn), label: r.Label, labelFunc: r.LabelFunc, testID: r.TestID, disabled: r.Disabled, onPan: pan, onStep: step,
 		onDisableDrag: func() { endDrag(lastOffset) },
-		onDoublePress: r.OnDoublePress, pressAsDrag: true, value: r.Value, touch: !core.Untracked(cx, cx.Env().Desktop), state: state, content: r.content(), ref: ref})
+		onDoublePress: r.OnDoublePress, pressAsDrag: true, value: r.Value, touch: !core.Untracked(cx, cx.Env().Desktop), state: state, content: r.content(state), ref: ref})
 }
 
-func (r ResizeHandle) content() core.Node {
-	if len(r.Children) == 0 {
-		return nil
+func (r ResizeHandle) content(state *core.Signal[ResizeHandleState]) core.Node {
+	var rendered core.Node
+	if f := r.RenderHandle; f != nil {
+		rendered = core.Dynamic(func(cx *core.Scope) core.Node { return f(cx, state.Get()) })
 	}
-	return core.Group(r.Children)
+	switch {
+	case len(r.Children) == 0:
+		return rendered
+	case rendered == nil:
+		return core.Group(r.Children)
+	default:
+		out := make(core.Group, 0, len(r.Children)+1)
+		out = append(out, r.Children...)
+		return append(out, rendered)
+	}
 }

@@ -645,6 +645,7 @@ type Carousel struct {
 	StyleFunc       func() core.Style
 	Children        []core.Node
 	Label           string
+	LabelFunc       func() string
 	TestID          string
 	// OnLayout and Tooltip are its view's, as a core.View's.
 	OnLayout func(core.Bounds)
@@ -689,7 +690,7 @@ func (a Carousel) Render(cx *core.Scope) core.Node {
 		}
 	}}, controlKey{"end", false, func() { c.goTo(c.last()) }})
 	bound := bindWhile(func() bool { return c.focused.Get() > 0 }, core.KeyNotEditing, false, keys...)
-	return core.View{Ref: c.root, Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleRegion, Label: a.Label, TestID: a.TestID, OnLayout: a.OnLayout, Tooltip: a.Tooltip,
+	return core.View{Ref: c.root, Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleRegion, Label: a.Label, LabelFunc: a.LabelFunc, TestID: a.TestID, OnLayout: a.OnLayout, Tooltip: a.Tooltip,
 		Focusable: func() bool { return true }, OnFocus: c.focusIn, OnBlur: c.focusOut, OnFocusIn: a.OnFocus, OnFocusOut: a.OnBlur,
 		Children: append(slices.Clone(a.Children), bound)}
 }
@@ -809,13 +810,14 @@ type CarouselItem struct {
 	StyleFunc func() core.Style
 	Children  []core.Node
 	Label     string
+	LabelFunc func() string
 	TestID    string
 	Tooltip   core.Node
 }
 
 // Render implements core.Node.
 func (a CarouselItem) Render(cx *core.Scope) core.Node {
-	v := core.View{Ref: new(core.Ref), Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleGroup, Label: a.Label, TestID: a.TestID, Tooltip: a.Tooltip, Children: a.Children}
+	v := core.View{Ref: new(core.Ref), Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleGroup, Label: a.Label, LabelFunc: a.LabelFunc, TestID: a.TestID, Tooltip: a.Tooltip, Children: a.Children}
 	c := carouselKey.Use(cx)
 	if c == nil {
 		return v
@@ -856,6 +858,7 @@ type CarouselPrevious struct {
 	StyleFunc func() core.Style
 	Children  []core.Node
 	Label     string
+	LabelFunc func() string
 	TestID    string
 	OnLayout  func(core.Bounds)
 	// OnFocusIn and OnFocusOut are its view's, as a core.View's.
@@ -876,7 +879,7 @@ func (a CarouselNext) Render(cx *core.Scope) core.Node { return CarouselPrevious
 func (a CarouselPrevious) control(cx *core.Scope, forward bool) core.Node {
 	c := carouselKey.Use(cx)
 	none := core.NewMemo(cx, func() bool { return c == nil || c.step(c.shown.Get(), forward) < 0 })
-	v := core.View{Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleButton, Label: a.Label, TestID: a.TestID, OnLayout: a.OnLayout, OnFocusIn: a.OnFocusIn, OnFocusOut: a.OnFocusOut, Tooltip: a.Tooltip,
+	v := core.View{Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleButton, Label: a.Label, LabelFunc: a.LabelFunc, TestID: a.TestID, OnLayout: a.OnLayout, OnFocusIn: a.OnFocusIn, OnFocusOut: a.OnFocusOut, Tooltip: a.Tooltip,
 		Disabled: none.Get, Children: a.Children}
 	if c != nil {
 		v = c.part(cx, v, none.Get, func() { c.goStep(forward) })
@@ -923,6 +926,7 @@ type CarouselPagination struct {
 	StyleFunc      func() core.Style
 	Children       []core.Node
 	Label          string
+	LabelFunc      func() string
 	TestID         string
 	OnLayout       func(core.Bounds)
 	// OnFocusIn and OnFocusOut are its view's, as a core.View's.
@@ -961,7 +965,7 @@ func (a CarouselPagination) Render(cx *core.Scope) core.Node {
 			}}
 		children = append([]core.Node{indicator}, children...)
 	}
-	return core.View{Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleGroup, Label: a.Label, TestID: a.TestID, OnLayout: a.OnLayout, OnFocusIn: a.OnFocusIn, OnFocusOut: a.OnFocusOut, Tooltip: a.Tooltip,
+	return core.View{Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleGroup, Label: a.Label, LabelFunc: a.LabelFunc, TestID: a.TestID, OnLayout: a.OnLayout, OnFocusIn: a.OnFocusIn, OnFocusOut: a.OnFocusOut, Tooltip: a.Tooltip,
 		Children: children}
 }
 
@@ -976,6 +980,7 @@ type CarouselPaginationItem struct {
 	StyleFunc func() core.Style
 	Children  []core.Node
 	Label     string
+	LabelFunc func() string
 	TestID    string
 	OnLayout  func(core.Bounds)
 	// OnFocusIn and OnFocusOut are its view's, as a core.View's.
@@ -998,7 +1003,7 @@ func (a CarouselPaginationItem) Render(cx *core.Scope) core.Node {
 	}
 	selected := core.NewMemo(cx, func() bool { return c != nil && c.shown.Get() == a.Index })
 	disabled := core.NewMemo(cx, func() bool { return c == nil || a.Index >= c.count.Get() })
-	v := core.View{Ref: ref, Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleButton, Label: a.Label, TestID: a.TestID, OnLayout: a.OnLayout, OnFocusIn: a.OnFocusIn, OnFocusOut: a.OnFocusOut, Tooltip: a.Tooltip,
+	v := core.View{Ref: ref, Class: a.Class, Style: a.Style, StyleFunc: a.StyleFunc, Role: core.RoleButton, Label: a.Label, LabelFunc: a.LabelFunc, TestID: a.TestID, OnLayout: a.OnLayout, OnFocusIn: a.OnFocusIn, OnFocusOut: a.OnFocusOut, Tooltip: a.Tooltip,
 		Disabled: disabled.Get, Selected: selected.Get, HitSlop: a.HitSlop, Children: a.Children}
 	if c != nil {
 		v = c.part(cx, v, disabled.Get, func() { c.goTo(a.Index) })

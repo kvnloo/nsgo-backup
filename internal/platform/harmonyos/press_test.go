@@ -398,3 +398,51 @@ func TestPullRefreshesTheScrollViewInFront(t *testing.T) {
 		t.Errorf("refreshed %v, want none", r.refreshed)
 	}
 }
+
+func TestPressFollowsTransitioningClipPath(t *testing.T) {
+	full := driver.DefaultViewStyle
+	full.Effects = &driver.Effects{ClipPath: &driver.ClipPath{}}
+	narrow := driver.DefaultViewStyle
+	narrow.Transition = driver.Transition{Duration: time.Second, Easing: driver.Linear}
+	narrow.Effects = &driver.Effects{ClipPath: &driver.ClipPath{Insets: driver.Edges{Right: 80}}}
+
+	r := newRig(t, slices.Concat(
+		box(1, 0, driver.KindView, 0, 0, 200, 200, pressEvents),
+		box(2, 1, driver.KindView, 0, 0, 100, 100, pressEvents),
+		[]driver.MountItem{{Kind: driver.ItemViewStyle, ID: 2, ViewStyle: &narrow}},
+	)...)
+
+	tr := driver.StartStyleTransition(nil, full, narrow, 0, driver.TransitionDrawn, driver.AnimatedValues{})
+	if tr == nil {
+		t.Fatal("expected clip-path transition")
+	}
+	var drawn *driver.ViewStyle
+	step := func(at time.Duration) {
+		if st, done := tr.At(at); done {
+			drawn = nil
+		} else {
+			drawn = &st
+		}
+	}
+	r.in.scene.style = func(id driver.NodeID) (driver.ViewStyle, bool) {
+		if id == 2 && drawn != nil {
+			return *drawn, true
+		}
+		return driver.ViewStyle{}, false
+	}
+
+	// Mid-transition at 500ms (drawn [0, 60), target [0, 20)): x=45 is taken, x=75 is refused.
+	step(500 * time.Millisecond)
+	r.wantTap(45, 50, 2)
+	r.wantTap(75, 50, 1)
+
+	// Finger goes down inside drawn clip at x=45, then clip settles to [0, 20) before release: press is refused.
+	r.finger(0, driver.GestureBegan, 45, 50)
+	step(time.Second)
+	r.finger(0, driver.GestureEnded, 45, 50)
+	if got := r.ids(driver.EventPress); len(got) != 0 {
+		t.Fatalf("release after clip shrank past finger pressed %v, want none", got)
+	}
+	r.wantTap(45, 50, 1)
+	r.wantTap(10, 50, 2)
+}

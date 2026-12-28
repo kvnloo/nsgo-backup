@@ -96,7 +96,8 @@ type headerRun struct {
 type sheet struct {
 	controller objc.ID
 	tracker    objc.ID // NsgoTouchTracker attached to the sheet modal's native view
-	gone       bool    // the user swiped it away
+	gone       bool    // dismissed or swiped away
+	shown      bool    // EventModalShown was reported
 	size       driver.Size
 	insets     driver.Edges
 }
@@ -311,9 +312,11 @@ func registerNav() {
 					v.sheet.gone = true
 					v.modalDismissed = true
 					s := v.surface
+					s.sheetOrder = slices.DeleteFunc(s.sheetOrder, func(o *view) bool { return o == v })
 					s.engine.Dispatch(driver.Event{Kind: driver.EventRequestClose, ID: v.id, Text: "swipe", Finished: true})
 					s.engine.Dispatch(driver.Event{Kind: driver.EventModalDismissed, ID: v.id})
 					s.updateOrientations()
+					s.stepSheets()
 				}
 			}},
 			{Cmd: sel("presentationControllerDidAttemptToDismiss:"), Fn: func(self objc.ID, _ objc.SEL, _ objc.ID) {
@@ -1401,8 +1404,8 @@ func (s *surface) sizeHeaderWrap(v *view) {
 // isSheet reports whether modal v is presented as a UIKit sheet.
 func (v *view) isSheet() bool { return v.modal.Presentation != driver.ModalFullScreen }
 
-// presentSheet presents modal v as a sheet over the top view controller.
-func (s *surface) presentSheet(v *view) {
+// newSheetController builds and configures a fresh NsgoSheetController hosting v.native.
+func (s *surface) newSheetController(v *view) objc.ID {
 	c := v.modal
 	ctrl := objc.ID(classSheet).Send(selNew)
 	container := ctrl.Send(sel("view"))
@@ -1418,25 +1421,27 @@ func (s *surface) presentSheet(v *view) {
 		const crossDissolve = 2
 		ctrl.Send(sel("setModalTransitionStyle:"), crossDissolve)
 	}
-	ctrl.Send(sel("setModalInPresentation:"), c.NoCloseOnSwipe)
+	ctrl.Send(sel("setModalInPresentation:"),
+		sheetModalInPresentation(c.NoCloseOnSwipe, s.fingers.blockedSheet == v))
 	ctrl.Send(sel("setModalPresentationCapturesStatusBarAppearance:"), true)
 	ctrl.Send(sel("presentationController")).Send(selSetDeleg, ctrl)
+	return ctrl
+}
+
+// presentSheet queues modal v for presentation as a sheet over the top view controller.
+func (s *surface) presentSheet(v *view) {
+	ctrl := s.newSheetController(v)
 	sh := &sheet{controller: ctrl, tracker: addTouchTracker(v.native)}
 	v.sheet = sh
+	v.modalDismissed = false
 	sheets[ctrl] = v
-	id := v.id
-	top := s.topController()
-	if top == 0 {
-		s.engine.Dispatch(driver.Event{Kind: driver.EventModalShown, ID: id})
-		return
+	if !slices.Contains(s.sheetOrder, v) {
+		s.sheetOrder = append(s.sheetOrder, v)
 	}
-	done := objcblock.New(func(objc.Block) {
-		if int(id) < len(s.views) && s.views[id] == v && v.sheet == sh && !sh.gone && !v.modalDismissed {
-			s.engine.Dispatch(driver.Event{Kind: driver.EventModalShown, ID: id})
-		}
-	})
-	top.Send(sel("presentViewController:animated:completion:"), ctrl, c.Animation != driver.ModalNone, done)
-	done.Release()
+	s.sheets.enqueuePresent(ctrl, v.id, v.modal.Animation != driver.ModalNone, s.engineGen)
+	if !s.inBatch && !s.closed {
+		s.stepSheets()
+	}
 }
 
 // dismissSheet takes modal v's sheet away, unless the user did.
@@ -1454,25 +1459,231 @@ func (s *surface) dismissSheet(v *view) {
 		sh.tracker = 0
 	}
 	v.sheet = nil
+	s.sheetOrder = slices.DeleteFunc(s.sheetOrder, func(o *view) bool { return o == v })
 	delete(sheets, sh.controller)
-	if !sh.gone {
-		sh.gone = true
-		v.modalDismissed = true
-		id := v.id
-		// Through the presenter, which dismisses what this sheet presents
-		// too.
-		from := sh.controller.Send(sel("presentingViewController"))
-		if from == 0 {
-			s.engine.Dispatch(driver.Event{Kind: driver.EventModalDismissed, ID: id})
-		} else {
-			done := objcblock.New(func(objc.Block) {
-				s.engine.Dispatch(driver.Event{Kind: driver.EventModalDismissed, ID: id})
-			})
-			from.Send(sel("dismissViewControllerAnimated:completion:"), v.modal.Animation != driver.ModalNone, done)
-			done.Release()
+	if sh.gone {
+		sh.controller.Send(selRelease)
+		return
+	}
+	sh.gone = true
+	v.modalDismissed = true
+	animated := !s.closed && v.modal.Animation != driver.ModalNone
+	if s.sheets.enqueueOrCancelDismiss(sh.controller, v.id, animated, s.engineGen) {
+		container := sh.controller.Send(sel("viewIfLoaded"))
+		if container != 0 && v.native != 0 && v.native.Send(selSuperview) == container {
+			s.rehome(v.native, func() { v.native.Send(selRemoveFromSuperview) })
+		}
+		sh.controller.Send(selRelease)
+		if !s.closed && s.engine != nil {
+			s.engine.Dispatch(driver.Event{Kind: driver.EventModalDismissed, ID: v.id})
+		}
+		return
+	}
+	if !s.inBatch && !s.closed {
+		s.stepSheets()
+	}
+}
+
+// isDismissingController reports whether UIViewController c is being dismissed
+// by UIKit or is an NsgoSheetController whose sheet has already been dismissed.
+func (s *surface) isDismissingController(c objc.ID) bool {
+	if c == 0 {
+		return false
+	}
+	if objc.Send[bool](c, sel("isBeingDismissed")) {
+		return true
+	}
+	if classSheet != 0 && objc.Send[bool](c, sel("isKindOfClass:"), objc.ID(classSheet)) {
+		v := sheets[c]
+		return v == nil || v.sheet == nil || v.sheet.gone
+	}
+	return false
+}
+
+// isControllerTransitionActive reports whether UIKit currently has an active
+// presentation or dismissal transition on c that prevents starting another.
+func (s *surface) isControllerTransitionActive(c objc.ID) bool {
+	if c == 0 {
+		return false
+	}
+	if objc.Send[bool](c, sel("isBeingPresented")) || objc.Send[bool](c, sel("isBeingDismissed")) {
+		return true
+	}
+	if classSheet != 0 && objc.Send[bool](c, sel("isKindOfClass:"), objc.ID(classSheet)) {
+		v := sheets[c]
+		if (v == nil || v.sheet == nil || v.sheet.gone) && !s.sheets.hasPendingDismiss(c) {
+			return true
 		}
 	}
-	sh.controller.Send(selRelease)
+	return false
+}
+
+// requeueOrphanedSheets re-presents any still-open sheet whose underlying
+// presenting sheet was dismissed beneath it.
+func (s *surface) requeueOrphanedSheets() {
+	if s.closed || s.uiWindow().Send(sel("rootViewController")) == 0 {
+		return
+	}
+	var orphaned []sheetOp[objc.ID]
+	live := s.sheetOrder[:0]
+	for _, v := range s.sheetOrder {
+		if v == nil || int(v.id) >= len(s.views) || s.views[v.id] != v || v.sheet == nil || v.sheet.gone || v.modalDismissed {
+			continue
+		}
+		live = append(live, v)
+		ctrl := v.sheet.controller
+		if s.sheets.hasPendingPresent(ctrl) || s.sheets.hasPendingDismiss(ctrl) {
+			continue
+		}
+		if ctrl.Send(sel("presentingViewController")) != 0 || objc.Send[bool](ctrl, sel("isBeingPresented")) {
+			continue
+		}
+		delete(sheets, ctrl)
+		next := s.newSheetController(v)
+		ctrl.Send(selRelease)
+		v.sheet.controller = next
+		sheets[next] = v
+		orphaned = append(orphaned, sheetOp[objc.ID]{
+			kind:     sheetOpPresent,
+			ctrl:     next,
+			nodeID:   v.id,
+			animated: v.modal.Animation != driver.ModalNone,
+			gen:      s.engineGen,
+		})
+	}
+	clear(s.sheetOrder[len(live):])
+	s.sheetOrder = live
+	s.sheets.prependPresents(orphaned)
+}
+
+// closeSheets cancels unpresented queued sheets and drains remaining dismissals
+// without animation when s closes.
+func (s *surface) closeSheets() {
+	for _, op := range s.sheets.cancelPendingPresents() {
+		if v := sheets[op.ctrl]; v != nil {
+			container := op.ctrl.Send(sel("viewIfLoaded"))
+			if container != 0 && v.native != 0 && v.native.Send(selSuperview) == container {
+				s.rehome(v.native, func() { v.native.Send(selRemoveFromSuperview) })
+			}
+			delete(sheets, op.ctrl)
+		}
+		if op.ctrl != 0 {
+			op.ctrl.Send(selRelease)
+		}
+	}
+	s.sheetOrder = nil
+	s.stepSheets()
+}
+
+// stepSheets runs the next queued sheet presentation or dismissal once any
+// active UIKit transition on the surface's window has finished.
+func (s *surface) stepSheets() {
+	s.sheets.step(sheetHost[objc.ID]{
+		closed: func() bool { return s.closed },
+		inspectChain: func() (objc.ID, bool, objc.ID) {
+			return inspectControllerChain(
+				s.uiWindow().Send(sel("rootViewController")),
+				func(c objc.ID) objc.ID { return c.Send(sel("presentedViewController")) },
+				s.isDismissingController,
+				s.isControllerTransitionActive,
+				func(c objc.ID) objc.ID { return c.Send(sel("transitionCoordinator")) },
+			)
+		},
+		presentingOf: func(ctrl objc.ID) objc.ID {
+			if ctrl == 0 {
+				return 0
+			}
+			return ctrl.Send(sel("presentingViewController"))
+		},
+		controllerBusy: func(ctrl objc.ID) (bool, objc.ID) {
+			if ctrl == 0 {
+				return false, 0
+			}
+			co := ctrl.Send(sel("transitionCoordinator"))
+			return co != 0 || s.isControllerTransitionActive(ctrl), co
+		},
+		waitCoordinator: func(coordinator objc.ID, resume func()) bool {
+			if coordinator == 0 {
+				return false
+			}
+			done := objcblock.New(func(objc.Block, objc.ID) { resume() })
+			ok := objc.Send[bool](coordinator, sel("animateAlongsideTransition:completion:"), objc.ID(0), done)
+			done.Release()
+			return ok
+		},
+		waitNextTurn: func(resume func()) {
+			apple.OnMain(resume)
+		},
+		present: func(top, ctrl objc.ID, animated bool, done func()) bool {
+			v := sheets[ctrl]
+			if v == nil || v.sheet == nil || v.sheet.controller != ctrl || v.sheet.gone || v.modalDismissed {
+				done()
+				return true
+			}
+			block := objcblock.New(func(objc.Block) { done() })
+			top.Send(sel("presentViewController:animated:completion:"), ctrl, animated, block)
+			block.Release()
+			accepted := ctrl.Send(sel("presentingViewController")) != 0 || objc.Send[bool](ctrl, sel("isBeingPresented"))
+			if accepted && (len(s.oriented) > 0 || s.requestedOrientation != 0 || s.previousOrientation != 0) {
+				s.updateOrientations()
+			}
+			return accepted
+		},
+		dismiss: func(from objc.ID, _ []sheetOp[objc.ID], animated bool, done func()) bool {
+			if from == 0 {
+				return false
+			}
+			block := objcblock.New(func(objc.Block) { done() })
+			from.Send(sel("dismissViewControllerAnimated:completion:"), animated, block)
+			block.Release()
+			return from.Send(sel("presentedViewController")) != 0 || from.Send(sel("transitionCoordinator")) != 0
+		},
+		releaseCtrl: func(ctrl objc.ID) {
+			if ctrl != 0 {
+				ctrl.Send(selRelease)
+			}
+		},
+		cancelPresent: func(op sheetOp[objc.ID]) {
+			if v := sheets[op.ctrl]; v != nil {
+				if v.sheet != nil && v.sheet.controller == op.ctrl {
+					if v.sheet.tracker != 0 && v.native != 0 {
+						v.native.Send(sel("removeGestureRecognizer:"), v.sheet.tracker)
+					}
+					v.sheet.gone = true
+					v.sheet = nil
+				}
+				container := op.ctrl.Send(sel("viewIfLoaded"))
+				if container != 0 && v.native != 0 && v.native.Send(selSuperview) == container {
+					s.rehome(v.native, func() { v.native.Send(selRemoveFromSuperview) })
+				}
+				delete(sheets, op.ctrl)
+			}
+			if op.ctrl != 0 {
+				op.ctrl.Send(selRelease)
+			}
+		},
+		requeueOrphaned: s.requeueOrphanedSheets,
+		onShown: func(op sheetOp[objc.ID]) {
+			v := sheets[op.ctrl]
+			if s.engine == nil || s.engineGen != op.gen || v == nil || int(op.nodeID) >= len(s.views) || s.views[op.nodeID] != v {
+				return
+			}
+			sh := v.sheet
+			if sh == nil || sh.controller != op.ctrl || sh.gone || v.modalDismissed || sh.shown {
+				return
+			}
+			sh.shown = true
+			s.engine.Dispatch(driver.Event{Kind: driver.EventModalShown, ID: op.nodeID})
+		},
+		onDismissed: func(op sheetOp[objc.ID]) {
+			if s.engine != nil && s.engineGen == op.gen {
+				s.engine.Dispatch(driver.Event{Kind: driver.EventModalDismissed, ID: op.nodeID})
+			}
+			if len(s.oriented) > 0 || s.requestedOrientation != 0 || s.previousOrientation != 0 {
+				s.updateOrientations()
+			}
+		},
+	})
 }
 
 // sheetLaidOut reports the size UIKit gave sheet v and what of it the

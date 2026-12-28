@@ -219,7 +219,7 @@ func (v *trackVoice) fill(now time.Time, track trackFrames, loop bool, loopFrom,
 		if end {
 			if !loop {
 				v.eos = true
-				return v.pushEOS()
+				return v.pushEOS() || !v.failed.Load()
 			}
 			if v.lap {
 				// The loop has no frames past its start.
@@ -234,7 +234,8 @@ func (v *trackVoice) fill(now time.Time, track trackFrames, loop bool, loopFrom,
 		}
 		start := trackTime(v.queued)
 		if !v.pushBuffer(pcm, uint64(start), trackTime(v.queued+int64(n))-start) {
-			return false
+			// A mixer that closes takes no more, which is no failure of the voice: the next tick plays on in a new one.
+			return !v.failed.Load()
 		}
 		v.pieces = append(v.pieces, trackVoicePiece{at: v.queued, from: v.next, count: n, lap: v.lap})
 		v.queued += int64(n)
@@ -445,7 +446,7 @@ func (p *linuxPlayer) startTrack() {
 		p.buffer(true)
 		return
 	}
-	p.startingTrack = true
+	p.starting = mixer
 	p.buffer(true)
 	gen := p.trackGen
 	mixer.startTrackAsync(p.volume, func(v *trackVoice) {
@@ -456,7 +457,7 @@ func (p *linuxPlayer) startTrack() {
 				}
 				return
 			}
-			p.startingTrack = false
+			p.starting = nil
 			if v == nil {
 				p.buffer(true)
 				return
@@ -531,12 +532,12 @@ func (p *linuxPlayer) clampPosition(position time.Duration) time.Duration {
 
 func (p *linuxPlayer) stopTrack() {
 	p.trackGen++
-	p.startingTrack = false
+	p.starting = nil
 	if p.voice == nil {
 		return
 	}
-	if !p.voice.gone.Load() && p.audio != nil && p.audio.mixer != nil {
-		p.audio.mixer.removeTrack(p.voice)
+	if !p.voice.gone.Load() {
+		p.voice.mixer.removeTrack(p.voice)
 	}
 	p.voice = nil
 }
@@ -551,13 +552,14 @@ func (p *linuxPlayer) restartTrack() {
 // tickTrack plays the decoded track on the audio tick: it starts the voice once the mixer plays, keeps it queued, and reports progress, laps and the end.
 func (p *linuxPlayer) tickTrack(now time.Time) bool {
 	if p.voice == nil {
-		if p.wanted && p.track != nil && !p.startingTrack {
+		// A mixer that closed before it answered never does.
+		if p.wanted && p.track != nil && (p.starting == nil || p.starting != p.audio.mixer) {
 			p.startTrack()
 		}
 		return p.wanted
 	}
-	if v := p.voice; v.gone.Load() {
-		// The mixer closed under the voice, as when the system's output device changes. A new mixer plays on from where the voice was; a voice the output closed within its first second fails, so a broken output does not restart it on every tick.
+	if v := p.voice; v.gone.Load() || v.mixer != p.audio.mixer {
+		// The mixer closed under the voice, as when the system's output device changes. Its thread may still be stopping the pipeline, and the voice with it. A new mixer plays on from where the voice was; a voice the output closed within its first second fails, so a broken output does not restart it on every tick.
 		p.trackPosition(now)
 		p.voice = nil
 		if now.Sub(v.started) < trackRestartAfter {
@@ -569,9 +571,7 @@ func (p *linuxPlayer) tickTrack(now time.Time) bool {
 		}
 		return p.wanted
 	}
-	if a := p.audio; a.mixer != nil {
-		p.voice.sync(a.mixer, now)
-	}
+	p.voice.sync(p.voice.mixer, now)
 	lapped, done := p.trackPosition(now)
 	if done {
 		p.stopTrack()

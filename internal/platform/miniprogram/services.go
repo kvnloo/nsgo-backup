@@ -24,7 +24,12 @@ import (
 // succeeds or fails.
 func (s *surface) call(name string, opts map[string]any, done func(res js.Value, ok bool)) {
 	var success, fail js.Func
+	var settled bool
 	finish := func(res js.Value, ok bool) {
+		if settled {
+			return
+		}
+		settled = true
 		success.Release()
 		fail.Release()
 		if done != nil {
@@ -34,11 +39,22 @@ func (s *surface) call(name string, opts map[string]any, done func(res js.Value,
 	success = js.FuncOf(func(_ js.Value, args []js.Value) any { finish(first(args), true); return nil })
 	fail = js.FuncOf(func(_ js.Value, args []js.Value) any { finish(first(args), false); return nil })
 	opts["success"], opts["fail"] = success, fail
-	if fn := s.api.Get(name); fn.Type() != js.TypeFunction {
+	if !s.api.Truthy() || s.api.Get(name).Type() != js.TypeFunction {
 		// done may take mu, which the caller may hold: it runs once the caller is done, as a host's answer does.
 		go finish(js.Undefined(), false)
 		return
 	}
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case js.Error:
+			go finish(r.Value, false)
+		case *js.ValueError:
+			go finish(js.ValueOf(r.Error()), false)
+		default:
+			panic(r)
+		}
+	}()
 	s.api.Call(name, opts)
 }
 
@@ -49,10 +65,10 @@ func first(args []js.Value) js.Value {
 	return js.Undefined()
 }
 
-// hostError is the error a host's failure carries: its errMsg or message, else fallback.
+// hostError is the error a host's failure carries: its errMsg, errorMessage or message, else fallback.
 func hostError(res js.Value, fallback string) error {
-	if res.Type() == js.TypeObject {
-		for _, key := range []string{"errMsg", "message"} {
+	if res.Type() == js.TypeObject && !res.IsNull() {
+		for _, key := range []string{"errMsg", "errorMessage", "message"} {
 			if m := res.Get(key); m.Type() == js.TypeString && m.String() != "" {
 				return errors.New(m.String())
 			}
@@ -76,7 +92,7 @@ func (s *surface) service(it *driver.MountItem) {
 	case driver.ItemAlert:
 		s.alert(it.Alert())
 	case driver.ItemSetClipboard:
-		s.call("setClipboardData", map[string]any{"data": it.Value}, nil)
+		s.writeClipboard(it, s.dispatch)
 	case driver.ItemClearClipboard:
 		// Reading the clipboard to see whether it still holds the text shows the host's notice, so an expiry leaves it (tracked in GitHub issues).
 	case driver.ItemDiskSpace:
@@ -268,6 +284,21 @@ func (s *surface) alert(c *driver.AlertConfig) {
 			answer(cancel)
 		}
 	})
+}
+
+func (s *surface) writeClipboard(it *driver.MountItem, dispatch func(driver.Event)) {
+	count := it.Count
+	var done func(js.Value, bool)
+	if count != 0 {
+		done = func(res js.Value, ok bool) {
+			var err error
+			if !ok {
+				err = hostError(res, "the clipboard refused the text")
+			}
+			dispatch(driver.Event{Kind: driver.EventClipboard, Count: count, Data: driver.ClipboardResult{Err: err}})
+		}
+	}
+	s.call("setClipboardData", map[string]any{"data": it.Value}, done)
 }
 
 func (s *surface) readClipboard(it *driver.MountItem) {

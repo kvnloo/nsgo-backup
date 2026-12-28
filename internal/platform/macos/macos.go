@@ -28,6 +28,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/scrollbar"
 	"github.com/nsgo-dev/nsgo/internal/platform/unixinstance"
 	"github.com/nsgo-dev/nsgo/internal/platform/updates"
+	"github.com/nsgo-dev/nsgo/internal/platform/viewtree"
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
 
@@ -83,6 +84,10 @@ type Options struct {
 	HideDock bool
 	// LaunchedAtLogin marks a launch by the macOS 11/12 LaunchAgent.
 	LaunchedAtLogin bool
+	// Shortcuts are static app shortcuts from nsgo.yaml, shown in the Dock menu beside dynamic core.SetShortcuts items.
+	Shortcuts []driver.AppShortcut
+	// ShortcutLinks are app URLs passed via --nsgo-shortcut=<link> at launch.
+	ShortcutLinks []string
 	// InstanceKey scopes the single-instance lock; empty keeps one per app ID (nsgo.InstanceKey).
 	InstanceKey string
 	// LaunchFiles replaces the command-line file scan; nil keeps the default (nsgo.LaunchFiles).
@@ -751,6 +756,8 @@ func loadAppKit() {
 			return apple.SendSuper[bool](self, cmd, responder)
 		},
 	}, {
+		Cmd: selAccessibilityChildrenInNavigationOrder, Fn: windowNavigationChildren,
+	}, {
 		Cmd: sel("layoutIfNeeded"),
 		Fn: func(self objc.ID, cmd objc.SEL) {
 			apple.Super(self, cmd)
@@ -868,6 +875,7 @@ func loadAppKit() {
 		{Cmd: selMenuChosen, Fn: menuChosen},
 		{Cmd: selMenuRoleChosen, Fn: menuRoleChosen},
 		{Cmd: selDockMenuChosen, Fn: dockMenuChosen},
+		{Cmd: selDockShortcutChosen, Fn: dockShortcutChosen},
 		{Cmd: selMenuFullScreen, Fn: menuFullScreen},
 		{Cmd: sel("validateMenuItem:"), Fn: validateMenu},
 	})
@@ -938,6 +946,7 @@ func Run(app engine.App, opts Options) {
 		engine.FailLaunch(err)
 		return
 	}
+	args.Links = append(args.Links, opts.ShortcutLinks...)
 	// One copy runs per app ID and optional InstanceKey; an app without an ID, or a dev build of an app without single_instance: strict, runs as many as it is started. Direct executable launches (from a terminal, script or symlink) hand their files and links to the running instance here before AppKit or a second engine starts (#3691).
 	var inst *unixinstance.Instance
 	if opts.ID != "" && (opts.StrictSingleInstance || !opts.SkipSingleInstance) {
@@ -987,6 +996,7 @@ func Run(app engine.App, opts Options) {
 		s.close()
 	}
 	own = nil
+	stopDockShortcuts()
 	engine.SyncStorage()
 	replyToForcedQuits()
 	nsApp.Send(sel("setDelegate:"), objc.ID(0))
@@ -1107,7 +1117,8 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 	quitRequestID = 0
 	finished = false
 	launchedAtLogin := opts.LaunchedAtLogin
-	var launchFiles, launchLinks []string
+	var launchFiles []string
+	pendingLaunchLinks = nil
 	apple.RegisterFonts(opts.Fonts)
 	nsApp := objc.ID(apple.Class("NSApplication")).Send(sel("sharedApplication"))
 	// An accessory app set so before the loop runs never shows in the
@@ -1159,10 +1170,10 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 			return false
 		},
 	}, {
-		// The app's items above the system's in its Dock menu, if it set any (core.Scope.SetDockMenu).
+		// The app's items above the system's in its Dock menu, if it set any (core.Scope.SetDockMenu, nsgo.yaml shortcuts and core.SetShortcuts).
 		Cmd: sel("applicationDockMenu:"),
 		Fn: func(objc.ID, objc.SEL, objc.ID) objc.ID {
-			return dockMenu.menu
+			return currentDockMenu()
 		},
 	}, {
 		// Read the Apple event while AppKit still handles the launch, before the engine evaluates the app's first function.
@@ -1178,10 +1189,10 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 			if len(launchFiles) > 0 {
 				own.engine.Dispatch(driver.Event{Kind: driver.EventOpenFiles, Data: launchFiles})
 			}
-			if len(launchLinks) > 0 {
-				own.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: launchLinks})
+			if len(pendingLaunchLinks) > 0 {
+				own.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: pendingLaunchLinks})
 			}
-			launchFiles, launchLinks = nil, nil
+			launchFiles, pendingLaunchLinks = nil, nil
 		},
 	}, {
 		// Files of the types the app declares, opened from the Finder, the Dock or Open With, and links of the URL schemes it declares, which Launch Services hands the running app; at launch, this comes before the app's first frame, and the core keeps them for its handlers (core.Scope.OnOpenFiles, core.Scope.OnOpenLinks). Those that arrive before the engine starts wait for it.
@@ -1200,7 +1211,7 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 			}
 			if own == nil || own.engine == nil {
 				launchFiles = append(launchFiles, paths...)
-				launchLinks = append(launchLinks, links...)
+				pendingLaunchLinks = append(pendingLaunchLinks, links...)
 				return
 			}
 			if len(paths) > 0 {
@@ -1219,7 +1230,7 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 				return false
 			}
 			if own == nil || own.engine == nil {
-				launchLinks = append(launchLinks, link)
+				pendingLaunchLinks = append(pendingLaunchLinks, link)
 				return true
 			}
 			own.engine.Dispatch(driver.Event{Kind: driver.EventOpenLinks, Data: []string{link}})
@@ -1253,6 +1264,7 @@ func startApp(opts Options, ready func(login bool)) objc.ID {
 		},
 	})
 	apple.StartSearchIndex()
+	startDockShortcuts(opts.Shortcuts)
 	setAppearance(opts.Appearance)
 	return nsApp
 }
@@ -1374,7 +1386,7 @@ func (s *surface) close() {
 		clear(s)
 	}
 	if dockMenu.target == s {
-		clearDockMenu()
+		s.clearSurfaceDockMenu()
 	}
 	if mainMenuSurface == s {
 		s.restoreMainMenu()
@@ -2106,8 +2118,14 @@ func (s *surface) requestRefresh() {
 
 func (s *surface) reportFrameWindow(env driver.Environment) {
 	s.devFrame.record(env)
-	visible := s.window != 0 && s.kind != driver.SurfaceTrayIcon && env.Lifecycle != driver.LifecycleBackground
-	s.engine.SetFrameWindow(visible, visible && (objc.Send[bool](s.window, sel("isKeyWindow")) || overlayPanelKey(s)))
+	window := s.window != 0 && s.kind != driver.SurfaceTrayIcon
+	s.engine.SetFrameWindow(window && env.Lifecycle != driver.LifecycleBackground,
+		window && (objc.Send[bool](s.window, sel("isKeyWindow")) || overlayPanelKey(s) || s.opensKey()))
+}
+
+// opensKey reports whether the window waits for its first batch to show and become the key window (orderFrontWindow), as it does in the active app.
+func (s *surface) opensKey() bool {
+	return s.showFirst && s.kind == driver.SurfaceWindow && (s.windowParent == nil || s.windowParent.showsChildren()) && objc.Send[bool](nsApp(), sel("isActive"))
 }
 
 // observe watches what the environment and the back and press-outside
@@ -3017,7 +3035,8 @@ var keyNames = map[uint16]string{
 	36: "enter", 76: "enter", 53: "escape", 48: "tab", 49: "space", 51: "backspace", 117: "delete",
 	126: "up", 125: "down", 123: "left", 124: "right", 115: "home", 119: "end", 116: "pageup", 121: "pagedown",
 	122: "f1", 120: "f2", 99: "f3", 118: "f4", 96: "f5", 97: "f6", 98: "f7", 100: "f8", 101: "f9",
-	109: "f10", 103: "f11", 111: "f12",
+	109: "f10", 103: "f11", 111: "f12", 105: "f13", 107: "f14", 113: "f15", 106: "f16", 64: "f17", 79: "f18", 80: "f19", 90: "f20",
+	114: "insert", // kVK_Help: a PC keyboard's Insert, which types a control character there
 }
 
 // keyName names a key event's key as driver.NormalizeKey does, without modifiers: a key of keyNames, else its character without Shift or Option in the current layout, or "" for none.
@@ -3459,6 +3478,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 		}
 	}
+	live := viewtree.CanvasLiveChanges(b, s.viewOf)
 	for i := range b.Items {
 		it := &b.Items[i]
 		switch it.Kind {
@@ -3811,7 +3831,9 @@ func (s *surface) apply(b *driver.MountBatch) {
 				}
 				s.batchAnnounced[it.Value] = true
 			}
-			announce(it.Value)
+			if s.test == nil || s.test.offscreen == nil {
+				announce(it.Value)
+			}
 			continue
 		case driver.ItemFocusStart:
 			s.focusStart, s.focusStartIn = it.ID, it.Parent
@@ -4149,6 +4171,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 		s.syncOverlayPanels()
 	}
 	s.coverAccessibility()
+	viewtree.AnnounceCanvasLive(live, s.viewOf, announceCanvasLive)
 	for _, it := range focus {
 		if v := s.views[it.ID]; v != nil {
 			switch it.Kind {
@@ -4233,6 +4256,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			s.showPanel(0, driver.Bounds{}, driver.WindowPlaceDefault, driver.WindowAlignCenter)
 		} else {
 			s.orderFrontWindow(false)
+			s.reportFrameWindow(s.env)
 			if s.fullScreenTransition.next != nil {
 				s.finishFullScreenTransition(false)
 			}

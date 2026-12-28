@@ -56,6 +56,21 @@ type SuggestList struct {
 	TestID    string
 }
 
+var suggestIndexStrings = func() [1024]string {
+	var out [1024]string
+	for i := range out {
+		out[i] = strconv.Itoa(i)
+	}
+	return out
+}()
+
+func suggestIndexValue(i int) string {
+	if i >= 0 && i < len(suggestIndexStrings) {
+		return suggestIndexStrings[i]
+	}
+	return strconv.Itoa(i)
+}
+
 // Render implements core.Node.
 func (l SuggestList) Render(cx *core.Scope) core.Node {
 	s := l.Suggest
@@ -72,12 +87,12 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 		r := rows.Get()
 		out := make([]SelectItem, len(r))
 		for i, it := range r {
-			out[i] = SelectItem{Value: strconv.Itoa(i), Title: it.Label, Disabled: it.Disabled}
+			out[i] = SelectItem{Value: suggestIndexValue(i), Title: it.Label, Disabled: it.Disabled}
 		}
 		return out
 	}
 	none := ""
-	lb := newListbox(cx, items, func() bool { return true }, listQuery{controlled: func() *string { return &none }})
+	lb := newListbox(cx, items, func() bool { return true }, listQuery{controlled: func() *string { return &none }}, true)
 	shown := func() bool { return s.Open() && len(rows.Get()) > 0 }
 	first := func(shown *listShown, _ []SelectItem) int { return shown.step(-1, listMove{kind: moveFirst}) }
 	was := false
@@ -102,9 +117,10 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 			was = now
 		})
 	})
+	controls := []*core.Ref{lb.listboxRef}
 	cx.Effect(func() {
 		if shown() {
-			s.SetControls([]*core.Ref{lb.listboxRef})
+			s.SetControls(controls)
 			s.SetActiveDescendant(lb.activeDescendant())
 			return
 		}
@@ -139,9 +155,9 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 		cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, s.Close)
 		// With no enabled row to accept, Return and Tab stay the field's.
 		return core.Show{When: func() bool { return lb.highlight.Get() >= 0 }, Then: func(cx *core.Scope) core.Node {
-			for _, key := range []string{"enter", "tab"} {
-				cx.OnKeyWith(key, core.KeyOptions{When: core.KeyAlways}, func() { accept(lb.highlight.GetUntracked()) })
-			}
+			acceptHighlighted := func() { accept(lb.highlight.GetUntracked()) }
+			cx.OnKeyWith("enter", core.KeyOptions{When: core.KeyAlways}, acceptHighlighted)
+			cx.OnKeyWith("tab", core.KeyOptions{When: core.KeyAlways}, acceptHighlighted)
 			return nil
 		}}
 	}}

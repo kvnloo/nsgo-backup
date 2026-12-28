@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego/objc"
@@ -1688,6 +1689,7 @@ func (in *input) insertText(text string) {
 		in.applying = false
 		if done {
 			e.Send(sel("breakUndoCoalescing"))
+			postUndoBoundary(e)
 			in.changed()
 			if !in.focused {
 				in.fs.SetSelection(driver.TextRange{Start: edit.Caret, End: edit.Caret})
@@ -1713,6 +1715,34 @@ func (in *input) insertText(text string) {
 	in.pendingSelection = &caret
 	in.fs.SetSelection(caret)
 	in.fs.Edited(edit.Value)
+}
+
+var pendingUndoBoundary atomic.Bool
+
+// postUndoBoundary posts an application-defined event when responder r opened
+// an event-grouped NSUndoManager group outside an NSEvent turn (such as an
+// ItemInsertText mount batch), so [NSApplication run] closes the group instead
+// of merging it with the next edit.
+func postUndoBoundary(r objc.ID) {
+	if r == 0 || !objc.Send[bool](r, sel("respondsToSelector:"), selUndoManager) {
+		return
+	}
+	um := r.Send(selUndoManager)
+	if um == 0 || !objc.Send[bool](um, sel("groupsByEvent")) || objc.Send[int](um, sel("groupingLevel")) <= 0 {
+		return
+	}
+	pendingUndoBoundary.Store(true)
+	app := nsApp()
+	if !objc.Send[bool](app, sel("isRunning")) {
+		return
+	}
+	const applicationDefined = 15
+	ev := objc.ID(apple.Class("NSEvent")).Send(
+		sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+		uint(applicationDefined), apple.CGPoint{}, uint(0), float64(0), 0, objc.ID(0), int16(0), 0, 0)
+	if ev != 0 {
+		app.Send(sel("postEvent:atStart:"), ev, false)
+	}
 }
 
 // value is ItemInputValue.

@@ -886,9 +886,18 @@ func NewPopupMenuItem(count uint32, at Point, entries []MenuEntry) MountItem {
 	return MountItem{Kind: ItemPopupMenu, Count: count, Point: at, Payload: entries}
 }
 
-// NewViewMenuItem builds an ItemViewMenu mount item for view id: entries, or none to take its menu away.
+// NewViewMenuItem builds an ItemViewMenu mount item for view id's primary-tap menu (On == false): entries, or none to take its menu away.
 func NewViewMenuItem(id NodeID, entries []MenuEntry) MountItem {
 	it := MountItem{Kind: ItemViewMenu, ID: id}
+	if len(entries) > 0 {
+		it.Payload = entries
+	}
+	return it
+}
+
+// NewViewContextMenuItem builds an ItemViewMenu mount item for view id's context menu (On == true): entries, or none to take its menu away.
+func NewViewContextMenuItem(id NodeID, entries []MenuEntry) MountItem {
+	it := MountItem{Kind: ItemViewMenu, ID: id, On: true}
 	if len(entries) > 0 {
 		it.Payload = entries
 	}

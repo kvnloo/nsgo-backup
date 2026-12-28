@@ -111,6 +111,10 @@ type Options struct {
 	UnregisterToast bool
 	// DockTask is the label of the item the Jump List task that started the app chose, from the launch flags.
 	DockTask string
+	// Shortcuts are static app shortcuts from nsgo.yaml, published as Jump List tasks alongside dynamic core.SetShortcuts items.
+	Shortcuts []driver.AppShortcut
+	// ShortcutLinks are app URLs passed via --nsgo-shortcut=<link> by a Jump List shortcut task.
+	ShortcutLinks []string
 	// LaunchedAtLogin says the login item started this process.
 	LaunchedAtLogin bool
 	// OnError hears the failures the app does not catch (nsgo.OnError).
@@ -608,6 +612,8 @@ type window struct {
 	popupChoice *uint32
 	// popupShown are the items of the context menu tracking.
 	popupShown []driver.MenuEntry
+	popupHMenu uintptr
+	popupTree  []winMenuItem
 	// trayOpen tracks the tray popup menu currently inside TrackPopupMenuEx so
 	// live ItemTrayMenu updates refresh its labels, states, and command IDs in place.
 	trayOpen *openTrayMenu
@@ -632,6 +638,7 @@ type window struct {
 	hotKeys          map[uint32]struct{} // the registered global shortcuts
 	animating        []*view
 	hiddenKeyframes  map[*view]bool
+	keyframePacers   map[*view]*driver.KeyframePacer
 	ticking          bool
 	animDeadlineOn   bool
 	animDeadlineAt   time.Duration
@@ -816,6 +823,10 @@ type window struct {
 	keysHeld  map[uint32]heldKey
 	// typing is ItemKeymap's text field that takes typed text while nothing has the focus (driver.MountItem.Field).
 	typing driver.NodeID
+	// imeClosed is set once the keys waited for an input method that stayed closed (awaitIME).
+	imeClosed bool
+	// typed is the key message that gave that field the focus while still in the queue (typeInto).
+	typed msg
 	// heldMouse is ItemKeymap's ask for every mouse button's down and up (driver.MountItem.HeldMouseButtons); mouseHeld the buttons reported going down and not yet up.
 	heldMouse bool
 	mouseHeld map[driver.MouseButton]heldMouseButton
@@ -936,10 +947,12 @@ func startRun(app engine.App, opts Options) (w *window, end func()) {
 	// The installer's and uninstaller's runs come first: handed off to a running copy, they would never stamp the shortcut or remove the registration.
 	if opts.RegisterToast != "" {
 		setToastActivatorShortcut(opts.RegisterToast, opts.ID)
+		seedStaticJumpList(opts.ID, opts.Shortcuts)
 		return nil, end
 	}
 	if opts.UnregisterToast {
 		unregisterToast(opts.ID)
+		deleteJumpList(opts.ID)
 		return nil, end
 	}
 	var args launch
@@ -950,6 +963,7 @@ func startRun(app engine.App, opts Options) (w *window, end func()) {
 			engine.FailLaunch(err)
 			return nil, func() {}
 		}
+		l.Links = append(l.Links, opts.ShortcutLinks...)
 		args = launch{Launch: l, Task: opts.DockTask}
 	}
 	// One copy runs per app ID; an app without one, a test's window, or a dev build of an app without single_instance: strict runs as many as it is started.
@@ -1063,6 +1077,8 @@ func startRun(app engine.App, opts Options) (w *window, end func()) {
 	getClientRect.Call(hwnd, uintptr(unsafe.Pointer(&client)))
 	size := w.point(client.Right, client.Bottom)
 	prepareUpdates(opts.Updates, hwnd)
+	stopShortcuts := startJumpListShortcuts(opts.ID, opts.Shortcuts, opts.test != nil)
+	undo = append(undo, stopShortcuts)
 	w.startEngine(app, opts, driver.Size{Width: size.X, Height: size.Y})
 	// Shown once its first batch is applied (presentFirst), so Windows does not reveal an unpainted window before the app's title bar, menu bar and first views arrive.
 	w.showFirst.arm(opts.Hidden)
@@ -1100,13 +1116,13 @@ func startRun(app engine.App, opts Options) (w *window, end func()) {
 
 func (w *window) serveMessages() {
 	var m msg
+	own := func(t *window) bool { return t == w || t.hostWindow == w }
 	serveLoop(func() bool {
-		r, _, _ := getMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-		if int32(r) <= 0 {
+		if nextMessage(&m, own) <= 0 {
 			w.endMessages()
 			return false
 		}
-		serveMessage(&m, func(t *window) bool { return t == w || t.hostWindow == w })
+		serveMessage(&m, own)
 		return true
 	})
 }
@@ -1134,7 +1150,7 @@ func (w *window) endMessages() {
 	}
 }
 
-// serveMessage handles a message GetMessageW returned: a window's posted tasks, then the keys of a window own says belongs to the loop's app, then the window procedure.
+// serveMessage handles a message nextMessage returned: a window's posted tasks, then the keys of a window own says belongs to the loop's app, then the window procedure.
 func serveMessage(m *msg, own func(t *window) bool) {
 	if m.Message == wmRun {
 		// Run posted tasks directly in Go rather than through DispatchMessageW so a test exit (runtime.Goexit) never unwinds through a Win32 callback frame.
@@ -1155,7 +1171,7 @@ func serveMessage(m *msg, own func(t *window) bool) {
 		if m.Message == wmKeyDown && t.escapeFullscreenVideo(m.WParam, m.LParam) {
 			return
 		}
-		if (m.Message == wmKeyDown || m.Message == wmSysKeyDown) && (t.keyDown(m.WParam, m.LParam) || t.shortcut(m.WParam, m.LParam)) {
+		if (m.Message == wmKeyDown || m.Message == wmSysKeyDown) && !t.typedInto(m) && (t.keyDown(m.WParam, m.LParam) || t.shortcut(m.WParam, m.LParam)) {
 			// A consumed system key still counts as a key with Alt held.
 			// Otherwise releasing Alt would look like Alt was pressed alone
 			// and toggle an auto-hiding menu bar or popup menu.
@@ -1900,6 +1916,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			}
 		}
 	}
+	live := viewtree.CanvasLiveChanges(b, w.view)
 	for i := range b.Items {
 		it := &b.Items[i]
 		// An exit animation records the departing view's current sibling index.
@@ -2478,7 +2495,6 @@ func (w *window) apply(b *driver.MountBatch) {
 			w.reconcileCanvasFocus(v, prevNodes)
 			w.forgetParts(v.id, len(v.canvasNodes())+1, had)
 			w.uiaChanged(held)
-			w.canvasLiveChanged(v, prevNodes)
 			was.Release()
 			w.animator.BindCanvas(v.id, it.Drawing.Slots)
 		case driver.ItemShader:
@@ -2640,6 +2656,7 @@ func (w *window) apply(b *driver.MountBatch) {
 	if structure {
 		w.structureChanged()
 	}
+	viewtree.AnnounceCanvasLive(live, w.view, w.canvasLiveChanged)
 	for _, v := range activeChanged {
 		w.uiaAnnounceActiveDescendant(v, batchAnnounced)
 	}
@@ -2668,7 +2685,10 @@ func (w *window) presentFirst() {
 		w.orderFront()
 		return
 	}
+	w.showFirst.showing = true
 	showWindow.Call(w.hwnd, w.firstShowCommand(swShow))
+	w.showFirst.showing = false
+	w.post(w.reportFrameWindow)
 }
 
 // firstShowCommand is how ShowWindow shows the window, cmd, but maximized the first time it shows when it is to open so (maximizeFirst): SW_SHOWMAXIMIZED sizes it to its monitor's work area before it is revealed, so it never shows at its size first.
@@ -2740,6 +2760,8 @@ func (w *window) destroy(v *view) {
 	v.glass.release()
 	v.glass = nil
 	delete(w.damage.backdrops, v)
+	delete(w.hiddenKeyframes, v)
+	delete(w.keyframePacers, v)
 	v.gpuView = nil
 	if ch := canvases.Load(); ch != nil {
 		ch.releaseView(v)
@@ -3739,6 +3761,9 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 	case wmImeSetContext, wmImeStartComposition, wmImeComposition, wmImeEndComposition, wmImeChar, wmImeNotify, wmImeRequest:
+		if message == wmImeNotify && wParam == imnSetOpenStatus {
+			w.imeSettled()
+		}
 		if r, ok := w.ime(message, wParam, lParam); ok {
 			return r
 		}
@@ -3815,6 +3840,14 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 			}
 		}
 		w.menuLoop(message == wmEnterMenuLoop, wParam != 0)
+	case wmInitMenu:
+		if !w.embedded {
+			w.initMenu(wParam)
+		}
+	case wmInitMenuPopup:
+		if !w.embedded && lParam>>16&0xffff == 0 {
+			w.initMenu(wParam)
+		}
 	case wmSettingChange:
 		// Theme ("ImmersiveColorSet"), locale, time zone ("intl") and accessibility changes.
 		if isTimeZoneSettingChange(lParam) {
@@ -4186,6 +4219,24 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		if !w.embedded && w.hidden() {
 			return 0
 		}
+	case wmUAHDrawMenu:
+		if !w.embedded {
+			if r, ok := w.uahDrawMenu(lParam); ok {
+				return r
+			}
+		}
+	case wmUAHDrawMenuItem:
+		if !w.embedded {
+			if r, ok := w.uahDrawMenuItem(lParam); ok {
+				return r
+			}
+		}
+	case wmNCPaint:
+		if !w.embedded && w.blendsMenuBar() {
+			r, _, _ := defWindowProcW.Call(hwnd, uintptr(message), wParam, lParam)
+			w.paintMenuBarBottomBorder()
+			return r
+		}
 	case wmNCActivate:
 		if !w.embedded {
 			return w.ncActivate(wParam, lParam)
@@ -4433,6 +4484,7 @@ func (w *window) onDestroy(hwnd uintptr) {
 	}
 	w.destroyed = true
 	w.destroying = true
+	w.imeSettled()
 	w.clearEmojiPending()
 	if w.focus != nil && w.focus.isComposing() {
 		w.notifyComposition(cpsCancel)
@@ -4505,6 +4557,7 @@ func (w *window) onDestroy(hwnd uintptr) {
 		fn(w)
 	}
 	w.freeMenuBitmaps()
+	w.freeMenuFont()
 	w.canvasLists.Clear()
 	if fn, ok := winCanvasClose.Get(); ok {
 		fn(w)

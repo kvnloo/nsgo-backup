@@ -385,6 +385,7 @@ func spoken(lang string) []string {
 		m.RoleListBox(), m.RoleOption(), m.RoleComboBox(), m.RoleGroup(), m.RoleRegion(), m.RoleNavigation(),
 		m.RoleTree(), m.RoleTreeItem(), m.RoleToolbar(),
 		m.StatePressed(), m.StateBusy(), m.RoleTreeGrid(), m.RoleRowHeader(),
+		m.StateCurrent(), m.StateCurrentPage(), m.StateCurrentStep(), m.StateCurrentLocation(), m.StateCurrentDate(), m.StateCurrentTime(),
 	}
 }
 
@@ -434,6 +435,10 @@ func writeViewPropsFull(w *writer, p *driver.ViewProps, sendScrollTarget, sendPa
 }
 
 func writeViewPropsWithFeatures(w *writer, p *driver.ViewProps, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendWheelActivation bool) {
+	writeViewPropsWithCurrent(w, p, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendWheelActivation, false)
+}
+
+func writeViewPropsWithCurrent(w *writer, p *driver.ViewProps, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendWheelActivation, sendAccessibilityCurrent bool) {
 	role := p.Role
 	if role == driver.RoleAlertDialog {
 		// The runtime knows a dialog, which names its pane alike.
@@ -522,6 +527,9 @@ func writeViewPropsWithFeatures(w *writer, p *driver.ViewProps, sendScrollTarget
 			ratio = 0
 		}
 		w.float(ratio)
+	}
+	if sendAccessibilityCurrent {
+		w.byte(byte(p.Current))
 	}
 }
 
@@ -647,7 +655,11 @@ func writePermission(w *writer, count uint32, r *driver.PermissionRequest) {
 // writer and reader are the protocol's encoding: big-endian, lengths
 // as uint32, points as float32, strings as a length and UTF-8 bytes and
 // booleans as the bits of one byte, the first lowest.
-type writer struct{ buf []byte }
+type writer struct {
+	buf []byte
+	// audioMicros is set for a runtime that negotiated featAudioMicros (writeAudioTime).
+	audioMicros bool
+}
 
 func (w *writer) byte(b byte)            { w.buf = append(w.buf, b) }
 func (w *writer) u16(v uint16)           { w.buf = binary.BigEndian.AppendUint16(w.buf, v) }
@@ -730,17 +742,29 @@ func (r *reader) str() string {
 
 // readResize reads a msgResize: the size and the geometry measured at it, then the environment that changed with them, nil if none did.
 func readResize(r *reader) (driver.Size, driver.Geometry, *driver.Environment) {
+	size, g, env, _ := readResizeEighth(r)
+	return size, g, env
+}
+
+// readResizeEighth reads a msgResize together with the runtime's eighth capability byte when an environment payload is present.
+func readResizeEighth(r *reader) (driver.Size, driver.Geometry, *driver.Environment, byte) {
 	size, folds := readSize(r)
 	g := foldGeometry(size, folds)
 	if len(r.buf) == 0 {
-		return size, g, nil
+		return size, g, nil, 0
 	}
-	env := readEnvironment(r)
-	return size, g, &env
+	env, eighth := readEnvironmentEighth(r)
+	return size, g, &env, eighth
 }
 
 // readEnvironment reads the environment NsgoView.environment writes.
 func readEnvironment(r *reader) driver.Environment {
+	env, _ := readEnvironmentEighth(r)
+	return env
+}
+
+// readEnvironmentEighth reads the environment NsgoView.environment writes together with its eighth capability byte.
+func readEnvironmentEighth(r *reader) (driver.Environment, byte) {
 	env, third, _ := readEnvironmentCapabilities(r)
 	fifth := readFifthCapabilities(r)
 	env.NowPlaying = nowPlayingSupported(third, fifth)
@@ -754,7 +778,10 @@ func readEnvironment(r *reader) driver.Environment {
 	env.Purchases = purchasesSupported(third, sixth)
 	readSeventhCapabilities(r)
 	readEnvironmentAppearance(r, &env)
-	return env
+	eighth := readEighthCapabilities(r)
+	env.ClipboardWriteResult = clipboardWriteResultSupported(third, eighth)
+	env.TreeOrder = eighth&capTreeOrder != 0
+	return env, eighth
 }
 
 // Both environment messages and resizes carry this optional tail. Older runtimes stop after the palette or an earlier capability byte.
@@ -995,6 +1022,31 @@ func readSeventhCapabilities(r *reader) byte {
 		return r.byte()
 	}
 	return 0
+}
+
+// capClipboardWriteResult is the eighth capability byte's bit, written after the short date pattern, for a runtime that reads extClipboard's reply flag (bit 2) with its surface and count and answers clipboardSet in msgClipboardReply with whether ClipboardManager.setPrimaryClip took the text (Protocol.CAP_CLIPBOARD_WRITE_RESULT). Older prebuilt runtimes leave it absent so Env.ClipboardWriteResult stays false and SetClipboard answers ClipboardRequested immediately without waiting for a reply.
+const capClipboardWriteResult = 1
+
+// capAccessibilityCurrent is the eighth capability byte's bit for a runtime that reads ViewProps.Current after WheelActivation and reports its localized state word to TalkBack (Protocol.CAP_ACCESSIBILITY_CURRENT). Older prebuilt runtimes leave it clear so ViewProps keeps its legacy wire length.
+const capAccessibilityCurrent = 2
+
+// capTreeOrder is the eighth capability byte's bit for a runtime that reads ItemTreeOrder in mount batches and orders accessibility children in logical tree order (Protocol.CAP_TREE_ORDER). Older prebuilt runtimes leave it clear so Env.TreeOrder stays false and Go never writes ItemTreeOrder onto the pipe.
+const capTreeOrder = 4
+
+// capCanvasTextLanguage is the eighth capability byte's bit for a runtime whose CanvasNode, CanvasSplit and CanvasDamage read bit 4 of DrawFillText and DrawStrokeText's flags byte and the trailing language tag, applying it via Paint.setTextLocale (Protocol.CAP_CANVAS_TEXT_LANGUAGE). Older prebuilt runtimes leave it clear so Go omits the language tag and keeps the prior op encoding.
+const capCanvasTextLanguage = 8
+
+// readEighthCapabilities reads the eighth capability byte appended after the short date pattern; older runtimes stop earlier and read as 0.
+func readEighthCapabilities(r *reader) byte {
+	if len(r.buf) > 0 {
+		return r.byte()
+	}
+	return 0
+}
+
+// clipboardWriteResultSupported reports whether a runtime with these third and eighth capability bytes answers extClipboard text writes in msgClipboardReply.
+func clipboardWriteResultSupported(third, eighth byte) bool {
+	return eighth&capClipboardWriteResult != 0 && third&capExtendedMessages != 0
 }
 
 // notificationImageSupported reports whether a runtime with these third and seventh capability bytes accepts extNotification with icon and image bytes.

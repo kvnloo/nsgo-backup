@@ -96,7 +96,6 @@ func init() {
 		if event == 0 {
 			return
 		}
-		const eventTypeTouches = 0 // UIEventTypeTouches
 		if objc.Send[int](event, sel("type")) != eventTypeTouches {
 			return
 		}
@@ -982,13 +981,21 @@ func (t *testSurface) scrollDevice(w objc.ID, at, delta driver.Point) error {
 			if !objc.Send[bool](n, selIsKindOf, scrollClass) || !objc.Send[bool](n, sel("isScrollEnabled")) {
 				continue
 			}
+			d := delta
+			if sv := scrollView(n); sv != nil {
+				var ok bool
+				d, ok = deviceScrollAxisDelta(delta, !sv.sc.config.Zooms(), sv.sc.config.Behavior.NoScroll, sv.sc.config.Horizontal)
+				if !ok {
+					continue
+				}
+			}
 			cur := objc.Send[apple.CGPoint](n, selContentOffset)
 			size := objc.Send[apple.CGSize](n, sel("contentSize"))
 			in := objc.Send[edgeInsets](n, sel("adjustedContentInset"))
 			seen := objc.Send[apple.CGRect](n, selBounds).Size
 			to, canMove := clampScrollOffset(
 				driver.Point{X: driver.Points(cur.X), Y: driver.Points(cur.Y)},
-				delta,
+				d,
 				driver.Size{Width: driver.Points(size.Width), Height: driver.Points(size.Height)},
 				driver.Size{Width: driver.Points(seen.Width), Height: driver.Points(seen.Height)},
 				driver.Points(in.Top), driver.Points(in.Left), driver.Points(in.Bottom), driver.Points(in.Right),
@@ -1139,7 +1146,13 @@ func (t *testSurface) Commit(text string) error {
 // usages are the USB HID keyboard usages of the keys tests name.
 var usages = map[string]uint32{
 	"enter": 0x28, "return": 0x28, "escape": 0x29, "backspace": 0x2a, "tab": 0x2b, "space": 0x2c,
-	"right": 0x4f, "left": 0x50, "down": 0x51, "up": 0x52, "delete": 0x4c,
+	"printscreen": 0x46, "insert": 0x49, "home": 0x4a, "pageup": 0x4b, "delete": 0x4c, "end": 0x4d, "pagedown": 0x4e,
+	"right": 0x4f, "left": 0x50, "down": 0x51, "up": 0x52,
+	"f1": 0x3a, "f2": 0x3b, "f3": 0x3c, "f4": 0x3d, "f5": 0x3e, "f6": 0x3f,
+	"f7": 0x40, "f8": 0x41, "f9": 0x42, "f10": 0x43, "f11": 0x44, "f12": 0x45,
+	"f13": 0x68, "f14": 0x69, "f15": 0x6a, "f16": 0x6b, "f17": 0x6c, "f18": 0x6d,
+	"f19": 0x6e, "f20": 0x6f, "f21": 0x70, "f22": 0x71, "f23": 0x72, "f24": 0x73,
+	"-": 0x2d, "=": 0x2e, "[": 0x2f, "]": 0x30, "\\": 0x31, ";": 0x33, "'": 0x34, "`": 0x35, ",": 0x36, ".": 0x37, "/": 0x38,
 	"+":     0x57, // keypad plus
 	"shift": 0xe1, "ctrl": 0xe0, "control": 0xe0, "alt": 0xe2, "option": 0xe2, "mod": 0xe3, "cmd": 0xe3, "command": 0xe3, "meta": 0xe3,
 }
@@ -1360,7 +1373,12 @@ func (t *testSurface) keyDevice(w objc.ID, key string) error {
 		consumed := false
 		var keyDownTarget driver.NodeID
 		keyDownSent := false
-		if !t.s.editing() {
+		if t.s.editing() {
+			if v := t.s.passingField(parsed, mods); v != nil {
+				keyDownTarget = v.id
+				consumed, keyDownSent, _ = t.s.engine.DispatchKeyDownTimeout(driver.Event{Kind: driver.EventKeyDown, ID: v.id, Text: parsed, Modifiers: mods}, apple.KeyDownWait)
+			}
+		} else {
 			v := t.s.focused
 			if v != nil && (int(v.id) >= len(t.s.views) || t.s.views[v.id] != v || !v.events.Has(driver.EventKeyDown)) {
 				v = nil
@@ -1478,7 +1496,13 @@ func (t *testSurface) holdKeyDevice(key, code string, isDown bool) error {
 			}
 			var targetID driver.NodeID
 			reportKey := false
-			if !t.s.editing() {
+			heldMods, _ := st.modifiers()
+			effMods, _ := applyDeviceModifier(heldMods, 0, parsed, true)
+			if t.s.editing() {
+				if v := t.s.passingField(parsed, effMods); v != nil {
+					targetID, reportKey = v.id, true
+				}
+			} else {
 				v := t.s.focused
 				if v != nil && int(v.id) < len(t.s.views) && t.s.views[v.id] == v && v.events.Has(driver.EventKeyDown) {
 					targetID, reportKey = v.id, true
@@ -1519,7 +1543,7 @@ func (t *testSurface) holdKeyDevice(key, code string, isDown bool) error {
 			return
 		}
 		prevID, wasHeld, mods, _ := st.up(parsed)
-		if wasHeld && !t.s.editing() && (prevID != 0 || t.s.heldKeys) {
+		if wasHeld && (prevID != 0 || !t.s.editing() && t.s.heldKeys) {
 			t.s.engine.Dispatch(driver.Event{Kind: driver.EventKeyUp, ID: prevID, Text: parsed, KeyCode: code, Modifiers: mods})
 		}
 	})
@@ -1772,7 +1796,7 @@ func (t *testSurface) Animating() bool {
 			hidPresses.clear()
 			t.pressID = 0
 		}
-		windowAnimating := t.s.window != 0 && (layersAnimating(t.s.window.Send(sel("layer"))) || gliding(t.s.window))
+		windowAnimating := t.s.window != 0 && (t.s.sheets.busy() || layersAnimating(t.s.window.Send(sel("layer"))) || gliding(t.s.window))
 		busy = testSurfaceBusy(t.s.batches.Len(), t.s.animator.Ending() || len(t.s.transitions) > 0, len(t.s.motions), len(t.s.ghosts), hidPresses.pending(t.pressID), windowAnimating)
 	})
 	return busy
@@ -1875,9 +1899,75 @@ func (t *testSurface) ReceiveShare(items []driver.SharedItem) {
 // ChooseDockMenu implements testhost.Surface: iOS has no app icon menu.
 func (t *testSurface) ChooseDockMenu(uint32) error { return testhost.ErrNoMenu }
 
-// ChoosePopup implements testhost.Surface: the core shows no native
-// context menus here.
-func (t *testSurface) ChoosePopup(uint32) error { return testhost.ErrNoMenu }
+// ChoosePopup implements testhost.Surface: it chooses item id of the UIMenu a long press or a menu button's tap shows, or dismisses it for 0.
+func (t *testSurface) ChoosePopup(id uint32) error {
+	// UIKit asks for a menu before it shows it.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var pending bool
+		onMainSync(func() {
+			if t.s == nil || t.s.shownContextMenu != nil {
+				return
+			}
+			for _, st := range contextMenuConfigs {
+				if st.view != nil && st.view.surface == t.s {
+					pending = true
+					return
+				}
+			}
+		})
+		if !pending || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var err error
+	onMainSync(func() {
+		if t.s == nil {
+			err = testhost.ErrNoMenu
+			return
+		}
+		shown := t.s.shownContextMenu
+		if shown == nil {
+			if id != 0 {
+				err = testhost.ErrNoMenu
+			}
+			return
+		}
+		t.s.shownContextMenu = nil
+		delete(contextMenuConfigs, shown.config)
+		if id == 0 {
+			if shown.interaction != 0 {
+				shown.interaction.Send(sel("dismissMenu"))
+			}
+			return
+		}
+		var find func([]driver.MenuEntry) (driver.MenuEntry, bool)
+		find = func(items []driver.MenuEntry) (driver.MenuEntry, bool) {
+			for _, e := range items {
+				if e.ID == id && !e.Separator && len(e.Items) == 0 {
+					return e, true
+				}
+				if found, ok := find(e.Items); ok {
+					return found, true
+				}
+			}
+			return driver.MenuEntry{}, false
+		}
+		e, ok := find(shown.entries)
+		if !ok || e.Disabled {
+			err = fmt.Errorf("context menu has no enabled item %d", id)
+			return
+		}
+		if shown.interaction != 0 {
+			shown.interaction.Send(sel("dismissMenu"))
+		}
+		if !t.s.closed {
+			t.s.engine.Dispatch(driver.Event{Kind: driver.EventMenu, Count: id})
+		}
+	})
+	return err
+}
 
 // EndWebProcess ends WebKit's content process showing the page of the web view id, as the system does to reclaim memory.
 func (t *testSurface) EndWebProcess(id driver.NodeID) error {

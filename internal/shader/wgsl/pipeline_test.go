@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/shaderir/glsl"
 	"github.com/nsgo-dev/nsgo/internal/shaderir/hlsl"
 	"github.com/nsgo-dev/nsgo/internal/shaderir/msl"
+	"github.com/nsgo-dev/nsgo/internal/shaderir/spirv"
 	irwgsl "github.com/nsgo-dev/nsgo/internal/shaderir/wgsl"
 )
 
@@ -1981,6 +1982,174 @@ fn f(p: ptr<storage, atomic<u32>, read_write>) {}
 				t.Errorf("error = %q, want substring %q", err.Error(), tc.want)
 			}
 		})
+	}
+}
+
+// barrierHelpers has a helper that waits at each barrier, on lines 6 and 11, one that calls the first at one remove, declared before it, and one that returns a value from there.
+const barrierHelpers = `@group(0) @binding(0) var<storage, read_write> data: array<f32>;
+var<workgroup> scratch: array<f32, 8>;
+fn nested(lid: u32) { sync(lid); }
+fn sync(lid: u32) {
+	scratch[lid] += 1.0;
+	workgroupBarrier();
+	scratch[lid] *= 2.0;
+}
+fn publish(lid: u32) {
+	data[lid] = 1.0;
+	storageBarrier();
+}
+fn total(lid: u32) -> f32 {
+	nested(lid);
+	return scratch[0];
+}
+`
+
+func barrierCompute(name, body string) string {
+	return "@compute @workgroup_size(8) fn " + name + "(@builtin(local_invocation_index) lid: u32) { " + body + " }\n"
+}
+
+// WGSL allows a barrier in any function only compute entry points reach, however deep the call, and every writer keeps it in that function (#5453).
+func TestPipelineAcceptsBarriersInComputeHelpers(t *testing.T) {
+	stages := `
+@vertex fn vs_main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }
+@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }
+`
+	for _, tc := range []struct{ name, src string }{
+		{"direct", barrierCompute("main", "sync(lid); publish(lid);")},
+		{"nested", barrierCompute("main", "nested(lid); publish(lid);")},
+		{"value", barrierCompute("main", "data[lid] = total(lid); publish(lid);")},
+		{"beside other stages", stages + barrierCompute("main", "nested(lid); publish(lid);")},
+		{"shared by two entry points", barrierCompute("first", "nested(lid); publish(lid);") + barrierCompute("second", "sync(lid); publish(lid);")},
+		{"unreached", barrierCompute("main", "")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, err := wgsl.CompilePipeline(barrierHelpers + tc.src)
+			if err != nil {
+				t.Fatalf("CompilePipeline: %v", err)
+			}
+			irs := []*shaderir.Program{prog.IR}
+			if prog.SelectEntries != nil {
+				irs = nil
+				for _, entry := range prog.ComputeEntries {
+					ir, err := prog.SelectEntries("", "", entry)
+					if err != nil {
+						t.Fatalf("SelectEntries(%s): %v", entry, err)
+					}
+					irs = append(irs, ir)
+				}
+			}
+			for _, ir := range irs {
+				checkBarrierWriters(t, ir, tc.name != "unreached")
+			}
+		})
+	}
+}
+
+// checkBarrierWriters checks that each writer keeps ir's barriers, where want, and gives none to a stage other than compute.
+func checkBarrierWriters(t *testing.T, ir *shaderir.Program, want bool) {
+	t.Helper()
+	check := func(lang, src string, barriers ...string) {
+		t.Helper()
+		for _, b := range barriers {
+			if want && !strings.Contains(src, b) {
+				t.Errorf("%s lacks %s:\n%s", lang, b, src)
+			}
+		}
+	}
+	m, err := msl.CompilePipeline(ir)
+	if err != nil {
+		t.Fatalf("msl: %v", err)
+	}
+	check("MSL", m.Source, "threadgroup_barrier(mem_flags::mem_threadgroup)", "threadgroup_barrier(mem_flags::mem_device)")
+	h, err := hlsl.CompilePipeline(ir)
+	if err != nil {
+		t.Fatalf("hlsl: %v", err)
+	}
+	check("HLSL", h.ComputeSource, "GroupMemoryBarrierWithGroupSync()", "DeviceMemoryBarrierWithGroupSync()")
+	if strings.Contains(h.VertexSource+h.PixelSource, "GroupSync") {
+		t.Errorf("HLSL gives a barrier to another stage:\n%s\n%s", h.VertexSource, h.PixelSource)
+	}
+	for _, version := range []glsl.GLSLVersion{glsl.GLSLVersion430, glsl.GLSLVersionES310} {
+		g, err := glsl.CompilePipeline(ir, version)
+		if err != nil {
+			t.Fatalf("glsl: %v", err)
+		}
+		check("GLSL", g.ComputeSource, "memoryBarrierShared(); barrier()", "memoryBarrierBuffer(); barrier()")
+		if strings.Contains(g.VertexSource+g.FragmentSource, "barrier()") {
+			t.Errorf("GLSL gives a barrier to another stage:\n%s\n%s", g.VertexSource, g.FragmentSource)
+		}
+	}
+	w, err := irwgsl.CompilePipeline(ir)
+	if err != nil {
+		t.Fatalf("wgsl: %v", err)
+	}
+	check("WGSL", w, "workgroupBarrier()", "storageBarrier()")
+	if _, err := wgsl.CompilePipeline(w); err != nil {
+		t.Errorf("the WGSL written does not compile: %v\n%s", err, w)
+	}
+	if _, err := spirv.CompileCompute(ir); err != nil {
+		t.Errorf("spirv: %v", err)
+	}
+}
+
+// A barrier reached from a vertex or fragment entry point fails where it is, naming the helper and the entry point (#5453).
+func TestPipelineRefusesBarriersReachedFromOtherStages(t *testing.T) {
+	vertex := func(name, body string) string {
+		return "@vertex fn " + name + "() -> @builtin(position) vec4<f32> { " + body + " return vec4<f32>(0.0); }\n"
+	}
+	fragment := func(name, body string) string {
+		return "@fragment fn " + name + "() -> @location(0) vec4<f32> { " + body + " return vec4<f32>(0.0); }\n"
+	}
+	compute := barrierCompute("cs_main", "nested(lid); publish(lid);")
+	const only = " is only allowed in @compute shaders"
+	for _, tc := range []struct {
+		name, src, want string
+		line            int
+	}{
+		{"vertex", vertex("vs_main", "sync(0u);"), "workgroupBarrier" + only + ", and @vertex vs_main reaches it through sync", 6},
+		{"vertex nested", vertex("vs_main", "nested(0u);") + compute, "workgroupBarrier" + only + ", and @vertex vs_main reaches it through sync", 6},
+		{"vertex storage", vertex("vs_main", "publish(0u);"), "storageBarrier" + only + ", and @vertex vs_main reaches it through publish", 11},
+		{"fragment", fragment("fs_main", "sync(0u);"), "workgroupBarrier" + only + ", and @fragment fs_main reaches it through sync", 6},
+		{"fragment nested", compute + fragment("fs_main", "let x = total(0u);"), "workgroupBarrier" + only + ", and @fragment fs_main reaches it through sync", 6},
+		{"fragment storage", fragment("fs_main", "publish(0u);"), "storageBarrier" + only + ", and @fragment fs_main reaches it through publish", 11},
+		{"vertex entry", vertex("vs_main", "workgroupBarrier();"), "workgroupBarrier" + only, 17},
+		{"fragment entry", fragment("fs_main", "storageBarrier();"), "storageBarrier" + only, 17},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := wgsl.CompilePipeline(barrierHelpers + tc.src)
+			wantCompileError(t, err, tc.line, tc.want)
+		})
+	}
+
+	prog, err := wgsl.CompilePipeline(barrierHelpers + fragment("fs_main", "") + fragment("fs_sync", "nested(0u);") + compute)
+	if err != nil {
+		t.Fatalf("CompilePipeline: %v", err)
+	}
+	_, err = prog.SelectEntries("", "fs_sync", "")
+	wantCompileError(t, err, 6, "@fragment fs_sync reaches it through sync")
+
+	_, err = wgsl.CompilePipeline("const c = workgroupBarrier();\n" + barrierCompute("main", "let x = c;"))
+	wantCompileError(t, err, 1, "returns no value")
+}
+
+// select evaluates both its values, so a helper that waits at a barrier is called before the ?: it is written as, which would skip it for some invocations (#5453).
+func TestPipelineCallsBarrierHelpersOutsideSelect(t *testing.T) {
+	prog, err := wgsl.CompilePipeline(barrierHelpers + barrierCompute("main", "data[lid] = select(0.0, total(lid), lid == 0u);"))
+	if err != nil {
+		t.Fatalf("CompilePipeline: %v", err)
+	}
+	m, err := msl.CompilePipeline(prog.IR)
+	if err != nil {
+		t.Fatalf("msl: %v", err)
+	}
+	_, kernel, _ := strings.Cut(m.Source, "kernel void")
+	for line := range strings.Lines(kernel) {
+		if strings.Contains(line, "?") && strings.Contains(line, "F") {
+			t.Errorf("a ?: chooses whether to call the helper: %s", line)
+		}
+	}
+	if !strings.Contains(kernel, " = F") {
+		t.Errorf("no statement calls the helper:\n%s", kernel)
 	}
 }
 

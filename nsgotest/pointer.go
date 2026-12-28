@@ -971,7 +971,7 @@ func (a *App) countMouseClick(button driver.MouseButton, targetID driver.NodeID,
 	return st.count
 }
 
-// BlurWindow simulates the window losing the focus to another app (resign key / blur), releasing every held key and held mouse button just as desktop and web platforms do on focus loss. Headless, the app's Lifecycle also turns from active to inactive in its own scope and every window, as the desktops and the web report it for the whole app, keeping the rest of the environment and a window in the background there, until FocusWindow gives the focus back. On a target the test host only releases held input and hides a HideOnBlur panel, leaving Lifecycle to the platform.
+// BlurWindow simulates the window losing the focus to another app (resign key / blur), releasing every held key and held mouse button just as desktop and web platforms do on focus loss. Headless, the app's Lifecycle also turns from active to inactive in its own scope and every window, as the desktops and the web report it for the whole app, keeping the rest of the environment and a window in the background there, until FocusWindow gives the focus back, and no window has the keyboard (core.Window.Focused). On a target the test host only releases held input and hides a HideOnBlur panel, leaving Lifecycle to the platform.
 func (a *App) BlurWindow() {
 	a.t.Helper()
 	a.step("blurWindow()")
@@ -1009,12 +1009,13 @@ func (a *App) BlurWindow() {
 	a.done()
 }
 
-// FocusWindow simulates the window taking the focus back after BlurWindow, as clicking it does. Headless, the app's Lifecycle turns from inactive to active again in its own scope and every window, keeping the rest of the environment and a window in the background there. On a target it does nothing, as BlurWindow leaves Lifecycle to the platform there.
+// FocusWindow simulates the window taking the focus, from another of the app's or back after BlurWindow, as clicking its title bar does. Headless, it is the one with the keyboard then (core.Window.Focused), as it is after a press or key in it, and the app's Lifecycle turns from inactive to active again in its own scope and every window, keeping the rest of the environment and a window in the background there. On a target it does nothing, as BlurWindow leaves Lifecycle to the platform there.
 func (a *App) FocusWindow() {
 	a.t.Helper()
 	a.step("focusWindow()")
 	if a.target == nil {
 		a.reportLifecycle(driver.LifecycleInactive, driver.LifecycleActive)
+		a.takeKeyboard()
 	}
 	a.done()
 }
@@ -1044,7 +1045,7 @@ func (a *App) reportLifecycle(from, to driver.Lifecycle) {
 // revealViewport excludes an unrelated native view covering a viewport edge, such as a tab bar. Scroll gestures start in the remaining visible area; an outer scroll can reveal an entirely covered inner viewport.
 func (a *App) revealViewport(v, scroll *View, at driver.Point) (driver.Bounds, bool) {
 	b := scroll.zoomedFrame()
-	for p := scroll.Parent; p != nil; p = p.Parent {
+	for p := scroll.Parent; p != nil && p.Kind != KindModal; p = p.Parent {
 		if p.Kind != KindScroll && !p.Style.Clip {
 			continue
 		}
@@ -1093,7 +1094,7 @@ func (a *App) reveal(v *View) driver.Point {
 	for range 30 {
 		_, at := v.center()
 		moved := false
-		for p := v.Parent; p != nil; p = p.Parent {
+		for p := v.Parent; p != nil && p.Kind != KindModal; p = p.Parent {
 			if p.Kind != KindScroll || p.Scroll.Behavior.NoScroll {
 				continue
 			}

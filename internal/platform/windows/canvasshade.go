@@ -216,19 +216,26 @@ func (c *canvasPlayer) shade(op *driver.DrawOp) bool {
 	var first *d3dImage
 	if op.Kind != driver.DrawShader {
 		imgSrc := c.drawing.Image(op)
-		if imgSrc == nil || imgSrc.Offscreen != nil {
-			// An offscreen bitmap is Direct2D's alone: it draws plain.
+		if imgSrc == nil {
 			return false
 		}
-		s := c.p.canvasImage(*imgSrc)
-		if s == nil || s.pic == nil {
-			c.waited = c.waited || (s != nil && s.load != nil)
-			return true
+		var nat driver.Size
+		if imgSrc.Offscreen != nil {
+			if first, nat = c.shadeOffscreen(imgSrc); first == nil {
+				return true
+			}
+			defer first.srv.release()
+		} else {
+			s := c.p.canvasImage(*imgSrc)
+			if s == nil || s.pic == nil {
+				c.waited = c.waited || (s != nil && s.load != nil)
+				return true
+			}
+			if first = s.shadeTexture(g); first == nil {
+				return false
+			}
+			nat = natural(s)
 		}
-		if first = s.shadeTexture(g); first == nil {
-			return false
-		}
-		nat := natural(s)
 		size = canvasshade.Image{W: float64(nat.Width), H: float64(nat.Height), PixelsW: first.w, PixelsH: first.h}
 	}
 	px := float64(c.pixels())
@@ -244,9 +251,15 @@ func (c *canvasPlayer) shade(op *driver.DrawOp) bool {
 	sizes := make([][2]float64, prog.textures)
 	for i := range srvs {
 		var im *d3dImage
-		if i == 0 && first != nil {
+		switch {
+		case i == 0 && first != nil:
 			im = first
-		} else if pass.HasImage(i) && pass.Images[i].Offscreen == nil {
+		case !pass.HasImage(i):
+		case pass.Images[i].Offscreen != nil:
+			if im, _ = c.shadeOffscreen(&pass.Images[i]); im != nil {
+				defer im.srv.release()
+			}
+		default:
 			if s := c.p.canvasImage(pass.Images[i]); s != nil && s.pic != nil {
 				im = s.shadeTexture(g)
 			} else if s != nil && s.load != nil {
@@ -285,6 +298,23 @@ func (c *canvasPlayer) pixels() float32 {
 		return c.pixelScale
 	}
 	return c.p.scale
+}
+
+// shadeOffscreen returns the texture of src's offscreen drawing as passes
+// read it and its size in points, or nil when it draws nothing. The caller
+// releases the view, as a later image of the same pass may draw the
+// drawing again, which releases the entry's.
+func (c *canvasPlayer) shadeOffscreen(src *driver.ImageSource) (*d3dImage, driver.Size) {
+	e := c.p.offscreenBitmap(c.v, src.Offscreen)
+	if e == nil || e.srv == nil {
+		return nil, driver.Size{}
+	}
+	e.srv.addRef()
+	nat := e.points
+	if driver.ValidImageSize(src.Size) {
+		nat = src.Size
+	}
+	return &d3dImage{srv: e.srv, w: float64(e.pw), h: float64(e.ph)}, nat
 }
 
 // shadeTexture returns the slot's picture as a texture passes read,

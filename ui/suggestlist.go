@@ -28,6 +28,19 @@ const (
 	suggestHeight core.Points = 220
 )
 
+var (
+	suggestItemLabelStyle = core.Style{
+		FontSize:   TypeBody.FontSize,
+		LineHeight: TypeBody.LineHeight,
+		Color:      core.ColorText,
+	}
+	suggestItemDetailStyle = core.Style{
+		FontSize:   TypeCaption.FontSize,
+		LineHeight: TypeCaption.LineHeight,
+		Color:      core.ColorTextMuted,
+	}
+)
+
 // Render implements core.Node.
 func (l SuggestList) Render(cx *core.Scope) core.Node {
 	row := listRowStyle(base.PresentPopup)
@@ -36,17 +49,25 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 		PopupStyle: core.Style{Width: core.Pt(suggestWidth), MaxHeight: core.Pt(suggestHeight)}, PopupStyleFunc: popup,
 		ItemStyle: row, OnOpen: l.OnOpen, OnClose: l.OnClose, Label: l.Label, LabelFunc: l.LabelFunc, TestID: l.TestID,
 		RenderItem: func(item base.SuggestItem, index int) core.Node {
-			text := []core.Node{core.Text{Content: item.Label, MaxLines: 1, Style: TypeBody.Merge(core.Style{Color: core.ColorText})}}
+			var text []core.Node
 			if item.Detail != "" {
-				text = append(text, core.Text{Content: item.Detail, MaxLines: 1, Style: TypeCaption.Merge(core.Style{Color: core.ColorTextMuted})})
+				text = []core.Node{
+					core.Text{Content: item.Label, MaxLines: 1, Style: suggestItemLabelStyle},
+					core.Text{Content: item.Detail, MaxLines: 1, Style: suggestItemDetailStyle},
+				}
+			} else {
+				text = []core.Node{core.Text{Content: item.Label, MaxLines: 1, Style: suggestItemLabelStyle}}
 			}
-			children := []core.Node{}
+			body := core.View{Style: core.Style{MinWidth: core.Pt(0), FlexGrow: 1, FlexShrink: core.Shrink(1), Padding: core.Symmetric(4, 0)}, Children: text}
+			var children []core.Node
 			if l.Leading != nil {
 				if lead := l.Leading(item, index); lead != nil {
-					children = append(children, lead)
+					children = []core.Node{lead, body}
 				}
 			}
-			children = append(children, core.View{Style: core.Style{MinWidth: core.Pt(0), FlexGrow: 1, FlexShrink: core.Shrink(1), Padding: core.Symmetric(4, 0)}, Children: text})
+			if children == nil {
+				children = []core.Node{body}
+			}
 			return core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexGrow: 1}, Children: children}
 		}}
 }

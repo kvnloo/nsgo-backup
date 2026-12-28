@@ -754,6 +754,7 @@ func TestLinuxAudioPlayerSeeksToItsEnd(t *testing.T) {
 // A player closed while its seek runs keeps its stream until the seek ends: freed at once, GStreamer's streaming thread may still hold the pipeline's locks and abort the process.
 func TestLinuxAudioPlayerClosesWhileSeeking(t *testing.T) {
 	w, cx := audioTestWindow(t)
+	freed := newFreedStreams()
 	for range 20 {
 		played := make(chan error, 1)
 		var p *core.AudioPlayer
@@ -764,24 +765,18 @@ func TestLinuxAudioPlayerClosesWhileSeeking(t *testing.T) {
 		if err := awaitAudio(t, played); err != nil {
 			t.Fatal(err)
 		}
+		w.onLoop(t, func() {
+			for _, p := range w.audioRoot().audio.players {
+				freed.watch(p.stream)
+			}
+		})
 		cx.Post(func() {
 			p.Seek(600 * time.Millisecond)
 			p.Close()
 		})
 	}
-	// The retired streams go once their seeks end.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var left int
-		w.onLoop(t, func() { left = len(w.audioRoot().audio.retired) })
-		if left == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d closed streams still held", left)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// The closed streams go once their seeks end.
+	freed.await(t)
 }
 
 func TestLinuxAudioPlayerLoopsFromItsStart(t *testing.T) {
@@ -980,6 +975,35 @@ func TestLinuxAudioPlayerLoopsBySeekingWithoutTrack(t *testing.T) {
 	})
 }
 
+// closeMixerUnder closes the mixer once p's voice has played in it for longer than trackRestartAfter, within which a closed output fails the player, and returns that voice. The mixer's thread is busy meanwhile, as it is while an output stops, so that the player ticks before the voice is gone. With asked, the player has just asked for another voice, which the mixer no longer answers.
+func closeMixerUnder(t *testing.T, w *window, p *linuxPlayer, asked bool) (old *trackVoice) {
+	t.Helper()
+	for deadline := time.Now().Add(6 * time.Second); old == nil; time.Sleep(10 * time.Millisecond) {
+		w.onLoop(t, func() {
+			// The voice's start moves with the mixer's clock, which falls behind on a busy machine.
+			if p.voice == nil || time.Since(p.voice.started) < trackRestartAfter+100*time.Millisecond {
+				return
+			}
+			old = p.voice
+			busy := make(chan struct{})
+			w.audio.mixer.send(func() {
+				close(busy)
+				time.Sleep(300 * time.Millisecond)
+			})
+			<-busy
+			if asked {
+				p.restartTrack()
+			}
+			w.audio.mixer.close()
+			w.audio.mixer = nil
+		})
+		if old == nil && time.Now().After(deadline) {
+			t.Fatal("the looping player did not play its decoded track")
+		}
+	}
+	return old
+}
+
 // TestLinuxAudioPlayerOutlivesItsMixer closes the mixer under a looping player's decoded track, as an output error does when the system's audio device changes: the track plays on in a new mixer.
 func TestLinuxAudioPlayerOutlivesItsMixer(t *testing.T) {
 	w, cx := audioTestWindow(t)
@@ -1001,43 +1025,24 @@ func TestLinuxAudioPlayerOutlivesItsMixer(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := audioTestPlayer(t, w)
-	// A voice the output closes within trackRestartAfter fails the player, so the mixer closes after it.
-	var started time.Time
-	for deadline := time.Now().Add(4 * time.Second); started.IsZero(); time.Sleep(10 * time.Millisecond) {
+	for _, asked := range []bool{false, true} {
+		old := closeMixerUnder(t, w, p, asked)
+		// Laps counted before the mixer closed do not count.
+		for len(progress) > 0 {
+			<-progress
+		}
+		awaitLoopsFrom(t, progress, ended, loopStart)
+		select {
+		case err := <-failed:
+			t.Fatalf("the player failed when its mixer closed: %v", err)
+		default:
+		}
 		w.onLoop(t, func() {
-			if p.voice != nil {
-				started = p.voice.started
+			if p.voice == nil || p.voice == old || p.voice.gone.Load() || !p.playing {
+				t.Error("the player did not play on in a new mixer")
 			}
 		})
-		if time.Now().After(deadline) {
-			t.Fatal("the looping player did not play its decoded track")
-		}
 	}
-	time.Sleep(time.Until(started.Add(trackRestartAfter + 100*time.Millisecond)))
-	var old *trackVoice
-	w.onLoop(t, func() {
-		old = p.voice
-		if old == nil || w.audio.mixer == nil {
-			t.Fatal("the looping player did not play its decoded track")
-		}
-		w.audio.mixer.close()
-		w.audio.mixer = nil
-	})
-	// Laps counted before the mixer closed do not count.
-	for len(progress) > 0 {
-		<-progress
-	}
-	awaitLoopsFrom(t, progress, ended, loopStart)
-	select {
-	case err := <-failed:
-		t.Fatalf("the player failed when its mixer closed: %v", err)
-	default:
-	}
-	w.onLoop(t, func() {
-		if p.voice == nil || p.voice == old || p.voice.gone.Load() || !p.playing {
-			t.Error("the player did not play on in a new mixer")
-		}
-	})
 }
 
 // TestLinuxAudioPlayerHandsOverToTrack turns the loop on while GtkMediaFile loads and plays: the track decodes while the stream plays, and takes over at the stream's end.

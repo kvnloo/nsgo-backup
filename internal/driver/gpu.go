@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -159,6 +160,21 @@ func (f GPUTextureFormat) IsCompressed() bool {
 	default:
 		return false
 	}
+}
+
+// IsBGRA reports whether f stores its bytes as B, G, R, A, which uploads and buffer copies pass as they are and readbacks reorder to R, G, B, A.
+func (f GPUTextureFormat) IsBGRA() bool {
+	return f == GPUFormatBGRA8Unorm || f == GPUFormatBGRA8UnormSRGB
+}
+
+// GPUSwapRB returns a copy of the 4-byte pixels pix with their first and third channels swapped, which turns RGBA into BGRA and back.
+func GPUSwapRB(pix []byte) []byte {
+	out := make([]byte, len(pix))
+	copy(out, pix)
+	for i := 0; i+3 < len(out); i += 4 {
+		out[i], out[i+2] = out[i+2], out[i]
+	}
+	return out
 }
 
 // IsSRGB reports whether f stores sRGB-encoded RGB channels decoded to linear on sample.
@@ -1613,7 +1629,7 @@ const (
 	GPUCopyTextureToTexture
 )
 
-// GPUCopyOp describes a buffer/texture copy recorded on an encoder, positioned relative to the frame's Passes slice (PassIndex is the pass index before which the copy runs, matching len(passes) when recorded).
+// GPUCopyOp describes a buffer/texture copy recorded on an encoder, positioned relative to the frame's Passes slice (PassIndex is the pass index before which the copy runs, matching len(passes) when recorded). Copies from a buffer to a texture and between textures fill Layers images, layers from ArrayLayer on or a 3D texture's slices from OriginZ on; gpu.Encoder records only those that fit both ends, with SrcLayout's BytesPerRow and RowsPerImage filled in.
 type GPUCopyOp struct {
 	Kind      GPUCopyOpKind
 	PassIndex int
@@ -1687,6 +1703,11 @@ const (
 	GPUAPIWebGL2     = "webgl2"
 )
 
+// GPUSamplesLost is the message of the GPUErrorOutOfMemory a view of 4 samples reports as it loses them at a new size.
+func GPUSamplesLost(width, height int) string {
+	return fmt.Sprintf("the %dx%d swapchain could not have 4 samples a pixel; it has 1 until its size changes", width, height)
+}
+
 // GPUEvent is the payload carried in Event.Data for EventGPU.
 type GPUEvent struct {
 	Kind              GPUEventKind
@@ -1695,23 +1716,25 @@ type GPUEvent struct {
 	Height            int
 	SurfaceFormat     GPUTextureFormat
 	SurfaceColorSpace GPUColorSpace
-	FramesInFlight    int
-	Limits            GPULimits
-	Features          GPUFeatures
-	Adapter           GPUAdapterInfo
-	LostReason        GPUDeviceLostReason
-	ErrorCode         GPUErrorCode
-	Message           string
-	ReadbackID        uint64
-	Pixels            []byte
-	PassTimings       []GPUPassTiming
-	FrameIndex        uint64
-	FrameSlot         int
-	FenceID           uint64
-	RequestID         uint64
-	TextureID         GPUID
-	MipLevels         uint32
-	ImageError        string
+	// SurfaceSamples is how many samples a pixel of the surface has, for a ready event of a backend that finds out as it makes the surface; 0 means what GPUViewConfig.SampleCount asked for, where Features.MSAA4x holds. It stands until the next ready event: a surface refused 4 samples does not try again at another size, and one that loses them at a new size reports GPUSamplesLost and takes them back at the next it can.
+	SurfaceSamples int
+	FramesInFlight int
+	Limits         GPULimits
+	Features       GPUFeatures
+	Adapter        GPUAdapterInfo
+	LostReason     GPUDeviceLostReason
+	ErrorCode      GPUErrorCode
+	Message        string
+	ReadbackID     uint64
+	Pixels         []byte
+	PassTimings    []GPUPassTiming
+	FrameIndex     uint64
+	FrameSlot      int
+	FenceID        uint64
+	RequestID      uint64
+	TextureID      GPUID
+	MipLevels      uint32
+	ImageError     string
 }
 
 // GPUTextureSourceResult holds the decoded pixels returned by a GPUImageLoader.

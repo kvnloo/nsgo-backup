@@ -60,11 +60,9 @@ func openInputs(t *testing.T, title string, height driver.Points, app func(cx *c
 	if testing.Short() {
 		t.Skip("opens a window")
 	}
-	hwnd := startApp(t, title, func(cx *core.Scope) core.Node {
+	return startApp(t, title, func(cx *core.Scope) core.Node {
 		return core.View{Style: core.Style{FlexGrow: 1, Background: driver.RGB(0xffffff)}, Children: app(cx)}
 	}, 340, height)
-	time.Sleep(500 * time.Millisecond)
-	return hwnd
 }
 
 // The first click in a field puts the caret where it was pressed, not where the text goes once the field scrolls to its old caret.
@@ -248,6 +246,10 @@ func TestInputMenuKeyOpensInTheField(t *testing.T) {
 	}
 	if p := key(func(w *window, _ *textInput) { pressInput(w, "lines", 20, 30) }); p.X < 5 || p.X > 30 || p.Y < 25 || p.Y > 60 {
 		t.Errorf("the caret on the second line: the menu is at %v", p)
+	}
+	// As before the first paint, which the key can come ahead of.
+	if p := key(func(_ *window, in *textInput) { in.world, in.drawn = matrix{}, false }); p.X < 5 || p.X > 30 || p.Y < 25 || p.Y > 60 {
+		t.Errorf("the field not drawn yet: the menu is at %v, want it at the caret on the second line", p)
 	}
 	if p := key(func(w *window, in *textInput) { w.editKey(vkEnd, true, false, false); in.setScroll(0, true) }); p.X < 0 || p.X > 300 || p.Y < 60 || p.Y > 80 {
 		t.Errorf("the caret scrolled out below: the menu is at %v, want the field's bottom edge", p)

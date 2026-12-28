@@ -1542,6 +1542,7 @@ func (w *window) showPopup() {
 			w.trayOpen = nil
 		}
 		w.popupTracking, w.popupEnding, w.popupShown = false, false, nil
+		w.popupHMenu, w.popupTree = 0, nil
 		destroyMenuFn(menu)
 		freeBitmaps(bitmaps)
 		if !w.modalAlive() {

@@ -362,3 +362,228 @@ func TestWebTouchPanYieldsToInnerScrollView(t *testing.T) {
 		t.Fatal("invalid dark alert palette")
 	}
 }
+
+func TestWebBlurCancelsActivePanAndAllowsNextPan(t *testing.T) {
+	requireBrowserDoc(t)
+	panCh := make(chan core.PanEvent, 16)
+	upCh := make(chan core.MouseButtonEvent, 8)
+
+	s, _ := mountTestSurface(t, func(*core.Scope) core.Node {
+		return core.View{
+			TestID: "pad",
+			Style:  core.Style{Width: core.Pt(240), Height: core.Pt(180)},
+			OnPan: func(e core.PanEvent) {
+				panCh <- e
+			},
+			OnMouseDown: func(core.MouseButtonEvent) {},
+			OnMouseUp: func(e core.MouseButtonEvent) {
+				upCh <- e
+			},
+		}
+	})
+
+	padEl := s.host.Call("querySelector", `[data-testid="pad"]`)
+	if !padEl.Truthy() {
+		t.Fatal("missing pad element")
+	}
+	pr := padEl.Call("getBoundingClientRect")
+	x0 := pr.Get("left").Float() + 40
+	y0 := pr.Get("top").Float() + 30
+
+	g := js.Global()
+	dispatchPointer := func(target js.Value, typ string, x, y float64, buttons int) {
+		ev := g.Get("PointerEvent").New(typ, map[string]any{
+			"bubbles":     true,
+			"cancelable":  true,
+			"pointerId":   1,
+			"pointerType": "mouse",
+			"button":      0,
+			"buttons":     buttons,
+			"clientX":     x,
+			"clientY":     y,
+			"screenX":     x + 100,
+			"screenY":     y + 200,
+		})
+		target.Call("dispatchEvent", ev)
+	}
+	dispatchMouse := func(target js.Value, typ string, x, y float64, buttons int) {
+		ev := g.Get("MouseEvent").New(typ, map[string]any{
+			"bubbles":    true,
+			"cancelable": true,
+			"button":     0,
+			"buttons":    buttons,
+			"clientX":    x,
+			"clientY":    y,
+		})
+		target.Call("dispatchEvent", ev)
+	}
+	waitPan := func(want core.GesturePhase) core.PanEvent {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			select {
+			case ev := <-panCh:
+				if ev.Phase == want {
+					return ev
+				}
+			default:
+				if time.Now().After(deadline) {
+					t.Fatalf("timed out waiting for pan phase %v", want)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+	}
+
+	// 1. Undecided drag (below activation threshold) blurred silently clears pointer state without GestureCancelled.
+	dispatchPointer(padEl, "pointerdown", x0, y0, 1)
+	dispatchPointer(g, "pointermove", x0+2, y0+1, 1)
+	g.Call("dispatchEvent", g.Get("Event").New("blur"))
+	time.Sleep(30 * time.Millisecond)
+	select {
+	case ev := <-panCh:
+		t.Fatalf("unexpected pan event on blur before pan activation: %+v", ev)
+	default:
+	}
+
+	// 2. Active drag blurred mid-pan emits GestureCancelled (with zero velocity) and synthetic MouseUp.
+	dispatchMouse(padEl, "mousedown", x0, y0, 1)
+	dispatchPointer(padEl, "pointerdown", x0, y0, 1)
+	dispatchPointer(g, "pointermove", x0+18, y0+6, 1)
+	waitPan(core.GestureBegan)
+	dispatchPointer(g, "pointermove", x0+45, y0+20, 1)
+	waitPan(core.GestureChanged)
+
+	g.Call("dispatchEvent", g.Get("Event").New("blur"))
+	cancelled := waitPan(core.GestureCancelled)
+	if math.Abs(float64(cancelled.Translation.X-45)) > 0.5 || math.Abs(float64(cancelled.Translation.Y-20)) > 0.5 {
+		t.Fatalf("cancelled translation = %+v, want {45 20}", cancelled.Translation)
+	}
+	if cancelled.Velocity != (core.Point{}) {
+		t.Fatalf("cancelled velocity = %+v, want {0 0}", cancelled.Velocity)
+	}
+	if math.Abs(float64(cancelled.ScreenPosition.X)-float64(x0+45+100)) > 0.5 ||
+		math.Abs(float64(cancelled.ScreenPosition.Y)-float64(y0+20+200)) > 0.5 {
+		t.Fatalf("cancelled screen position = %+v, want {%v %v}", cancelled.ScreenPosition, x0+145, y0+220)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	gotMouseUp := false
+	for !gotMouseUp {
+		select {
+		case up := <-upCh:
+			if up.Button == core.MouseButtonLeft && up.Clicks == 0 {
+				gotMouseUp = true
+			}
+		default:
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for synthetic MouseUp on blur")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+
+	// Trailing move/up from the cancelled pointer must be ignored.
+	dispatchPointer(g, "pointermove", x0+70, y0+30, 1)
+	dispatchPointer(g, "pointerup", x0+70, y0+30, 0)
+	time.Sleep(30 * time.Millisecond)
+	select {
+	case ev := <-panCh:
+		t.Fatalf("unexpected trailing pan event after blur cancel: %+v", ev)
+	default:
+	}
+
+	// 3. A subsequent mouse drag (same pointerId=1) starts and ends cleanly once focus returns.
+	dispatchPointer(padEl, "pointerdown", x0, y0, 1)
+	dispatchPointer(g, "pointermove", x0+25, y0+10, 1)
+	waitPan(core.GestureBegan)
+	dispatchPointer(g, "pointerup", x0+25, y0+10, 0)
+	ended := waitPan(core.GestureEnded)
+	if math.Abs(float64(ended.Translation.X-25)) > 0.5 || math.Abs(float64(ended.Translation.Y-10)) > 0.5 {
+		t.Fatalf("next pan ended translation = %+v, want {25 10}", ended.Translation)
+	}
+}
+
+func TestWebVerticalAlignCenterMatchesFontBoxMidpoint(t *testing.T) {
+	requireBrowserDoc(t)
+	s, _ := mountTestSurface(t, func(*core.Scope) core.Node {
+		return core.View{
+			Style: core.Style{FontSize: 32, LineHeight: 48},
+			Children: []core.Node{
+				core.Text{
+					TestID: "line",
+					Spans: []core.Span{
+						{Content: "Hg "},
+						{Attachment: core.View{TestID: "att-top", Style: core.Style{Width: core.Pt(12), Height: core.Pt(10), VerticalAlign: core.VerticalAlignTextTop}}},
+						{Content: " "},
+						{Attachment: core.View{TestID: "att-bottom", Style: core.Style{Width: core.Pt(12), Height: core.Pt(10), VerticalAlign: core.VerticalAlignTextBottom}}},
+						{Content: " "},
+						{Attachment: core.View{TestID: "att-center", Style: core.Style{Width: core.Pt(18), Height: core.Pt(16), VerticalAlign: core.VerticalAlignCenter}}},
+						{Content: " "},
+						{Attachment: core.View{TestID: "att-class", Class: "align-center", Style: core.Style{Width: core.Pt(18), Height: core.Pt(16)}}},
+						{Content: " "},
+						{Attachment: core.View{TestID: "att-middle", Style: core.Style{Width: core.Pt(18), Height: core.Pt(16), VerticalAlign: core.VerticalAlignMiddle}}},
+					},
+				},
+			},
+		}
+	})
+
+	rectOf := func(id string) (top, bottom float64) {
+		t.Helper()
+		el := s.host.Call("querySelector", `[data-testid="`+id+`"]`)
+		if !el.Truthy() {
+			t.Fatalf("missing attachment %s", id)
+		}
+		r := el.Call("getBoundingClientRect")
+		top = r.Get("top").Float()
+		return top, top + r.Get("height").Float()
+	}
+
+	fontTop, _ := rectOf("att-top")
+	_, fontBottom := rectOf("att-bottom")
+	wantMid := (fontTop + fontBottom) / 2
+
+	centerTop, centerBottom := rectOf("att-center")
+	centerMid := (centerTop + centerBottom) / 2
+	classTop, classBottom := rectOf("att-class")
+	classMid := (classTop + classBottom) / 2
+	middleTop, middleBottom := rectOf("att-middle")
+	middleMid := (middleTop + middleBottom) / 2
+
+	if math.Abs(centerMid-wantMid) > 0.6 {
+		t.Fatalf("VerticalAlignCenter midpoint = %v, want font box midpoint %v (fontTop=%v fontBottom=%v)",
+			centerMid, wantMid, fontTop, fontBottom)
+	}
+	if math.Abs(classMid-wantMid) > 0.6 {
+		t.Fatalf("align-center midpoint = %v, want font box midpoint %v", classMid, wantMid)
+	}
+	if !(centerMid < middleMid-0.75) {
+		t.Fatalf("VerticalAlignCenter midpoint (%v) was not placed above CSS middle x-height midpoint (%v)",
+			centerMid, middleMid)
+	}
+
+	// Verify Prepare also resolves VerticalAlignCenter against an enclosing TextSpan's own font size.
+	att := string(driver.AttachmentRune)
+	baseStyle := driver.TextStyle{Font: driver.Font{Size: 12, Weight: 400}}
+	bigSpanStyle := driver.TextStyle{Font: driver.Font{Size: 36, Weight: 400}}
+	prepBase := s.Prepare(&driver.AttributedText{
+		Text:        att,
+		Style:       baseStyle,
+		Attachments: []driver.TextAttachment{{Offset: 0, Size: driver.Size{Width: 10, Height: 14}, Align: driver.VerticalAlignCenter}},
+	}).(*preparedText)
+	defer prepBase.Release()
+	prepSpan := s.Prepare(&driver.AttributedText{
+		Text:        att,
+		Style:       baseStyle,
+		Spans:       []driver.TextSpan{{Start: 0, End: len(att), Style: bigSpanStyle}},
+		Attachments: []driver.TextAttachment{{Offset: 0, Size: driver.Size{Width: 10, Height: 14}, Align: driver.VerticalAlignCenter}},
+	}).(*preparedText)
+	defer prepSpan.Release()
+	if len(prepBase.aligns) != 1 || len(prepSpan.aligns) != 1 || prepBase.aligns[0] == "" || prepSpan.aligns[0] == "" {
+		t.Fatalf("expected non-empty resolved center aligns, got base=%v span=%v", prepBase.aligns, prepSpan.aligns)
+	}
+	if prepBase.aligns[0] == "middle" || prepSpan.aligns[0] == "middle" || prepBase.aligns[0] == prepSpan.aligns[0] {
+		t.Fatalf("span font did not affect VerticalAlignCenter offset: base=%q span=%q", prepBase.aligns[0], prepSpan.aligns[0])
+	}
+}

@@ -255,24 +255,6 @@ func TestTabBarKeepsTitlesThroughEmptyBounds(t *testing.T) {
 	}
 }
 
-// NativeTabBarFit returns UIKit's sizeThatFits: height for the one live bottom-edge tab bar at its laid-out width, or 0 when there is none, for the placement test in package ios_test.
-func NativeTabBarFit() float64 {
-	var h float64
-	onMainSync(func() {
-		for bar, t := range tabBars {
-			if t.edge != tabBarEdgeBottom {
-				continue
-			}
-			w := objc.Send[apple.CGRect](bar, selBounds).Size.Width
-			if w <= 0 {
-				continue
-			}
-			h = objc.Send[apple.CGSize](bar, sel("sizeThatFits:"), apple.CGSize{Width: w}).Height
-		}
-	})
-	return h
-}
-
 func TestTabBarSVGTemplateImages(t *testing.T) {
 	const (
 		rectDoc   = `<svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" fill="currentColor"/></svg>`

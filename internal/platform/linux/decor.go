@@ -598,8 +598,15 @@ func pushFilters(snap uintptr, filters []driver.Filter) int {
 // one runs.
 func (v *view) keyframe() (driver.Keyframe, bool) {
 	a := v.viewStyle().Animation
-	if !a.Active() || (v.win != nil && v.win.motionReduced()) {
+	w := v.win
+	if !a.Active() || (w != nil && w.motionReduced()) {
 		return driver.Keyframe{Opacity: 1, Scale: 1}, false
+	}
+	if w != nil {
+		if p := w.keyframePacers[v]; p != nil {
+			k, _ := p.At(a, v.keyframeStart)
+			return k, true
+		}
 	}
 	k, _ := a.At(time.Since(v.keyframeStart))
 	return k, true
@@ -687,9 +694,19 @@ func (v *view) placedMatrix(ox, oy float32) driver.Matrix3D {
 	return v.placementFor(ox, oy, !v.drawKeyframe())
 }
 
+// placementAt returns v's placement matrix using origin in place of
+// shownFrame().Origin, matching a render node captured at origin.
+func (v *view) placementAt(origin driver.Point, ox, oy float32) driver.Matrix3D {
+	return v.placementAtFor(origin, ox, oy, true)
+}
+
 func (v *view) placementFor(ox, oy float32, keyframe bool) driver.Matrix3D {
+	return v.placementAtFor(v.shownFrame().Origin, ox, oy, keyframe)
+}
+
+func (v *view) placementAtFor(origin driver.Point, ox, oy float32, keyframe bool) driver.Matrix3D {
 	f := v.shownFrame()
-	at := driver.Point{X: f.Origin.X - driver.Points(ox), Y: f.Origin.Y - driver.Points(oy)}
+	at := driver.Point{X: origin.X - driver.Points(ox), Y: origin.Y - driver.Points(oy)}
 	m := driver.Translate3D(float64(at.X), float64(at.Y), 0)
 	if p := v.parent; p != nil {
 		if d := p.shownStyle().ChildPerspective; d > 0 {

@@ -283,6 +283,11 @@ type AlertEnabler interface {
 	EnableAlerts()
 }
 
+// PopupMenuEnabler is implemented by backends that draw context menus (ItemPopupMenu) themselves, which link on demand.
+type PopupMenuEnabler interface {
+	EnablePopupMenus()
+}
+
 // GPUSubmitter is implemented by backends that run a GPU view's frames off the commit. Core connects it when an app mounts a GPU view, so the frame path links only then.
 type GPUSubmitter interface {
 	SubmitGPU(GPUFrame)
