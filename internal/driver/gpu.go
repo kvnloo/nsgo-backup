@@ -53,6 +53,11 @@ const (
 	// BC6H compressed HDR formats (unsigned and signed half floats, RGB only), appended after existing wire values.
 	GPUFormatBC6HRGBUfloat
 	GPUFormatBC6HRGBFloat
+	// One- and two-channel block formats, appended after existing wire values: BC4 and BC5 (RGTC) and EAC R11 and RG11, unsigned.
+	GPUFormatBC4RUnorm
+	GPUFormatBC5RGUnorm
+	GPUFormatEACR11Unorm
+	GPUFormatEACRG11Unorm
 )
 
 // GPUColorSpace selects the color space and transfer function of a GPU view's swapchain.
@@ -151,10 +156,12 @@ func (f GPUTextureFormat) IsCompressed() bool {
 	switch f {
 	case GPUFormatBC1RGBAUnorm, GPUFormatBC1RGBAUnormSRGB,
 		GPUFormatBC3RGBAUnorm, GPUFormatBC3RGBAUnormSRGB,
+		GPUFormatBC4RUnorm, GPUFormatBC5RGUnorm,
 		GPUFormatBC6HRGBUfloat, GPUFormatBC6HRGBFloat,
 		GPUFormatBC7RGBAUnorm, GPUFormatBC7RGBAUnormSRGB,
 		GPUFormatETC2RGB8Unorm, GPUFormatETC2RGB8UnormSRGB,
 		GPUFormatETC2RGBA8Unorm, GPUFormatETC2RGBA8UnormSRGB,
+		GPUFormatEACR11Unorm, GPUFormatEACRG11Unorm,
 		GPUFormatASTC4x4Unorm, GPUFormatASTC4x4UnormSRGB:
 		return true
 	default:
@@ -198,10 +205,12 @@ func (f GPUTextureFormat) BlockSize() (width, height uint32) {
 	switch f {
 	case GPUFormatBC1RGBAUnorm, GPUFormatBC1RGBAUnormSRGB,
 		GPUFormatBC3RGBAUnorm, GPUFormatBC3RGBAUnormSRGB,
+		GPUFormatBC4RUnorm, GPUFormatBC5RGUnorm,
 		GPUFormatBC6HRGBUfloat, GPUFormatBC6HRGBFloat,
 		GPUFormatBC7RGBAUnorm, GPUFormatBC7RGBAUnormSRGB,
 		GPUFormatETC2RGB8Unorm, GPUFormatETC2RGB8UnormSRGB,
 		GPUFormatETC2RGBA8Unorm, GPUFormatETC2RGBA8UnormSRGB,
+		GPUFormatEACR11Unorm, GPUFormatEACRG11Unorm,
 		GPUFormatASTC4x4Unorm, GPUFormatASTC4x4UnormSRGB:
 		return 4, 4
 	case GPUFormatRGBA8Unorm, GPUFormatRGBA8UnormSRGB, GPUFormatBGRA8Unorm,
@@ -219,12 +228,16 @@ func (f GPUTextureFormat) BlockSize() (width, height uint32) {
 func (f GPUTextureFormat) BytesPerBlock() uint32 {
 	switch f {
 	case GPUFormatBC1RGBAUnorm, GPUFormatBC1RGBAUnormSRGB,
-		GPUFormatETC2RGB8Unorm, GPUFormatETC2RGB8UnormSRGB:
+		GPUFormatBC4RUnorm,
+		GPUFormatETC2RGB8Unorm, GPUFormatETC2RGB8UnormSRGB,
+		GPUFormatEACR11Unorm:
 		return 8
 	case GPUFormatBC3RGBAUnorm, GPUFormatBC3RGBAUnormSRGB,
+		GPUFormatBC5RGUnorm,
 		GPUFormatBC6HRGBUfloat, GPUFormatBC6HRGBFloat,
 		GPUFormatBC7RGBAUnorm, GPUFormatBC7RGBAUnormSRGB,
 		GPUFormatETC2RGBA8Unorm, GPUFormatETC2RGBA8UnormSRGB,
+		GPUFormatEACRG11Unorm,
 		GPUFormatASTC4x4Unorm, GPUFormatASTC4x4UnormSRGB:
 		return 16
 	default:
@@ -316,6 +329,14 @@ func (f GPUTextureFormat) String() string {
 		return "BC3RGBAUnorm"
 	case GPUFormatBC3RGBAUnormSRGB:
 		return "BC3RGBAUnormSRGB"
+	case GPUFormatBC4RUnorm:
+		return "BC4RUnorm"
+	case GPUFormatBC5RGUnorm:
+		return "BC5RGUnorm"
+	case GPUFormatEACR11Unorm:
+		return "EACR11Unorm"
+	case GPUFormatEACRG11Unorm:
+		return "EACRG11Unorm"
 	case GPUFormatBC6HRGBUfloat:
 		return "BC6HRGBUfloat"
 	case GPUFormatBC6HRGBFloat:
@@ -957,6 +978,8 @@ func (f GPUFeatures) SupportedCompressedFormats() []GPUTextureFormat {
 			GPUFormatBC1RGBAUnormSRGB,
 			GPUFormatBC3RGBAUnorm,
 			GPUFormatBC3RGBAUnormSRGB,
+			GPUFormatBC4RUnorm,
+			GPUFormatBC5RGUnorm,
 			GPUFormatBC6HRGBUfloat,
 			GPUFormatBC6HRGBFloat,
 			GPUFormatBC7RGBAUnorm,
@@ -969,6 +992,8 @@ func (f GPUFeatures) SupportedCompressedFormats() []GPUTextureFormat {
 			GPUFormatETC2RGB8UnormSRGB,
 			GPUFormatETC2RGBA8Unorm,
 			GPUFormatETC2RGBA8UnormSRGB,
+			GPUFormatEACR11Unorm,
+			GPUFormatEACRG11Unorm,
 		)
 	}
 	if f.TextureCompressionASTC {
@@ -991,11 +1016,13 @@ func (f GPUFeatures) SupportsCompressedFormat(fm GPUTextureFormat) bool {
 	switch fm {
 	case GPUFormatBC1RGBAUnorm, GPUFormatBC1RGBAUnormSRGB,
 		GPUFormatBC3RGBAUnorm, GPUFormatBC3RGBAUnormSRGB,
+		GPUFormatBC4RUnorm, GPUFormatBC5RGUnorm,
 		GPUFormatBC6HRGBUfloat, GPUFormatBC6HRGBFloat,
 		GPUFormatBC7RGBAUnorm, GPUFormatBC7RGBAUnormSRGB:
 		return f.TextureCompressionBC
 	case GPUFormatETC2RGB8Unorm, GPUFormatETC2RGB8UnormSRGB,
-		GPUFormatETC2RGBA8Unorm, GPUFormatETC2RGBA8UnormSRGB:
+		GPUFormatETC2RGBA8Unorm, GPUFormatETC2RGBA8UnormSRGB,
+		GPUFormatEACR11Unorm, GPUFormatEACRG11Unorm:
 		return f.TextureCompressionETC2
 	case GPUFormatASTC4x4Unorm, GPUFormatASTC4x4UnormSRGB:
 		return f.TextureCompressionASTC

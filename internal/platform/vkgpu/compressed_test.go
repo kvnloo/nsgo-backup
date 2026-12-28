@@ -19,6 +19,8 @@ func TestVulkanCompressedFormatMapping(t *testing.T) {
 		driver.GPUFormatBC1RGBAUnormSRGB:   134,
 		driver.GPUFormatBC3RGBAUnorm:       137,
 		driver.GPUFormatBC3RGBAUnormSRGB:   138,
+		driver.GPUFormatBC4RUnorm:          139,
+		driver.GPUFormatBC5RGUnorm:         141,
 		driver.GPUFormatBC6HRGBUfloat:      143,
 		driver.GPUFormatBC6HRGBFloat:       144,
 		driver.GPUFormatBC7RGBAUnorm:       145,
@@ -27,6 +29,8 @@ func TestVulkanCompressedFormatMapping(t *testing.T) {
 		driver.GPUFormatETC2RGB8UnormSRGB:  148,
 		driver.GPUFormatETC2RGBA8Unorm:     151,
 		driver.GPUFormatETC2RGBA8UnormSRGB: 152,
+		driver.GPUFormatEACR11Unorm:        153,
+		driver.GPUFormatEACRG11Unorm:       155,
 		driver.GPUFormatASTC4x4Unorm:       157,
 		driver.GPUFormatASTC4x4UnormSRGB:   158,
 	}
@@ -63,6 +67,7 @@ func TestVulkanCompressedFormatSupport(t *testing.T) {
 	want := []driver.GPUTextureFormat{
 		driver.GPUFormatBC1RGBAUnorm, driver.GPUFormatBC1RGBAUnormSRGB,
 		driver.GPUFormatBC3RGBAUnorm, driver.GPUFormatBC3RGBAUnormSRGB,
+		driver.GPUFormatBC4RUnorm, driver.GPUFormatBC5RGUnorm,
 		driver.GPUFormatBC7RGBAUnorm,
 		driver.GPUFormatBC6HRGBUfloat, driver.GPUFormatBC6HRGBFloat,
 		driver.GPUFormatASTC4x4Unorm, driver.GPUFormatASTC4x4UnormSRGB,
@@ -152,19 +157,19 @@ type compressedLevel struct {
 	bytesPerRow uint32
 }
 
-// readCompressedTexels uploads an 8x8 texture of format with three levels, the last of them 2x2 and so smaller than its block, and returns the 64 texels of level 0, the 16 of level 1 and the 4 of level 2, read with textureLoad in a compute pass. It skips when the device lacks the format.
-func readCompressedTexels(t *testing.T, format driver.GPUTextureFormat, levels [3]compressedLevel) [][4]float32 {
+// readCompressedTexels uploads an 8x8 texture of format with three levels, the last of them 2x2 and so smaller than its block, and returns the 64 texels of level 0, the 16 of level 1 and the 4 of level 2, read with textureLoad in a compute pass. It skips when the device, a software one only with allowSoftware, lacks the format.
+func readCompressedTexels(t *testing.T, format driver.GPUTextureFormat, levels [3]compressedLevel, allowSoftware bool) [][4]float32 {
 	t.Helper()
 	var errs []*driver.GPUEvent
 	readbacks := map[uint64]*driver.GPUEvent{}
-	h, err := NewHeadless(driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm}, 1, 1, func(ev *driver.GPUEvent) {
+	h, err := newHeadless(driver.GPUViewConfig{ColorFormat: driver.GPUFormatRGBA8Unorm}, 1, 1, func(ev *driver.GPUEvent) {
 		switch ev.Kind {
 		case driver.GPUEventError:
 			errs = append(errs, ev)
 		case driver.GPUEventReadback:
 			readbacks[ev.ReadbackID] = ev
 		}
-	})
+	}, allowSoftware)
 	if err != nil {
 		t.Skipf("no hardware Vulkan compute device: %v", err)
 	}
@@ -277,7 +282,7 @@ func TestVulkanHeadlessCompressedTextures(t *testing.T) {
 			copy(level0[bpb:], tc.blocks[1])
 			copy(level0[pitch:], tc.blocks[2])
 			copy(level0[pitch+bpb:], tc.blocks[3])
-			got := readCompressedTexels(t, tc.format, [3]compressedLevel{{level0, pitch}, {tc.blocks[4], 0}, {tc.blocks[5], 0}})
+			got := readCompressedTexels(t, tc.format, [3]compressedLevel{{level0, pitch}, {tc.blocks[4], 0}, {tc.blocks[5], 0}}, false)
 
 			ref0, err := driver.DecodeCompressedImageToRGBA(&driver.CompressedImage{
 				Format: driver.CompressedFormat(tc.format), Width: 8, Height: 8, Premultiplied: true,
@@ -346,7 +351,7 @@ func TestVulkanHeadlessBC6HTextures(t *testing.T) {
 				}
 			}
 			level0 := slices.Concat(block, block, block, block)
-			got := readCompressedTexels(t, ref.format, [3]compressedLevel{{level0, 0}, {block, 0}, {block, 0}})
+			got := readCompressedTexels(t, ref.format, [3]compressedLevel{{level0, 0}, {block, 0}, {block, 0}}, false)
 			for i, texel := range got {
 				// Level 0 repeats the block in each 4x4 quadrant, level 1 is the block itself and level 2 its top-left 2x2 texels.
 				x, y := i%8, i/8

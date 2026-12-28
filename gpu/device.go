@@ -2694,7 +2694,7 @@ func (d *Device) CreateTexture(cx *core.Scope, desc TextureDesc) (*Texture, erro
 
 // CreateTextureFromImage allocates a 2D texture from an ImageSource with Pixels, Compressed, or KTX2 Data and uploads its contents.
 // For Compressed (or KTX2 Data), if desc.Format is FormatUndefined and the device supports the compressed format, all mip levels are uploaded directly; if desc.Format is uncompressed or the device lacks the compressed format, level 0 is decoded to RGBA once. A BC6H HDR image on a device without it returns ErrUnsupported unless desc.Format names the uncompressed format to decode it to.
-// An uncompressed desc.Format must be one an 8-bit RGBA image converts to: the 8-bit RGBA and BGRA formats store its bytes, and FormatRGBA16Float and FormatRGBA32Float the values it samples to (linear for an sRGB compressed format, and the HDR values of a BC6H one, which the 8-bit formats clamp to [0, 1]). Other formats return ErrInvalidDescriptor.
+// An uncompressed desc.Format must be one an 8-bit RGBA image converts to: the 8-bit RGBA and BGRA formats store its bytes, and FormatRGBA16Float and FormatRGBA32Float the values it samples to (linear for an sRGB compressed format, the HDR values of a BC6H one, which the 8-bit formats clamp to [0, 1], and the full precision of a BC4, BC5 or EAC one). Other formats return ErrInvalidDescriptor.
 func (d *Device) CreateTextureFromImage(cx *core.Scope, src core.ImageSource, desc TextureDesc) (*Texture, error) {
 	comp := src.Compressed
 	if comp == nil && driver.IsKTX2(src.Data) {
@@ -2758,9 +2758,9 @@ func (d *Device) CreateTextureFromImage(cx *core.Scope, src core.ImageSource, de
 		if !imageTextureFormat(desc.Format) {
 			return nil, Error{Code: ErrInvalidDescriptor, Message: fmt.Sprintf("CreateTextureFromImage: %s image decodes to 8-bit RGBA, which has no conversion to %s", compFmt, desc.Format)}
 		}
-		if driver.GPUTextureFormat(compFmt).IsBC6H() && (desc.Format == FormatRGBA16Float || desc.Format == FormatRGBA32Float) {
-			// The RGBA8 decode below would clip the HDR values a float texture holds.
-			texels, w, h, err := driver.DecodeBC6HImageToFloats(comp)
+		if driver.GPUTextureFormat(compFmt).DecodesToFloats() && (desc.Format == FormatRGBA16Float || desc.Format == FormatRGBA32Float) {
+			// The RGBA8 decode below would clip or round what a float texture holds.
+			texels, w, h, err := driver.DecodeCompressedImageToFloats(comp)
 			if err != nil {
 				return nil, Error{Code: ErrInvalidDescriptor, Message: err.Error()}
 			}

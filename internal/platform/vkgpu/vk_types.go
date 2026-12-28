@@ -189,6 +189,8 @@ const (
 	vkFormatBC1RGBASrgbBlock       = 134
 	vkFormatBC3UnormBlock          = 137
 	vkFormatBC3SrgbBlock           = 138
+	vkFormatBC4UnormBlock          = 139
+	vkFormatBC5UnormBlock          = 141
 	vkFormatBC6HUfloatBlock        = 143
 	vkFormatBC6HSfloatBlock        = 144
 	vkFormatBC7UnormBlock          = 145
@@ -197,6 +199,8 @@ const (
 	vkFormatETC2R8G8B8SrgbBlock    = 148
 	vkFormatETC2R8G8B8A8UnormBlock = 151
 	vkFormatETC2R8G8B8A8SrgbBlock  = 152
+	vkFormatEACR11UnormBlock       = 153
+	vkFormatEACR11G11UnormBlock    = 155
 	vkFormatASTC4x4UnormBlock      = 157
 	vkFormatASTC4x4SrgbBlock       = 158
 

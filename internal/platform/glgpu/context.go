@@ -112,6 +112,10 @@ const (
 	gpuGLCompressedSBPTC   = 0x8E8D
 	gpuGLCompressedBPTCSF  = 0x8E8E
 	gpuGLCompressedBPTCUF  = 0x8E8F
+	gpuGLCompressedRGTC1   = 0x8DBB
+	gpuGLCompressedRGTC2   = 0x8DBD
+	gpuGLCompressedR11EAC  = 0x9270
+	gpuGLCompressedRG11EAC = 0x9272
 	gpuGLCompressedETC2RGB = 0x9274
 	gpuGLCompressedSETC2R  = 0x9275
 	gpuGLCompressedETC2A   = 0x9278
@@ -1277,6 +1281,10 @@ func glTextureFormatInfo(f driver.GPUTextureFormat) (internalFmt int32, pixelFmt
 		return gpuGLCompressedDXT5, 0, 0, false, true
 	case driver.GPUFormatBC3RGBAUnormSRGB:
 		return gpuGLCompressedSDXT5, 0, 0, false, true
+	case driver.GPUFormatBC4RUnorm:
+		return gpuGLCompressedRGTC1, 0, 0, false, true
+	case driver.GPUFormatBC5RGUnorm:
+		return gpuGLCompressedRGTC2, 0, 0, false, true
 	case driver.GPUFormatBC6HRGBUfloat:
 		return gpuGLCompressedBPTCUF, 0, 0, false, true
 	case driver.GPUFormatBC6HRGBFloat:
@@ -1293,6 +1301,10 @@ func glTextureFormatInfo(f driver.GPUTextureFormat) (internalFmt int32, pixelFmt
 		return gpuGLCompressedETC2A, 0, 0, false, true
 	case driver.GPUFormatETC2RGBA8UnormSRGB:
 		return gpuGLCompressedSETC2A, 0, 0, false, true
+	case driver.GPUFormatEACR11Unorm:
+		return gpuGLCompressedR11EAC, 0, 0, false, true
+	case driver.GPUFormatEACRG11Unorm:
+		return gpuGLCompressedRG11EAC, 0, 0, false, true
 	case driver.GPUFormatASTC4x4Unorm:
 		return gpuGLCompressedASTC4, 0, 0, false, true
 	case driver.GPUFormatASTC4x4UnormSRGB:

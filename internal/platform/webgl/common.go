@@ -155,6 +155,10 @@ const (
 	glCompressedSRGBABPTC   uint32 = 0x8E8D
 	glCompressedRGBBPTCSF   uint32 = 0x8E8E
 	glCompressedRGBBPTCUF   uint32 = 0x8E8F
+	glCompressedRedRGTC1    uint32 = 0x8DBB
+	glCompressedRGRGTC2     uint32 = 0x8DBD
+	glCompressedR11EAC      uint32 = 0x9270
+	glCompressedRG11EAC     uint32 = 0x9272
 	glCompressedRGB8ETC2    uint32 = 0x9274
 	glCompressedSRGB8ETC2   uint32 = 0x9275
 	glCompressedRGBA8ETC2   uint32 = 0x9278
@@ -215,6 +219,10 @@ func glFormatInfo(f driver.GPUTextureFormat) glTextureFormatInfo {
 		return glTextureFormatInfo{glCompressedRGBADXT5, 0, 0, 0, false, false, true}
 	case driver.GPUFormatBC3RGBAUnormSRGB:
 		return glTextureFormatInfo{glCompressedSRGBADXT5, 0, 0, 0, false, false, true}
+	case driver.GPUFormatBC4RUnorm:
+		return glTextureFormatInfo{glCompressedRedRGTC1, 0, 0, 0, false, false, true}
+	case driver.GPUFormatBC5RGUnorm:
+		return glTextureFormatInfo{glCompressedRGRGTC2, 0, 0, 0, false, false, true}
 	case driver.GPUFormatBC6HRGBUfloat:
 		return glTextureFormatInfo{glCompressedRGBBPTCUF, 0, 0, 0, false, false, true}
 	case driver.GPUFormatBC6HRGBFloat:
@@ -231,6 +239,10 @@ func glFormatInfo(f driver.GPUTextureFormat) glTextureFormatInfo {
 		return glTextureFormatInfo{glCompressedRGBA8ETC2, 0, 0, 0, false, false, true}
 	case driver.GPUFormatETC2RGBA8UnormSRGB:
 		return glTextureFormatInfo{glCompressedSRGB8A8ETC2, 0, 0, 0, false, false, true}
+	case driver.GPUFormatEACR11Unorm:
+		return glTextureFormatInfo{glCompressedR11EAC, 0, 0, 0, false, false, true}
+	case driver.GPUFormatEACRG11Unorm:
+		return glTextureFormatInfo{glCompressedRG11EAC, 0, 0, 0, false, false, true}
 	case driver.GPUFormatASTC4x4Unorm:
 		return glTextureFormatInfo{glCompressedASTC4x4, 0, 0, 0, false, false, true}
 	case driver.GPUFormatASTC4x4UnormSRGB:
@@ -946,6 +958,7 @@ type gl2Extensions struct {
 	compS3TC         bool
 	compS3TCSRGB     bool
 	compBPTC         bool
+	compRGTC         bool
 }
 
 // features is what a context with the extensions e does, and with anisotropic filtering and timer queries where it has those.
@@ -967,13 +980,16 @@ func (e gl2Extensions) features(anisotropy, timerQueries bool) driver.GPUFeature
 		FormatUsages:           e.formatUsages(),
 	}
 	// If only a subset of BC extensions is present (for instance S3TC without BPTC), enumerate the exact supported compressed formats.
-	if !bcAll && (e.compS3TC || e.compS3TCSRGB || e.compBPTC) {
+	if !(bcAll && e.compRGTC) && (e.compS3TC || e.compS3TCSRGB || e.compBPTC || e.compRGTC) {
 		var formats []driver.GPUTextureFormat
 		if e.compS3TC {
 			formats = append(formats, driver.GPUFormatBC1RGBAUnorm, driver.GPUFormatBC3RGBAUnorm)
 		}
 		if e.compS3TCSRGB {
 			formats = append(formats, driver.GPUFormatBC1RGBAUnormSRGB, driver.GPUFormatBC3RGBAUnormSRGB)
+		}
+		if e.compRGTC {
+			formats = append(formats, driver.GPUFormatBC4RUnorm, driver.GPUFormatBC5RGUnorm)
 		}
 		if e.compBPTC {
 			formats = append(formats, driver.GPUFormatBC6HRGBUfloat, driver.GPUFormatBC6HRGBFloat, driver.GPUFormatBC7RGBAUnorm, driver.GPUFormatBC7RGBAUnormSRGB)
@@ -982,6 +998,7 @@ func (e gl2Extensions) features(anisotropy, timerQueries bool) driver.GPUFeature
 			formats = append(formats,
 				driver.GPUFormatETC2RGB8Unorm, driver.GPUFormatETC2RGB8UnormSRGB,
 				driver.GPUFormatETC2RGBA8Unorm, driver.GPUFormatETC2RGBA8UnormSRGB,
+				driver.GPUFormatEACR11Unorm, driver.GPUFormatEACRG11Unorm,
 			)
 		}
 		if e.compASTC {

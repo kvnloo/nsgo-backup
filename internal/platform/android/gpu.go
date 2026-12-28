@@ -868,6 +868,31 @@ func packFloatReadback(format driver.GPUTextureFormat, raw []byte) []byte {
 	return out
 }
 
+// readCompressedFormats sets the BC formats f supports from feats2, and leaves out the one- and two-channel formats the device or the runtime lacks: bit 0 is S3TC and BPTC, bit 3 RGTC (BC4 and BC5), and bit 4 a runtime that maps EAC R11 and RG11, which every device with ETC2 has.
+func readCompressedFormats(f *driver.GPUFeatures, feats2 byte) {
+	bc, rgtc, eac11 := feats2&1 != 0, feats2&8 != 0, feats2&16 != 0
+	f.TextureCompressionBC = bc || rgtc
+	if bc == rgtc && (eac11 || !f.TextureCompressionETC2) {
+		return // the flags say it all
+	}
+	for _, format := range f.SupportedCompressedFormats() {
+		has := true
+		switch format {
+		case driver.GPUFormatBC4RUnorm, driver.GPUFormatBC5RGUnorm:
+			has = rgtc
+		case driver.GPUFormatEACR11Unorm, driver.GPUFormatEACRG11Unorm:
+			has = eac11
+		default:
+			// SupportedCompressedFormats lists by flag, so what is left of BC here needs S3TC and BPTC.
+			has = bc || !(driver.GPUFeatures{TextureCompressionBC: true}).SupportsCompressedFormat(format)
+		}
+		if has {
+			f.CompressedFormats = append(f.CompressedFormats, format)
+		}
+	}
+	f.TextureCompressionBC = bc
+}
+
 // readGPUEvent decodes a msgGPUEvent sent by GpuView.java, in a runtime that negotiated features, into a surface ID and a driver.Event carrying *driver.GPUEvent.
 func readGPUEvent(r *reader, features uint64) (uint32, driver.Event) {
 	surfID := r.u32()
@@ -914,7 +939,7 @@ func readGPUEvent(r *reader, features uint64) (uint32, driver.Event) {
 		}
 		if len(r.buf) >= 1 {
 			feats2 := r.byte()
-			ge.Features.TextureCompressionBC = feats2&1 != 0
+			readCompressedFormats(&ge.Features, feats2)
 			ge.Features.StorageTextures = feats2&2 != 0
 			// The negotiated feature answers for the batch and feats2 for the device's OpenGL driver (GpuView.bindsImageLevels).
 			ge.Features.StorageSubresources = feats2&4 != 0 && features&featGPUBindGroupSubresource != 0

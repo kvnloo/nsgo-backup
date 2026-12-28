@@ -15,6 +15,7 @@ import (
 	_ "github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
+	"github.com/nsgo-dev/nsgo/internal/testhost"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
@@ -678,6 +679,99 @@ func TestViewDrawsAddTheirBases(t *testing.T) {
 			t.Logf("%s: the emulator's driver lost the first vertex: vertex, instance and step %v, want %v", d.name, got, want)
 		default:
 			t.Errorf("%s: vertex, instance and step %v, want %v", d.name, got, want)
+		}
+	}
+}
+
+// TestViewSamplesChannelBlocks samples each one- and two-channel compressed format the device of a view has, and draws it to an RGBA16F texture it reads back. It is the only such check of Android's renderer.
+func TestViewSamplesChannelBlocks(t *testing.T) {
+	mod := gpu.MustCompileWGSL(testhost.GPUTexelsWGSL)
+	cases := testhost.GPUChannelBlocks()
+	results := make(chan error, len(cases))
+	drawn := make(chan int, 1)
+	var supported bool
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		supported = cx.Env().SupportsGPU()
+		var draw func(f *gpu.Frame)
+		return gpu.View(cx, gpu.ViewProps{
+			Style:   core.Style{Width: core.Pt(50), Height: core.Pt(50)},
+			OnError: func(err gpu.Error) { t.Errorf("GPU error: %v", err) },
+			OnReady: func(dev *gpu.Device) {
+				check := func(err error) {
+					if err != nil {
+						t.Error(err)
+					}
+				}
+				if features := dev.Features(); !dev.SupportsFormatUsage(gpu.FormatRGBA16F, gpu.FormatUsageRenderable) {
+					t.Log("RGBA16F cannot be drawn to")
+					cases = nil
+				} else {
+					t.Logf("BC %t, ETC2 %t", features.TextureCompressionBC, features.TextureCompressionETC2)
+				}
+				bgl, err := dev.CreateBindGroupLayout(nil, []gpu.BindGroupLayoutEntry{{Visibility: gpu.StageFragment, Type: gpu.BindingTexture}})
+				check(err)
+				pipe, err := dev.CreatePipeline(nil, gpu.PipelineDesc{
+					Vertex:   gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+					Fragment: gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+					Layouts:  []*gpu.BindGroupLayout{bgl},
+					Targets:  []gpu.ColorTargetState{{Format: gpu.FormatRGBA16F}},
+				})
+				check(err)
+				draw = func(f *gpu.Frame) {
+					type copied struct {
+						want testhost.GPUTexels
+						tex  *gpu.Texture
+					}
+					var copies []copied
+					for _, c := range cases {
+						format := gpu.TextureFormat(c.Format)
+						if !dev.SupportsFormat(format) {
+							t.Logf("no %s on this device", format)
+							continue
+						}
+						t.Logf("sampling %s", format)
+						src, err := dev.CreateTexture(nil, gpu.TextureDesc{Width: c.Width, Height: c.Height, Format: format, Usage: gpu.TextureSampled | gpu.TextureCopyDst})
+						check(err)
+						dev.WriteTexture(src, gpu.TextureCopy{}, c.Data, gpu.DataLayout{BytesPerRow: c.BytesPerRow})
+						group, err := dev.CreateBindGroup(nil, bgl, []gpu.BindGroupEntry{{Texture: src}})
+						check(err)
+						tex, err := dev.CreateTexture(nil, gpu.TextureDesc{Width: c.Width, Height: c.Height, Format: gpu.FormatRGBA16F, Usage: gpu.TextureRenderAttachment | gpu.TextureCopySrc})
+						check(err)
+						p := f.BeginRenderPass(gpu.RenderPassDesc{ColorAttachments: []gpu.ColorAttachment{{Texture: tex, LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore}}})
+						p.SetPipeline(pipe)
+						p.SetBindGroup(0, group)
+						p.Draw(3, 0)
+						p.End()
+						copies = append(copies, copied{c, tex})
+					}
+					f.Submit()
+					for _, c := range copies {
+						dev.ReadTexture(c.tex, gpu.TextureRegion{Width: c.want.Width, Height: c.want.Height}, func(data []byte, err error) {
+							if err == nil {
+								err = c.want.Check(data, c.want.Tolerance)
+							}
+							results <- err
+						})
+					}
+					drawn <- len(copies)
+				}
+			},
+			OnFrame: func(f *gpu.Frame) {
+				if d := draw; d != nil {
+					draw = nil
+					d(f)
+				}
+			},
+		})
+	}, nsgotest.Size(300, 200), nsgotest.Measure())
+	if !supported {
+		t.Skip("GPUView does not draw in this environment")
+	}
+	app.WaitUntil(10*time.Second, func() bool { return len(drawn) == 1 })
+	for range <-drawn {
+		app.WaitUntil(10*time.Second, func() bool { return len(results) > 0 })
+		if err := <-results; err != nil {
+			t.Error(err)
 		}
 	}
 }

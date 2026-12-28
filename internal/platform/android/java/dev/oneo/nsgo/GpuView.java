@@ -82,6 +82,10 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
     static final int FORMAT_ETC2_RGBA8_UNORM_SRGB = 29;
     static final int FORMAT_BC6H_RGB_UFLOAT = 30;
     static final int FORMAT_BC6H_RGB_FLOAT = 31;
+    static final int FORMAT_BC4_R_UNORM = 32;
+    static final int FORMAT_BC5_RG_UNORM = 33;
+    static final int FORMAT_EAC_R11_UNORM = 34;
+    static final int FORMAT_EAC_RG11_UNORM = 35;
 
     // OpenGL ES compressed texture internal formats.
     static final int GL_COMPRESSED_RGBA_S3TC_DXT1_EXT = 0x83F1;
@@ -92,6 +96,10 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
     static final int GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT = 0x8E8D;
     static final int GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT_EXT = 0x8E8E;
     static final int GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT = 0x8E8F;
+    static final int GL_COMPRESSED_RED_RGTC1_EXT = 0x8DBB;
+    static final int GL_COMPRESSED_RED_GREEN_RGTC2_EXT = 0x8DBD;
+    static final int GL_COMPRESSED_R11_EAC = 0x9270;
+    static final int GL_COMPRESSED_RG11_EAC = 0x9272;
     static final int GL_COMPRESSED_RGB8_ETC2 = 0x9274;
     static final int GL_COMPRESSED_SRGB8_ETC2 = 0x9275;
     static final int GL_COMPRESSED_RGBA8_ETC2_EAC = 0x9278;
@@ -832,6 +840,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 && exts.contains("GL_EXT_texture_compression_s3tc")
                 && exts.contains("GL_EXT_texture_compression_s3tc_srgb")
                 && exts.contains("GL_EXT_texture_compression_bptc");
+        boolean compRGTC = exts != null && exts.contains("GL_EXT_texture_compression_rgtc");
         // What gpu.go's glFormatUsages reads: linear filtering of, drawing to, and blending into float textures.
         int floatCaps = (exts != null && exts.contains("GL_OES_texture_float_linear") ? 1 : 0)
                 | (es32 || (exts != null && exts.contains("GL_EXT_color_buffer_float")) ? 2 : 0)
@@ -841,7 +850,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
         emitDeviceReady(generation, width, height, FORMAT_RGBA8_UNORM,
                 maxTex, max3D, maxBuf, maxUbo, 4, 8, maxAttribs, uboAlign,
                 computeSupported, computeSupported, msaa4x, true, anisotropySupported, true,
-                glVendor, glRenderer, compETC2, compASTC, compBC,
+                glVendor, glRenderer, compETC2, compASTC, compBC, compRGTC,
                 storageTextures, storageSubresources, maxSSBO, wgSizeX, wgSizeY, wgSizeZ, wgInvocations, wgCount,
                 maxColorAttachments, floatCaps, surfaceSamples);
     }
@@ -3371,7 +3380,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
     private void emitDeviceReady(int gen, int w, int h, int surfaceFmt,
             int maxTex, int max3D, long maxBuf, long maxUbo, int maxBindGroups, int maxVBs, int maxAttrs, int uboAlign,
             boolean storageBuffers, boolean compute, boolean msaa4x, boolean depth32f, boolean aniso, boolean texture3D,
-            String vendor, String renderer, boolean compETC2, boolean compASTC, boolean compBC,
+            String vendor, String renderer, boolean compETC2, boolean compASTC, boolean compBC, boolean compRGTC,
             boolean storageTextures, boolean storageSubresources, long maxSSBO, int wgSizeX, int wgSizeY, int wgSizeZ, int wgInvocations, int wgCount,
             int maxColorAttachments, int floatCaps, int surfaceSamples) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -3398,7 +3407,8 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
             d.writeInt(max3D);
             Protocol.writeString(d, vendor == null ? "" : vendor);
             Protocol.writeString(d, renderer == null ? "" : renderer);
-            int feats2 = (compBC ? 1 : 0) | (storageTextures ? 2 : 0) | (storageSubresources ? 4 : 0);
+            int feats2 = (compBC ? 1 : 0) | (storageTextures ? 2 : 0) | (storageSubresources ? 4 : 0)
+                    | (compRGTC ? 8 : 0) | 16; // 16: maps the EAC R11 and RG11 formats
             d.writeByte(feats2);
             d.writeLong(maxSSBO);
             d.writeInt(wgSizeX);
@@ -3782,6 +3792,10 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 return new int[] {GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, 0, 0, 16, 0, 1};
             case FORMAT_BC3_RGBA_UNORM_SRGB:
                 return new int[] {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT, 0, 0, 16, 0, 1};
+            case FORMAT_BC4_R_UNORM:
+                return new int[] {GL_COMPRESSED_RED_RGTC1_EXT, 0, 0, 8, 0, 1};
+            case FORMAT_BC5_RG_UNORM:
+                return new int[] {GL_COMPRESSED_RED_GREEN_RGTC2_EXT, 0, 0, 16, 0, 1};
             case FORMAT_BC6H_RGB_UFLOAT:
                 return new int[] {GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT_EXT, 0, 0, 16, 0, 1};
             case FORMAT_BC6H_RGB_FLOAT:
@@ -3798,6 +3812,10 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 return new int[] {GL_COMPRESSED_RGBA8_ETC2_EAC, 0, 0, 16, 0, 1};
             case FORMAT_ETC2_RGBA8_UNORM_SRGB:
                 return new int[] {GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, 0, 0, 16, 0, 1};
+            case FORMAT_EAC_R11_UNORM:
+                return new int[] {GL_COMPRESSED_R11_EAC, 0, 0, 8, 0, 1};
+            case FORMAT_EAC_RG11_UNORM:
+                return new int[] {GL_COMPRESSED_RG11_EAC, 0, 0, 16, 0, 1};
             case FORMAT_ASTC_4X4_UNORM:
                 return new int[] {GL_COMPRESSED_RGBA_ASTC_4x4_KHR, 0, 0, 16, 0, 1};
             case FORMAT_ASTC_4X4_UNORM_SRGB:

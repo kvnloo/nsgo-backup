@@ -111,6 +111,8 @@ func TestCompressedFormatMetadataAndCapabilities(t *testing.T) {
 		gpu.FormatBC1RGBAUnormSRGB,
 		gpu.FormatBC3RGBAUnorm,
 		gpu.FormatBC3RGBAUnormSRGB,
+		gpu.FormatBC4RUnorm,
+		gpu.FormatBC5RGUnorm,
 		gpu.FormatBC6HRGBUfloat,
 		gpu.FormatBC6HRGBFloat,
 		gpu.FormatBC7RGBAUnorm,
@@ -119,6 +121,8 @@ func TestCompressedFormatMetadataAndCapabilities(t *testing.T) {
 		gpu.FormatETC2RGB8UnormSRGB,
 		gpu.FormatETC2RGBA8Unorm,
 		gpu.FormatETC2RGBA8UnormSRGB,
+		gpu.FormatEACR11Unorm,
+		gpu.FormatEACRG11Unorm,
 		gpu.FormatASTC4x4Unorm,
 		gpu.FormatASTC4x4UnormSRGB,
 	}
@@ -187,6 +191,12 @@ func TestCompressedFormatMetadataAndCapabilities(t *testing.T) {
 	if !bcOnly.SupportsCompressedFormat(gpu.FormatBC6HRGBUfloat) || !bcOnly.SupportsCompressedFormat(gpu.FormatBC6HRGBFloat) {
 		t.Errorf("bcOnly should support BC6H")
 	}
+	if !bcOnly.SupportsCompressedFormat(gpu.FormatBC4RUnorm) || !bcOnly.SupportsCompressedFormat(gpu.FormatBC5RGUnorm) {
+		t.Errorf("bcOnly should support BC4 and BC5")
+	}
+	if bcOnly.SupportsCompressedFormat(gpu.FormatEACR11Unorm) || bcOnly.SupportsCompressedFormat(gpu.FormatEACRG11Unorm) {
+		t.Errorf("bcOnly should not support EAC")
+	}
 	if bcOnly.SupportsCompressedFormat(gpu.FormatETC2RGB8Unorm) {
 		t.Errorf("bcOnly should not support ETC2")
 	}
@@ -199,11 +209,11 @@ func TestCompressedFormatMetadataAndCapabilities(t *testing.T) {
 		t.Errorf("bcOnly CreateTexture(ETC2) got %v, want ErrUnsupported", err)
 	}
 
-	// A device without BC rejects BC6H as it does BC7.
+	// A device without BC rejects its every format.
 	etc2Only := gpu.NewSoftwareRendererWithFeatures(16, 16, gpu.FormatUndefined, gpu.Features{
 		TextureCompressionETC2: true,
 	}).Device()
-	for _, fm := range []gpu.TextureFormat{gpu.FormatBC7RGBAUnorm, gpu.FormatBC6HRGBUfloat, gpu.FormatBC6HRGBFloat} {
+	for _, fm := range []gpu.TextureFormat{gpu.FormatBC7RGBAUnorm, gpu.FormatBC4RUnorm, gpu.FormatBC5RGUnorm, gpu.FormatBC6HRGBUfloat, gpu.FormatBC6HRGBFloat} {
 		if _, err := etc2Only.CreateTexture(nil, gpu.TextureDesc{
 			Width: 4, Height: 4, Format: fm, Usage: gpu.TextureSampled,
 		}); !errors.Is(err, gpu.ErrUnsupported) {
@@ -758,6 +768,8 @@ func TestTextureFormatByteSize(t *testing.T) {
 		{"BC1_RoundedBlocks", gpu.FormatBC1RGBAUnorm, 5, 5, 2 * 2 * 8},
 		{"BC7_ExactBlocks", gpu.FormatBC7RGBAUnorm, 8, 4, 2 * 1 * 16},
 		{"BC6HUfloat_RoundedBlocks", gpu.FormatBC6HRGBUfloat, 5, 5, 2 * 2 * 16},
+		{"BC4_RoundedBlocks", gpu.FormatBC4RUnorm, 5, 5, 2 * 2 * 8},
+		{"EACRG11_RoundedBlocks", gpu.FormatEACRG11Unorm, 5, 5, 2 * 2 * 16},
 		{"BC6HFloat_ExactBlocks", gpu.FormatBC6HRGBFloat, 8, 4, 2 * 1 * 16},
 	}
 	for _, tc := range otherCases {

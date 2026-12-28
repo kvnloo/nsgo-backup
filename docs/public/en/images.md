@@ -69,7 +69,7 @@ core.Image{ResizeMode: core.Contain, SourceFunc: func() core.ImageSource {
 
 ## Compressed textures
 
-`core.ImageSource.Compressed` carries a block-compressed texture (`BC1`, `BC3`, `BC6H` unsigned and signed HDR, `BC7`, `ETC2` RGB8/RGBA8 linear and sRGB, or `ASTC` 4×4 linear and sRGB) with optional mip levels, and `ImageSource.Data` or `URI` also recognizes Khronos KTX 2.0 (`.ktx2`) containers with uncompressed or zlib-compressed payloads:
+`core.ImageSource.Compressed` carries a block-compressed texture (`BC1`, `BC3`, `BC4` and `BC5` for one and two channels, `BC6H` unsigned and signed HDR, `BC7`, `ETC2` RGB8/RGBA8 linear and sRGB, `EAC` R11 and RG11 for one and two channels, or `ASTC` 4×4 linear and sRGB) with optional mip levels, and `ImageSource.Data` or `URI` also recognizes Khronos KTX 2.0 (`.ktx2`) containers with uncompressed or zlib-compressed payloads:
 
 ```go
 atlas := core.ImageSource{

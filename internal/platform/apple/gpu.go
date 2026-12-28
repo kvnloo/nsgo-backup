@@ -1065,10 +1065,14 @@ const (
 	mtlPixelFormatBC1RGBASRGB         = 131
 	mtlPixelFormatBC3RGBA             = 134
 	mtlPixelFormatBC3RGBASRGB         = 135
+	mtlPixelFormatBC4RUnorm           = 140
+	mtlPixelFormatBC5RGUnorm          = 142
 	mtlPixelFormatBC6HRGBFloat        = 150
 	mtlPixelFormatBC6HRGBUfloat       = 151
 	mtlPixelFormatBC7RGBAUnorm        = 152
 	mtlPixelFormatBC7RGBAUnormSRGB    = 153
+	mtlPixelFormatEACR11Unorm         = 170
+	mtlPixelFormatEACRG11Unorm        = 174
 	mtlPixelFormatEACRGBA8            = 178
 	mtlPixelFormatEACRGBA8SRGB        = 179
 	mtlPixelFormatETC2RGB8            = 180
@@ -1145,6 +1149,10 @@ func gpuPixelFormat(f driver.GPUTextureFormat) uint {
 		return mtlPixelFormatBC3RGBA
 	case driver.GPUFormatBC3RGBAUnormSRGB:
 		return mtlPixelFormatBC3RGBASRGB
+	case driver.GPUFormatBC4RUnorm:
+		return mtlPixelFormatBC4RUnorm
+	case driver.GPUFormatBC5RGUnorm:
+		return mtlPixelFormatBC5RGUnorm
 	case driver.GPUFormatBC6HRGBUfloat:
 		return mtlPixelFormatBC6HRGBUfloat
 	case driver.GPUFormatBC6HRGBFloat:
@@ -1161,6 +1169,10 @@ func gpuPixelFormat(f driver.GPUTextureFormat) uint {
 		return mtlPixelFormatEACRGBA8
 	case driver.GPUFormatETC2RGBA8UnormSRGB:
 		return mtlPixelFormatEACRGBA8SRGB
+	case driver.GPUFormatEACR11Unorm:
+		return mtlPixelFormatEACR11Unorm
+	case driver.GPUFormatEACRG11Unorm:
+		return mtlPixelFormatEACRG11Unorm
 	case driver.GPUFormatASTC4x4Unorm:
 		return mtlPixelFormatASTC4x4LDR
 	case driver.GPUFormatASTC4x4UnormSRGB:

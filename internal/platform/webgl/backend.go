@@ -344,6 +344,7 @@ func (b *Backend) probeExtensions() {
 	b.exts.compS3TC = b.gl.Call("getExtension", "WEBGL_compressed_texture_s3tc").Truthy()
 	b.exts.compS3TCSRGB = b.gl.Call("getExtension", "WEBGL_compressed_texture_s3tc_srgb").Truthy()
 	b.exts.compBPTC = b.gl.Call("getExtension", "EXT_texture_compression_bptc").Truthy()
+	b.exts.compRGTC = b.gl.Call("getExtension", "EXT_texture_compression_rgtc").Truthy()
 }
 
 func (b *Backend) readLimits() driver.GPULimits {

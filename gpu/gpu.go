@@ -217,6 +217,12 @@ const (
 	FormatBC6HRGBUfloat TextureFormat = TextureFormat(driver.GPUFormatBC6HRGBUfloat)
 	FormatBC6HRGBFloat  TextureFormat = TextureFormat(driver.GPUFormatBC6HRGBFloat)
 
+	// One- and two-channel compressed formats in 4x4 blocks, 8 bytes for one channel and 16 for two: BC4 and BC5 under Features.TextureCompressionBC, EAC R11 and RG11 under Features.TextureCompressionETC2. The channels they lack sample as 0, and alpha as 1.
+	FormatBC4RUnorm    TextureFormat = TextureFormat(driver.GPUFormatBC4RUnorm)
+	FormatBC5RGUnorm   TextureFormat = TextureFormat(driver.GPUFormatBC5RGUnorm)
+	FormatEACR11Unorm  TextureFormat = TextureFormat(driver.GPUFormatEACR11Unorm)
+	FormatEACRG11Unorm TextureFormat = TextureFormat(driver.GPUFormatEACRG11Unorm)
+
 	// Extended formats: accepted only where Features.ExtendedFormats is set (Device.SupportsFormat).
 	FormatBGRA8UnormSRGB TextureFormat = TextureFormat(driver.GPUFormatBGRA8UnormSRGB)
 	FormatRG11B10Float   TextureFormat = TextureFormat(driver.GPUFormatRG11B10Float)

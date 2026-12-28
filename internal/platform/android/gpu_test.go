@@ -960,6 +960,8 @@ func TestJavaGPUConstantsMatchDriver(t *testing.T) {
 		"FORMAT_ETC2_RGB8_UNORM": int(driver.GPUFormatETC2RGB8Unorm), "FORMAT_ETC2_RGB8_UNORM_SRGB": int(driver.GPUFormatETC2RGB8UnormSRGB),
 		"FORMAT_ETC2_RGBA8_UNORM": int(driver.GPUFormatETC2RGBA8Unorm), "FORMAT_ETC2_RGBA8_UNORM_SRGB": int(driver.GPUFormatETC2RGBA8UnormSRGB),
 		"FORMAT_ASTC_4X4_UNORM": int(driver.GPUFormatASTC4x4Unorm), "FORMAT_ASTC_4X4_UNORM_SRGB": int(driver.GPUFormatASTC4x4UnormSRGB),
+		"FORMAT_BC4_R_UNORM": int(driver.GPUFormatBC4RUnorm), "FORMAT_BC5_RG_UNORM": int(driver.GPUFormatBC5RGUnorm),
+		"FORMAT_EAC_R11_UNORM": int(driver.GPUFormatEACR11Unorm), "FORMAT_EAC_RG11_UNORM": int(driver.GPUFormatEACRG11Unorm),
 		"FORMAT_BC6H_RGB_UFLOAT": int(driver.GPUFormatBC6HRGBUfloat), "FORMAT_BC6H_RGB_FLOAT": int(driver.GPUFormatBC6HRGBFloat),
 		"DIM_2D": int(driver.GPUDim2D), "DIM_CUBE": int(driver.GPUDimCube), "DIM_2D_ARRAY": int(driver.GPUDim2DArray), "DIM_3D": int(driver.GPUDim3D),
 		"BUF_VERTEX": int(driver.GPUBufferVertex), "BUF_INDEX": int(driver.GPUBufferIndex),
@@ -1027,6 +1029,33 @@ func TestJavaGPUConstantsMatchDriver(t *testing.T) {
 		got, ok := values[name]
 		if !ok || got != expected {
 			t.Errorf("GpuView.java %s = %d (found %v), driver = %d", name, got, ok, expected)
+		}
+	}
+}
+
+// A runtime or device reports the one- and two-channel formats apart from the rest of their families, so that a runtime from before them does not get one it would take for RGBA8 (#5534).
+func TestCompressedFormatsOfTheRuntime(t *testing.T) {
+	bc := []driver.GPUTextureFormat{driver.GPUFormatBC1RGBAUnorm, driver.GPUFormatBC7RGBAUnorm, driver.GPUFormatBC6HRGBUfloat}
+	rgtc := []driver.GPUTextureFormat{driver.GPUFormatBC4RUnorm, driver.GPUFormatBC5RGUnorm}
+	eac11 := []driver.GPUTextureFormat{driver.GPUFormatEACR11Unorm, driver.GPUFormatEACRG11Unorm}
+	for feats2 := range byte(32) {
+		f := driver.GPUFeatures{TextureCompressionETC2: true}
+		readCompressedFormats(&f, feats2)
+		check := func(want bool, formats ...driver.GPUTextureFormat) {
+			t.Helper()
+			for _, format := range formats {
+				if got := f.SupportsCompressedFormat(format); got != want {
+					t.Errorf("feats2 %#x: supports %s = %t, want %t", feats2, format, got, want)
+				}
+			}
+		}
+		check(true, driver.GPUFormatETC2RGB8Unorm, driver.GPUFormatETC2RGBA8UnormSRGB)
+		check(false, driver.GPUFormatASTC4x4Unorm)
+		check(feats2&1 != 0, bc...)
+		check(feats2&8 != 0, rgtc...)
+		check(feats2&16 != 0, eac11...)
+		if f.TextureCompressionBC != (feats2&1 != 0) {
+			t.Errorf("feats2 %#x: TextureCompressionBC = %t", feats2, f.TextureCompressionBC)
 		}
 	}
 }
@@ -1534,7 +1563,7 @@ func TestGPUReadyOnES3IsTheTestedBaseline(t *testing.T) {
 	w.u32(256)                                                // GL_MAX_3D_TEXTURE_SIZE
 	w.str("")                                                 // GL_VENDOR
 	w.str("")                                                 // GL_RENDERER
-	w.byte(0)                                                 // feats2
+	w.byte(16)                                                // feats2: maps EAC R11 and RG11
 	w.u64(128 << 20)                                          // maxSSBO
 	for _, n := range []uint32{256, 256, 64, 256, 65535, 1} { // the compute limits' defaults and one color target
 		w.u32(n)

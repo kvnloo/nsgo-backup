@@ -57,6 +57,10 @@ func vkTextureFormat(f driver.GPUTextureFormat) (uint32, bool) {
 		return vkFormatBC3UnormBlock, true
 	case driver.GPUFormatBC3RGBAUnormSRGB:
 		return vkFormatBC3SrgbBlock, true
+	case driver.GPUFormatBC4RUnorm:
+		return vkFormatBC4UnormBlock, true
+	case driver.GPUFormatBC5RGUnorm:
+		return vkFormatBC5UnormBlock, true
 	case driver.GPUFormatBC6HRGBUfloat:
 		return vkFormatBC6HUfloatBlock, true
 	case driver.GPUFormatBC6HRGBFloat:
@@ -73,6 +77,10 @@ func vkTextureFormat(f driver.GPUTextureFormat) (uint32, bool) {
 		return vkFormatETC2R8G8B8A8UnormBlock, true
 	case driver.GPUFormatETC2RGBA8UnormSRGB:
 		return vkFormatETC2R8G8B8A8SrgbBlock, true
+	case driver.GPUFormatEACR11Unorm:
+		return vkFormatEACR11UnormBlock, true
+	case driver.GPUFormatEACRG11Unorm:
+		return vkFormatEACR11G11UnormBlock, true
 	case driver.GPUFormatASTC4x4Unorm:
 		return vkFormatASTC4x4UnormBlock, true
 	case driver.GPUFormatASTC4x4UnormSRGB:
