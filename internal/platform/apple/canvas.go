@@ -787,8 +787,21 @@ func fillPaint(color driver.Color, g *driver.CanvasGradient) paint {
 	case g.Conic && cgContextDrawConicGradient == nil:
 		// conicWedges fills each wedge in a color of its own.
 		return paintShared
+	case g.Conic && opaqueStops(g.Stops):
+		// Opaque conic gradients draw into a transparency layer.
+		return paintShared
 	}
 	return paintShaded
+}
+
+// opaqueStops reports whether stops has any stops and every one is opaque.
+func opaqueStops(stops []driver.GradientStop) bool {
+	for _, s := range stops {
+		if s.Color&0xff != 0xff {
+			return false
+		}
+	}
+	return len(stops) > 0
 }
 
 func (p *player) fillPath(evenOdd bool) {
@@ -891,7 +904,11 @@ func (p *player) gradient(g *driver.CanvasGradient) {
 	switch {
 	case g.Conic:
 		if cgContextDrawConicGradient != nil {
-			cgContextDrawConicGradient(p.ctx, grad, x1, y1, float64(g.Angle))
+			if opaqueStops(stops) {
+				p.conicOpaque(grad, x1, y1, float64(g.Angle))
+			} else {
+				cgContextDrawConicGradient(p.ctx, grad, x1, y1, float64(g.Angle))
+			}
 		} else {
 			p.conicWedges(g)
 		}
@@ -900,6 +917,23 @@ func (p *player) gradient(g *driver.CanvasGradient) {
 	default:
 		cgContextDrawLinearGradient(p.ctx, grad, x1, y1, x2, y2, padEnds)
 	}
+}
+
+// conicOpaque draws an opaque conic gradient through a transparency layer.
+// Core Graphics draws conic gradients at 255/256 alpha (#5499), so drawing
+// one once leaves it translucent; compositing it twice there makes it
+// opaque, while the layer keeps the clip's antialiased edge coverage applied
+// once.
+func (p *player) conicOpaque(grad uintptr, x, y, angle float64) {
+	cgContextBeginTransparency(p.ctx, 0)
+	cgContextSaveGState(p.ctx)
+	cgContextSetBlendMode(p.ctx, blendModes[driver.CompositeSourceOver])
+	cgContextSetAlpha(p.ctx, 1)
+	cgContextSetShadowWithColor(p.ctx, CGSize{}, 0, 0)
+	cgContextDrawConicGradient(p.ctx, grad, x, y, angle)
+	cgContextDrawConicGradient(p.ctx, grad, x, y, angle)
+	cgContextRestoreGState(p.ctx)
+	cgContextEndTransparency(p.ctx)
 }
 
 // repeatStops lays g's stops out over periods copies, mirrored every
