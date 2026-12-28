@@ -61,7 +61,7 @@ Every capture taken after the timing showed a whole version. Windows' and Linux'
 
 ## GPU-compressed textures
 
-`ImageSource.Compressed` (`*driver.CompressedImage`) carries block-compressed texture data (`BC1`, `BC3`, `BC7`, `ETC2` RGB8/RGBA8 linear and sRGB, and `ASTC` 4×4 linear and sRGB) with optional mip levels, and `ImageSource.Data` / `URI` recognize Khronos KTX 2.0 (`.ktx2`) containers (`driver.ParseKTX2`, supporting uncompressed and zlib-supercompressed payloads and DFD premultiplied alpha). `Scope.ImageSize` answers a `Compressed` source immediately and `Scope.KeepImage` pins its key in the backend image caches.
+`ImageSource.Compressed` (`*driver.CompressedImage`) carries block-compressed texture data (`BC1`, `BC3`, `BC4`, `BC5`, `BC6H`, `BC7`, `ETC2` RGB8/RGBA8 linear and sRGB, `EAC` R11/RG11, and `ASTC` 4×4 linear and sRGB) with optional mip levels, and `ImageSource.Data` / `URI` recognize Khronos KTX 2.0 (`.ktx2`) containers (`driver.ParseKTX2`, supporting uncompressed and zlib-supercompressed payloads and DFD premultiplied alpha). `Scope.ImageSize` answers a `Compressed` source immediately and `Scope.KeepImage` pins its key in the backend image caches.
 
 | Target | Supported GPU format | Unsupported format / fallback |
 | --- | --- | --- |

@@ -263,7 +263,8 @@ type Layer struct {
 	Swiped func()
 	Cancel func()
 	// Confirm, when set, is what Return does while the sheet is shown.
-	Confirm                      func()
+	Confirm func()
+	// Role is what screen readers announce the panel as, one that groups what is inside. None: they pass over the panel and its Label to its content.
 	Role                         core.Role
 	Label                        string
 	LabelFunc                    func() string
@@ -435,6 +436,10 @@ func (l Layer) Node() core.Node {
 				}
 				m.laidOut(b.Size)
 			},
+		}
+		if l.Role == core.RoleNone {
+			// Its press is the pointer's alone. Left to its props, the press would make it an accessibility element, which hides what is inside from VoiceOver; a role makes it a container.
+			panel.ImportantForAccessibility = core.ImportantNo
 		}
 		if d != nil && (l.Swipe || len(slices.Compact(slices.Sorted(slices.Values(core.Untracked(cx, d.heights))))) >= 2) {
 			panel.PanValues = core.AnimatedXY{Y: m.drag}

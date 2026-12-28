@@ -224,14 +224,35 @@ func (r *Ref) HideTextLoupe() {
 // defaultInputWidth is a field's width when its style sets none.
 const defaultInputWidth Points = 160
 
-func (p *preparedInput) set(e driver.TextEngine, at driver.AttributedText) bool {
-	if p.prepared != nil && at.Equal(&p.text) {
+// set prepares at, by editor when it is not nil, and reports whether that changed what p measures.
+func (p *preparedInput) set(t *Tree, editor driver.InputTextEngine, at driver.AttributedText) bool {
+	if p.prepared != nil && at.Equal(&p.text) && p.editor == editor && (editor == nil || p.ratio == t.ratio) {
 		return false
 	}
 	p.release()
-	p.text = at
-	p.prepared = e.Prepare(&p.text)
+	p.text, p.editor, p.ratio = at, editor, t.ratio
+	if editor != nil {
+		p.prepared = editor.PrepareInput(&p.text, p.ratio)
+	} else {
+		p.prepared = t.text.Prepare(&p.text)
+	}
 	return true
+}
+
+// setValue has p measure a multiline field's value as its editor lays it out, or its placeholder, which is drawn as a text, while it is empty.
+func (p *preparedInput) setValue(t *Tree, in *inputNode) bool {
+	if in.value == "" {
+		return p.set(t, nil, inputText(in.config.Placeholder, &in.config))
+	}
+	return p.set(t, t.inputText, inputText(in.value, &in.config))
+}
+
+// height returns how tall the text is wrapped at width.
+func (p *preparedInput) height(width Points) Points {
+	if in, ok := p.prepared.(driver.PreparedInput); ok {
+		return in.Height(width)
+	}
+	return p.prepared.Measure(width).Height
 }
 
 func (p *preparedInput) release() {
@@ -284,11 +305,7 @@ func (t *Tree) prepareInput(n *node) {
 			in.measured.release()
 			in.measuredDirty = true
 		} else {
-			s := in.value
-			if s == "" {
-				s = c.Placeholder
-			}
-			if in.measured.set(t.text, inputText(s, c)) {
+			if in.measured.setValue(t, in) {
 				in.platformScroll = Size{}
 				t.markLayout(n)
 			}
@@ -301,7 +318,11 @@ func (t *Tree) prepareInput(n *node) {
 		t.markLayout(n)
 	}
 	if in.contentSize != nil && in.value != "" {
-		in.sized.set(t.text, inputText(in.value, c))
+		editor := t.inputText
+		if !c.Multiline {
+			editor = nil
+		}
+		in.sized.set(t, editor, inputText(in.value, c))
 	} else {
 		in.sized.release()
 	}
@@ -320,7 +341,8 @@ func (in *inputNode) measure(known layout.Size[layout.Opt], available layout.Siz
 	} else if known.Width.Valid {
 		width = Points(known.Width.Value)
 	}
-	m.Height = max(m.Height, ceil(in.measured.prepared.Measure(max(width, 0)).Height, in.ratio))
+	// The editor gets whole pixels, no fewer than these.
+	m.Height = max(m.Height, ceil(in.measured.height(floor(max(width, 0), in.ratio)), in.ratio))
 	return m
 }
 
@@ -377,11 +399,7 @@ func (t *Tree) inputScrollContent(n *node) Size {
 		return n.frame.Size
 	}
 	if in.measuredDirty {
-		s := in.value
-		if s == "" {
-			s = in.config.Placeholder
-		}
-		in.measured.set(t.text, inputText(s, &in.config))
+		in.measured.setValue(t, in)
 		in.measuredDirty = false
 	}
 	size := n.frame.Size
@@ -389,7 +407,7 @@ func (t *Tree) inputScrollContent(n *node) Size {
 		return size
 	}
 	w := max(in.config.Content.Size.Width, 0)
-	textH := ceil(in.measured.prepared.Measure(w).Height, t.ratio)
+	textH := ceil(in.measured.height(w), t.ratio)
 	overflow := max(textH-in.config.Content.Size.Height, 0)
 	return Size{Width: size.Width, Height: size.Height + overflow}
 }

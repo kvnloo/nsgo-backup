@@ -87,14 +87,14 @@ type Options struct {
 	PerfMark func(mark func(string))
 	// PickImages, when set, answers the photo picks the app asks for in place of the system's picker: done takes the files picked, none when the user cancels, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their picker.
 	PickImages func(driver.PickRequest, func([]driver.PickedFile))
-	// PickFiles, when set, answers the file picks the app asks for in place of the system's picker: done takes the files picked, none when the user cancels, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their picker.
-	PickFiles func(driver.FilesRequest, func([]driver.File))
-	// PickMedia, when set, answers the media picks the app asks for in place of the system's picker: done takes the files picked, none when the user cancels, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their picker.
-	PickMedia func(driver.MediaRequest, func([]driver.File))
-	// PickDirectories, when set, answers the folder picks the app asks for in place of the system's picker: done takes the folders picked, none when the user cancels, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their picker.
-	PickDirectories func(driver.DirectoriesRequest, func([]driver.Directory))
-	// SaveFile, when set, answers the saves the app asks for in place of the system's save dialog: done takes the destination, "" when the user cancels, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their dialog.
-	SaveFile func(driver.SaveRequest, func(string))
+	// PickFiles, when set, answers the file picks the app asks for in place of the system's picker: done takes the files picked, none when the user cancels, or why the pick failed, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their picker.
+	PickFiles func(driver.FilesRequest, func([]driver.File, error))
+	// PickMedia, when set, answers the media picks the app asks for in place of the system's picker: done takes the files picked, none when the user cancels, or why the pick failed, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their picker.
+	PickMedia func(driver.MediaRequest, func([]driver.File, error))
+	// PickDirectories, when set, answers the folder picks the app asks for in place of the system's picker: done takes the folders picked, none when the user cancels, or why the pick failed, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their picker.
+	PickDirectories func(driver.DirectoriesRequest, func([]driver.Directory, error))
+	// SaveFile, when set, answers the saves the app asks for in place of the system's save dialog: done takes the destination, "" when the user cancels, or why the dialog failed, and may be called on any goroutine. macOS, Windows and Linux use it; the other targets show their dialog.
+	SaveFile func(driver.SaveRequest, func(string, error))
 	// TakePhoto, when set, answers the camera requests the app asks for in place of the system's camera: done takes the photo, an error, or nil for a cancellation, and may be called on any goroutine. Tests use it on every target.
 	TakePhoto func(driver.PickRequest, func(*driver.PickedFile, error))
 	// ScanCode, when set, answers the codes the app asks to scan in place of the platform's camera, on every target: done takes the code read, nil when the user closes the scanner, or why it failed, and may be called on any goroutine.
@@ -103,14 +103,18 @@ type Options struct {
 	Answer func(surface uint32, it *driver.MountItem, dispatch func(driver.Event)) bool
 }
 
-// AnswerSave reports whether the test chose the destination. The surface
+// AnswerSave reports whether the test chose the destination or made the dialog fail. The surface
 // still handles preflight and writing, as for a one-shot system chooser.
 func (o *Options) AnswerSave(r driver.SaveRequest, id uint32, saves *driver.SavePreflights, dispatch func(driver.Event)) bool {
 	if o.SaveFile == nil {
 		return false
 	}
-	o.SaveFile(r, func(path string) {
-		if path == "" {
+	o.SaveFile(r, func(path string, err error) {
+		switch {
+		case err != nil:
+			dispatch(driver.Event{Kind: driver.EventFiles, Count: id, Text: err.Error()})
+			return
+		case path == "":
 			dispatch(driver.Event{Kind: driver.EventFiles, Count: id})
 			return
 		}

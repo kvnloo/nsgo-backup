@@ -935,7 +935,7 @@ func (d *Device) SupportsCompressedFormat(format TextureFormat) bool {
 	return slices.Contains(d.compressedFormats, format)
 }
 
-// SupportsFormat reports whether d can create textures in format. Compressed formats follow SupportsCompressedFormat, and the import-only FormatR16Unorm and FormatRG16Unorm are never created. A device may support an extended format (FormatBGRA8UnormSRGB, FormatRG11B10Float, FormatR32Float, FormatRGBA32Float, FormatStencil8) in some usages only, which SupportsFormatUsage tells.
+// SupportsFormat reports whether d can create textures in format. Compressed formats follow SupportsCompressedFormat. A device may support an extended format (FormatBGRA8UnormSRGB, FormatRG11B10Float, FormatR32Float, FormatRGBA32Float, FormatStencil8) or a 16-bit one (FormatR16Unorm, FormatRG16Unorm, FormatRGBA16Unorm, FormatR16Float, FormatRG16Float) in some usages only, which SupportsFormatUsage tells.
 func (d *Device) SupportsFormat(format TextureFormat) bool {
 	return d.formatUsage(format) != 0
 }
@@ -949,7 +949,7 @@ func (d *Device) SupportsFormatUsage(format TextureFormat, usage FormatUsage) bo
 func (d *Device) formatUsage(format TextureFormat) FormatUsage {
 	f := driver.GPUTextureFormat(format)
 	switch {
-	case d == nil || format == FormatUndefined || f.IsImportOnly() || format.String() == "Unknown":
+	case d == nil || format == FormatUndefined || format.String() == "Unknown":
 		return 0
 	case format.IsCompressed():
 		if !d.SupportsCompressedFormat(format) {
@@ -957,7 +957,11 @@ func (d *Device) formatUsage(format TextureFormat) FormatUsage {
 		}
 		return FormatUsageSampled | FormatUsageFilterable
 	case f.IsExtended():
-		return FormatUsage(driver.GPUFeatures{ExtendedFormats: d.features.ExtendedFormats, FormatUsages: d.formatUsages}.ExtendedFormatUsage(f))
+		usage := FormatUsage(driver.GPUFeatures{ExtendedFormats: d.features.ExtendedFormats, FormatUsages: d.formatUsages}.ExtendedFormatUsage(f))
+		if !d.features.MSAA4x {
+			usage &^= FormatUsageMultisampled
+		}
+		return usage
 	}
 	usage := FormatUsageSampled | FormatUsageRenderable
 	if !format.IsDepthStencil() {
@@ -1022,7 +1026,7 @@ func (d *Device) SupportsTexture3D() bool {
 // SurfaceFormat returns the swapchain's negotiated color texture format.
 func (d *Device) SurfaceFormat() TextureFormat { return d.surfaceFormat }
 
-// SurfaceSampleCount returns the swapchain's resolved MSAA sample count, 1 or 4: 4 only when ViewProps.SampleCount, or NewSoftwareRendererWithConfig's sampleCount, is 4, Features().MSAA4x holds and the platform gave the view 4; a HardwareRenderer's is 1. A pipeline that draws into the swapchain's own attachment sets PipelineDesc.SampleCount to it.
+// SurfaceSampleCount returns the swapchain's resolved MSAA sample count, 1 or 4: 4 only when ViewProps.SampleCount, or SoftwareRendererConfig.SampleCount, is 4, Features().MSAA4x holds and the platform gave the view 4; a HardwareRenderer's is 1. A pipeline that draws into the swapchain's own attachment sets PipelineDesc.SampleCount to it.
 func (d *Device) SurfaceSampleCount() int { return max(d.surfaceSamples, 1) }
 
 // SurfaceColorSpace returns the swapchain's negotiated color space.
@@ -2690,7 +2694,7 @@ func (d *Device) CreateTexture(cx *core.Scope, desc TextureDesc) (*Texture, erro
 
 // CreateTextureFromImage allocates a 2D texture from an ImageSource with Pixels, Compressed, or KTX2 Data and uploads its contents.
 // For Compressed (or KTX2 Data), if desc.Format is FormatUndefined and the device supports the compressed format, all mip levels are uploaded directly; if desc.Format is uncompressed or the device lacks the compressed format, level 0 is decoded to RGBA once. A BC6H HDR image on a device without it returns ErrUnsupported unless desc.Format names the uncompressed format to decode it to.
-// An uncompressed desc.Format must be one an 8-bit RGBA image converts to: the 8-bit RGBA and BGRA formats store its bytes, and FormatRGBA16Float and FormatRGBA32Float the values it samples to (linear for an sRGB compressed format, and the HDR values of a BC6H one, which the 8-bit formats clamp to [0, 1]). Other formats return ErrInvalidDescriptor.
+// An uncompressed desc.Format must be one an 8-bit RGBA image converts to: the 8-bit RGBA and BGRA formats store its bytes, and FormatRGBA16Float and FormatRGBA32Float the values it samples to (linear for an sRGB compressed format, the HDR values of a BC6H one, which the 8-bit formats clamp to [0, 1], and the full precision of a BC4, BC5 or EAC one). Other formats return ErrInvalidDescriptor.
 func (d *Device) CreateTextureFromImage(cx *core.Scope, src core.ImageSource, desc TextureDesc) (*Texture, error) {
 	comp := src.Compressed
 	if comp == nil && driver.IsKTX2(src.Data) {
@@ -2754,9 +2758,9 @@ func (d *Device) CreateTextureFromImage(cx *core.Scope, src core.ImageSource, de
 		if !imageTextureFormat(desc.Format) {
 			return nil, Error{Code: ErrInvalidDescriptor, Message: fmt.Sprintf("CreateTextureFromImage: %s image decodes to 8-bit RGBA, which has no conversion to %s", compFmt, desc.Format)}
 		}
-		if driver.GPUTextureFormat(compFmt).IsBC6H() && (desc.Format == FormatRGBA16Float || desc.Format == FormatRGBA32Float) {
-			// The RGBA8 decode below would clip the HDR values a float texture holds.
-			texels, w, h, err := driver.DecodeBC6HImageToFloats(comp)
+		if driver.GPUTextureFormat(compFmt).DecodesToFloats() && (desc.Format == FormatRGBA16Float || desc.Format == FormatRGBA32Float) {
+			// The RGBA8 decode below would clip or round what a float texture holds.
+			texels, w, h, err := driver.DecodeCompressedImageToFloats(comp)
 			if err != nil {
 				return nil, Error{Code: ErrInvalidDescriptor, Message: err.Error()}
 			}
@@ -5622,7 +5626,7 @@ func (d *Device) Submit(cmds ...*CommandBuffer) {
 // ReadTexture asynchronously copies region of tex back to CPU bytes and
 // invokes fn as described on Device.
 //
-// The bytes run top row first, a pixel after another with no row padding, in the same layout on every backend for these formats: the 8-bit RGBA and BGRA formats as four bytes R, G, B, A; FormatRGBA16Float as four little-endian half floats; FormatRGBA32Float as four little-endian float32s; FormatR32Float as one; and FormatRG11B10Float and FormatRGB10A2Unorm as the little-endian uint32 they pack. Metal refuses other formats; for FormatR8Unorm and FormatRG8Unorm, Direct3D 11 returns the bytes the texture stores, and OpenGL and the software GPU four bytes RGBA. The software GPU reads a depth texture back as a little-endian float32 per texel.
+// The bytes run top row first, a pixel after another with no row padding, in the same layout on every backend for these formats: the 8-bit RGBA and BGRA formats as four bytes R, G, B, A; FormatRGBA16Float as four little-endian half floats; FormatRGBA32Float as four little-endian float32s; FormatR32Float as one; the 16-bit formats as the little-endian uint16s or half floats of the channels they have; and FormatRG11B10Float and FormatRGB10A2Unorm as the little-endian uint32 they pack. Metal refuses other formats; for FormatR8Unorm and FormatRG8Unorm, Direct3D 11 returns the bytes the texture stores, and OpenGL and the software GPU four bytes RGBA. The software GPU reads a depth texture back as a little-endian float32 per texel.
 func (d *Device) ReadTexture(tex *Texture, region TextureRegion, fn func(rgba []byte, err error)) {
 	if !d.alive() {
 		if fn != nil {

@@ -78,6 +78,7 @@ func (s *surface) paintChange(v *view) {
 	ctx.Call("clearRect", clip.x, clip.y, clip.w, clip.h)
 	ctx.Call("setTransform", ratio, 0, 0, ratio, -tile.x*ratio, -tile.y*ratio)
 	p := s.canvasPlayer(v, ctx, ratio, w, h, tile)
+	p.Within(clip.x, clip.y, clip.w, clip.h)
 	for i := range ops {
 		p.Play(&ops[i])
 	}

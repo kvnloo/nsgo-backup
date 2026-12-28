@@ -454,8 +454,8 @@ func (w *window) showPickImages(r driver.PickRequest, id uint32) {
 // their paths.
 func (w *window) pickMedia(r driver.MediaRequest, id uint32) {
 	if t := w.opts.test; t != nil && t.options.PickMedia != nil {
-		t.options.PickMedia(r, func(files []driver.File) {
-			w.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: id, Data: files})
+		t.options.PickMedia(r, func(files []driver.File, err error) {
+			w.engine.Dispatch(driver.PickResult(id, files, err))
 		})
 		return
 	}
@@ -466,8 +466,8 @@ func (w *window) pickMedia(r driver.MediaRequest, id uint32) {
 // their paths.
 func (w *window) pickFiles(r driver.FilesRequest, id uint32) {
 	if t := w.opts.test; t != nil && t.options.PickFiles != nil {
-		t.options.PickFiles(r, func(files []driver.File) {
-			w.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: id, Data: files})
+		t.options.PickFiles(r, func(files []driver.File, err error) {
+			w.engine.Dispatch(driver.PickResult(id, files, err))
 		})
 		return
 	}
@@ -505,8 +505,8 @@ func (w *window) showPickFiles(r driver.FilesRequest, id uint32) {
 // their paths.
 func (w *window) pickDirectories(r driver.DirectoriesRequest, id uint32) {
 	if t := w.opts.test; t != nil && t.options.PickDirectories != nil {
-		t.options.PickDirectories(r, func(dirs []driver.Directory) {
-			w.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: id, Data: dirs})
+		t.options.PickDirectories(r, func(dirs []driver.Directory, err error) {
+			w.engine.Dispatch(driver.PickResult(id, dirs, err))
 		})
 		return
 	}

@@ -296,3 +296,82 @@ func TestChooseSaveDestinationWithoutPaths(t *testing.T) {
 		}
 	}
 }
+
+// TestSetPickErrorFailsEveryPicker checks that each picker hands the app the error with nothing picked, still records the request, and answers as before once the error is gone (#6760).
+func TestSetPickErrorFailsEveryPicker(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "report.txt")
+	file := []core.File{{Path: path}}
+	save := core.SaveOptions{Name: "report.txt", Data: []byte("new")}
+	for _, test := range []struct {
+		name     string
+		pick     func(cx *core.Scope, done func(got int, err error))
+		requests func(app *nsgotest.App) int
+	}{
+		{"files", func(cx *core.Scope, done func(int, error)) {
+			cx.PickFiles(core.PickFilesOptions{}, func(files []core.File, err error) { done(len(files), err) })
+		}, func(app *nsgotest.App) int { return len(app.FilePicks) }},
+		{"media", func(cx *core.Scope, done func(int, error)) {
+			cx.PickMedia(core.PickMediaOptions{}, func(files []core.File, err error) { done(len(files), err) })
+		}, func(app *nsgotest.App) int { return len(app.MediaPicks) }},
+		{"folders", func(cx *core.Scope, done func(int, error)) {
+			cx.PickDirectories(core.PickDirectoriesOptions{Persist: true}, func(dirs []core.Directory, err error) { done(len(dirs), err) })
+		}, func(app *nsgotest.App) int { return len(app.DirectoryPicks) }},
+		{"save", func(cx *core.Scope, done func(int, error)) {
+			cx.SaveFile(save, func(saved bool, path string, err error) {
+				if saved != (path != "") {
+					t.Errorf("saved %v at %q", saved, path)
+				}
+				done(len(path), err)
+			})
+		}, func(app *nsgotest.App) int { return len(app.Saves) }},
+		{"save destination", func(cx *core.Scope, done func(int, error)) {
+			cx.ChooseSaveDestination(save, func(path string, err error) { done(len(path), err) })
+		}, func(app *nsgotest.App) int { return len(app.Saves) }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var scope *core.Scope
+			app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+				scope = cx
+				return core.View{}
+			}, nsgotest.Environment(core.Environment{OS: core.OSMacOS}))
+			asked := 0
+			app.PickFiles = func(nsgotest.FilePick) []core.File { asked++; return file }
+			app.PickMedia = func(nsgotest.MediaPick) []core.File { asked++; return file }
+			app.PickDirectories = func(nsgotest.DirectoryPick) []core.Directory {
+				asked++
+				return []core.Directory{{Path: dir}}
+			}
+			app.SaveFile = func(nsgotest.FileSave) string { asked++; return path }
+			answers, got, failure := 0, 0, error(nil)
+			pick := func() {
+				app.Post(func() {
+					test.pick(scope, func(n int, err error) { answers, got, failure = answers+1, n, err })
+				})
+				app.Settle()
+			}
+
+			app.SetPickError(errors.New("the picker failed"))
+			pick()
+			if answers != 1 || got != 0 || failure == nil || failure.Error() != "the picker failed" {
+				t.Errorf("answered %d times with %d picked and %v, want once with nothing and the error", answers, got, failure)
+			}
+			if asked != 0 || len(app.PersistedDirectories) != 0 {
+				t.Errorf("a failed pick asked the hook %d times and kept %d folders", asked, len(app.PersistedDirectories))
+			}
+			app.SetPickError(core.ErrNoFileChooser)
+			pick()
+			if !errors.Is(failure, core.ErrNoFileChooser) {
+				t.Errorf("answered %v, want core.ErrNoFileChooser", failure)
+			}
+			app.SetPickError(nil)
+			pick()
+			if answers != 3 || got == 0 || failure != nil || asked != 1 {
+				t.Errorf("without an error answered %d times with %d picked and %v after %d hook calls", answers, got, failure, asked)
+			}
+			if n := test.requests(app); n != 3 {
+				t.Errorf("recorded %d requests, want 3", n)
+			}
+		})
+	}
+}

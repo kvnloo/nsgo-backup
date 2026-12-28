@@ -57,6 +57,7 @@ type Tree struct {
 	text            driver.TextEngine
 	textBatcher     driver.TextBatcher
 	textPreparer    driver.TextPreparer
+	inputText       driver.InputTextEngine
 	textColorAtDraw bool
 	prepQueue       []prepPending
 	fastChanged     []prepPending
@@ -128,7 +129,7 @@ type Tree struct {
 	labelScratch     *labelScratch
 	// tooltips registers anchors; described retains their previous description targets.
 	tooltips, described []*node
-	tooltipNext         map[*node]string
+	tooltipNext         map[*node]tooltipDesc
 	dirtyTooltips       []*node
 	tooltipsDirty       bool
 	// tipHovered holds the views with a tooltip the mouse is over, outermost first; only the innermost one's tooltip shows (hoverTip).
@@ -1511,6 +1512,8 @@ type inputNode struct {
 // preparedInput is text of a field prepared in its style.
 type preparedInput struct {
 	text     driver.AttributedText
+	editor   driver.InputTextEngine // what prepared it, nil for the text engine
+	ratio    float32                // for editor's display
 	prepared driver.PreparedText
 }
 
@@ -1649,6 +1652,9 @@ func newTree(root *Scope, text driver.TextEngine, id uint32) *Tree {
 	}
 	if tp, ok := unwrapped.(driver.TextPreparer); ok {
 		t.textPreparer = tp
+	}
+	if it, ok := unwrapped.(driver.InputTextEngine); ok {
+		t.inputText = it
 	}
 	if tc, ok := unwrapped.(driver.TextColorAtDraw); ok && tc.DrawsColorsFromText() {
 		t.textColorAtDraw = true

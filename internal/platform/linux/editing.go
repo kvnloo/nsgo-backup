@@ -341,8 +341,9 @@ func (w *window) configure(v *view, in *driver.InputConfig) {
 		p := in.Padding
 		gtkTextViewSetTopMargin(tv, int32(math.Round(float64(p.Top))))
 		gtkTextViewSetBottomMargin(tv, int32(math.Round(float64(p.Bottom))))
-		gtkTextViewSetLeftMargin(tv, int32(math.Round(float64(p.Left))))
-		gtkTextViewSetRightMargin(tv, int32(math.Round(float64(p.Right))))
+		_, left, right := textViewBox(in)
+		gtkTextViewSetLeftMargin(tv, left)
+		gtkTextViewSetRightMargin(tv, right)
 		// GTK turns left and right around for right-to-left text, the hint's place too.
 		justify, x := int32(justifyLeft), float32(0)
 		switch in.Style.Align {

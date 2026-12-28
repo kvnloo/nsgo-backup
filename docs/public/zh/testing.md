@@ -149,11 +149,32 @@ macOS 默认显示测试窗口。用 `nsgo test -target macos -offscreen` 可以
 - 在手机上，测试安装在你的应用旁边，结束后移除。
 - `-timeout` 设置每个测试的时限，默认三分钟。
 - `-env KEY=VALUE` 向测试传递环境变量，手机上也可以。
+- `NSGO_TEST_TIMEOUT_SCALE=4 nsgo test` 把 `WaitFor`、`WaitForGone`、`WaitUntil` 和 `nsgotest` 其他真实时间的上限延长到四倍，适合 CI 等较慢的机器，无窗口运行和所有目标都支持。条件一满足，等待仍会立即返回，应用的时钟也不受影响。`go test` 和 `-timeout` 各自的时限不变，等待较长时请一并调大。
 - `nsgotest.Measure()` 使用真实时钟以测量性能；`app.Mark` 标注读数，`nsgotest.ProcessMemory()` 读取内存。
 - 在网页视图中，`page.SendInput(core.WebClick(...))` 发送真实的点击和按键；`Env.CanSendWebInput` 说明平台支持哪些。
 - 在 Web 上，测试浏览器有假的麦克风和摄像头，并且不询问就允许。
 
 NSGo 的参数要放在目录之前：`nsgo test -target web ./app`。
+
+### 与 Web 测试一起运行服务器
+
+浏览器中的测试无法监听端口，测试页面每次运行也使用不同的空闲端口。如果测试需要一个会检查页面来源（origin）的服务器，让 `nsgo test` 来启动它：
+
+```sh
+nsgo test -target web -server 'go run ./cmd/testserver' ./app
+```
+
+命令在当前目录中运行，在加载任何测试之前启动，在最后一个测试结束后停止。命令从环境变量中读取以下两项，测试也可以用 `os.Getenv` 读取：
+
+- `NSGO_TEST_PAGE_ORIGIN`：测试页面的来源，如 `http://127.0.0.1:38343`；不用 `-server` 时，Web 测试也能读取
+- `NSGO_TEST_SERVER_ADDR`：要监听的地址，如 `127.0.0.1:40165`，每次运行都是空闲的，因此并行运行不会冲突
+
+```go
+origin := os.Getenv("NSGO_TEST_PAGE_ORIGIN")
+http.ListenAndServe(os.Getenv("NSGO_TEST_SERVER_ADDR"), game.Handler(game.AllowOrigins(origin)))
+```
+
+服务器接受连接后，测试才会开始。如果命令提前退出，或两分钟内没有开始监听，运行就会失败。
 
 ## 无窗口绘制
 
@@ -166,6 +187,12 @@ img, err := nsgotest.Render(app.Find("id:score").Drawing, core.Size{Width: 600, 
 - `nsgotest.PlatformTextEngine()` 在桌面上使用系统真实的文字度量。
 - `GPUReadPixels` 读取 GPU 视图的像素；软件 GPU 在同一架构上结果完全一致，跨机器比较时请留出少量容差。
 - `nsgotest.NoGPU()` 测试没有 GPU 时的回退。
+- `nsgotest.NoGPUCompute()` 让 GPU 视图只有 WebGL 2 和 OpenGL ES 3.0 在没有扩展时共有的能力和限制：没有计算着色器、压缩纹理和 16 位归一化纹理，只有一个颜色目标，32 位浮点纹理只能用 `textureLoad` 读取（用 `Device.SupportsFormatUsage` 查询）。
+- `nsgotest.EditGPUFeatures` 单独关闭某项能力并保留计算着色器，也能修改 `NoGPUCompute` 留下的能力：
+
+  ```go
+  nsgotest.EditGPUFeatures(func(f *nsgotest.GPUFeatures) { f.ExtendedFormats = false })
+  ```
 - `nsgotest.TranslateShader` 检查着色器能为每个后端编译。
 
 ## 小组件与实时活动

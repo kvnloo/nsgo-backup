@@ -17,10 +17,17 @@ type saveDestination struct {
 	path    string
 }
 
+// SetPickError makes the app's file, media and folder picks and its save dialogs (core.Scope.PickFiles, PickMedia, PickDirectories, SaveFile and ChooseSaveDestination) fail with err, such as core.ErrNoFileChooser, until it is set to nil. FilePicks, MediaPicks, DirectoryPicks and Saves still record each, and PickFiles, PickMedia, PickDirectories and SaveFile are not asked. Scope.PickImages tells the app no error, so it answers as before. It applies where those answer: headless and under `nsgo test -target` macos, windows and linux.
+func (a *App) SetPickError(err error) { a.pickErr = err }
+
 func (a *App) chooseSaveDestination(it driver.MountItem) {
 	save := fileSave(*it.Save())
 	a.Saves = append(a.Saves, save)
 	if a.target != nil {
+		return
+	}
+	if a.pickErr != nil {
+		a.post(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: a.pickErr.Error()})
 		return
 	}
 	path := ""

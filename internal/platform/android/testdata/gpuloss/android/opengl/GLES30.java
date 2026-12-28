@@ -54,6 +54,8 @@ public final class GLES30 {
     public static final int GL_RGBA32F = 0x8814;
     public static final int GL_RGB = 0x1907;
     public static final int GL_R32F = 0x822E;
+    public static final int GL_R16F = 0x822D;
+    public static final int GL_RG16F = 0x822F;
     public static final int GL_R11F_G11F_B10F = 0x8C3A;
     public static final int GL_RGBA = 0x1908;
     public static final int GL_VENDOR = 0x1F00;

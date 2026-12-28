@@ -1197,6 +1197,20 @@ func TestAudioFileURLRefusesWhatNoURLNames(t *testing.T) {
 	})
 }
 
+// TestPlayerSourceOnAnotherHost checks that a player opens no local file for a file: URL that names another host.
+func TestPlayerSourceOnAnotherHost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.wav")
+	if err := os.WriteFile(path, wavOf(time.Millisecond, 8000, 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]string{"": "", "localhost": "", "server": driver.AudioNotSupported} {
+		got, _, code, message := resolvePlayerSource(driver.ImageSource{URI: "file://" + host + path})
+		if code != want || want == "" && got != path || want != "" && got != "" {
+			t.Errorf("host %q: played %q with code %q (%s), want code %q", host, got, code, message, want)
+		}
+	}
+}
+
 // toneWAV is length of a 440 Hz sine wave as 16-bit PCM WAV at rate with channels.
 func toneWAV(length time.Duration, rate, channels int) []byte {
 	b := wavOf(length, rate, channels)

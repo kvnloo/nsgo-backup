@@ -1393,10 +1393,10 @@ func (a *App) apply(b *driver.MountBatch) {
 				break
 			}
 			var files []driver.File
-			if a.PickFiles != nil {
+			if a.pickErr == nil && a.PickFiles != nil {
 				files = a.PickFiles(pick)
 			}
-			a.post(driver.Event{Kind: driver.EventFiles, Count: it.Count, Data: files})
+			a.post(driver.PickResult(it.Count, files, a.pickErr))
 		case driver.ItemPickMedia:
 			pick := mediaPick(*it.Media())
 			a.MediaPicks = append(a.MediaPicks, pick)
@@ -1405,10 +1405,10 @@ func (a *App) apply(b *driver.MountBatch) {
 				break
 			}
 			var files []driver.File
-			if a.PickMedia != nil {
+			if a.pickErr == nil && a.PickMedia != nil {
 				files = a.PickMedia(pick)
 			}
-			a.post(driver.Event{Kind: driver.EventFiles, Count: it.Count, Data: files})
+			a.post(driver.PickResult(it.Count, files, a.pickErr))
 		case driver.ItemPickDirectories:
 			pick := directoryPick(*it.Directories())
 			a.DirectoryPicks = append(a.DirectoryPicks, pick)
@@ -1417,11 +1417,11 @@ func (a *App) apply(b *driver.MountBatch) {
 				break
 			}
 			var dirs []driver.Directory
-			if a.PickDirectories != nil {
+			if a.pickErr == nil && a.PickDirectories != nil {
 				dirs = a.PickDirectories(pick)
 			}
 			a.recordPersistedDirectories(*it.Directories(), dirs)
-			a.post(driver.Event{Kind: driver.EventFiles, Count: it.Count, Data: dirs})
+			a.post(driver.PickResult(it.Count, dirs, a.pickErr))
 		case driver.ItemOpenDirectory:
 			// The app's token, which a test saved and compares.
 			token := driver.DirectoryToken(it.Value, it.On)

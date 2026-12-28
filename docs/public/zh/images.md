@@ -66,6 +66,25 @@ core.Image{ResizeMode: core.Contain, SourceFunc: func() core.ImageSource {
 
 `core.Canvas` 和 `core.Shader` 也以同样方式接受像素。
 
+## 压缩纹理
+
+`core.ImageSource.Compressed` 携带块压缩纹理（`BC1`、`BC3`、单通道的 `BC4` 与双通道的 `BC5`、无符号和有符号 HDR 的 `BC6H`、`BC7`、线性与 sRGB 的 `ETC2` RGB8/RGBA8、单通道的 `EAC` R11 与双通道的 `EAC` RG11，以及线性与 sRGB 的 `ASTC` 4×4），可附带各级 mip；`ImageSource.Data` 或 `URI` 也识别未压缩或 zlib 压缩的 Khronos KTX 2.0（`.ktx2`）容器：
+
+```go
+atlas := core.ImageSource{
+	Compressed: &core.CompressedImage{
+		Format: core.CompressedASTC4x4UnormSRGB,
+		Width:  2048,
+		Height: 2048,
+		Data:   astcBlocks,
+	},
+}
+```
+
+- `core.Image`、`core.Canvas`（`DrawImage*`、`DrawTintedImage*`、`DrawAtlas`、`DrawVertices`）、`core.Shader` 和 `gpu.Device.CreateTextureFromImage` 像接受其他图片一样接受压缩来源。
+- GPU 支持该格式的后端直接上传压缩块（Apple 目标用 Metal，Android 用 OpenGL ES 3.0，网页的着色器和带着色的画布操作用 WebGL 2），内存里不展开整张 RGBA；不支持的格式和用 CPU 绘制的后端把第 0 级解码为 RGBA 一次并缓存，`BC6H` 截到 [0, 1]，而 `gpu.Device.CreateTextureFromImage` 会以 `ErrUnsupported` 拒绝它，除非描述符要求 `FormatRGBA8Unorm`。
+- `cx.ImageSize` 按 `Compressed` 来源的尺寸立即作答，`cx.KeepImage` 把它固定在后端的图片缓存里。
+
 ## 截取视图
 
 `cx.Capture(&ref, done)` 给出已挂载视图的 PNG 字节，传 `nil` 则截取整个窗口。它包含画布、着色器和原生视图，除小程序、鸿蒙和 watchOS 外的平台都支持。要分享截图，把它写入缓存目录的文件，再传给 `core.ShareOptions.Files`。

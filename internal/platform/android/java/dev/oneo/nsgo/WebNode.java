@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -116,6 +117,9 @@ final class WebNode {
 
         /** Whether another web view in the host already holds HTML fullscreen. */
         default boolean hasFullScreenWeb() { return false; }
+
+        /** Whether the web view is in an overlay over other apps, whose window has no system bars of its own to hide. */
+        default boolean overlay() { return false; }
     }
 
     /** A page and its history, as core.WebNavigation. */
@@ -177,6 +181,8 @@ final class WebNode {
     private FrameLayout fullScreen;
     private WebChromeClient.CustomViewCallback fullScreenExit;
     private int[] barsBefore;
+    /** Whether the web view held the focus the cover took. */
+    private boolean focusedBefore;
     private String downloadDir = "";
     /** Whether the app says where each download saves, or that it does not, before anything is written (driver.WebConfig.DownloadStart). */
     private boolean downloadStart;
@@ -213,7 +219,7 @@ final class WebNode {
 
             @Override
             public void onHideCustomView() {
-                endFullScreen();
+                endFullScreen(false);
             }
         };
         view = makeView();
@@ -261,7 +267,13 @@ final class WebNode {
     private WebView makeView() {
         WebView view;
         try {
-            view = new WebView(themed);
+            view = new WebView(themed) {
+                @Override
+                protected void onVisibilityChanged(View changed, int visibility) {
+                    super.onVisibilityChanged(changed, visibility);
+                    if (fullScreen != null && this == WebNode.this.view && hidden()) leaveFullScreen(false);
+                }
+            };
         } catch (RuntimeException e) {
             String lacks = missing(e);
             if (lacks == null) throw e;
@@ -315,7 +327,7 @@ final class WebNode {
         }
         terminated = true;
         generation++;
-        endFullScreen();
+        leaveFullScreen(false);
         page = null;
         pendingHtmlPage = null;
         pendingInjectedBefore = false;
@@ -1112,17 +1124,27 @@ final class WebNode {
      * Puts the page's fullscreen {@code customView} over the root view of the
      * window this web view is in, above the app, and hides the system bars.
      * Refused (calling {@code callback.onCustomViewHidden()}) if another web
-     * view already holds fullscreen or this web view is not attached.
+     * view already holds fullscreen or this web view is not attached or hidden.
      */
     private void enterFullScreen(View customView, WebChromeClient.CustomViewCallback callback) {
         if (callback == null) return;
         View root = view != null ? view.getRootView() : null;
         if (destroyed || terminated || customView == null || fullScreen != null || reporter.hasFullScreenWeb()
-                || view == null || !view.isAttachedToWindow() || !(root instanceof ViewGroup)) {
+                || view == null || !view.isAttachedToWindow() || !(root instanceof ViewGroup) || hidden()) {
             callback.onCustomViewHidden();
             return;
         }
-        FrameLayout cover = new FrameLayout(view.getContext());
+        FrameLayout cover = new FrameLayout(view.getContext()) {
+            /** Takes Back, which comes as a key below API 33 and in activities without back callbacks, before the activity hears it, and Escape, which leaves fullscreen in every browser, before the page does. */
+            @Override
+            public boolean dispatchKeyEvent(KeyEvent e) {
+                boolean leaves = e.getKeyCode() == KeyEvent.KEYCODE_BACK || e.getKeyCode() == KeyEvent.KEYCODE_ESCAPE
+                        && !e.isCtrlPressed() && !e.isAltPressed() && !e.isMetaPressed();
+                if (!leaves) return super.dispatchKeyEvent(e);
+                if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) leaveFullScreen(false);
+                return true;
+            }
+        };
         cover.setBackgroundColor(Color.BLACK);
         // Touches the page's view leaves stop here, never reaching the app underneath.
         cover.setClickable(true);
@@ -1132,30 +1154,48 @@ final class WebNode {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         fullScreen = cover;
         fullScreenExit = callback;
-        barsBefore = hideSystemBars(root);
+        barsBefore = reporter.overlay() ? null : hideSystemBars(root);
+        focusedBefore = view.hasFocus();
         customView.requestFocus();
         reporter.fullScreen(true);
     }
 
-    /** Ends HTML fullscreen from the app's side (Back, detach, or destroy); notifies the page via its callback. */
-    void leaveFullScreen() {
+    /** Whether the app or its host hides the web view or a view around it. The window's root does not count: the system hides that of a stopped activity, which comes back in fullscreen. */
+    private boolean hidden() {
+        View root = view.getRootView();
+        for (View v = view; v != null && v != root; ) {
+            if (v.getVisibility() != View.VISIBLE) return true;
+            v = v.getParent() instanceof View ? (View) v.getParent() : null;
+        }
+        return false;
+    }
+
+    /** Ends HTML fullscreen from the app's side (Back, a hidden, detached or destroyed view, a renderer that is gone); notifies the page via its callback. detaching says that the window's views are being detached, when none may be removed. */
+    void leaveFullScreen(boolean detaching) {
         WebChromeClient.CustomViewCallback exit = fullScreenExit;
-        endFullScreen();
+        endFullScreen(detaching);
         if (exit != null) exit.onCustomViewHidden();
     }
 
     /** Removes the fullscreen cover and restores the window's system bars. */
-    private void endFullScreen() {
+    private void endFullScreen(boolean detaching) {
         FrameLayout cover = fullScreen;
         if (cover == null) return;
         fullScreen = null;
         fullScreenExit = null;
         int[] bars = barsBefore;
         barsBefore = null;
+        if (focusedBefore && view != null && !detaching) view.requestFocus();
         if (cover.getParent() instanceof ViewGroup) {
             ViewGroup root = (ViewGroup) cover.getParent();
-            root.removeView(cover);
             restoreSystemBars(root, bars);
+            if (detaching) {
+                // The root may be going through its children right now.
+                cover.setVisibility(View.GONE);
+                ui.post(() -> root.removeView(cover));
+            } else {
+                root.removeView(cover);
+            }
         }
         reporter.fullScreen(false);
     }
@@ -1200,7 +1240,7 @@ final class WebNode {
 
     /** Stops the page and frees the WebView. */
     void destroy() {
-        leaveFullScreen();
+        leaveFullScreen(false);
         destroyed = true;
         terminated = false;
         generation++;

@@ -217,16 +217,25 @@ const (
 	FormatBC6HRGBUfloat TextureFormat = TextureFormat(driver.GPUFormatBC6HRGBUfloat)
 	FormatBC6HRGBFloat  TextureFormat = TextureFormat(driver.GPUFormatBC6HRGBFloat)
 
-	// Extended formats: accepted only where Features.ExtendedFormats is set (Device.SupportsFormat).
+	// One- and two-channel compressed formats in 4x4 blocks, 8 bytes for one channel and 16 for two: BC4 and BC5 under Features.TextureCompressionBC, EAC R11 and RG11 under Features.TextureCompressionETC2. The channels they lack sample as 0, and alpha as 1.
+	FormatBC4RUnorm    TextureFormat = TextureFormat(driver.GPUFormatBC4RUnorm)
+	FormatBC5RGUnorm   TextureFormat = TextureFormat(driver.GPUFormatBC5RGUnorm)
+	FormatEACR11Unorm  TextureFormat = TextureFormat(driver.GPUFormatEACR11Unorm)
+	FormatEACRG11Unorm TextureFormat = TextureFormat(driver.GPUFormatEACRG11Unorm)
+
+	// Extended formats: a device may lack one or support it in some usages only (Device.SupportsFormat, Device.SupportsFormatUsage), unless Features.ExtendedFormats is set.
 	FormatBGRA8UnormSRGB TextureFormat = TextureFormat(driver.GPUFormatBGRA8UnormSRGB)
 	FormatRG11B10Float   TextureFormat = TextureFormat(driver.GPUFormatRG11B10Float)
 	FormatR32Float       TextureFormat = TextureFormat(driver.GPUFormatR32Float)
 	FormatRGBA32Float    TextureFormat = TextureFormat(driver.GPUFormatRGBA32Float)
 	FormatStencil8       TextureFormat = TextureFormat(driver.GPUFormatStencil8)
 
-	// Import-only formats: textures from Device.ImportTexture, such as the planes of a P010 frame, have them; Device.CreateTexture does not take them.
-	FormatR16Unorm  TextureFormat = TextureFormat(driver.GPUFormatR16Unorm)
-	FormatRG16Unorm TextureFormat = TextureFormat(driver.GPUFormatRG16Unorm)
+	// 16-bit formats, for data such as heightmaps, lookup tables and flow maps: normalized to [0, 1] in steps of 1/65535, or half floats. The channels they lack sample as 0, and alpha as 1. A device may lack one or support it in some usages only, whatever Features.ExtendedFormats says (Device.SupportsFormat, Device.SupportsFormatUsage): WebGPU and OpenGL ES have the normalized ones on some devices, and WebGPU reads those with textureLoad only. Imported textures, such as the planes of a P010 frame, have FormatR16Unorm and FormatRG16Unorm on every device that imports them.
+	FormatR16Unorm    TextureFormat = TextureFormat(driver.GPUFormatR16Unorm)
+	FormatRG16Unorm   TextureFormat = TextureFormat(driver.GPUFormatRG16Unorm)
+	FormatRGBA16Unorm TextureFormat = TextureFormat(driver.GPUFormatRGBA16Unorm)
+	FormatR16Float    TextureFormat = TextureFormat(driver.GPUFormatR16Float)
+	FormatRG16Float   TextureFormat = TextureFormat(driver.GPUFormatRG16Float)
 
 	// FormatRGB10A2Unorm is a 10-bit-per-channel RGB + 2-bit alpha normalized format used for HDR10 (PQ/HLG) swapchains and render targets.
 	FormatRGB10A2Unorm TextureFormat = TextureFormat(driver.GPUFormatRGB10A2Unorm)
@@ -1029,7 +1038,7 @@ type Features struct {
 	TextureCompressionBC   bool
 	TextureCompressionETC2 bool
 	TextureCompressionASTC bool
-	// ExtendedFormats reports support for FormatBGRA8UnormSRGB, FormatRG11B10Float, FormatR32Float, FormatRGBA32Float and FormatStencil8 in every usage. Where it is false, a device may still support some of them: ask Device.SupportsFormatUsage.
+	// ExtendedFormats reports support for FormatBGRA8UnormSRGB, FormatRG11B10Float, FormatR32Float, FormatRGBA32Float and FormatStencil8 in every usage. Where it is false, a device may still support some of them: ask Device.SupportsFormatUsage, as always for the 16-bit formats such as FormatR16Unorm.
 	ExtendedFormats bool
 	// StencilTest reports support for pipeline stencil testing (DepthStencilState.StencilFront/StencilBack and the stencil read/write masks).
 	StencilTest bool
@@ -1119,6 +1128,8 @@ type AdapterInfo struct {
 	Vendor       string
 	Architecture string
 	Description  string
+	// Software reports that the CPU draws, as in NSGo's own software GPU and in drivers such as Mesa's llvmpipe and lavapipe, WARP and SwiftShader. A browser may not say that it does.
+	Software bool
 }
 
 // GraphicsAPI names the graphics API a Device runs on, as AdapterInfo.API reports it. Its values are stable strings, fit for render manifests and bug reports.
@@ -1149,6 +1160,7 @@ func adapterFromDriver(a driver.GPUAdapterInfo) AdapterInfo {
 		Vendor:       a.Vendor,
 		Architecture: a.Architecture,
 		Description:  a.Description,
+		Software:     a.Software,
 	}
 }
 

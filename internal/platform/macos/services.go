@@ -297,8 +297,8 @@ func (s *surface) pickImages(r driver.PickRequest, id uint32) {
 // answering with the chosen files' paths.
 func (s *surface) pickMedia(r driver.MediaRequest, id uint32) {
 	if s.test != nil && s.test.options.PickMedia != nil {
-		s.test.options.PickMedia(r, func(files []driver.File) {
-			s.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: id, Data: files})
+		s.test.options.PickMedia(r, func(files []driver.File, err error) {
+			s.engine.Dispatch(driver.PickResult(id, files, err))
 		})
 		return
 	}
@@ -308,8 +308,8 @@ func (s *surface) pickMedia(r driver.MediaRequest, id uint32) {
 // pickFiles shows an open panel for the files r offers and answers with their paths.
 func (s *surface) pickFiles(r driver.FilesRequest, id uint32) {
 	if s.test != nil && s.test.options.PickFiles != nil {
-		s.test.options.PickFiles(r, func(files []driver.File) {
-			s.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: id, Data: files})
+		s.test.options.PickFiles(r, func(files []driver.File, err error) {
+			s.engine.Dispatch(driver.PickResult(id, files, err))
 		})
 		return
 	}
@@ -335,8 +335,8 @@ func (s *surface) pickFiles(r driver.FilesRequest, id uint32) {
 // pickDirectories shows an open panel for folders and answers with their paths.
 func (s *surface) pickDirectories(r driver.DirectoriesRequest, id uint32) {
 	if s.test != nil && s.test.options.PickDirectories != nil {
-		s.test.options.PickDirectories(r, func(dirs []driver.Directory) {
-			s.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: id, Data: dirs})
+		s.test.options.PickDirectories(r, func(dirs []driver.Directory, err error) {
+			s.engine.Dispatch(driver.PickResult(id, dirs, err))
 		})
 		return
 	}

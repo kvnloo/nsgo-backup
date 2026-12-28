@@ -17,19 +17,27 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
-type testLinuxGLHost struct {
-	opts headlessOptions
+// testLinuxGLHost is headlessHost, on OpenGL ES alone with forceES.
+type testLinuxGLHost struct{ forceES bool }
+
+func (h testLinuxGLHost) NewGPUHeadless(cfg driver.GPUViewConfig, width, height int, software bool, emit func(*driver.GPUEvent)) (driver.GPUHeadless, error) {
+	return newGPUHeadless(cfg, width, height, emit, headlessOptions{software: software, forceES: h.forceES})
 }
 
-func (h testLinuxGLHost) NewGPUHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent)) (driver.GPUHeadless, error) {
-	return newGPUHeadlessWithOptions(cfg, width, height, emit, h.opts)
+// newAnyGPUHeadless makes a device on the machine's GPU, or on Mesa's software rasterizer where it has none.
+func newAnyGPUHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.GPUEvent), forceES bool) (*headlessGPU, error) {
+	h, err := newGPUHeadless(cfg, width, height, emit, headlessOptions{forceES: forceES})
+	if err != nil {
+		return newGPUHeadless(cfg, width, height, emit, headlessOptions{software: true, forceES: forceES})
+	}
+	return h, nil
 }
 
 func newTestGLRenderer(t *testing.T, width, height int, forceES bool) *gpu.HardwareRenderer {
 	t.Helper()
 	prev := driver.GPUHeadlessHost
-	driver.GPUHeadlessHost = testLinuxGLHost{opts: headlessOptions{allowSoftware: true, forceES: forceES}}
-	r, err := gpu.NewHardwareRenderer(width, height, gpu.FormatUndefined)
+	driver.GPUHeadlessHost = testLinuxGLHost{forceES}
+	r, err := gpu.NewHardwareRendererFromConfig(width, height, gpu.HardwareRendererConfig{Adapter: gpu.AdapterHardwareFirst})
 	driver.GPUHeadlessHost = prev
 	if err != nil {
 		t.Skipf("EGL context unavailable (forceES=%v): %v", forceES, err)

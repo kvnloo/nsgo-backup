@@ -269,8 +269,10 @@ type gstSoundBuffer struct {
 }
 
 type gstMessageHeader struct {
-	_    [64]byte
-	kind uint32
+	_         [64]byte
+	kind      uint32
+	timestamp uint64
+	src       uintptr
 }
 
 // pushSound copies b into a native buffer that appsrc takes ownership of.
@@ -566,7 +568,11 @@ func setCapsFilterMono(filter uintptr, mono bool) {
 	gstMiniObjectUnref(caps)
 }
 
-func newSoundMixer(ended func(uint32, uint32)) *soundMixer {
+// newSoundMixer opens a mixer that plays to the output device, or to the default one with "".
+func newSoundMixer(device string, ended func(uint32, uint32)) *soundMixer {
+	if device != "" {
+		return soundMixerToWithEnded(deviceSink(device), ended)
+	}
 	var output string
 	for _, name := range []string{"autoaudiosink", "pipewiresink", "pulsesink", "alsasink"} {
 		if factory := gstElementFactoryFind(cstr(name)); factory != 0 {

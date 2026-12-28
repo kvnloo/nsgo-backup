@@ -201,6 +201,7 @@ func webTestRunner(ctx context.Context, p *project, dir string) (targetRunner, e
 			srv.Close()
 		},
 		parallel: webTestWorkers(),
+		origin:   origin,
 	}, nil
 }
 

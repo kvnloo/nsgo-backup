@@ -76,7 +76,7 @@ nsgo
 │   │   ├── scrollbar, textselect        Shared scrolling and selection
 │   │   ├── speechd                      speech-dispatcher's protocol, Linux's speaking
 │   │   ├── mp3tag                       Shared fix of the encoder name in an MP3's header, by which decoders trim its delay
-│   │   ├── pcmoutput                    Shared pull-based PCM output loop and timing
+│   │   ├── pcmoutput                    Shared pull-based PCM output loop and timing, and the limit on opening one
 │   │   ├── webpcm                       Shared Web Audio PCM output state of the web and mini games
 │   │   ├── webstorage                   Shared Web Storage (localStorage) backend of the web and HarmonyOS fallback
 │   │   ├── imagedecode, imageload, svgdecode  Shared images and SVG rasterizer
@@ -191,7 +191,7 @@ A line means "imports". `internal/moduletest/layering_test.go` checks the graph 
 - The root starts the dev client (`internal/dev`), which imports `internal/devtools` and `internal/driver` only in dev builds, to write `-trace`'s batches and DevTools' commits, its catalog `internal/dev/locales`, of `core` and `i18n` alone, for its failure overlay's words, and `nsgotest` only in `nsgo dev -automation`'s (`internal/dev/automation.go`, the `nsgodev` and `nsgoautomation` tags), whose agent `nsgotest` and the tool reach through `internal/automation`, which imports nothing of NSGo's; `TestLayering` lists that build too, and `TestMinimalAppLinks` fails a release app that links `testing`, `nsgotest` or the protocol.
 - `audio` imports only `core`, as `mobile` does: `core` does the engine's part, so its sounds and players reach the platform through the batch.
 - `nsgotest` imports `widget` for the timeline and activity values its test backend records, `keyboard` for `StartKeyboard`, and `miniprogram` for `RequestPayment` values its headless payment hook records. `internal/driver` holds the hooks without importing `widget`, `keyboard` or `miniprogram`.
-- `nsgotest` imports `internal/shaderir/` for headless fragment translation checks. The `gpu` package keeps the separate pipeline translation API, and imports `internal/colorspace` to linearize the sRGB pixels `CreateTextureFromImage` converts.
+- `nsgotest` imports `internal/shaderir/` for headless fragment translation checks. It never imports `gpu`, whose presence tells the tool that an app needs shaders, so it names what tests need of its types itself (`nsgotest.GPUFeatures`). The `gpu` package keeps the separate pipeline translation API, and imports `internal/colorspace` to linearize the sRGB pixels `CreateTextureFromImage` converts.
 - `ble` uses `core` for scope ownership, reactive state and permissions, and `internal/driver` for removable cleanup handlers. Its Linux backend reaches BlueZ through D-Bus and TinyGo Bluetooth.
 - `gamepad` imports `core`, `internal/driver` and `internal/platform/objcblock`, reaching GameController on Apple, XInput on Windows, evdev on Linux, `navigator.getGamepads` on the web, and `internal/driver`'s bridge on Android and in `nsgotest`.
 - `i18n` imports only `core`, `internal/cldr` and `internal/icumsg`; `base`'s packages import it for their catalogs, as `mobile/locales` and `ui/chat/locales` do for theirs.

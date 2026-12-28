@@ -69,7 +69,7 @@ core.Image{ResizeMode: core.Contain, SourceFunc: func() core.ImageSource {
 
 ## Compressed textures
 
-`core.ImageSource.Compressed` carries a block-compressed texture (`BC1`, `BC3`, `BC6H` unsigned and signed HDR, `BC7`, `ETC2` RGB8/RGBA8 linear and sRGB, or `ASTC` 4×4 linear and sRGB) with optional mip levels, and `ImageSource.Data` or `URI` also recognizes Khronos KTX 2.0 (`.ktx2`) containers with uncompressed or zlib-compressed payloads:
+`core.ImageSource.Compressed` carries a block-compressed texture (`BC1`, `BC3`, `BC4` and `BC5` for one and two channels, `BC6H` unsigned and signed HDR, `BC7`, `ETC2` RGB8/RGBA8 linear and sRGB, `EAC` R11 and RG11 for one and two channels, or `ASTC` 4×4 linear and sRGB) with optional mip levels, and `ImageSource.Data` or `URI` also recognizes Khronos KTX 2.0 (`.ktx2`) containers with uncompressed or zlib-compressed payloads:
 
 ```go
 atlas := core.ImageSource{
@@ -142,6 +142,15 @@ With `Source.Pixels`, `ui.Image` shows the pixel buffer immediately, without a p
 In a GPU view, `gpu.Device.CreateTextureFromSource(cx, src, desc, done)` decodes an `asset:`, URL, file or `Data` image with the platform's decoder off the frame loop (using `createImageBitmap` on the web so pixels never enter the wasm heap, `CGImageSource` on Apple, `BitmapFactory` on Android, and `imagedecode` on Windows and Linux), uploads it to a 2D texture, and invokes `done` on the engine goroutine. On a [standalone renderer](testing.md#drawings-without-a-window), call the renderer's `WaitIdle` to receive the result.
 
 Set `Format` to `gpu.FormatRGBA8UnormSRGB` for sRGB sampling, `AlphaMode` to `gpu.AlphaPremultiplied` (default) or `gpu.AlphaStraight`, and `GenerateMipmaps: true` for mipmaps. Fetch and decode failures wrap `core.ImageNetwork` and `core.ImageDecode`.
+
+For data of more than 8 bits, such as heightmaps, lookup tables and flow maps, create a texture in `gpu.FormatR16Unorm`, `FormatRG16Unorm`, `FormatRGBA16Unorm`, `FormatR16Float` or `FormatRG16Float` and upload little-endian values with `WriteTexture`. Some WebGL, WebGPU, Android and Vulkan devices lack the `Unorm` ones, and WebGPU reads those with `textureLoad` only, so ask first and fall back to a float format:
+
+```go
+format := gpu.FormatR16Unorm
+if !dev.SupportsFormatUsage(format, gpu.FormatUsageSampled) {
+	format = gpu.FormatR32Float
+}
+```
 
 ## Decode without a view
 

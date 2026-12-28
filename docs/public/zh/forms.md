@@ -31,6 +31,8 @@ ui.Input{
 - `OnContextMenu` 用自定义菜单替代系统的编辑菜单（`ContextMenuEvent.Anchor` 给出所选行或文本框的纵向范围，便于在文字旁而非遮挡文字处弹出菜单）；选区保持原生，`Ref.EditActions` 报告可执行的编辑动作并由 `Ref` 的 `Cut`、`Copy`、`Paste`、`SelectAll`、`Undo`、`Redo` 执行。位于 `ContextMenu` 触发器中的文本框会改为打开该菜单。
 - `Suggest` 配合 `ui.SuggestList`，在 `@` 或其他触发字符后提供补全。
 
+`chat.Composer` 设 `Variant: chat.ComposerInline` 时整个输入框排成一行，草稿只有一行时高 40 点，依次为 `Accessory`、文字、`Trailing` 和发送或停止按钮。草稿增高时按钮留在最后一行旁边，到 `MaxLines` 行（默认十行）后开始滚动。默认的 `chat.ComposerStacked` 把控件放在文字下方单独一行。
+
 ## 焦点与键盘
 
 `Ref.Focus()` 聚焦文本框；`cx.DismissKeyboard()` 收起手机键盘。`OnFocus` 和 `OnBlur` 跟踪焦点。

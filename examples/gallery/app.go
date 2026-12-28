@@ -140,6 +140,7 @@ func init() {
 			}},
 			{"Documents", m.GroupDocuments, []demo{
 				{"Conversation", m.DemoConversation, m.DemoConversationDetail, lucide.MessagesSquare, conversationDemo},
+				{"Composer", m.DemoComposer, m.DemoComposerDetail, lucide.MessageSquareText, cardsDemo(composerPlayground)},
 				{"Editor", m.DemoEditor, m.DemoEditorDetail, lucide.Code, editorDemo},
 				{"RichEditor", m.DemoRichEditor, m.DemoRichEditorDetail, lucide.PencilLine, richEditorDemo},
 				{"DiffView", m.DemoDiffView, m.DemoDiffViewDetail, lucide.FileDiff, diffDemo},

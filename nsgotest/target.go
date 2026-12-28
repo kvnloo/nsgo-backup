@@ -427,7 +427,7 @@ func (a *App) startTarget(view func(cx *core.Scope) core.Node, fn func(app *core
 	})
 	// The first batch can take longer than a step's quiet time to come,
 	// as on Windows, where the window opens first; with windows, the main window's first, which comes once the platform opened it, unless the app's own surface opened none.
-	for deadline := time.Now().Add(settleWait); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(t.a.realTime(settleWait)); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		t.mu.Lock()
 		came := slices.ContainsFunc(t.updates, func(u targetUpdate) bool { return u.batch != nil && (!u.aside || t.main == 0) })
 		t.mu.Unlock()
@@ -459,41 +459,56 @@ func (a *App) targetOptions(t *target) testhost.Options {
 			done(files)
 		})
 	}
-	pickFiles := func(r driver.FilesRequest, done func([]driver.File)) {
+	pickFiles := func(r driver.FilesRequest, done func([]driver.File, error)) {
 		a.PostTest(func() {
+			if a.pickErr != nil {
+				done(nil, a.pickErr)
+				return
+			}
 			var files []driver.File
 			if a.PickFiles != nil {
 				files = a.PickFiles(filePick(r))
 			}
-			done(files)
+			done(files, nil)
 		})
 	}
-	pickMedia := func(r driver.MediaRequest, done func([]driver.File)) {
+	pickMedia := func(r driver.MediaRequest, done func([]driver.File, error)) {
 		a.PostTest(func() {
+			if a.pickErr != nil {
+				done(nil, a.pickErr)
+				return
+			}
 			var files []driver.File
 			if a.PickMedia != nil {
 				files = a.PickMedia(mediaPick(r))
 			}
-			done(files)
+			done(files, nil)
 		})
 	}
-	pickDirectories := func(r driver.DirectoriesRequest, done func([]driver.Directory)) {
+	pickDirectories := func(r driver.DirectoriesRequest, done func([]driver.Directory, error)) {
 		a.PostTest(func() {
+			if a.pickErr != nil {
+				done(nil, a.pickErr)
+				return
+			}
 			var dirs []driver.Directory
 			if a.PickDirectories != nil {
 				dirs = a.PickDirectories(directoryPick(r))
 			}
 			a.recordPersistedDirectories(r, dirs)
-			done(dirs)
+			done(dirs, nil)
 		})
 	}
-	saveFile := func(r driver.SaveRequest, done func(string)) {
+	saveFile := func(r driver.SaveRequest, done func(string, error)) {
 		a.PostTest(func() {
-			if a.SaveFile == nil {
-				done("")
-				return
+			switch {
+			case a.pickErr != nil:
+				done("", a.pickErr)
+			case a.SaveFile == nil:
+				done("", nil)
+			default:
+				done(a.SaveFile(fileSave(r)), nil)
 			}
-			done(a.SaveFile(fileSave(r)))
 		})
 	}
 	// The test sets TakePhoto after Start, so the answer reads it as each request comes, on the test's goroutine; without one the user cancels, as headless.
@@ -769,7 +784,7 @@ func (t *target) sync(deadline time.Time) bool {
 
 // settle waits for the engine to commit, then for no non-progress batch or finite animation for quietFor, settleWait at most, applying what came.
 func (t *target) settle() {
-	t.settleUntil(time.Now().Add(settleWait))
+	t.settleUntil(time.Now().Add(t.a.realTime(settleWait)))
 }
 
 func (t *target) settleUntil(deadline time.Time) {
@@ -955,7 +970,7 @@ func (t *target) pixelRatio() float32 {
 	select {
 	case r := <-ratio:
 		return r
-	case <-time.After(10 * time.Second):
+	case <-time.After(t.a.realTime(10 * time.Second)):
 		t.a.failf("nsgotest: the engine did not report its pixel ratio")
 		return 0
 	}
@@ -1278,7 +1293,7 @@ func (t *target) endPending() {
 		return
 	}
 	t.runPosts()
-	if !t.sync(time.Now().Add(settleWait)) {
+	if !t.sync(time.Now().Add(t.a.realTime(settleWait))) {
 		return
 	}
 	t.drain()
@@ -1840,7 +1855,7 @@ func (t *target) fling(v *View, d driver.Points) bool {
 	}
 	const flingStep driver.Points = 40 // ~2,500 pt/s at 16 ms touch cadence
 	t.check(s.Swipe([]driver.Point{from, to}, flingStep))
-	t.sync(time.Now().Add(settleWait))
+	t.sync(time.Now().Add(t.a.realTime(settleWait)))
 	t.drain()
 	return true
 }
