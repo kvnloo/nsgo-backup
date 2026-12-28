@@ -195,6 +195,10 @@ func (in *touchInput) begin(f *fingerDown, ev driver.Event) {
 				return
 			}
 			p.longed = true
+			if v.viewProps().TouchResponder {
+				// A view that may claim the touch as it moves on, as a text's sweep does, has it from here: its claim comes from the engine after the move, by when a scroll view may have taken the finger.
+				in.blocking = v.id
+			}
 			in.report(p, driver.EventLongPress)
 		})
 	}
@@ -240,6 +244,10 @@ func (in *touchInput) moved(t driver.Touch) {
 func (in *touchInput) end(t driver.Touch, phase driver.GesturePhase) {
 	in.down = slices.DeleteFunc(in.down, func(f *fingerDown) bool { return f.touch.ID == t.ID })
 	in.lifted, in.tapped = in.now(), true
+	if len(in.down) == 0 {
+		// No responder outlives its touches, nor does what a long press kept for one that never claimed.
+		in.blocking = 0
+	}
 	if in.pull != nil && in.pull.finger == t.ID {
 		in.pull = nil
 	}

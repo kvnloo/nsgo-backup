@@ -4964,6 +4964,27 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** Node ID of the touch responder currently blocking native scroll views and enclosing pans (ITEM_BLOCK_NATIVE). */
     private int blockNativeId;
 
+    /** Keeps the scroll views and pans around n, the touch responder, from taking the touch, or lets the pans again with null. */
+    private void blockNative(Node n) {
+        blockNativeId = n != null ? n.id : 0;
+        if (n == null) return;
+        gestures.blockBy(n.id);
+        if (n.view.getParent() != null) {
+            blockingNative = true;
+            n.view.getParent().requestDisallowInterceptTouchEvent(true);
+            blockingNative = false;
+        }
+    }
+
+    /**
+     * Reports a long press of n. One that may claim the touch as it moves on, as a text's sweep does, has it
+     * from here: its claim comes from the engine after the move, by when a scroll view may have taken that move.
+     */
+    private void longPressed(Node n, int index) {
+        if (n.touchResponder && (n.touching || n == scrollPressTarget)) blockNative(n);
+        pressed(n, Protocol.EVENT_LONG_PRESS, index);
+    }
+
     /**
      * Reports the fingers of e as EventTouch while a node listens: each as
      * "id x y changed" in points in this view, joined by ";", with the
@@ -6377,15 +6398,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
             case Protocol.ITEM_BLOCK_NATIVE:
                 // The touch responder stops the scroll views and enclosing pans around it.
-                blockNativeId = n != null ? n.id : 0;
-                if (n != null) {
-                    gestures.blockBy(n.id);
-                    if (n.view.getParent() != null) {
-                        blockingNative = true;
-                        n.view.getParent().requestDisallowInterceptTouchEvent(true);
-                        blockingNative = false;
-                    }
-                }
+                blockNative(n);
                 break;
             case Protocol.ITEM_KEYMAP: {
                 int count = in.readInt();
@@ -10142,7 +10155,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 return true;
             }
             lastPressID = 0;
-            pressed(n, Protocol.EVENT_LONG_PRESS, pressedIndex(v));
+            longPressed(n, pressedIndex(v));
             pressDone(n);
             return true;
         } : null);
@@ -10171,7 +10184,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         n.longTimer = null;
                         n.longFired = true;
                         lastPressID = 0;
-                        pressed(n, Protocol.EVENT_LONG_PRESS, pressedIndex(v));
+                        longPressed(n, pressedIndex(v));
                     };
                     v.postDelayed(n.longTimer, n.delayLongPress);
                 }
@@ -12355,7 +12368,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     if (scrollPressTarget != target) return;
                     scrollPressLongFired = true;
                     lastPressID = 0;
-                    pressed(target, Protocol.EVENT_LONG_PRESS, 0);
+                    longPressed(target, 0);
                 };
                 postDelayed(scrollPressLongTimer, delay);
             }

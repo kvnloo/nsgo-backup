@@ -446,3 +446,38 @@ func TestPressFollowsTransitioningClipPath(t *testing.T) {
 	r.wantTap(45, 50, 1)
 	r.wantTap(10, 50, 2)
 }
+
+// TestLongPressKeepsTheTouchOfAResponder starts the scroll view on the first move after a long press, before the engine can answer with a claim: a view that claims touches keeps the finger, one that claims none loses it, and so does either without a long press.
+func TestLongPressKeepsTheTouchOfAResponder(t *testing.T) {
+	r := newRig(t, slices.Concat(box(1, 0, driver.KindView, 0, 0, 400, 800, 0), box(2, 1, driver.KindScroll, 0, 0, 400, 800, 0),
+		scrollItems(2, 2000, driver.ScrollConfig{}), box(3, 2, driver.KindView, 0, 0, 400, 400, pressEvents|1<<driver.EventTouch),
+		[]driver.MountItem{{Kind: driver.ItemViewProps, ID: 3, ViewProps: &driver.ViewProps{TouchResponder: true}}},
+		box(4, 2, driver.KindView, 0, 400, 400, 400, pressEvents|1<<driver.EventTouch))...)
+	for _, c := range []struct {
+		name  string
+		y     driver.Points
+		hold  time.Duration
+		keeps bool
+	}{{"responder held", 200, longPressDelay, true}, {"responder swept", 200, 0, false}, {"plain held", 600, longPressDelay, false}} {
+		r.events = nil
+		r.finger(0, driver.GestureBegan, 100, c.y)
+		r.wait(c.hold)
+		r.finger(0, driver.GestureChanged, 100, c.y-60)
+		r.in.dragged(2)
+		r.finger(0, driver.GestureChanged, 100, c.y-120)
+		r.finger(0, driver.GestureEnded, 100, c.y-120)
+		var phases []driver.GesturePhase
+		for _, ev := range r.events {
+			if ev.Kind == driver.EventTouch {
+				phases = append(phases, ev.Phase)
+			}
+		}
+		if keeps := !slices.Contains(phases, driver.GestureCancelled); keeps != c.keeps {
+			t.Errorf("%s: touch phases %v, kept %v, want %v", c.name, phases, keeps, c.keeps)
+		}
+		if r.in.blocking != 0 {
+			t.Errorf("%s: %d still blocks the scroll views after the finger lifted", c.name, r.in.blocking)
+		}
+		r.wait(time.Second)
+	}
+}
