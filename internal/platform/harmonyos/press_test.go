@@ -43,6 +43,11 @@ func newRig(t *testing.T, items ...driver.MountItem) *rig {
 }
 
 func (r *rig) apply(items ...driver.MountItem) {
+	for _, it := range items {
+		if it.Kind == driver.ItemDelete {
+			r.in.forget(it.ID) // as the mounter does
+		}
+	}
 	r.in.scene.applyBatch(&driver.MountBatch{Root: 1, Items: items})
 }
 
@@ -314,6 +319,35 @@ func TestPressInScrollViews(t *testing.T) {
 	r.wantTap(100, 640, 3)
 }
 
+// TestFingerStoppingAGlideIsTheScrollViews lands a finger on a list that glides: the views hear it cancelled at once and nothing after, while it still pulls the list to refresh and the next finger is theirs.
+func TestFingerStoppingAGlideIsTheScrollViews(t *testing.T) {
+	r := newRig(t, slices.Concat(box(1, 0, driver.KindView, 0, 0, 400, 800, 0), box(2, 1, driver.KindScroll, 0, 0, 400, 800, 0),
+		scrollItems(2, 2000, driver.ScrollConfig{Refreshable: true}), box(3, 2, driver.KindView, 0, 0, 400, 400, pressEvents|1<<driver.EventTouch))...)
+	for _, glides := range []bool{true, false} {
+		r.events, r.refreshed = nil, nil
+		if glides {
+			r.in.glides(2, true)
+		}
+		r.finger(0, driver.GestureBegan, 100, 100)
+		r.finger(0, driver.GestureChanged, 100, 300)
+		r.finger(0, driver.GestureEnded, 100, 300)
+		var phases []driver.GesturePhase
+		for _, ev := range r.events {
+			if ev.Kind == driver.EventTouch {
+				phases = append(phases, ev.Phase)
+			}
+		}
+		want := []driver.GesturePhase{driver.GestureBegan, driver.GestureCancelled}
+		if !glides {
+			want = []driver.GesturePhase{driver.GestureBegan, driver.GestureChanged, driver.GestureEnded}
+		}
+		if !slices.Equal(phases, want) || !slices.Equal(r.refreshed, []driver.NodeID{2}) {
+			t.Errorf("gliding %v: touch phases %v, want %v; refreshed %v", glides, phases, want, r.refreshed)
+		}
+		r.wait(time.Second)
+	}
+}
+
 // TestPressRespectsClipAncestor presses beside a clipped container, where a child of its spilling past it takes nothing.
 func TestPressRespectsClipAncestor(t *testing.T) {
 	r := newRig(t, slices.Concat(box(1, 0, driver.KindView, 0, 0, 400, 400, 0), box(5, 1, driver.KindView, 0, 120, 300, 40, pressEvents),
@@ -482,7 +516,7 @@ func TestLongPressKeepsTheTouchOfAResponder(t *testing.T) {
 	}
 }
 
-// TestHoldKeepsTheTouchOfAResponder rests a finger on a button in a view that asks for a hold, which holds a list of its own: the scroll views around leave the touch to it, the list inside does not, and the button keeps its press.
+// TestHoldKeepsTheTouchOfAResponder rests a finger on a button in a view that asks for a hold, which holds a list of its own: the scroll views around and the list inside leave the touch to it, and the button keeps its press.
 func TestHoldKeepsTheTouchOfAResponder(t *testing.T) {
 	const delay = 300 * time.Millisecond
 	r := newRig(t, slices.Concat(box(1, 0, driver.KindView, 0, 0, 400, 800, 0), box(2, 1, driver.KindScroll, 0, 0, 400, 800, 0),
@@ -506,7 +540,8 @@ func TestHoldKeepsTheTouchOfAResponder(t *testing.T) {
 		{name: "a second finger", y: 50, hold: delay, scroll: 2, second: true},
 		{name: "a pen", y: 50, hold: delay, pointer: driver.PointerPen, scroll: 2},
 		{name: "a glide stopped", y: 50, hold: delay, scroll: 2, glides: true},
-		{name: "the list inside", y: 250, hold: delay, scroll: 5},
+		{name: "the list inside", y: 250, hold: delay, scroll: 5, keeps: true},
+		{name: "the list inside, not held", y: 250, hold: delay - time.Millisecond, scroll: 5},
 	} {
 		r.events = nil
 		r.fingers = append(r.fingers, driver.Touch{Pointer: c.pointer})
@@ -528,7 +563,7 @@ func TestHoldKeepsTheTouchOfAResponder(t *testing.T) {
 			r.finger(1, driver.GestureEnded, 200, c.y)
 		}
 		r.finger(0, driver.GestureEnded, 100, c.y+c.tremble)
-		if r.in.held != nil || len(r.in.holds) != 0 {
+		if r.in.blocking != 0 || len(r.in.holds) != 0 {
 			t.Errorf("%s: still held after the finger lifted", c.name)
 		}
 		r.wait(time.Second)
@@ -538,7 +573,7 @@ func TestHoldKeepsTheTouchOfAResponder(t *testing.T) {
 	r.finger(0, driver.GestureBegan, 100, 50)
 	r.wait(delay)
 	r.apply(driver.MountItem{Kind: driver.ItemRemove, ID: 4}, driver.MountItem{Kind: driver.ItemDelete, ID: 4})
-	if !r.in.keeps(2) {
+	if r.in.blocking != 3 {
 		t.Error("removing a view inside the held one let the touch go")
 	}
 	r.finger(0, driver.GestureEnded, 100, 50)
@@ -559,7 +594,7 @@ func TestHoldKeepsTheTouchOfAResponder(t *testing.T) {
 		if removedFirst {
 			r.wait(delay)
 		}
-		if r.in.keeps(2) {
+		if r.in.blocking != 0 {
 			t.Errorf("a view removed while held keeps the touch from the scroll view, removed first %v", removedFirst)
 		}
 		r.finger(0, driver.GestureEnded, 100, 150)

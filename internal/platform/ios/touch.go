@@ -29,7 +29,6 @@ type fingers struct {
 	next         int
 	touching     bool
 	blockView    *view // the touch responder blocking native scroll views, pans and sheet dismissal
-	held         bool  // blockView keeps a held touch and claimed none: the pans inside it go on
 	hold         int   // counts the holds waited for, so that a stale one does nothing
 	holdFrom     driver.Point
 	blocked      []objc.ID // the pan recognizers the responder disabled
@@ -168,7 +167,11 @@ func (s *surface) touched(root objc.ID, phase driver.GesturePhase, touches, even
 			Time: time.Duration(at * float64(time.Second))}
 		s.captureTouches(&ev, coordRoot)
 		s.engine.Dispatch(ev)
-		s.holdTouches(&ev)
+		if phase == driver.GestureBegan && len(f.down) == 1 && s.brakes(&ev) {
+			s.touchesTaken()
+		} else {
+			s.holdTouches(&ev)
+		}
 	}
 	if phase == driver.GestureEnded || phase == driver.GestureCancelled {
 		for _, t := range changed {
@@ -186,7 +189,24 @@ func (s *surface) touched(root objc.ID, phase driver.GesturePhase, touches, even
 	}
 }
 
-// touchesTaken cancels the touches a scroll view started dragging with.
+// brakes reports whether the finger of ev landed in a scroll view that glides, which stops it and has the finger from the start, as when it begins to drag. UIKit says it decelerates until then.
+func (s *surface) brakes(ev *driver.Event) bool {
+	if ev.TouchGeometry == nil {
+		return false
+	}
+	leaf := s.views[ev.TouchGeometry.Targets[ev.Touches[0].ID]]
+	if leaf == nil {
+		return false
+	}
+	for n := leaf.native; n != 0; n = n.Send(selSuperview) {
+		if v := views[n]; v != nil && v.sc != nil && (objc.Send[bool](n, sel("isDecelerating")) || s.handoffGlide == v.id) {
+			return true
+		}
+	}
+	return false
+}
+
+// touchesTaken cancels the touches a scroll view has, as it started dragging with them or they stopped its glide.
 func (s *surface) touchesTaken() {
 	f := &s.fingers
 	if !f.touching || len(f.blocked) > 0 || f.blockedSheet != nil || len(f.down) == 0 {
@@ -278,7 +298,7 @@ func (s *surface) unblockSheet() {
 	}
 }
 
-// holdTouches waits, as a lone finger goes down, for it to rest on each view around it that keeps a held touch (driver.ViewProps.HoldDelay), and gives up as it moves, lifts or is joined. It is no press, so what the finger is on keeps its own.
+// holdTouches waits, as a lone finger goes down, for it to rest on each view around it that takes a held touch (driver.ViewProps.HoldDelay), and gives up as it moves, lifts or is joined. It is no press, so what the finger is on keeps its own.
 func (s *surface) holdTouches(ev *driver.Event) {
 	f := &s.fingers
 	first := ev.Touches[0]
@@ -303,8 +323,12 @@ func (s *surface) holdTouches(ev *driver.Event) {
 		if delay := v.viewProps().HoldDelay(); delay > 0 {
 			time.AfterFunc(delay, func() {
 				apple.OnMain(func() {
-					if f.hold == seq && !s.closed && !s.ending && s.views[v.id] == v && (f.blockView == nil || f.held && v.inside(f.blockView)) {
-						s.block(v, true)
+					if f.hold == seq && !s.closed && !s.ending && s.views[v.id] == v && (f.blockView == nil || v.inside(f.blockView)) {
+						from := v.native
+						if s.views[leaf.id] == leaf {
+							from = leaf.native
+						}
+						s.block(v, from)
 					}
 				})
 			})
@@ -319,19 +343,23 @@ func (v *view) inside(o *view) bool {
 
 // keepsFrom reports whether the view that has the touch keeps it from v's pan.
 func (f *fingers) keepsFrom(v *view) bool {
-	bv := f.blockView
-	return bv != nil && bv != v && !(f.held && v.inside(bv))
+	return f.blockView != nil && f.blockView != v
 }
 
 // blockNative disables the pans of the scroll views, ancestor pan recognizers
 // and enclosing sheet swipe dismissal around v, the touch responder, or
 // enables them again with nil.
-func (s *surface) blockNative(v *view) { s.block(v, false) }
+func (s *surface) blockNative(v *view) {
+	if v == nil {
+		s.block(nil, 0)
+	} else if s.fingers.blockView != v { // one that held the finger has it already
+		s.block(v, v.native)
+	}
+}
 
-// block is blockNative; held is for a view a finger only rests on, whose own children keep their pans.
-func (s *surface) block(v *view, held bool) {
+// block is blockNative; from is the native view the finger is on, in v, whose scroll views up to v are stopped too, or v's own.
+func (s *surface) block(v *view, from objc.ID) {
 	f := &s.fingers
-	f.held = held && v != nil
 	for _, pan := range f.blocked {
 		pan.Send(sel("setEnabled:"), true)
 		pan.Send(selRelease)
@@ -357,6 +385,12 @@ func (s *surface) block(v *view, held bool) {
 		}
 		pan.Send(sel("setEnabled:"), false)
 		f.blocked = append(f.blocked, pan.Send(sel("retain")))
+	}
+	for n := from; n != 0 && n != v.native; n = n.Send(selSuperview) {
+		// Not a text view's own, which selects its text.
+		if in := views[n]; in != nil && in.sc != nil {
+			disablePan(n.Send(sel("panGestureRecognizer")))
+		}
 	}
 	for n := v.native.Send(selSuperview); n != 0; n = n.Send(selSuperview) {
 		if objc.Send[bool](n, sel("isKindOfClass:"), apple.Class("UIScrollView")) {

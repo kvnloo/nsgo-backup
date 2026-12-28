@@ -4969,10 +4969,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         blockNativeId = n != null ? n.id : 0;
         if (n == null) return;
         gestures.blockBy(n.id);
-        blockAround(n);
-    }
-
-    private void blockAround(Node n) {
         if (n.view.getParent() != null) {
             blockingNative = true;
             n.view.getParent().requestDisallowInterceptTouchEvent(true);
@@ -4988,16 +4984,26 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /**
      * Waits for the finger to rest on n, a touch responder with a delay of its own (driver.ViewProps.HoldDelay),
-     * then keeps the scroll views and pans around it from the touch. It is no press, so what the finger is on in
-     * n keeps its own, and a responder that has the touch by then is left alone.
+     * then gives it the touch, from the scroll views between it and leaf, which the finger is on, as well as from
+     * those and the pans around it. It is no press, so what the finger is on keeps its own, and a responder that
+     * has the touch by then keeps it from the views around it.
      */
-    private void hold(Node n) {
+    private void hold(Node n, Node leaf) {
         if (!n.touchResponder || n.disabled || n.delayLongPress <= 0) return;
         Runnable hold = () -> {
-            if (touching && blockNativeId == 0) blockAround(n);
+            if (!touching || nodes.get(n.id) != n || blockNativeId != 0 && !inside(n, blockNativeId)) return;
+            blockNative(n);
+            for (Node in = leaf; in != null && in != n; in = in.up) {
+                if (in.scroller instanceof Scrolling.Scroller) ((Scrolling.Scroller) in.scroller).leave();
+            }
         };
         holds.add(hold);
         postDelayed(hold, n.delayLongPress);
+    }
+
+    private static boolean inside(Node n, int id) {
+        while (n != null && n.id != id) n = n.up;
+        return n != null;
     }
 
     private void cancelHolds() {
@@ -5082,15 +5088,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (phase == 1) {
             for (int i = 0; i < e.getPointerCount(); i++) {
                 if (changed >= 0 && changed != i) continue;
-                Node n = touchHit(this, e.getX(i), e.getY(i));
-                boolean braked = false;
+                Node leaf = touchHit(this, e.getX(i), e.getY(i)), n = leaf;
                 targets.append("\nt ").append(e.getPointerId(i)).append(' ').append(n == null ? 0 : n.id);
                 for (; n != null; n = n.up) {
                     if (n.has(Protocol.EVENT_TOUCH)) touchViews.add(n);
                     if (action == MotionEvent.ACTION_DOWN && e.getToolType(i) != MotionEvent.TOOL_TYPE_STYLUS
                             && e.getToolType(i) != MotionEvent.TOOL_TYPE_ERASER && e.getToolType(i) != MotionEvent.TOOL_TYPE_MOUSE) {
-                        hold(n);
-                        braked |= n.scroller != null && Scrolling.moving(n.scroller);
+                        hold(n, leaf);
                     }
                     if (action == MotionEvent.ACTION_DOWN && pendingViewDrag == null && n.has(Protocol.EVENT_VIEW_DRAG)) {
                         pendingViewDrag = n;
@@ -5099,8 +5103,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         postDelayed(liftViewDrag, ViewConfiguration.getLongPressTimeout());
                     }
                 }
-                // A finger that brakes a glide is the scroll view's, so it holds nothing.
-                if (braked) cancelHolds();
             }
         }
         event(Protocol.EVENT_TOUCH, 0, 0, 0, 0, "", 0, 0, 0, phase, 0, 0, 0, null, e.getEventTime(), 0, false,
@@ -12290,6 +12292,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             @Override
             public boolean boxNone() {
                 return n.pointerEvents == Protocol.POINTER_EVENTS_BOX_NONE;
+            }
+
+            @Override
+            public void braked() {
+                touchesTaken();
             }
 
             @Override
