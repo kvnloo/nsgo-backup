@@ -817,11 +817,12 @@ func followPointer() {
 		if p.owner == 0 {
 			continue
 		}
-		loc := objc.Send[apple.CGPoint](p.owner, sel("convertPointFromScreen:"), screen)
+		at := screen
 		if p.s.testPointer != nil {
 			// A test's pointer, which its events carry.
-			loc = *p.s.testPointer
+			at = *p.s.testPointer
 		}
+		loc := objc.Send[apple.CGPoint](p.owner, sel("convertPointFromScreen:"), at)
 		takes := p.takesPointer(loc)
 		if objc.Send[bool](p.panel, sel("ignoresMouseEvents")) == takes {
 			p.panel.Send(sel("setIgnoresMouseEvents:"), !takes)

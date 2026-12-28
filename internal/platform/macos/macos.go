@@ -516,7 +516,7 @@ type surface struct {
 	repick    bool
 	repicking bool
 	repickAt  time.Duration
-	// testPointer is the isolated test host's pointer in window coordinates. Posted NSEvents do not move the physical mouse queried by AppKit.
+	// testPointer is the isolated test host's pointer in screen coordinates, so a window that moves or resizes leaves it in place as it does the system's (setTestPointer, windowMouseLocation). Posted NSEvents do not move the physical mouse queried by AppKit.
 	testPointer *apple.CGPoint
 	// test is what a test host opened the app with, set on its own surface and the windows and panels it opens; nil outside a test.
 	test *testWindow
@@ -5253,9 +5253,15 @@ func (s *surface) pickHere() {
 
 func (s *surface) windowMouseLocation() apple.CGPoint {
 	if s.testPointer != nil {
-		return *s.testPointer
+		return objc.Send[apple.CGPoint](s.window, sel("convertPointFromScreen:"), *s.testPointer)
 	}
 	return objc.Send[apple.CGPoint](s.window, sel("mouseLocationOutsideOfEventStream"))
+}
+
+// setTestPointer gives the surface a pointer of a test's own at at, a point of its window.
+func (s *surface) setTestPointer(at apple.CGPoint) {
+	p := objc.Send[apple.CGPoint](s.window, sel("convertPointToScreen:"), at)
+	s.testPointer = &p
 }
 
 var windowNumberAtPoint = func(point apple.CGPoint, below int) int {

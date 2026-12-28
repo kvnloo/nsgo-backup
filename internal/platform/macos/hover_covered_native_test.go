@@ -78,7 +78,7 @@ func TestPickChecksWindowOcclusionAndOwnership(t *testing.T) {
 		on := toWin(60, 100)
 		off := toWin(220, 100)
 		outside := toWin(400, 100)
-		s.testPointer = &on
+		s.setTestPointer(on)
 
 		winNum := objc.Send[int](window, sel("windowNumber"))
 		var front int
@@ -207,7 +207,7 @@ func TestPickChecksWindowOcclusionAndOwnership(t *testing.T) {
 		// 7. Pointer outside the window (hit == 0) does not query WindowServer.
 		front = winNum + 9999
 		calls = 0
-		s.testPointer = &outside
+		s.setTestPointer(outside)
 		s.pickHere()
 		if box.over || calls != 0 {
 			t.Fatalf("out-of-bounds pickHere: over=%t calls=%d, want false 0", box.over, calls)
@@ -223,7 +223,7 @@ func TestPickChecksWindowOcclusionAndOwnership(t *testing.T) {
 		// 9. Scripted test host (s.test != nil) skips WindowServer lookup.
 		s.pick(off, true, true)
 		s.test = &testWindow{}
-		s.testPointer = &on
+		s.setTestPointer(on)
 		calls = 0
 		s.pickHere()
 		if !box.over || calls != 0 {
@@ -620,7 +620,7 @@ func runCoveredHoverTargetProcess(t *testing.T) {
 			winA = objc.Send[int](surf.window, sel("windowNumber"))
 
 			pointerWinLoc = objc.Send[apple.CGPoint](surf.native, sel("convertPoint:toView:"), apple.CGPoint{X: 225, Y: 100}, objc.ID(0))
-			surf.testPointer = &pointerWinLoc
+			surf.setTestPointer(pointerWinLoc)
 			mouseScreen = objc.Send[apple.CGPoint](surf.window, sel("convertPointToScreen:"), pointerWinLoc)
 			leftLocal := objc.Send[apple.CGPoint](surf.native, sel("convertPoint:toView:"), apple.CGPoint{X: 75, Y: 100}, objc.ID(0))
 			leftCenterPt = objc.Send[apple.CGPoint](surf.window, sel("convertPointToScreen:"), leftLocal)
