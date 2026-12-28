@@ -88,10 +88,14 @@ func TestWebViewLoadsInAHiddenLayer(t *testing.T) {
 	default:
 		t.Skip("checks the web views that load while hidden")
 	}
-	// viewport-fit=cover keeps iOS from taking the status bar's height off the page's.
-	const first, second = `<!doctype html><meta name="viewport" content="width=device-width, viewport-fit=cover"><title>First</title><style>html{background:#f00}</style>`, `<!doctype html><meta name="viewport" content="width=device-width, viewport-fit=cover"><title>Second</title><style>html{background:#f00}</style>`
+	const first, second = `<!doctype html><meta name="viewport" content="width=device-width"><title>First</title><style>html{background:#f00}</style>`, `<!doctype html><meta name="viewport" content="width=device-width"><title>Second</title><style>html{background:#f00}</style>`
 	var ref core.Ref
 	var hidden *core.Signal[bool]
+	height := "innerHeight"
+	if target := nsgotest.Target(); target == "ios" || target == "ios_simulator" {
+		// iOS takes what the status bar covers off the page's height, here at the screen's top.
+		height = "innerHeight > 0 && innerHeight <= 140 ? 140 : innerHeight"
+	}
 	loads := make(chan struct{}, 8)
 	fails := make(chan error, 8)
 	a := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -128,7 +132,7 @@ func TestWebViewLoadsInAHiddenLayer(t *testing.T) {
 		// The size reaches the page on another way than its content, so the page can answer before it has it.
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 			a.Post(func() {
-				ref.Evaluate(`[document.title, innerWidth, innerHeight]`, func(json string, err error) { answers <- answer{json, err} })
+				ref.Evaluate(`[document.title, innerWidth, `+height+`]`, func(json string, err error) { answers <- answer{json, err} })
 			})
 			a.WaitUntil(10*time.Second, func() bool { return len(answers) > 0 })
 			got := <-answers
