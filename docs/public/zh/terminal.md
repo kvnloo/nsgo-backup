@@ -26,6 +26,7 @@ return terminal.View{
 - 手机和浏览器通过 `Options.Conn` 连接远程程序，它是一个 `io.ReadWriteCloser`，比如 WebSocket 适配器。
 - 浏览器版本以 WebAssembly 内嵌 libghostty-vt，不需要安装任何东西。
 - `Options.OnOutput` 在终端锁外接收每批原始输出字节的副本（可用于解析自定义 OSC 序列），`Options.OnDir` 在 shell 通过 OSC 7 报告工作目录变化时触发。
+- `Options.OnProgress` 在终端锁外接收 OSC 9;4 进度报告：`ProgressSet`、`ProgressRemove`、`ProgressError`、`ProgressIndeterminate` 或 `ProgressPaused`，程序未给出百分比时为 `-1`。`Options.OnProgramStatus` 接收 OSC 7501 程序状态报告（`ProgramStatus` 包含状态、类型、可选进度、ID、应用、标题和解码后的消息），终端无论是否设置它都会应答 OSC 7501 支持查询。`Options.OnReset` 在完整重置（`ESC c`）后触发，此时已先报告进度移除和程序状态清除。
 - `Terminal.AltScreen`、`Terminal.Modes`（活动屏幕、括号粘贴、光标/小键盘模式、鼠标跟踪、同步输出、焦点事件、modifyOtherKeys 和 Kitty 键盘标志）、`Terminal.VT`（包含屏幕、回滚区和模式的 VT/ANSI 快照）以及 `Terminal.Reset` 可在不停止程序的情况下检查和重置会话。
 
 ## 外观与网格尺寸

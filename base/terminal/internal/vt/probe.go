@@ -178,9 +178,6 @@ func (t *Terminal) writeVT(p []byte) {
 			t.resetMouseShape()
 			t.pic = picture{next: t.pic.next}
 			t.resetMargins()
-			if t.effects.Reset != nil {
-				t.effects.Reset()
-			}
 		case scanPicture:
 			t.vtWrite(p[flushed : i+1])
 			flushed = i + 1

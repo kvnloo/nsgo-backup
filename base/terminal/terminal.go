@@ -81,6 +81,18 @@ type Options struct {
 	// OnCommandMark runs on a goroutine of the terminal when the shell reports
 	// an OSC 133 prompt or command boundary (A, B, C, or D).
 	OnCommandMark func(mark CommandMark)
+	// OnProgress runs on a goroutine of the terminal when the program reports
+	// progress (OSC 9;4), outside the terminal's lock. progress is -1 when
+	// the report carries no percentage.
+	OnProgress func(state ProgressState, progress int)
+	// OnProgramStatus runs on a goroutine of the terminal when the program
+	// reports its status (OSC 7501), outside the terminal's lock. The
+	// terminal answers OSC 7501 support queries whether or not this is set.
+	OnProgramStatus func(status ProgramStatus)
+	// OnReset runs on a goroutine of the terminal after the program performs
+	// a full reset (RIS, ESC c), outside the terminal's lock. The title and
+	// directory are cleared when it runs.
+	OnReset func()
 }
 
 // Modes is a snapshot of a terminal's active protocol and screen modes.
@@ -188,7 +200,25 @@ type events struct {
 	notifications []notification
 	clipboard     []func()
 	marks         []CommandMark
+	reports       []report
 }
+
+// report is an OSC 9;4 progress report, OSC 7501 program status report or
+// full reset, in the order the library emitted them.
+type report struct {
+	kind     reportKind
+	progress ProgressState
+	amount   int
+	status   ProgramStatus
+}
+
+type reportKind uint8
+
+const (
+	reportProgress reportKind = iota
+	reportProgramStatus
+	reportReset
+)
 
 var load struct {
 	once sync.Once
@@ -250,9 +280,26 @@ func New(opts Options) (*Terminal, error) {
 		Notify: func(title, body string) {
 			t.events.notifications = append(t.events.notifications, notification{title: title, body: body})
 		},
+		Progress: func(state, progress int) {
+			t.events.reports = append(t.events.reports, report{kind: reportProgress, progress: ProgressState(state), amount: progress})
+		},
+		ProgramStatus: func(status vt.ProgramStatus) {
+			t.events.reports = append(t.events.reports, report{kind: reportProgramStatus, status: ProgramStatus{
+				State:    ProgramStatusState(status.State),
+				Kind:     ProgramStatusKind(status.Kind),
+				Progress: status.Progress,
+				ID:       status.ID,
+				App:      status.App,
+				Title:    status.Title,
+				Message:  status.Message,
+			}})
+		},
+		Reset: func() {
+			t.clearMarks()
+			t.events.reports = append(t.events.reports, report{kind: reportReset})
+		},
 		SemanticPrompt: t.handleSemanticPrompt,
 		MoveRows:       t.moveRows,
-		Reset:          t.clearMarks,
 	})
 	if err != nil {
 		return nil, err
@@ -489,6 +536,14 @@ func (t *Terminal) write(p []byte) {
 				dir, dirChanged = d, true
 			}
 		}
+		for _, r := range ev.reports {
+			if r.kind == reportReset {
+				// The library does not report the cleared directory, so
+				// resynchronize it for the next report.
+				t.lastDir = fileURLPath(t.term.Pwd())
+				break
+			}
+		}
 	}
 	t.mu.Unlock()
 	if len(p) > 0 && t.opts.OnOutput != nil {
@@ -499,6 +554,22 @@ func (t *Terminal) write(p []byte) {
 	}
 	if dirChanged && t.opts.OnDir != nil {
 		t.opts.OnDir(dir)
+	}
+	for _, r := range ev.reports {
+		switch r.kind {
+		case reportProgress:
+			if t.opts.OnProgress != nil {
+				t.opts.OnProgress(r.progress, r.amount)
+			}
+		case reportProgramStatus:
+			if t.opts.OnProgramStatus != nil {
+				t.opts.OnProgramStatus(r.status)
+			}
+		case reportReset:
+			if t.opts.OnReset != nil {
+				t.opts.OnReset()
+			}
+		}
 	}
 	for _, dispatch := range ev.clipboard {
 		dispatch()
