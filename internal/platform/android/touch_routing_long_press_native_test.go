@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/nsgo/base/editor"
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/internal/testhost"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
@@ -17,23 +18,22 @@ import (
 type longPressPage struct {
 	*nsgotest.App
 	t       *testing.T
+	ref     core.Ref
 	scrolls chan core.Points
 }
 
 func openLongPressPage(t *testing.T, children ...core.Node) *longPressPage {
 	p := &longPressPage{t: t, scrolls: make(chan core.Points, 1024)}
 	p.App = nsgotest.Start(t, func(*core.Scope) core.Node {
-		return core.Scroll{TestID: "page", Style: core.Style{Width: core.Pct(100), Height: core.Pct(100)},
+		return core.Scroll{Ref: &p.ref, TestID: "page", HideIndicator: true, Style: core.Style{Width: core.Pct(100), Height: core.Pct(100)},
 			OnScroll: func(e core.ScrollEvent) { p.scrolls <- e.Offset.Y },
 			Children: append(children, core.View{Style: core.Style{Height: core.Pt(3000)}})}
 	})
 	return p
 }
 
-// scrolled returns whether the page moved since the last call.
+// scrolled returns whether the page moved since the last call, as of the last step, which settled.
 func (p *longPressPage) scrolled() bool {
-	time.Sleep(100 * time.Millisecond)
-	p.Settle()
 	moved := false
 	for {
 		select {
@@ -45,27 +45,72 @@ func (p *longPressPage) scrolled() bool {
 	}
 }
 
-// jump presses id at at for hold, then moves by each of by, every one far past the touch slop, and lifts.
-func (p *longPressPage) jump(id string, at core.Point, hold time.Duration, by ...core.Point) {
-	f := p.Touch("id:"+id, at)
+// motion sends the platform a step of a finger at at, after the last by its own clock, without waiting for what it sets off as a Finger does: a case settles once before the finger lifts and once after, not at each step.
+func (p *longPressPage) motion(action int, at core.Point, after time.Duration) {
+	p.t.Helper()
+	op := map[string]any{"op": "motion", "action": action, "pointers": []pointer{{0, at.X, at.Y}}}
+	if action != actionDown {
+		op["after"] = after.Milliseconds()
+	}
+	if err := testhost.Current().(*host).live.do(op); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// drag puts a finger down at at in id, moves it by tremble at once, rests it for hold, then moves it by each of by, and returns where it is.
+func (p *longPressPage) drag(id string, at, tremble core.Point, hold time.Duration, by ...core.Point) core.Point {
+	p.t.Helper()
+	b := p.Find("id:" + id).Bounds()
+	at.X, at.Y = at.X+b.Origin.X, at.Y+b.Origin.Y
+	p.motion(actionDown, at, 0)
+	if tremble != (core.Point{}) {
+		at.X, at.Y = at.X+tremble.X, at.Y+tremble.Y
+		p.motion(actionMove, at, 16*time.Millisecond)
+	}
 	if hold > 0 {
-		f.Hold(hold)
+		time.Sleep(hold) // the platform's time
+		p.Advance(hold)  // and the app's
 	}
 	for _, d := range by {
 		at.X, at.Y = at.X+d.X, at.Y+d.Y
-		f.Move(at)
+		p.motion(actionMove, at, 16*time.Millisecond)
 	}
-	f.Lift()
+	// Rested there, it lifts from a scroll without a glide.
+	p.motion(actionMove, at, 100*time.Millisecond)
+	p.Settle()
+	return at
 }
 
-const longPressHold = 700 * time.Millisecond
+func (p *longPressPage) lift(at core.Point) {
+	p.motion(actionUp, at, 16*time.Millisecond)
+	p.Settle()
+}
+
+// top puts the page and the scroll views of refs back at their start.
+func (p *longPressPage) top(refs ...*core.Ref) {
+	p.Post(func() {
+		for _, ref := range append(refs, &p.ref) {
+			ref.ScrollTo(core.Point{}, false)
+		}
+	})
+	p.Settle()
+	p.scrolled()
+}
+
+const (
+	// longPressHold is past the platform's own delay.
+	longPressHold = 600 * time.Millisecond
+	// shortDelay is the DelayLongPress of what the tests hold, and shortHold past it. What they swipe keeps the platform's delay, which no slow emulator reaches between a finger's down and its first move.
+	shortDelay = 150 * time.Millisecond
+	shortHold  = 250 * time.Millisecond
+)
 
 // TestTouchRoutingLongPressKeepsAQuickMove moves a finger at once far past the touch slop after a long press, in a page's scroll view and in a horizontal one inside it: a responder that claims there keeps the finger, while a quick swipe, and a long press of what claims nothing, still scroll.
 func TestTouchRoutingLongPressKeepsAQuickMove(t *testing.T) {
 	heard := make(chan string, 64)
 	held := false
-	pad := func(id string, width core.Points) core.Node {
-		return core.View{TestID: id, Style: core.Style{Width: core.Pt(width), Height: core.Pt(120)},
+	pad := func(id string, width core.Points, delay time.Duration) core.Node {
+		return core.View{TestID: id, DelayLongPress: delay, Style: core.Style{Width: core.Pt(width), Height: core.Pt(120)},
 			OnPressDown: func(core.PressEvent) { held = false },
 			OnLongPress: func(core.PressEvent) { held = true },
 			Responder: &core.Responder{Claims: []core.TouchClaim{{OnMove: true, Ask: func(core.ResponderEvent) bool { return held }}},
@@ -73,10 +118,11 @@ func TestTouchRoutingLongPressKeepsAQuickMove(t *testing.T) {
 				OnRelease: func(core.ResponderEvent) { heard <- "release" }, OnTerminate: func(core.ResponderEvent) { heard <- "terminate" }}}
 	}
 	across := make(chan core.Points, 1024)
-	p := openLongPressPage(t, pad("upright", 300),
-		core.Scroll{Horizontal: true, Style: core.Style{Height: core.Pt(120)}, OnScroll: func(e core.ScrollEvent) { across <- e.Offset.X },
-			Children: []core.Node{pad("nested", 1500)}},
-		core.View{TestID: "plain", Style: core.Style{Width: core.Pt(300), Height: core.Pt(120)}, OnLongPress: func(core.PressEvent) {}})
+	var sideways core.Ref
+	p := openLongPressPage(t, pad("upright", 300, 0),
+		core.Scroll{Ref: &sideways, Horizontal: true, Style: core.Style{Height: core.Pt(120)}, OnScroll: func(e core.ScrollEvent) { across <- e.Offset.X },
+			Children: []core.Node{pad("nested", 180, shortDelay), pad("nested slow", 1500, 0)}},
+		core.View{TestID: "plain", DelayLongPress: shortDelay, Style: core.Style{Width: core.Pt(300), Height: core.Pt(120)}, OnLongPress: func(core.PressEvent) {}})
 	said := func() string {
 		var out []string
 		for {
@@ -100,14 +146,14 @@ func TestTouchRoutingLongPressKeepsAQuickMove(t *testing.T) {
 		page, inside bool
 	}{
 		{"held then up", "upright", longPressHold, up, kept, false, false},
-		{"held then up, nested", "nested", longPressHold, up, kept, false, false},
-		{"held then left, nested", "nested", longPressHold, left, kept, false, false},
-		{"held plain view then up", "plain", longPressHold, up, "", true, false},
+		{"held then up, nested", "nested", shortHold, up, kept, false, false},
+		{"held then left, nested", "nested", shortHold, left, kept, false, false},
+		{"held plain view then up", "plain", shortHold, up, "", true, false},
 		{"swiped up", "upright", 0, up, "", true, false},
-		{"swiped up, nested", "nested", 0, up, "", true, false},
-		{"swiped left, nested", "nested", 0, left, "", false, true},
+		{"swiped up, nested", "nested slow", 0, up, "", true, false},
+		{"swiped left, nested", "nested slow", 0, left, "", false, true},
 	} {
-		p.jump(c.id, core.Point{X: 200, Y: 100}, c.hold, c.by, c.by)
+		p.lift(p.drag(c.id, core.Point{X: 150, Y: 100}, core.Point{}, c.hold, c.by, c.by))
 		page := p.scrolled()
 		inside := false
 		for more := true; more; {
@@ -121,14 +167,13 @@ func TestTouchRoutingLongPressKeepsAQuickMove(t *testing.T) {
 		if got := said(); got != c.want || page != c.page || inside != c.inside {
 			t.Errorf("%s: heard %q, page scrolled %v, nested scrolled %v; want %q, %v, %v", c.name, got, page, inside, c.want, c.page, c.inside)
 		}
-		// Back to the top, a swipe's glide stopped, for the next.
-		p.jump("page", core.Point{X: 350, Y: 100}, 0, core.Point{Y: 200}, core.Point{Y: 200})
-		time.Sleep(1500 * time.Millisecond)
-		p.scrolled()
+		if !page && !inside {
+			continue
+		}
+		p.top(&sideways)
 		for len(across) > 0 {
 			<-across
 		}
-		said()
 	}
 }
 
@@ -147,7 +192,7 @@ func (p *longPressPage) sweepUp(id string, selected chan string) {
 	for len(selected) > 0 {
 		<-selected
 	}
-	p.jump(id, core.Point{X: 20, Y: 70}, longPressHold, core.Point{Y: -30}, core.Point{Y: -30})
+	p.lift(p.drag(id, core.Point{X: 20, Y: 70}, core.Point{}, longPressHold, core.Point{Y: -30}, core.Point{Y: -30}))
 	moved, last := p.scrolled(), ""
 	for len(selected) > 0 {
 		last = <-selected
