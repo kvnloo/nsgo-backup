@@ -52,12 +52,33 @@ func setReducedMotion(s *surface, on bool) {
 // TestKeyframesSurviveOpacityChanges checks that a new opacity leaves an endless animation where it is and does not play a finished one again.
 func TestKeyframesSurviveOpacityChanges(t *testing.T) {
 	s, mount := motionProbe(t)
+	const duration = 200 * time.Millisecond
+	// waitEnd waits for the browser's animation clock to reach the end, which can lag wall time on a busy machine.
+	waitEnd := func(t *testing.T, v *view) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			done := len(v.running) > 0
+			for _, a := range v.running {
+				if a.Get("playState").String() != "finished" && a.Get("currentTime").Float() < float64(duration/time.Millisecond) {
+					done = false
+				}
+			}
+			if done {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the animation did not reach its end")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
 	for i, iterations := range []int{1, 0} {
 		vs := driver.DefaultViewStyle
 		vs.Animation = driver.KeyframeAnimation{Keyframes: driver.CustomKeyframes(driver.KeyframeStep{Offset: 0, Opacity: driver.Alpha(0)}, driver.KeyframeStep{Offset: 1, TranslateX: 1}),
-			Duration: 200 * time.Millisecond, Iterations: iterations}
+			Duration: duration, Iterations: iterations}
 		v := motionView(s, mount, driver.NodeID(1000+i), vs)
-		time.Sleep(300 * time.Millisecond)
+		waitEnd(t, v)
 		next := vs
 		next.Opacity = 0.5
 		mount(nil, driver.MountItem{Kind: driver.ItemViewStyle, ID: v.id, ViewStyle: &next})
@@ -65,8 +86,8 @@ func TestKeyframesSurviveOpacityChanges(t *testing.T) {
 			if state := a.Get("playState").String(); iterations == 1 && state != "finished" {
 				t.Errorf("the finished animation is %s after an opacity change", state)
 			}
-			if at := a.Get("currentTime").Float(); at < 200 {
-				t.Errorf("iterations %d: the animation is at %v ms after an opacity change 300 ms in", iterations, at)
+			if at := a.Get("currentTime").Float(); at < float64(duration/time.Millisecond) {
+				t.Errorf("iterations %d: the animation is at %v ms after an opacity change at its end", iterations, at)
 			}
 		}
 		first := v.running[1].Get("effect").Call("getKeyframes").Index(0).Get("opacity").String()
