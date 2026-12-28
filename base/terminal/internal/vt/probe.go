@@ -660,8 +660,8 @@ func concatReply(prefix []byte, msg string) []byte {
 }
 
 type kittyVal struct {
-	u      uint32
-	s      int32
+	u      uint32 // an unsigned key's value
+	s      int32  // a signed key's value (z, H, V)
 	ch     byte
 	isChar bool
 }
@@ -725,14 +725,14 @@ func (kv *kittyKV) setChar(key, ch byte) {
 
 func (kv *kittyKV) setUint(key byte, v uint32) {
 	if idx, ok := kittyKeyIndex(key); ok {
-		kv.vals[idx] = kittyVal{u: v, s: int32(v)}
+		kv.vals[idx] = kittyVal{u: v}
 		kv.present |= 1 << idx
 	}
 }
 
 func (kv *kittyKV) setSint(key byte, v int32) {
 	if idx, ok := kittyKeyIndex(key); ok {
-		kv.vals[idx] = kittyVal{s: v, u: uint32(v)}
+		kv.vals[idx] = kittyVal{s: v}
 		kv.present |= 1 << idx
 	}
 }
@@ -751,13 +751,13 @@ func parseKittyVal(key byte, v []byte) (kittyVal, bool) {
 		if !ok {
 			return kittyVal{}, false
 		}
-		return kittyVal{s: n, u: uint32(n)}, true
+		return kittyVal{s: n}, true
 	default:
 		n, ok := parseDecimalUint32(v)
 		if !ok {
 			return kittyVal{}, false
 		}
-		return kittyVal{u: n, s: int32(n)}, true
+		return kittyVal{u: n}, true
 	}
 }
 
