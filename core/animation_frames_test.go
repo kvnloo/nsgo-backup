@@ -3,6 +3,8 @@ package core
 import (
 	"testing"
 	"time"
+
+	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
 func TestRefTransitionTimeCountsFiniteKeyframes(t *testing.T) {
@@ -201,5 +203,50 @@ func TestAnimateLayoutOnEndAccountsForPhaseDelaysAndDurations(t *testing.T) {
 	h.drain()
 	if len(ended) != 1 || ended[0] != 0 {
 		t.Fatalf("reduced-motion OnEnd = %v, want [0]", ended)
+	}
+}
+
+func TestRecycledCellSnapsUnderLayoutAnimation(t *testing.T) {
+	var top *Signal[Points]
+	var rootScope *Scope
+	h := newHost(t, Size{Width: 200, Height: 200}, func(s *Scope) Node {
+		rootScope = s
+		top = NewSignal(s, Points(0))
+		return View{
+			Style: Style{Width: Pt(200), Height: Pt(200)},
+			Children: []Node{
+				View{
+					TestID: "cell",
+					StyleFunc: func() Style {
+						return Style{Margin: Edges{Top: top.Get()}, Width: Pt(100), Height: Pt(40)}
+					},
+				},
+			},
+		}
+	})
+	h.commit()
+
+	cell := h.find("cell")
+	cell.ownExtra().cellRecycle++
+	rootScope.AnimateLayout(LayoutAnimation{
+		Update: &LayoutTransition{Curve: LayoutLinear, Duration: 200 * time.Millisecond},
+	})
+	top.Set(80)
+	b := h.commit()
+	if b == nil {
+		t.Fatal("expected non-nil MountBatch")
+	}
+	var snapped bool
+	for _, it := range b.Items {
+		if it.Kind == driver.ItemFrame && it.ID == cell.id {
+			tr, ok := it.Payload.(*driver.LayoutTransition)
+			if !ok || tr == nil || tr.Curve != driver.LayoutLinear || tr.Duration != 0 {
+				t.Fatalf("recycled cell ItemFrame payload = %#v, want zero-duration linear snap transition", it.Payload)
+			}
+			snapped = true
+		}
+	}
+	if !snapped {
+		t.Fatalf("did not find ItemFrame for recycled cell %d", cell.id)
 	}
 }
