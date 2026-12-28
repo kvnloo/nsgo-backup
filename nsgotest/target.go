@@ -1115,7 +1115,7 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 		at := point()
 		var hider *View
 		var box driver.Bounds
-		var d driver.Point
+		var d, reach driver.Point
 		for p := v.Parent; p != nil && p.Kind != KindModal; p = p.Parent {
 			if p.Kind != KindScroll || p.Scroll.Behavior.NoScroll {
 				continue
@@ -1144,7 +1144,10 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 			end := p.clamp(driver.Point{X: p.Offset.X + toMid.X, Y: p.Offset.Y + toMid.Y})
 			moves := math.Abs(float64(end.X-p.Offset.X)) >= 0.5 || math.Abs(float64(end.Y-p.Offset.Y)) >= 0.5
 			if hider == nil || moves {
-				hider, box, d = p, b, toMid
+				hider, box, d, reach = p, b, toMid, toMid
+				if moves {
+					reach = driver.Point{X: end.X - p.Offset.X, Y: end.Y - p.Offset.Y}
+				}
 			}
 			if moves {
 				break
@@ -1163,6 +1166,10 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 		}
 		limit := func(v, size driver.Points) driver.Points {
 			return min(max(v, -size*scrollGesture), size*scrollGesture)
+		}
+		// A drag past the end stretches the edge on Android, whose scroll view then takes the next press for itself, so a gesture asks for no more than is left, until the touch slop eats all of one.
+		if effort.stuck == 0 {
+			d = reach
 		}
 		mid := driver.Point{X: box.Origin.X + box.Size.Width/2, Y: box.Origin.Y + box.Size.Height/2}
 		before := hider.Offset
