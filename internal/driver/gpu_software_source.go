@@ -233,7 +233,9 @@ func softLoadSourceBytes(src ImageSource) ([]byte, string, error) {
 			if err != nil {
 				return nil, ImageNetwork, err
 			}
-			path = u.Path
+			if path, err = FileURLPath(u, runtime.GOOS == "windows"); err != nil {
+				return nil, ImageNetwork, err
+			}
 		}
 		if check := ImageSourceCheck(src); check != nil {
 			canonPath, err := ResolveLocalMediaPath(uri, runtime.GOOS == "windows")
