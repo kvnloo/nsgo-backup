@@ -1078,9 +1078,7 @@ const (
 	gdkF10  = 0xffc7
 )
 
-// menuBarKey follows the keys that show an auto-hiding menu bar: Alt
-// pressed and released alone toggles it; Alt with another key and F10
-// show it for the menu they open. It reports whether it took the key.
+// menuBarKey follows the keys that show an auto-hiding menu bar: Alt pressed and released alone toggles it; Alt with a menu's letter and F10 show it for the menu GTK then opens with the same key. GTK opens the menus of a shown bar itself, by the mnemonics of their labels (gtkMenuNode.gtkLabel), as its key controllers run after the window's own. It reports whether it took the key.
 func (w *window) menuBarKey(keyval uint32, state uint32, pressed, repeat bool) bool {
 	if w.menuPopups() {
 		return w.menuPopupKey(keyval, state, pressed, repeat)
@@ -1103,7 +1101,8 @@ func (w *window) menuBarKey(keyval uint32, state uint32, pressed, repeat bool) b
 		}
 	case pressed:
 		c.altAlone = false
-		if (keyval == gdkF10 || state&gdkAlt != 0) && !c.revealed {
+		f10 := keyval == gdkF10 && state&(gdkControl|gdkShift|gdkAlt|gdkSuper|gdkMeta) == 0
+		if !c.revealed && (f10 || mnemonicEntry(c.menu, w.language, altChar(keyval, state), notInBar(speakAvailable())) != nil) {
 			c.revealed = true
 			w.showMenuBar()
 		}
@@ -1111,8 +1110,7 @@ func (w *window) menuBarKey(keyval uint32, state uint32, pressed, repeat bool) b
 	return false
 }
 
-// hideMenuBar hides a shown auto-hiding menu bar after a press in the
-// window.
+// hideMenuBar hides a shown auto-hiding menu bar after a press in the window or once its menu closes.
 func (w *window) hideMenuBar() {
 	if c := &w.chrome; c.menuBar == driver.MenuBarAutoHide && c.revealed {
 		c.revealed = false

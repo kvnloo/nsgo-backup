@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -921,5 +922,36 @@ func TestFileStorageSetsADamagedFileAsideWithItsLog(t *testing.T) {
 	}
 	if got := loadFile(t, dir); !maps.Equal(got, map[string]string{"b": "2"}) {
 		t.Fatalf("entries = %v", got)
+	}
+}
+
+// sharedPlatformStorage reports changes made elsewhere.
+type sharedPlatformStorage struct {
+	platformStorageRecorder
+	changed func(keys ...string)
+}
+
+func (b *sharedPlatformStorage) Watch(changed func(keys ...string)) { b.changed = changed }
+
+func (b *sharedPlatformStorage) Read(key string) (string, bool, error) { return "elsewhere", true, nil }
+
+func TestStorageBackendAdaptsReports(t *testing.T) {
+	backend := &sharedPlatformStorage{}
+	s := graphOn(NewStorage(backend))
+	if v, _ := s.GetItem("kept"); v != "old" || backend.changed == nil {
+		t.Fatalf("loaded value = %q, watched = %v", v, backend.changed != nil)
+	}
+	backend.changed("kept")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if v, _ := s.GetItem("kept"); v == "elsewhere" {
+			break
+		} else if time.Now().After(deadline) {
+			t.Fatalf("kept = %q after the report", v)
+		}
+	}
+
+	// A platform without reports gets no hook.
+	if _, ok := any(storageBackend{&platformStorageRecorder{}}).(core.StorageBackendWithChanges); ok {
+		t.Fatal("a platform that reports nothing is watched")
 	}
 }

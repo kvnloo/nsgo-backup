@@ -803,6 +803,8 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 				ev.Data, ev.Text = readPaste(ev.Text, data), ""
 			case driver.EventClipboard:
 				readClipboard(&ev, data)
+			case driver.EventFileDrop:
+				ev.URIs, ev.Text = readDropped(ev.Text, s.pickCacheDir()), ""
 			case driver.EventPick:
 				ev.Data, ev.Index = readPicked(data, s.pickCacheDir(), ev.Index), 0
 			case driver.EventSpeak:
@@ -2203,6 +2205,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 	popupMenuCap := s.protocolFeatures.Load()&featPopupMenu != 0
 	commitCompositionCap := s.protocolFeatures.Load()&featCommitComposition != 0
 	clearTextSelectionCap := s.protocolFeatures.Load()&featClearTextSelection != 0
+	textLoupeCap := s.protocolFeatures.Load()&featTextLoupe != 0
 	treeOrderCap := s.treeOrderCap.Load()
 	outsideBatch := func(it driver.MountItem) bool {
 		return it.Kind == driver.ItemRevealFile || it.Kind == driver.ItemTrashFile ||
@@ -2213,6 +2216,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 			it.Kind == driver.ItemPurchase || it.Kind == driver.ItemTrimMemory ||
 			it.Kind == driver.ItemHoldBackgroundTime || it.Kind == driver.ItemReleaseBackgroundTime ||
 			it.Kind == driver.ItemClearTextSelection && !clearTextSelectionCap ||
+			it.Kind == driver.ItemTextLoupe && !textLoupeCap ||
 			it.Kind == driver.ItemInsertText && !insertTextCap ||
 			it.Kind == driver.ItemEditCommand && !editCommandCap ||
 			it.Kind == driver.ItemPopupMenu && !popupMenuCap ||
@@ -3094,6 +3098,13 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 		case driver.ItemEditMenu:
 			w.bounds(it.Frame)
 			w.u32(it.Count)
+		case driver.ItemTextLoupe:
+			w.flags(it.On)
+			if it.On {
+				w.points(it.Point.X)
+				w.points(it.Point.Y)
+				w.bounds(it.Frame)
+			}
 		case driver.ItemPopupMenu:
 			w.u32(it.Count)
 			w.points(it.Point.X)

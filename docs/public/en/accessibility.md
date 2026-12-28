@@ -13,6 +13,7 @@ order: 32
 - `Role`: what it is, such as `core.RoleButton`, `RoleHeader`, `RoleCheckbox` or `RoleAdjustable`.
 - `Hint`: what activating it does.
 - `LabelFunc` and `HintFunc` follow signals, such as a language change.
+- `KeyShortcuts` (`KeyShortcutsFunc`) tells a screen reader which keys activate the control, spelled as `cx.OnKey` spells them with a space between alternatives, such as `"mod+k"` or `"3 f5"`. It binds nothing: call `cx.OnKey` too. `base.Button`, `base.Toggle`, `base.Checkbox` and `base.MenuItem` take it, and `ui`'s controls with a `Shortcut` report that one. macOS, Windows, Linux (GTK 4.18 and later) and the web report it; iOS, Android and the other platforms have no property for it.
 
 ```go
 core.View{

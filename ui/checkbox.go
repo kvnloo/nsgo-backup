@@ -30,8 +30,11 @@ type Checkbox struct {
 	LabelFunc func() string
 	Hint      string
 	HintFunc  func() string
-	TestID    string
-	Style     core.Style
+	// KeyShortcuts tells assistive technology which keys press it, as core.View's; it binds none.
+	KeyShortcuts     string
+	KeyShortcutsFunc func() string
+	TestID           string
+	Style            core.Style
 	// OnFocusIn and OnFocusOut are base.Checkbox's.
 	OnFocusIn, OnFocusOut func()
 }
@@ -50,7 +53,7 @@ func (c Checkbox) Render(cx *core.Scope) core.Node {
 		Style:          mergeStyle(selectionRowFocused, c.Style),
 		IndicatorStyle: checkboxBoxStyle, IndicatorStyleFunc: face,
 		Indicator: checkboxIndicatorView,
-		Children:  selectionLabel(cx, c.Text, c.TextFunc, c.Children), Label: label, LabelFunc: labelFunc, Hint: c.Hint, HintFunc: c.HintFunc, TestID: c.TestID}
+		Children:  selectionLabel(cx, c.Text, c.TextFunc, c.Children), Label: label, LabelFunc: labelFunc, Hint: c.Hint, HintFunc: c.HintFunc, KeyShortcuts: c.KeyShortcuts, KeyShortcutsFunc: c.KeyShortcutsFunc, TestID: c.TestID}
 }
 
 // checkboxOn is the box while it is checked, checkboxOnDisabled while it is disabled as well, as only Disabled applies then, and checkboxHover while the pointer is over what it belongs to.

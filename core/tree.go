@@ -3282,6 +3282,7 @@ func (t *Tree) mountView(cx *Scope, parent *node, v *View) {
 	t.bindAccessibility(cx, n, a11y{labelFunc: v.LabelFunc, hintFunc: v.HintFunc, descriptionFunc: v.AccessibilityDescriptionFunc, value: v.AccessibilityValue, expanded: v.Expanded, expandable: v.Expandable,
 		hidden: v.AccessibilityElementsHidden, actions: v.AccessibilityActions, actionsFunc: v.AccessibilityActionsFunc, accessible: v.Accessible,
 		important: v.ImportantForAccessibility})
+	t.bindKeyShortcuts(cx, n, v.KeyShortcuts, v.KeyShortcutsFunc)
 	if v.TestIDFunc != nil {
 		t.bindAccessibilityText(cx, n, &n.ownProps().TestID, v.TestIDFunc)
 	}

@@ -134,6 +134,16 @@ public final class InputFieldCheck {
     }
 
     public static void main(String[] args) throws Exception {
+        // Files dragged over a field are the view's around it; text and links are the field's own.
+        {
+            Fixture f = new Fixture(false);
+            for (String type : new String[] {"image/png", "text/plain"}) {
+                boolean takes = f.field.onDragEvent(new android.view.DragEvent(android.view.DragEvent.ACTION_DRAG_STARTED, 0,
+                        new android.content.ClipDescription(type), null));
+                if (takes != type.equals("text/plain")) throw new AssertionError("the field takes a drag of " + type + ": " + takes);
+            }
+        }
+
         // 1. Blur while composing ends composition before View's focus listener reports blur,
         // both when clearComposingText does not notify TextWatchers and when it does.
         for (boolean notify : new boolean[] {false, true}) {

@@ -146,7 +146,7 @@ return core.VStack(core.Style{Gap: 8},
 
 在 `ui/richeditor.View` 上设置 `BlockHandle: richeditor.BlockHandle`，选区所在的块旁边就会在页边显示一个手柄。拖动它可以把这个块，或选区覆盖的所有块，移到指示线所在的位置，只占一步撤销；按 Escape，或在没有指示线的地方松开，文档保持不变。触摸屏的页边很窄，不便抓取，因此在 `cx.Env().Desktop()` 为 true 时设置。`Styles.BlockHandle`、`DragPreview`、`DragSource` 和 `DropCursor` 设置各部分的样式。应用使用自己的手柄时，在它的 `Responder` 里调用 session 的 `DragBlock`、`DragTo`、`EndDrag` 和 `CancelDrag`。
 
-自定义文本控件可以用 `Ref.OpenEditMenu` 在聚焦的 `core.Input` 上打开系统编辑菜单。
+自定义文本控件可以用 `Ref.OpenEditMenu` 在聚焦的 `core.Input` 上打开系统编辑菜单，拖动选区手柄时用 `Ref.ShowTextLoupe` 和 `Ref.HideTextLoupe` 显示和隐藏系统的文本放大镜（iOS 17+ 的 `UITextLoupeSession`、Android 的 `Magnifier`）。
 
 ## 代码编辑
 

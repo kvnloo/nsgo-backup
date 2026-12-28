@@ -155,6 +155,8 @@ func wasmParameters(name string, args []uintptr) []wasmParameter {
 		return []wasmParameter{{0, "GhosttyGridRef", 1}, {1, "u32", args[2]}, {3, "usize", 1}}
 	case "ghostty_grid_ref_cell", "ghostty_grid_ref_row":
 		return two(0, "GhosttyGridRef", 1, "u64")
+	case "ghostty_grid_ref_style":
+		return two(0, "GhosttyGridRef", 1, "GhosttyStyle")
 	case "ghostty_terminal_point_from_grid_ref":
 		return two(1, "GhosttyGridRef", 3, "GhosttyPointCoordinate")
 	case "ghostty_formatter_set":

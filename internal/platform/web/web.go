@@ -29,7 +29,6 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/engine"
 	"github.com/nsgo-dev/nsgo/internal/platform/canvaslang"
 	"github.com/nsgo-dev/nsgo/internal/platform/wasmhost"
-	"github.com/nsgo-dev/nsgo/internal/platform/webstorage"
 	"github.com/nsgo-dev/nsgo/internal/platform/webstyle"
 	"github.com/nsgo-dev/nsgo/internal/testhost"
 )
@@ -127,6 +126,7 @@ type surface struct {
 	host          js.Value
 
 	indexedStorage *indexedStorage
+	localStorage   *localStorage
 
 	// envPin turns the page's environment into the app's, a test's pinned one under a test host; nil outside one.
 	envPin func(driver.Environment) driver.Environment
@@ -626,7 +626,8 @@ func open(app engine.App, opts Options, test *testOpen) *surface {
 		s.indexedStorage = newIndexedStorage(opts.ID)
 		eopts.Storage = engine.NewStorageWithQuota(s.indexedStorage, indexedStorageQuota)
 	} else {
-		eopts.Storage = engine.NewStorage(webstorage.NewLocal(opts.ID))
+		s.localStorage = newLocalStorage(opts.ID)
+		eopts.Storage = engine.NewStorage(s.localStorage)
 	}
 	if opts.Perf || (test != nil && test.options.FPS) {
 		s.perf = engine.NewPerfMonitor()
@@ -3293,6 +3294,7 @@ func setViewProps(v *view, p *driver.ViewProps) {
 	setAttr(el, "role", role)
 	setAttr(el, "aria-label", p.Label)
 	setAttr(el, "aria-description", p.HelpText())
+	setAttr(el, "aria-keyshortcuts", driver.SpellKeyShortcuts(p.KeyShortcuts, nil))
 	setAttr(el, "aria-disabled", flag(p.Disabled))
 	// A selected view says so; an item of a selectable collection, a tab or an option also says when it is not.
 	selected := flag(p.Selected)
@@ -4249,6 +4251,9 @@ func (s *surface) releaseView(v *view) {
 func (s *surface) closeStorage() {
 	if s.indexedStorage != nil {
 		s.indexedStorage.close()
+	}
+	if s.localStorage != nil {
+		s.localStorage.close()
 	}
 }
 

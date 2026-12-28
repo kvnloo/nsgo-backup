@@ -306,17 +306,7 @@ func (cx *Scope) OnKeySequenceWith(keys []string, opts KeyOptions, fn func()) fu
 // mod to meta if apple is true and ctrl otherwise. Invalid shortcuts give "".
 // Use it to compare shortcut spellings, not to label them (see KeyLabel).
 func NormalizeShortcut(key string, apple bool) string {
-	command := "ctrl+"
-	if apple {
-		command = "meta+"
-	}
-	strokes := driver.NormalizeKeySequence(key)
-	for i, stroke := range strokes {
-		if rest, ok := strings.CutPrefix(stroke, "mod+"); ok {
-			strokes[i] = driver.NormalizeKey(command + rest)
-		}
-	}
-	return strings.Join(strokes, " ")
+	return strings.Join(driver.ResolveMod(driver.NormalizeKeySequence(key), apple), " ")
 }
 
 func (cx *Scope) bindKey(strokes []string, opts KeyOptions, fn func()) func() {

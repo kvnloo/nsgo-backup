@@ -55,7 +55,7 @@ targets:
     standard_views:
       roles_labels_hints:
         status: supported
-        notes: Maps roles/subroles, dynamic spokenLabel, accessibilityHelp (HelpText), LabelFor/LabelledBy title relations, AXLinkedUIElements (Controls), AXActiveElement (ActiveDescendant), and AccessibilityLevel (AXValue on AXHeading, AXDisclosureLevel on nested items); per-item set position remains partial (tracked in GitHub issues).
+        notes: Maps roles/subroles, dynamic spokenLabel, accessibilityHelp (HelpText), LabelFor/LabelledBy title relations, AXLinkedUIElements (Controls), AXActiveElement (ActiveDescendant), AXKeyShortcutsValue (KeyShortcuts), and AccessibilityLevel (AXValue on AXHeading, AXDisclosureLevel on nested items); per-item set position remains partial (tracked in GitHub issues).
       values_and_states:
         status: supported
         notes: Exposes numeric/range/text values, AXValueDescription, Disabled, Selected, Expanded, tri-state Checked, Busy, AXOrientation, AXARIACurrent with AXCurrentStateChanged notifications, and AXInvalid with AXInvalidStatusChanged notifications.
@@ -287,7 +287,7 @@ targets:
     standard_views:
       roles_labels_hints:
         status: supported
-        notes: Maps UIA control types, Name, HelpText, FullDescription, AutomationId, LabeledBy, ControllerFor (Controls), HeadingLevel/Level, and PositionInSet/SizeOfSet (GridItem row pattern remains partial; tracked in GitHub issues).
+        notes: Maps UIA control types, Name, HelpText, FullDescription, AutomationId, LabeledBy, ControllerFor (Controls), AcceleratorKey (KeyShortcuts), HeadingLevel/Level, and PositionInSet/SizeOfSet (GridItem row pattern remains partial; tracked in GitHub issues).
       values_and_states:
         status: supported
         notes: Maps Value, RangeValue, Toggle (tri-state), ExpandCollapse, SelectionItem, IsEnabled, IsDataValidForForm, AriaProperties (current and invalid), Busy, Orientation, and property-changed notifications.
@@ -338,7 +338,7 @@ targets:
     standard_views:
       roles_labels_hints:
         status: partial
-        notes: Maps GTK 4 roles at widget creation, label, description (HelpText), TestID name, labelled-by, controls, active-descendant, level, and row/set relations; GTK 4 has no Accessible grouping API (access.go).
+        notes: Maps GTK 4 roles at widget creation, label, description (HelpText), TestID name, labelled-by, controls, active-descendant, key-shortcuts (KeyShortcuts, on AT-SPI from GTK 4.18), level, and row/set relations; GTK 4 has no Accessible grouping API (access.go).
       values_and_states:
         status: supported
         notes: Maps GtkAccessible properties/states (disabled, selected, checked/mixed, expanded, busy, invalid, multiselectable, orientation, spoken current state in description) and GtkAccessibleRange numeric values.
@@ -389,7 +389,7 @@ targets:
     standard_views:
       roles_labels_hints:
         status: supported
-        notes: Maps WAI-ARIA roles, h1-h6 headings, aria-label, aria-labelledby, aria-description, aria-activedescendant, aria-controls, and aria-rowindex/colindex/posinset/setsize.
+        notes: Maps WAI-ARIA roles, h1-h6 headings, aria-label, aria-labelledby, aria-description, aria-activedescendant, aria-controls, aria-keyshortcuts, and aria-rowindex/colindex/posinset/setsize.
       values_and_states:
         status: supported
         notes: Maps aria-valuemin/max/now/valuetext, aria-disabled, aria-selected, aria-multiselectable, aria-checked (tri-state), aria-pressed, aria-busy, aria-invalid, aria-current, aria-expanded, aria-orientation, and aria-modal.

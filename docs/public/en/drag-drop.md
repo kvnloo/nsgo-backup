@@ -66,6 +66,8 @@ Dragging is a shortcut: offer a menu item or button for the same action. Test it
 
 Files dropped from other apps arrive through `OnFileDrop`. `core.FileFromURL` opens the URL of a file as a `core.File`, and on desktops `core.DirectoryFromURL` that of a folder as a `core.Directory`, which reads as a picked one does.
 
+On iOS and Android, where apps share the screen in split view, each file is a copy in the app's cache: it stays readable after the drop, and the app moves what it keeps and deletes the rest. What the other app does not let it read is left out.
+
 ## Files out of the app
 
 On desktops, `Desktop.DragFiles` lets a view drag files to Finder, Explorer, mail or any app that takes files:

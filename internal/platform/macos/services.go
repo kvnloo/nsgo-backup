@@ -458,6 +458,11 @@ func (s *surface) popupMenu(entries []driver.MenuEntry, p driver.Point, id uint3
 	schedulePopup(func() { s.showPopup(menu, p, id) })
 }
 
+// trackMenu shows a context menu at a point of view and returns once it closes. Tests replace it.
+var trackMenu = func(menu objc.ID, at apple.CGPoint, view objc.ID) {
+	menu.Send(sel("popUpMenuPositioningItem:atLocation:inView:"), objc.ID(0), at, view)
+}
+
 // showPopup tracks menu unless another replaced it, once the menu
 // tracking before it has returned, then reports it closed.
 func (s *surface) showPopup(menu objc.ID, p driver.Point, id uint32) {
@@ -466,9 +471,9 @@ func (s *surface) showPopup(menu objc.ID, p driver.Point, id uint32) {
 		return
 	}
 	if s.popup == menu && !finished {
+		s.aimPopup(menu)
 		s.tracking = true
-		menu.Send(sel("popUpMenuPositioningItem:atLocation:inView:"), objc.ID(0),
-			apple.CGPoint{X: float64(p.X), Y: float64(p.Y)}, s.native)
+		trackMenu(menu, apple.CGPoint{X: float64(p.X), Y: float64(p.Y)}, s.native)
 		s.tracking = false
 	}
 	if s.popup == menu {

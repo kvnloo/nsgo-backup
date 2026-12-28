@@ -104,6 +104,9 @@ func startTestOutputs(t *testing.T) testOutputs {
 	}
 	t.Cleanup(func() { server.Process.Kill(); server.Wait() })
 	t.Setenv("PULSE_SERVER", "unix:"+socket)
+	// CI names the sink of its own server there, which this one lacks. Setenv restores it afterwards.
+	t.Setenv("PULSE_SINK", "")
+	os.Unsetenv("PULSE_SINK")
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		out, err := exec.Command("pactl", "set-default-sink", "first").CombinedOutput()
 		if err == nil {

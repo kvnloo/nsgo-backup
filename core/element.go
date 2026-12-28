@@ -218,7 +218,7 @@ type View struct {
 	// OnDrop makes the view a target. CanDrop, when set, is asked once per drag when the pointer reaches the target.
 	CanDrop                                      func(value any) bool
 	OnDragEnter, OnDragOver, OnDragLeave, OnDrop func(DragEvent)
-	// OnFileDrop receives the URLs of files dropped on the view from another app, on desktops and the web: file: URLs on desktops, and on the web, which hides paths, blob: URLs with each file's name as the fragment; FileFromURL opens either, and DirectoryFromURL a folder dropped on a desktop. OnFileDragEnter and OnFileDragLeave follow them while they are dragged over it. The innermost view with OnFileDrop under the pointer takes them, unless it is Disabled.
+	// OnFileDrop receives the URLs of files dropped on the view from another app, on desktops, iOS, Android and the web: file: URLs on desktops, file: URLs of copies in the app's cache on iOS and Android, which are the app's to delete, and on the web, which hides paths, blob: URLs with each file's name as the fragment; FileFromURL opens either, and DirectoryFromURL a folder dropped on a desktop. OnFileDragEnter and OnFileDragLeave follow them while they are dragged over it. The innermost view with OnFileDrop under the pointer takes them, unless it is Disabled.
 	OnFileDrop      func(uris []string)
 	OnFileDragEnter func()
 	OnFileDragLeave func()
@@ -310,6 +310,9 @@ type View struct {
 	// Hint says what activating the element does, read after its label.
 	Hint     string
 	HintFunc func() string
+	// KeyShortcuts tells assistive technology which keys activate the element, as OnKey spells a stroke ("3", "mod+k"), with spaces between alternatives rather than the strokes of a sequence (ARIA's aria-keyshortcuts). It only describes: it binds no key, which OnKey does, and shows nothing. A value OnKey would bind nothing for is ignored whole, as is a modifier alone. It is aria-keyshortcuts on the web, AcceleratorKey on Windows, AXKeyShortcutsValue on macOS and GTK's key-shortcuts property on Linux; the other platforms have nothing to report it with, and none adds it to the Hint.
+	KeyShortcuts     string
+	KeyShortcutsFunc func() string
 	// AccessibilityDescription says more about the element, read after
 	// its label and before Hint, as ARIA's aria-description: a dialog's
 	// message, what a field expects.

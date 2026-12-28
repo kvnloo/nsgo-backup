@@ -53,7 +53,7 @@ type Button struct {
 	// assistive technology. BusyLabelFunc supplies the text when set.
 	BusyLabel     string
 	BusyLabelFunc func() string
-	// Shortcut is the keys that press it, such as "mod+enter", shown after its text as the platform writes them when a hardware keyboard is connected. The text then keeps to one line and ellipsizes before the shortcut does. The app binds the keys.
+	// Shortcut is the keys that press it, such as "mod+enter", shown after its text as the platform writes them when a hardware keyboard is connected. The text then keeps to one line and ellipsizes before the shortcut does. Assistive technology hears it too (base.Button.KeyShortcuts), shown or not. The app binds the keys.
 	Shortcut string
 	// AutoFocus moves the keyboard focus here once it mounts, as base.Button's.
 	AutoFocus bool
@@ -145,7 +145,7 @@ func (b Button) Render(cx *core.Scope) core.Node {
 		}
 	}
 	return base.Button{Ref: b.Ref, LabelledBy: b.LabelledBy, OnPress: press, Disabled: b.Disabled, Busy: b.Busy, AutoFocus: b.AutoFocus,
-		Label: label, LabelFunc: labelFunc, TestID: b.TestID, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, Style: style, StyleFunc: focus, Children: []core.Node{face}}
+		Label: label, LabelFunc: labelFunc, KeyShortcuts: keyShortcuts(b.Shortcut), TestID: b.TestID, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, Style: style, StyleFunc: focus, Children: []core.Node{face}}
 }
 
 // labelBinding is the button's accessible name while it rests.

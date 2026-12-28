@@ -16,6 +16,7 @@ import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextWatcher;
 import android.view.ActionMode;
+import android.view.DragEvent;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.Menu;
@@ -515,6 +516,13 @@ final class InputField extends EditText {
             return true;
         }
         return super.showContextMenu();
+    }
+
+    /** Leaves dragged files, whose URIs EditText would write as text, to the view around the field that takes them (FileDrop). */
+    @Override
+    public boolean onDragEvent(DragEvent e) {
+        if (e.getAction() == DragEvent.ACTION_DRAG_STARTED && FileDrop.carries(e.getClipDescription()) == FileDrop.FILES) return false;
+        return super.onDragEvent(e);
     }
 
     @Override

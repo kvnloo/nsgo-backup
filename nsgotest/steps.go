@@ -1693,7 +1693,7 @@ func (a *App) press(key, code string) {
 	}
 }
 
-// menuShortcut finds the item of the application menu a key that the keymap, the keyboard focus and the focused field left goes to, as macOS's key equivalents and Windows' and Linux's menu shortcuts take it (driver.MenuShortcut): the item, the surface that set its menu, and whether one takes the key. A window on Linux without an item for the key asks the app's own surface, which opened it. Only macOS, Windows and Linux show the menu.
+// menuShortcut finds the item of the application menu a key that the keymap, the keyboard focus and the focused field left goes to, as macOS's key equivalents and Windows' and Linux's menu shortcuts take it (driver.MenuShortcut): the item, the surface that set its menu, and whether one takes the key. A window on Windows or Linux without an item for the key asks the app's own surface, which opened it. Only macOS, Windows and Linux show the menu.
 func (a *App) menuShortcut(names []string) (driver.MenuEntry, *core.Tree, bool) {
 	if a.env == nil || a.env.OS != driver.OSMacOS && a.env.OS != driver.OSWindows && a.env.OS != driver.OSLinux {
 		return driver.MenuEntry{}, nil, false
@@ -1707,7 +1707,7 @@ func (a *App) menuShortcut(names []string) (driver.MenuEntry, *core.Tree, bool) 
 	}
 	menu, tree := a.shownMenu()
 	e, ok := driver.MenuShortcut(menu, names, a.env.OS, editing, a.env.Speak)
-	if app := a.app(); !ok && a.env.OS == driver.OSLinux && app.appTree != nil {
+	if app := a.app(); !ok && a.env.OS != driver.OSMacOS && app.appTree != nil {
 		// An item that leaves its key to the focused field keeps it from the app's menu too.
 		if _, kept := driver.MenuShortcut(menu, names, a.env.OS, false, a.env.Speak); !kept {
 			tree = app.appTree

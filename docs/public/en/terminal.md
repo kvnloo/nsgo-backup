@@ -67,11 +67,22 @@ view := terminal.View{
 
 `Ref.SetFontSize` and `Ref.Perform` run actions from the app's own controls. `Ref.SelectedText` gives the text that Copy would take, for an app's own action on a selection; `Ref.Selected` is a signal that says whether there is one. `Ref.ScrollToTop`, `Ref.ScrollToBottom`, `Ref.ScrollLines` and `Ref.ScrollPages` (plus the `ScrollToTop`, `ScrollToBottom`, `ScrollPageUp` and `ScrollPageDown` actions) scroll the viewport on the primary screen.
 
+`Ref.Viewport` says what the view shows and where, for content of the app's own beside or over the rows: the first row (as `CommandMark.Row` counts), the offset past it, the grid, a cell's size, the padding, the view's size, the rows there are with the scrollback, and whether the alternate screen shows. It is a signal, so a style that reads it moves with the rows, and `View.OnViewportChange` hears its changes:
+
+```go
+marker := core.View{StyleFunc: func() core.Style {
+	vp := ref.Viewport()
+	top := vp.Padding.Y + core.Points(mark.Row-vp.Row)*vp.Cell.Height - vp.Offset
+	return core.Style{Position: core.Absolute, Top: core.Pt(top), Width: core.Pt(4), Height: core.Pt(vp.Cell.Height)}
+}}
+```
+
 To encode or send named keystrokes programmatically (such as `"ctrl+shift+left"`, `"alt+b"` or `"enter"`), call `terminal.EncodeKey(name, modes)` with explicit `KeyModes` (or `term.Modes().KeyModes()`), or `term.EncodeKey(name)` and `term.SendKey(name)` to use a running terminal's live modes.
 
 ## Mouse and menus
 
 - Programs that ask for the mouse get clicks and drags; Shift bypasses capture by default for selection and secondary-click actions. `MouseReporting` returning false disables mouse capture reactively, and `MouseReportingBypass` customizes which button events yield to the view and enclosing menus while capture is active.
+- Touchpads, touch screens and the scroll bar move the scrollback by pixels, and it may rest between two rows; a mouse wheel steps whole lines, `MouseScrollMultiplier.Discrete` of them a notch.
 - `ReadOnly: true` shows the program's output without sending it keys, pastes, the mouse or the focus; selecting, copying, searching and scrolling still work.
 - Right-click opens Copy, Paste, Select All and Clear. `RightClickAction` changes it.
 - `CopyOnSelect` copies finished selections automatically: `terminal.CopyOnSelectPrimary` writes to the Linux primary selection (where `cx.Env().PrimarySelection()` is true) without touching the regular clipboard, and `terminal.CopyOnSelectClipboard` writes to the system clipboard on all platforms.

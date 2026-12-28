@@ -44,7 +44,9 @@ type ViewProps struct {
 	// ARIA's aria-description; Hint says what activating it does.
 	Description string
 	Hint        string
-	Disabled    bool
+	// KeyShortcuts are the shortcuts the view tells assistive technology of (core.View.KeyShortcuts), as core.NormalizeShortcut writes them: "ctrl+k f5", "mod" being "meta" under Env.AppleKeys, and "" for a value it ignored.
+	KeyShortcuts string
+	Disabled     bool
 	// Selected, Checked and Indeterminate (mixed) are reported to
 	// assistive technology, and Expanded when Expandable.
 	Selected bool
@@ -204,6 +206,7 @@ func viewProps(p driver.ViewProps) ViewProps {
 		Controls:         controls,
 		Description:      p.Description,
 		Hint:             p.Hint,
+		KeyShortcuts:     p.KeyShortcuts,
 		Disabled:         p.Disabled,
 		Selected:         p.Selected,
 		MultiSelectable:  p.MultiSelectable,
@@ -267,6 +270,7 @@ func (p ViewProps) driverProps() driver.ViewProps {
 		Controls:         p.Controls,
 		Description:      p.Description,
 		Hint:             p.Hint,
+		KeyShortcuts:     p.KeyShortcuts,
 		Disabled:         p.Disabled,
 		Selected:         p.Selected,
 		MultiSelectable:  p.MultiSelectable,
