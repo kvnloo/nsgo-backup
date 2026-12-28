@@ -127,7 +127,7 @@ Keep secrets out of logs: they are public.
 
 ### Linux web views
 
-On Ubuntu 24.04 and later, AppArmor refuses WebKitGTK's sandbox the user namespaces it needs. The `.deb` that `nsgo build` writes for an app with web views installs an AppArmor profile that allows them. AppImages and development builds show a placeholder until an administrator allows them for the program, in `/etc/apparmor.d/hello`, loaded with `sudo apparmor_parser -r /etc/apparmor.d/hello`:
+On Ubuntu 24.04 and later, AppArmor refuses WebKitGTK's sandbox the user namespaces it needs. The `.deb` that `nsgo build` writes for an app with web views installs an AppArmor profile that allows them to the app and to the programs it starts. AppImages and development builds show a placeholder until an administrator allows them for the program, in `/etc/apparmor.d/hello`, loaded with `sudo apparmor_parser -r /etc/apparmor.d/hello`:
 
 ```
 abi <abi/4.0>,
