@@ -259,8 +259,9 @@ func (p *overlayPanel) attach() {
 		p.detached = false
 		p.panel.Send(sel("setLevel:"), objc.Send[int](p.owner, sel("level")))
 	}
+	// AppKit shows the child above its owner. Ordering it to the front
+	// as well would raise the owner over other windows on hover.
 	p.owner.Send(sel("addChildWindow:ordered:"), p.panel, above)
-	p.panel.Send(sel("orderFront:"), objc.ID(0))
 	p.ordering = prev
 }
 

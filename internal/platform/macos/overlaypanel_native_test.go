@@ -12,6 +12,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
@@ -921,4 +922,87 @@ func screenshotShowsOverlayPanels(t *testing.T) {
 		t.Skip("this macOS has no CGWindowListCreateImageFromArray")
 	}
 	t.Fatal("the capture does not show the overlay's panel over the window")
+}
+
+// A hover over an exposed part of a background window must not bring
+// that window in front of a dialog, even if the popup takes presses.
+func TestOverlayPanelKeepsOwnerBehindDialog(t *testing.T) {
+	onMain(func() {
+		loadAppKit()
+		pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+		defer pool.Send(sel("drain"))
+		owner, dialog := newTestNSWindow(), newTestNSWindow()
+		defer func() {
+			for _, w := range []objc.ID{dialog, owner} {
+				w.Send(sel("close"))
+				w.Send(selRelease)
+			}
+		}()
+		const (
+			tooltip = "tooltip"
+			card    = "hover card"
+		)
+		var scope *core.Scope
+		var show *core.Signal[string]
+		ev := NewView(func(cx *core.Scope) core.Node {
+			scope = cx
+			show = core.NewSignal(cx, "")
+			trigger := core.Text{Content: "Details"}
+			content := []core.Node{core.Text{Content: "More information"}}
+			return core.View{Children: []core.Node{
+				base.Tooltip{Open: func() bool { return show.Get() == tooltip }, Trigger: trigger, Children: content},
+				base.HoverCard{Open: func() bool { return show.Get() == card }, Trigger: trigger, Children: content},
+			}}
+		}, Options{Width: 200, Height: 100})
+		defer ev.Close()
+		owner.Send(sel("setContentView:"), objc.ID(ev.Handle()))
+		owner.Send(sel("center"))
+		owner.Send(sel("orderFrontRegardless"))
+		if !pumpAppUntil(func() bool { return ev.s.rootView() != nil }, 3*time.Second) {
+			t.Fatal("owner did not mount")
+		}
+		frame := objc.Send[apple.CGRect](owner, selFrame)
+		dialog.Send(sel("setFrameOrigin:"), apple.CGPoint{X: frame.Origin.X + 100, Y: frame.Origin.Y})
+		app := nsApp()
+		policy := objc.Send[int](app, sel("activationPolicy"))
+		app.Send(sel("setActivationPolicy:"), policyRegular)
+		defer app.Send(sel("setActivationPolicy:"), policy)
+		app.Send(sel("activateIgnoringOtherApps:"), true)
+		dialog.Send(sel("makeKeyAndOrderFront:"), objc.ID(0))
+		if !pumpAppUntil(func() bool {
+			return objc.Send[bool](app, sel("isActive")) && objc.Send[bool](dialog, sel("isKeyWindow"))
+		}, 2*time.Second) {
+			t.Skip("a live session is needed to make the dialog key")
+		}
+		checkDialog := func(phase string) {
+			t.Helper()
+			if !objc.Send[bool](dialog, sel("isKeyWindow")) {
+				t.Fatalf("%s: dialog lost keyboard focus", phase)
+			}
+			if objc.Send[int](dialog, sel("orderedIndex")) >= objc.Send[int](owner, sel("orderedIndex")) {
+				t.Fatalf("%s: the owner is in front of the dialog", phase)
+			}
+		}
+		checkDialog("before opening a popup")
+		visible := func() bool {
+			for _, p := range overlayPanels {
+				if p.s == ev.s && objc.Send[bool](p.panel, sel("isVisible")) {
+					return true
+				}
+			}
+			return false
+		}
+		for _, popup := range []string{tooltip, card} {
+			scope.Post(func() { show.Set(popup) })
+			if !pumpAppUntil(visible, 3*time.Second) {
+				t.Fatalf("%s did not appear", popup)
+			}
+			checkDialog("showing the " + popup)
+			scope.Post(func() { show.Set("") })
+			if !pumpAppUntil(func() bool { return !visible() }, 3*time.Second) {
+				t.Fatalf("%s did not close", popup)
+			}
+			checkDialog("after closing the " + popup)
+		}
+	})
 }
