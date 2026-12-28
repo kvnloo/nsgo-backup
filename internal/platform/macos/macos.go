@@ -1468,6 +1468,13 @@ func finish() {
 		return
 	}
 	finished = true
+	// A sheet's modal session keeps [NSApp run] alive after stop:, and
+	// closing its window leaves the sheet behind. End sheets and modal
+	// alerts first, and drop any standalone alert still queued to show.
+	standaloneAlerts.pending = nil
+	for s := range surfaces {
+		s.closeDialogs()
+	}
 	for s := range surfaces {
 		if s.window != 0 && !s.embedded {
 			s.closePopup()
@@ -1480,16 +1487,19 @@ func finish() {
 		fn()
 	}
 	unregisterHotKeys()
-	app := nsApp()
-	app.Send(sel("stop:"), objc.ID(0))
-	// stop: takes effect after the next event, and a close from the app
-	// or a timer is none: post one.
+	nsApp().Send(sel("stop:"), objc.ID(0))
+	wakeApp()
+}
+
+// wakeApp posts an application-defined event to AppKit, so stop: takes effect
+// and NSApp's run loop returns.
+func wakeApp() {
 	const applicationDefined = 15
 	event := objc.ID(apple.Class("NSEvent")).Send(
 		sel("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
 		uint(applicationDefined), apple.CGPoint{}, uint(0), float64(0), 0, objc.ID(0), int16(0), 0, 0)
 	if event != 0 {
-		app.Send(sel("postEvent:atStart:"), event, true)
+		nsApp().Send(sel("postEvent:atStart:"), event, true)
 	}
 }
 
@@ -3243,6 +3253,11 @@ func (s *surface) showAlert(a *driver.AlertConfig, reply func(index int, text st
 			placeCaret()
 			response := objc.Send[int](alert, sel("runModal"))
 			alert.Send(selWindow).Send(sel("orderOut:"), objc.ID(0))
+			if finished {
+				// This modal loop consumed finish's stop: and wake event.
+				nsApp().Send(sel("stop:"), objc.ID(0))
+				wakeApp()
+			}
 			answer(response)
 		})
 		return
