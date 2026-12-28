@@ -935,7 +935,7 @@ func (d *Device) SupportsCompressedFormat(format TextureFormat) bool {
 	return slices.Contains(d.compressedFormats, format)
 }
 
-// SupportsFormat reports whether d can create textures in format. Compressed formats follow SupportsCompressedFormat, and the import-only FormatR16Unorm and FormatRG16Unorm are never created. A device may support an extended format (FormatBGRA8UnormSRGB, FormatRG11B10Float, FormatR32Float, FormatRGBA32Float, FormatStencil8) in some usages only, which SupportsFormatUsage tells.
+// SupportsFormat reports whether d can create textures in format. Compressed formats follow SupportsCompressedFormat. A device may support an extended format (FormatBGRA8UnormSRGB, FormatRG11B10Float, FormatR32Float, FormatRGBA32Float, FormatStencil8) or a 16-bit one (FormatR16Unorm, FormatRG16Unorm, FormatRGBA16Unorm, FormatR16Float, FormatRG16Float) in some usages only, which SupportsFormatUsage tells.
 func (d *Device) SupportsFormat(format TextureFormat) bool {
 	return d.formatUsage(format) != 0
 }
@@ -949,7 +949,7 @@ func (d *Device) SupportsFormatUsage(format TextureFormat, usage FormatUsage) bo
 func (d *Device) formatUsage(format TextureFormat) FormatUsage {
 	f := driver.GPUTextureFormat(format)
 	switch {
-	case d == nil || format == FormatUndefined || f.IsImportOnly() || format.String() == "Unknown":
+	case d == nil || format == FormatUndefined || format.String() == "Unknown":
 		return 0
 	case format.IsCompressed():
 		if !d.SupportsCompressedFormat(format) {
@@ -5626,7 +5626,7 @@ func (d *Device) Submit(cmds ...*CommandBuffer) {
 // ReadTexture asynchronously copies region of tex back to CPU bytes and
 // invokes fn as described on Device.
 //
-// The bytes run top row first, a pixel after another with no row padding, in the same layout on every backend for these formats: the 8-bit RGBA and BGRA formats as four bytes R, G, B, A; FormatRGBA16Float as four little-endian half floats; FormatRGBA32Float as four little-endian float32s; FormatR32Float as one; and FormatRG11B10Float and FormatRGB10A2Unorm as the little-endian uint32 they pack. Metal refuses other formats; for FormatR8Unorm and FormatRG8Unorm, Direct3D 11 returns the bytes the texture stores, and OpenGL and the software GPU four bytes RGBA. The software GPU reads a depth texture back as a little-endian float32 per texel.
+// The bytes run top row first, a pixel after another with no row padding, in the same layout on every backend for these formats: the 8-bit RGBA and BGRA formats as four bytes R, G, B, A; FormatRGBA16Float as four little-endian half floats; FormatRGBA32Float as four little-endian float32s; FormatR32Float as one; the 16-bit formats as the little-endian uint16s or half floats of the channels they have; and FormatRG11B10Float and FormatRGB10A2Unorm as the little-endian uint32 they pack. Metal refuses other formats; for FormatR8Unorm and FormatRG8Unorm, Direct3D 11 returns the bytes the texture stores, and OpenGL and the software GPU four bytes RGBA. The software GPU reads a depth texture back as a little-endian float32 per texel.
 func (d *Device) ReadTexture(tex *Texture, region TextureRegion, fn func(rgba []byte, err error)) {
 	if !d.alive() {
 		if fn != nil {

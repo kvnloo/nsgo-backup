@@ -3,6 +3,7 @@
 package windows
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -73,7 +74,7 @@ func TestD3D11FloatTexturesKeepTheirBits(t *testing.T) {
 	}
 }
 
-func TestD3D11SamplesChannelBlocks(t *testing.T) {
+func TestD3D11SamplesTexels(t *testing.T) {
 	if !gpuAvailable() {
 		t.Skip("Direct3D 11 or D3DCompile unavailable")
 	}
@@ -97,7 +98,7 @@ func TestD3D11SamplesChannelBlocks(t *testing.T) {
 	if ready == nil {
 		t.Fatal("no GPUEventDeviceReady")
 	}
-	cases := testhost.SupportedGPUTexels(t.Logf, ready.Features, testhost.GPUChannelBlocks())
+	cases := testhost.SupportedGPUTexels(t.Logf, ready.Features, slices.Concat(testhost.GPUChannelBlocks(), testhost.GPU16BitTexels()))
 	t.Logf("%s, %d formats", ready.Adapter.Description, len(cases))
 	ctrl.Submit(testhost.GPUTexelsFrame(ready.Generation, cases, driver.GPUShaderStage{IR: prog.IR}))
 	if err := testhost.CheckGPUTexels(cases, events); err != nil {

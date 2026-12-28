@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -275,18 +276,23 @@ fn fs_main() -> @location(0) vec4<f32> {
 }
 `
 
-// TestViewFloatTexturesKeepTheirBits copies an RGBA32F data texture with textureLoad to each float format the device of a view draws to, and reads it back. It is the only such check of Android's renderer.
+// TestViewFloatTexturesKeepTheirBits copies an RGBA32F data texture with textureLoad to each float and 16-bit format the device of a view draws to, and reads it back. It is the only such check of Android's renderer.
 func TestViewFloatTexturesKeepTheirBits(t *testing.T) {
 	mod := gpu.MustCompileWGSL(floatWGSL)
 	src := make([]byte, 16)
-	for i, v := range []float32{1.0000001, 2.25, 0.5, 1} {
+	for i, v := range []float32{1.0000001, 2.25, 0.25, 1} {
 		binary.LittleEndian.PutUint32(src[i*4:], math.Float32bits(v))
 	}
 	want := map[gpu.TextureFormat][]byte{
-		gpu.FormatRGBA16F:  {0x00, 0x3c, 0x80, 0x40, 0x00, 0x38, 0x00, 0x3c},
-		gpu.FormatR32F:     src[:4],
-		gpu.FormatRGBA32F:  src,
-		gpu.FormatRG11B10F: {0xc0, 0x43, 0x20, 0x70}, // 0x3c0 | 0x408<<11 | 0x1c0<<22
+		gpu.FormatRGBA16F:     {0x00, 0x3c, 0x80, 0x40, 0x00, 0x34, 0x00, 0x3c},
+		gpu.FormatR32F:        src[:4],
+		gpu.FormatRGBA32F:     src,
+		gpu.FormatRG11B10F:    {0xc0, 0x43, 0x20, 0x68}, // 0x3c0 | 0x408<<11 | 0x1a0<<22
+		gpu.FormatR16Float:    {0x00, 0x3c},
+		gpu.FormatRG16Float:   {0x00, 0x3c, 0x80, 0x40},
+		gpu.FormatR16Unorm:    {0xff, 0xff},
+		gpu.FormatRG16Unorm:   {0xff, 0xff, 0xff, 0xff},
+		gpu.FormatRGBA16Unorm: {0xff, 0xff, 0xff, 0xff, 0x00, 0x40, 0xff, 0xff}, // 0.25 is 16383.75
 	}
 	type result struct {
 		format gpu.TextureFormat
@@ -683,11 +689,11 @@ func TestViewDrawsAddTheirBases(t *testing.T) {
 	}
 }
 
-// TestViewSamplesChannelBlocks samples each one- and two-channel compressed format the device of a view has, and draws it to an RGBA16F texture it reads back. It is the only such check of Android's renderer.
-func TestViewSamplesChannelBlocks(t *testing.T) {
+// TestViewSamplesTexels samples each 16-bit format and each one- and two-channel compressed format the device of a view has, and draws it to an RGBA16F texture it reads back. It is the only such check of Android's renderer.
+func TestViewSamplesTexels(t *testing.T) {
 	mod := gpu.MustCompileWGSL(testhost.GPUTexelsWGSL)
-	cases := testhost.GPUChannelBlocks()
-	results := make(chan error, len(cases))
+	cases := slices.Concat(testhost.GPUChannelBlocks(), testhost.GPU16BitTexels())
+	results := make(chan error, 2*len(cases))
 	drawn := make(chan int, 1)
 	var supported bool
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -723,6 +729,7 @@ func TestViewSamplesChannelBlocks(t *testing.T) {
 						tex  *gpu.Texture
 					}
 					var copies []copied
+					uploads := 0
 					for _, c := range cases {
 						format := gpu.TextureFormat(c.Format)
 						if !dev.SupportsFormat(format) {
@@ -730,9 +737,18 @@ func TestViewSamplesChannelBlocks(t *testing.T) {
 							continue
 						}
 						t.Logf("sampling %s", format)
-						src, err := dev.CreateTexture(nil, gpu.TextureDesc{Width: c.Width, Height: c.Height, Format: format, Usage: gpu.TextureSampled | gpu.TextureCopyDst})
+						src, err := dev.CreateTexture(nil, gpu.TextureDesc{Width: c.Width, Height: c.Height, Format: format, Usage: gpu.TextureSampled | gpu.TextureCopyDst | gpu.TextureCopySrc})
 						check(err)
 						dev.WriteTexture(src, gpu.TextureCopy{}, c.Data, gpu.DataLayout{BytesPerRow: c.BytesPerRow})
+						if !format.IsCompressed() && dev.SupportsFormatUsage(format, gpu.FormatUsageRenderable) {
+							uploads++
+							dev.ReadTexture(src, gpu.TextureRegion{Width: c.Width, Height: c.Height}, func(data []byte, err error) {
+								if err == nil && !bytes.Equal(data, c.Data) {
+									err = fmt.Errorf("%s = %x, want the upload %x", format, data, c.Data)
+								}
+								results <- err
+							})
+						}
 						group, err := dev.CreateBindGroup(nil, bgl, []gpu.BindGroupEntry{{Texture: src}})
 						check(err)
 						tex, err := dev.CreateTexture(nil, gpu.TextureDesc{Width: c.Width, Height: c.Height, Format: gpu.FormatRGBA16F, Usage: gpu.TextureRenderAttachment | gpu.TextureCopySrc})
@@ -753,7 +769,7 @@ func TestViewSamplesChannelBlocks(t *testing.T) {
 							results <- err
 						})
 					}
-					drawn <- len(copies)
+					drawn <- len(copies) + uploads
 				}
 			},
 			OnFrame: func(f *gpu.Frame) {

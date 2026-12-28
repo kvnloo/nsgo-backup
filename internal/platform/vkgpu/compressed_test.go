@@ -174,7 +174,7 @@ func readCompressedTexels(t *testing.T, format driver.GPUTextureFormat, levels [
 		t.Skipf("no hardware Vulkan compute device: %v", err)
 	}
 	defer h.Release()
-	if !h.Ready().Features.SupportsCompressedFormat(format) {
+	if f := h.Ready().Features; !f.SupportsCompressedFormat(format) && f.ExtendedFormatUsage(format) == 0 {
 		t.Skipf("%s does not support %s", h.Ready().Adapter.Description, format)
 	}
 

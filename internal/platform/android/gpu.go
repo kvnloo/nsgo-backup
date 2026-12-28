@@ -2,10 +2,8 @@ package android
 
 import (
 	"bytes"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -845,27 +843,19 @@ func writeGPUPass(w *writer, pass *driver.GPUPass) {
 	}
 }
 
-// glFormatUsages is what the view's context does with the extended formats, from the float capabilities GpuView.java found.
+// glFormatUsages is what the view's context does with the extended formats, from the capabilities GpuView.java found. A runtime from before bit 3 maps no half-float formats of one or two channels.
 func glFormatUsages(caps byte) map[driver.GPUTextureFormat]driver.GPUFormatUsage {
-	return glgpu.FormatUsages(map[string]bool{
+	usages := glgpu.FormatUsages(map[string]bool{
 		"GL_OES_texture_float_linear": caps&1 != 0,
 		"GL_EXT_color_buffer_float":   caps&2 != 0,
 		"GL_EXT_float_blend":          caps&4 != 0,
+		"GL_EXT_texture_norm16":       caps&16 != 0,
 	}, 3, 0, true)
-}
-
-// packFloatReadback packs raw, four little-endian floats a pixel, as format stores them.
-func packFloatReadback(format driver.GPUTextureFormat, raw []byte) []byte {
-	bpp := driver.GPUReadbackBytesPerPixel(format)
-	out := make([]byte, len(raw)/16*bpp)
-	for i := range len(raw) / 16 {
-		var c [4]float32
-		for ch := range c {
-			c[ch] = math.Float32frombits(binary.LittleEndian.Uint32(raw[i*16+ch*4:]))
-		}
-		driver.EncodeGPUReadbackPixel(out[i*bpp:], format, c)
+	if caps&8 == 0 {
+		delete(usages, driver.GPUFormatR16Float)
+		delete(usages, driver.GPUFormatRG16Float)
 	}
-	return out
+	return usages
 }
 
 // readCompressedFormats sets the BC formats f supports from feats2, and leaves out the one- and two-channel formats the device or the runtime lacks: bit 0 is S3TC and BPTC, bit 3 RGTC (BC4 and BC5), and bit 4 a runtime that maps EAC R11 and RG11, which every device with ETC2 has.
@@ -986,8 +976,8 @@ func readGPUEvent(r *reader, features uint64) (uint32, driver.Event) {
 			ge.Pixels = bytes.Clone(pix)
 		}
 		if len(r.buf) >= 1 {
-			if format := driver.GPUTextureFormat(r.byte()); format.IsFloat() {
-				ge.Pixels = packFloatReadback(format, pix)
+			if format := driver.GPUTextureFormat(r.byte()); format.IsFloat() || format.IsUnorm16() {
+				ge.Pixels = driver.PackGPUReadback(format, pix)
 			}
 		}
 	case driver.GPUEventTextureSource:

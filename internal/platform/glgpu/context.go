@@ -1263,6 +1263,16 @@ func glTextureFormatInfo(f driver.GPUTextureFormat) (internalFmt int32, pixelFmt
 		return gpuGLR8, gpuGLRed, gpuGLUnsignedByte, false, true
 	case driver.GPUFormatRGBA16Float:
 		return gpuGLRGBA16F, gpuGLRGBA, gpuGLHalfFloat, false, true
+	case driver.GPUFormatR16Unorm:
+		return gpuGLR16, gpuGLRed, gpuGLUnsignedShort, false, true
+	case driver.GPUFormatRG16Unorm:
+		return gpuGLRG16, gpuGLRG, gpuGLUnsignedShort, false, true
+	case driver.GPUFormatRGBA16Unorm:
+		return gpuGLRGBA16, gpuGLRGBA, gpuGLUnsignedShort, false, true
+	case driver.GPUFormatR16Float:
+		return gpuGLR16F, gpuGLRed, gpuGLHalfFloat, false, true
+	case driver.GPUFormatRG16Float:
+		return gpuGLRG16F, gpuGLRG, gpuGLHalfFloat, false, true
 	case driver.GPUFormatBGRA8UnormSRGB:
 		return gpuGLSRGB8Alpha8, gpuGLRGBA, gpuGLUnsignedByte, true, true
 	case driver.GPUFormatRGBA32Float:
@@ -3473,26 +3483,22 @@ func (c *glGPUContext) execReadback(op driver.GPUResourceOp, defaultFBO uint32, 
 	if flipY {
 		glY = glFlipYRect(int32(reg.Y), int32(h), int32(targetH))
 	}
-	// The software GPU's layout: float formats as the format stores them, which OpenGL ES reads back only as RGBA floats, so they are read so and encoded; RGB10A2Unorm packed as GL_UNSIGNED_INT_2_10_10_10_REV stores it, which OpenGL ES also allows; the rest as 8-bit RGBA.
+	// The software GPU's layout: float and 16-bit formats as the format stores them, which OpenGL ES reads back only as RGBA floats or shorts, so they are read so and packed; RGB10A2Unorm packed as GL_UNSIGNED_INT_2_10_10_10_REV stores it, which OpenGL ES also allows; the rest as 8-bit RGBA.
 	var format driver.GPUTextureFormat
 	if !op.ReadbackSurface {
 		format = c.textures[op.ID].format
 	}
 	var pixels []byte
-	switch format {
-	case driver.GPUFormatRGBA16Float, driver.GPUFormatRGBA32Float, driver.GPUFormatR32Float, driver.GPUFormatRG11B10Float:
+	switch {
+	case format.IsFloat():
 		floats := make([]byte, int(w*h*16))
 		c.gl.ReadPixels(int32(reg.X), glY, int32(w), int32(h), gpuGLRGBA, gpuGLFloat, floats)
-		bpp := driver.GPUReadbackBytesPerPixel(format)
-		pixels = make([]byte, int(w*h)*bpp)
-		for i := range int(w * h) {
-			var px [4]float32
-			for ch := range px {
-				px[ch] = math.Float32frombits(binary.LittleEndian.Uint32(floats[i*16+ch*4:]))
-			}
-			driver.EncodeGPUReadbackPixel(pixels[i*bpp:(i+1)*bpp], format, px)
-		}
-	case driver.GPUFormatRGB10A2Unorm:
+		pixels = driver.PackGPUReadback(format, floats)
+	case format.IsUnorm16():
+		shorts := make([]byte, int(w*h*8))
+		c.gl.ReadPixels(int32(reg.X), glY, int32(w), int32(h), gpuGLRGBA, gpuGLUnsignedShort, shorts)
+		pixels = driver.PackGPUReadback(format, shorts)
+	case format == driver.GPUFormatRGB10A2Unorm:
 		pixels = make([]byte, int(w*h*4))
 		c.gl.ReadPixels(int32(reg.X), glY, int32(w), int32(h), gpuGLRGBA, gpuGLUnsignedInt2101010R, pixels)
 	default:

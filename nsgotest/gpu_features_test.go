@@ -1,8 +1,10 @@
 package nsgotest
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -57,6 +59,11 @@ func TestNoGPUComputeHasWhatWebGL2AndES3Have(t *testing.T) {
 		{gpu.FormatRG11B10Float, gpu.FormatUsageSampled | gpu.FormatUsageFilterable, color},
 		{gpu.FormatBGRA8UnormSRGB, gpu.FormatUsageSampled | color | gpu.FormatUsageMultisampled, 0},
 		{gpu.FormatStencil8, 0, gpu.FormatUsageRenderable},
+		{gpu.FormatR16Float, gpu.FormatUsageSampled | gpu.FormatUsageFilterable, color},
+		{gpu.FormatRG16Float, gpu.FormatUsageSampled | gpu.FormatUsageFilterable, color},
+		{gpu.FormatR16Unorm, 0, gpu.FormatUsageSampled},
+		{gpu.FormatRG16Unorm, 0, gpu.FormatUsageSampled},
+		{gpu.FormatRGBA16Unorm, 0, gpu.FormatUsageSampled},
 	} {
 		if tc.has != 0 && !dev.SupportsFormatUsage(tc.format, tc.has) {
 			t.Errorf("%s lacks usage %b", tc.format, tc.has)
@@ -252,6 +259,9 @@ func TestEditGPUFeaturesTurnsOffOneFeature(t *testing.T) {
 	if dev.SupportsFormat(gpu.FormatRGBA32Float) {
 		t.Error("RGBA32Float is supported without ExtendedFormats")
 	}
+	if !dev.SupportsFormat(gpu.FormatR16Unorm) {
+		t.Error("R16Unorm went with ExtendedFormats")
+	}
 	if _, err := dev.CreateTexture(nil, gpu.TextureDesc{Width: 1, Height: 1, Format: gpu.FormatRGBA32Float, Usage: gpu.TextureSampled}); !errors.Is(err, gpu.ErrUnsupported) {
 		t.Errorf("CreateTexture = %v, want ErrUnsupported", err)
 	}
@@ -362,5 +372,93 @@ func TestGPUFeaturesAreTheDevicesFeatures(t *testing.T) {
 	}
 	if got := GPUFeatures(gpu.Features(all)); got != all {
 		t.Errorf("converted = %+v", got)
+	}
+}
+
+// An app's 16-bit data textures sample to their values and read back as uploaded in headless tests (#5460).
+func TestSixteenBitTexturesInTests(t *testing.T) {
+	skipOnTargets(t)
+	mod := gpu.MustCompileWGSL(`
+@group(0) @binding(0) var data: texture_2d<f32>;
+@vertex
+fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+	return vec4<f32>(f32(i & 1u) * 4.0 - 1.0, f32(i >> 1u) * 4.0 - 1.0, 0.5, 1.0);
+}
+@fragment
+fn fs_main() -> @location(0) vec4<f32> {
+	return textureLoad(data, vec2<i32>(1, 0), 0);
+}
+`)
+	// Texel 1 of each upload holds 0x1235, 0xfffe, 0x0001 and 0x8001 as unorm, or 1.5, -2, 0 and 0 as half floats, in the channels it has.
+	unorm := []uint16{0x1235, 0xfffe, 0x0001, 0x8001}
+	half := []uint16{0x3e00, 0xc000}
+	for _, tc := range []struct {
+		format gpu.TextureFormat
+		texel  []uint16
+		want   [4]float32
+	}{
+		{gpu.FormatR16Unorm, unorm[:1], [4]float32{4661.0 / 65535, 0, 0, 1}},
+		{gpu.FormatRG16Unorm, unorm[:2], [4]float32{4661.0 / 65535, 65534.0 / 65535, 0, 1}},
+		{gpu.FormatRGBA16Unorm, unorm, [4]float32{4661.0 / 65535, 65534.0 / 65535, 1.0 / 65535, 32769.0 / 65535}},
+		{gpu.FormatR16Float, half[:1], [4]float32{1.5, 0, 0, 1}},
+		{gpu.FormatRG16Float, half, [4]float32{1.5, -2, 0, 1}},
+	} {
+		t.Run(tc.format.String(), func(t *testing.T) {
+			app, dev, errs := startGPU(t, gpu.ViewProps{})
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			upload := make([]byte, len(tc.texel)*2)
+			for _, v := range tc.texel {
+				upload = binary.LittleEndian.AppendUint16(upload, v)
+			}
+			tex, err := dev.CreateTexture(nil, gpu.TextureDesc{Width: 2, Height: 1, Format: tc.format, Usage: gpu.TextureSampled | gpu.TextureCopyDst | gpu.TextureCopySrc})
+			must(err)
+			dev.WriteTexture(tex, gpu.TextureCopy{}, upload, gpu.DataLayout{BytesPerRow: uint32(len(upload))})
+			target, err := dev.CreateTexture(nil, gpu.TextureDesc{Width: 1, Height: 1, Format: gpu.FormatRGBA32Float, Usage: gpu.TextureRenderAttachment | gpu.TextureCopySrc})
+			must(err)
+			layout, err := dev.CreateBindGroupLayout(nil, []gpu.BindGroupLayoutEntry{{Visibility: gpu.StageFragment, Type: gpu.BindingTexture}})
+			must(err)
+			group, err := dev.CreateBindGroup(nil, layout, []gpu.BindGroupEntry{{Texture: tex}})
+			must(err)
+			pipe, err := dev.CreatePipeline(nil, gpu.PipelineDesc{
+				Vertex:   gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+				Fragment: gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+				Layouts:  []*gpu.BindGroupLayout{layout},
+				Targets:  []gpu.ColorTargetState{{Format: gpu.FormatRGBA32Float}},
+			})
+			must(err)
+			enc := dev.BeginEncoder()
+			pass := enc.BeginRenderPass(gpu.RenderPassDesc{ColorAttachments: []gpu.ColorAttachment{{Texture: target, LoadOp: gpu.LoadClear, StoreOp: gpu.StoreStore}}})
+			pass.SetPipeline(pipe)
+			pass.SetBindGroup(0, group)
+			pass.Draw(3, 0)
+			pass.End()
+			dev.Submit(enc.Finish())
+			read := func(tex *gpu.Texture) (data []byte) {
+				dev.ReadTexture(tex, gpu.TextureRegion{}, func(b []byte, err error) {
+					must(err)
+					data = b
+				})
+				app.Settle()
+				return data
+			}
+			if got := read(tex); !bytes.Equal(got, upload) {
+				t.Errorf("read back %x, want the upload %x", got, upload)
+			}
+			var want []byte
+			for _, v := range tc.want {
+				want = binary.LittleEndian.AppendUint32(want, math.Float32bits(v))
+			}
+			if got := read(target); !bytes.Equal(got, want) {
+				t.Errorf("sampled %x, want %x (%v)", got, want, tc.want)
+			}
+			if len(*errs) != 0 {
+				t.Errorf("OnError = %v", *errs)
+			}
+		})
 	}
 }

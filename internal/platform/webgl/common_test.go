@@ -673,3 +673,12 @@ func TestFeaturesWithoutExtensionsAreTheTestedBaseline(t *testing.T) {
 		t.Errorf("limits = %+v\nwant %+v; change driver.BaselineGLES3GPULimits with the backend", got, want)
 	}
 }
+
+func TestNorm16FormatsNeedTheExtension(t *testing.T) {
+	for _, f := range []driver.GPUTextureFormat{driver.GPUFormatR16Unorm, driver.GPUFormatRG16Unorm, driver.GPUFormatRGBA16Unorm} {
+		without, with := (gl2Extensions{}).formatUsages(), (gl2Extensions{norm16: true}).formatUsages()
+		if want := driver.GPUFormatSampled | driver.GPUFormatFilterable | driver.GPUFormatRenderable | driver.GPUFormatBlendable; without[f] != 0 || with[f] != want {
+			t.Errorf("%s = %b without EXT_texture_norm16 and %b with it, want 0 and %b", f, without[f], with[f], want)
+		}
+	}
+}

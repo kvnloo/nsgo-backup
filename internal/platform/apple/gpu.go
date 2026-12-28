@@ -503,6 +503,7 @@ func metalFormatUsages(dev objc.ID) map[driver.GPUTextureFormat]driver.GPUFormat
 	const all = driver.GPUFormatSampled | driver.GPUFormatFilterable | driver.GPUFormatRenderable | driver.GPUFormatBlendable | driver.GPUFormatMultisampled
 	r32 := driver.GPUFormatSampled | driver.GPUFormatRenderable | driver.GPUFormatBlendable
 	rgba32 := driver.GPUFormatSampled | driver.GPUFormatRenderable
+	unorm16 := all &^ driver.GPUFormatMultisampled
 	reports := func(name string) bool {
 		return dev != 0 && objc.Send[bool](dev, sel("respondsToSelector:"), sel(name)) && objc.Send[bool](dev, sel(name))
 	}
@@ -514,15 +515,21 @@ func metalFormatUsages(dev objc.ID) map[driver.GPUTextureFormat]driver.GPUFormat
 		r32 |= driver.GPUFormatMultisampled
 		rgba32 |= driver.GPUFormatMultisampled
 	}
-	// Apple GPUs do not blend into RGBA32Float unless they are also in the Mac 2 family.
+	// Apple GPUs do not blend into RGBA32Float, or resolve the 16-bit normalized formats, unless they are also in the Mac 2 family.
 	if dev != 0 && objc.Send[bool](dev, sel("respondsToSelector:"), sel("supportsFamily:")) && objc.Send[bool](dev, sel("supportsFamily:"), int(mtlGPUFamilyMac2)) {
 		rgba32 |= driver.GPUFormatBlendable
+		unorm16 |= driver.GPUFormatMultisampled
 	}
 	return map[driver.GPUTextureFormat]driver.GPUFormatUsage{
 		driver.GPUFormatBGRA8UnormSRGB: all,
 		driver.GPUFormatRG11B10Float:   all,
 		driver.GPUFormatR32Float:       r32,
 		driver.GPUFormatRGBA32Float:    rgba32,
+		driver.GPUFormatR16Unorm:       unorm16,
+		driver.GPUFormatRG16Unorm:      unorm16,
+		driver.GPUFormatRGBA16Unorm:    unorm16,
+		driver.GPUFormatR16Float:       all,
+		driver.GPUFormatRG16Float:      all,
 	}
 }
 
@@ -1059,6 +1066,9 @@ const (
 	mtlPixelFormatR8Unorm             = 10
 	mtlPixelFormatR32Float            = 55
 	mtlPixelFormatRG11B10Float        = 92
+	mtlPixelFormatR16Float            = 25
+	mtlPixelFormatRG16Float           = 65
+	mtlPixelFormatRGBA16Unorm         = 110
 	mtlPixelFormatRGBA16Float         = 115
 	mtlPixelFormatRGBA32Float         = 125
 	mtlPixelFormatBC1RGBA             = 130
@@ -1131,6 +1141,12 @@ func gpuPixelFormat(f driver.GPUTextureFormat) uint {
 		return mtlPixelFormatR16Unorm
 	case driver.GPUFormatRG16Unorm:
 		return mtlPixelFormatRG16Unorm
+	case driver.GPUFormatRGBA16Unorm:
+		return mtlPixelFormatRGBA16Unorm
+	case driver.GPUFormatR16Float:
+		return mtlPixelFormatR16Float
+	case driver.GPUFormatRG16Float:
+		return mtlPixelFormatRG16Float
 	case driver.GPUFormatRGBA16Float:
 		return mtlPixelFormatRGBA16Float
 	case driver.GPUFormatRGB10A2Unorm:
@@ -2415,7 +2431,8 @@ func (r *gpuRender) readTexture(f *frameRun, op *driver.GPUResourceOp) {
 	// Metal stores these as the software GPU reads them back, a pixel at a time, little-endian, so they copy as they are; BGRA swaps to RGBA once read.
 	switch t.desc.Format {
 	case driver.GPUFormatRGBA8Unorm, driver.GPUFormatRGBA8UnormSRGB, driver.GPUFormatBGRA8Unorm, driver.GPUFormatBGRA8UnormSRGB,
-		driver.GPUFormatRGBA16Float, driver.GPUFormatRGBA32Float, driver.GPUFormatR32Float, driver.GPUFormatRG11B10Float, driver.GPUFormatRGB10A2Unorm:
+		driver.GPUFormatRGBA16Float, driver.GPUFormatRGBA32Float, driver.GPUFormatR32Float, driver.GPUFormatRG11B10Float, driver.GPUFormatRGB10A2Unorm,
+		driver.GPUFormatR16Unorm, driver.GPUFormatRG16Unorm, driver.GPUFormatRGBA16Unorm, driver.GPUFormatR16Float, driver.GPUFormatRG16Float:
 	default:
 		rb.failure = fmt.Sprintf("Metal cannot read back a %s texture", t.desc.Format)
 		return

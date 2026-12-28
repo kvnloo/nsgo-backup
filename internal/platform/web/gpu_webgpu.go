@@ -148,7 +148,7 @@ func (g *gpuView) initWebGPU() {
 		}
 		var compFeatures []any
 		if af := adapter.Get("features"); af.Truthy() {
-			for _, name := range []string{"texture-compression-bc", "texture-compression-etc2", "texture-compression-astc", "float32-filterable", "float32-blendable", "rg11b10ufloat-renderable", "indirect-first-instance"} {
+			for _, name := range []string{"texture-compression-bc", "texture-compression-etc2", "texture-compression-astc", "float32-filterable", "float32-blendable", "rg11b10ufloat-renderable", "texture-formats-tier1", "indirect-first-instance"} {
 				if af.Call("has", name).Bool() {
 					compFeatures = append(compFeatures, name)
 				}
@@ -353,12 +353,22 @@ func webgpuFormatUsages(device js.Value) map[driver.GPUTextureFormat]driver.GPUF
 	if webgpuHasFeature(device, "rg11b10ufloat-renderable") {
 		rg11b10 = all
 	}
-	return map[driver.GPUTextureFormat]driver.GPUFormatUsage{
+	usages := map[driver.GPUTextureFormat]driver.GPUFormatUsage{
 		driver.GPUFormatBGRA8UnormSRGB: all,
 		driver.GPUFormatRG11B10Float:   rg11b10,
 		driver.GPUFormatR32Float:       float32,
 		driver.GPUFormatRGBA32Float:    float32,
+		driver.GPUFormatR16Float:       all,
+		driver.GPUFormatRG16Float:      all,
 	}
+	if webgpuHasFeature(device, "texture-formats-tier1") {
+		// No sampler reads these, and no pass resolves them.
+		const unorm16 = driver.GPUFormatSampled | driver.GPUFormatRenderable | driver.GPUFormatBlendable
+		usages[driver.GPUFormatR16Unorm] = unorm16
+		usages[driver.GPUFormatRG16Unorm] = unorm16
+		usages[driver.GPUFormatRGBA16Unorm] = unorm16
+	}
+	return usages
 }
 
 // unfilterable reports whether a bind group layout must say that no sampler reads f.

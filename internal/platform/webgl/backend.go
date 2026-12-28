@@ -3,7 +3,6 @@
 package webgl
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math"
 	"syscall/js"
@@ -344,6 +343,7 @@ func (b *Backend) probeExtensions() {
 	b.exts.compS3TC = b.gl.Call("getExtension", "WEBGL_compressed_texture_s3tc").Truthy()
 	b.exts.compS3TCSRGB = b.gl.Call("getExtension", "WEBGL_compressed_texture_s3tc_srgb").Truthy()
 	b.exts.compBPTC = b.gl.Call("getExtension", "EXT_texture_compression_bptc").Truthy()
+	b.exts.norm16 = b.gl.Call("getExtension", "EXT_texture_norm16").Truthy()
 	b.exts.compRGTC = b.gl.Call("getExtension", "EXT_texture_compression_rgtc").Truthy()
 }
 
@@ -384,7 +384,7 @@ func (b *Backend) features() driver.GPUFeatures {
 func glPixels(data []byte, typ uint32) js.Value {
 	name, size := "Uint8Array", 1
 	switch typ {
-	case glHalfFloat:
+	case glHalfFloat, glUnsignedShort:
 		name, size = "Uint16Array", 2
 	case glFloat:
 		name, size = "Float32Array", 4
@@ -2232,9 +2232,12 @@ func (b *Backend) execReadTexture(op driver.GPUResourceOp) {
 		return
 	}
 	var pix []byte
-	if tex.desc.Format.IsFloat() {
-		pix = b.readFloatPixels(tex.desc.Format, x, y, rw, rh)
-	} else {
+	switch format := tex.desc.Format; {
+	case format.IsFloat():
+		pix = b.readWidePixels(format, x, y, rw, rh, "Float32Array", 16, glFloat)
+	case format.IsUnorm16():
+		pix = b.readWidePixels(format, x, y, rw, rh, "Uint16Array", 8, glUnsignedShort)
+	default:
 		arr := js.Global().Get("Uint8Array").New(rw * rh * 4)
 		gl.Call("readPixels", x, y, rw, rh, int(glRGBA), int(glUnsignedByte), arr)
 		pix = make([]byte, rw*rh*4)
@@ -2249,24 +2252,13 @@ func (b *Backend) execReadTexture(op driver.GPUResourceOp) {
 	})
 }
 
-// readFloatPixels reads the bound framebuffer, which WebGL returns as four 32-bit floats for every float format, as format stores it.
-func (b *Backend) readFloatPixels(format driver.GPUTextureFormat, x, y, w, h int) []byte {
-	arr := js.Global().Get("Float32Array").New(w * h * 4)
-	b.gl.Call("readPixels", x, y, w, h, int(glRGBA), int(glFloat), arr)
-	raw := make([]byte, w*h*16)
+// readWidePixels reads the bound framebuffer, which WebGL returns as RGBA pixels of typ, bpp bytes each in an array of the given kind, as format stores it.
+func (b *Backend) readWidePixels(format driver.GPUTextureFormat, x, y, w, h int, array string, bpp int, typ uint32) []byte {
+	arr := js.Global().Get(array).New(w * h * 4)
+	b.gl.Call("readPixels", x, y, w, h, int(glRGBA), int(typ), arr)
+	raw := make([]byte, w*h*bpp)
 	js.CopyBytesToGo(raw, js.Global().Get("Uint8Array").New(arr.Get("buffer")))
-	bpp := driver.GPUReadbackBytesPerPixel(format)
-	pix := make([]byte, w*h*bpp)
-	for row := range h {
-		for col := range w {
-			var c [4]float32
-			for i := range c {
-				c[i] = math.Float32frombits(binary.LittleEndian.Uint32(raw[((row*w+col)*4+i)*4:]))
-			}
-			driver.EncodeGPUReadbackPixel(pix[(row*w+col)*bpp:], format, c)
-		}
-	}
-	return pix
+	return driver.PackGPUReadback(format, raw)
 }
 
 func (b *Backend) clearGLObjectMaps() {

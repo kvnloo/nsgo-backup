@@ -1454,6 +1454,43 @@ func TestFloatReadbackIsPackedAsStored(t *testing.T) {
 	}
 }
 
+func TestUnorm16ReadbackIsPackedAsStored(t *testing.T) {
+	w := &writer{}
+	w.u32(1)
+	w.u32(2)
+	w.byte(byte(driver.GPUEventReadback))
+	w.u32(1)
+	w.u64(7)
+	w.str("")
+	raw := []byte{1, 2, 3, 4, 0, 0, 0xff, 0xff, 5, 6, 7, 8, 0, 0, 0xff, 0xff}
+	w.u32(uint32(len(raw)))
+	w.buf = append(w.buf, raw...)
+	w.byte(byte(driver.GPUFormatRG16Unorm))
+	_, ev := readGPUEvent(&reader{buf: w.buf}, supportedProtocolFeatures)
+	if got, want := ev.Data.(*driver.GPUEvent).Pixels, []byte{1, 2, 3, 4, 5, 6, 7, 8}; !bytes.Equal(got, want) {
+		t.Errorf("pixels = %x, want %x", got, want)
+	}
+}
+
+// A runtime built before the 16-bit formats, such as the committed classes.dex between releases, would create RGBA8 textures for them.
+func TestSixteenBitFormatsOfTheRuntime(t *testing.T) {
+	for _, tc := range []struct {
+		caps        byte
+		unorm, half bool
+	}{{0, false, false}, {7, false, false}, {8, false, true}, {24, true, true}} {
+		usages := glFormatUsages(tc.caps)
+		for _, f := range driver.GPU16BitFormats() {
+			want := tc.half
+			if f.IsUnorm16() {
+				want = tc.unorm
+			}
+			if got := usages[f] != 0; got != want {
+				t.Errorf("caps %d: %s supported %t, want %t", tc.caps, f, got, want)
+			}
+		}
+	}
+}
+
 // TestGPUBindGroupSubresourceFollowsNegotiation checks that the mip level and array layer of a bind group entry go only to a runtime that announced featGPUBindGroupSubresource. One built before it, such as the committed classes.dex between releases, must get the entries it reads, byte for byte, with another level or layer refused as unsupported rather than bound as level 0.
 func TestGPUBindGroupSubresourceFollowsNegotiation(t *testing.T) {
 	older := supportedProtocolFeatures &^ featGPUBindGroupSubresource
@@ -1568,7 +1605,7 @@ func TestGPUReadyOnES3IsTheTestedBaseline(t *testing.T) {
 	for _, n := range []uint32{256, 256, 64, 256, 65535, 1} { // the compute limits' defaults and one color target
 		w.u32(n)
 	}
-	w.byte(0) // floatCaps
+	w.byte(8) // floatCaps: maps R16Float and RG16Float
 	w.byte(1) // reads STEP_INSTANCE_RATE
 	w.byte(1) // surfaceSamples
 	_, ev := readGPUEvent(&reader{buf: w.buf}, supportedProtocolFeatures)

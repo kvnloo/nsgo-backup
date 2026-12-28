@@ -36,13 +36,13 @@ const (
 	GPUFormatETC2RGBA8Unorm
 	GPUFormatASTC4x4Unorm
 	GPUFormatASTC4x4UnormSRGB
-	// The extended formats below are appended so the numeric values above, which the Android backend sends over the wire, keep their meaning. Devices accept them only when GPUFeatures.ExtendedFormats is set.
+	// The extended formats below are appended so the numeric values above, which the Android backend sends over the wire, keep their meaning. Devices accept them only as GPUFeatures.ExtendedFormatUsage tells.
 	GPUFormatBGRA8UnormSRGB
 	GPUFormatRG11B10Float
 	GPUFormatR32Float
 	GPUFormatRGBA32Float
 	GPUFormatStencil8
-	// The 16-bit normalized formats below exist only for imported textures, such as the planes of a P010 video frame; no device creates them (IsImportOnly).
+	// The 16-bit normalized formats, which imported textures such as the planes of a P010 video frame have even where the device creates none.
 	GPUFormatR16Unorm
 	GPUFormatRG16Unorm
 	// GPUFormatRGB10A2Unorm is a 10-bit-per-channel RGB + 2-bit alpha normalized format used for HDR10 (PQ/HLG) swapchains and render targets.
@@ -58,6 +58,10 @@ const (
 	GPUFormatBC5RGUnorm
 	GPUFormatEACR11Unorm
 	GPUFormatEACRG11Unorm
+	// The rest of the 16-bit formats, appended after existing wire values.
+	GPUFormatRGBA16Unorm
+	GPUFormatR16Float
+	GPUFormatRG16Float
 )
 
 // GPUColorSpace selects the color space and transfer function of a GPU view's swapchain.
@@ -133,22 +137,36 @@ func (f GPUTextureFormat) IsDepthStencil() bool {
 
 // IsFloat reports whether f is a floating-point color format (HDR/unclamped).
 func (f GPUTextureFormat) IsFloat() bool {
-	return f == GPUFormatRGBA16Float || f == GPUFormatRG11B10Float || f == GPUFormatR32Float || f == GPUFormatRGBA32Float
-}
-
-// IsExtended reports whether f is one of the extended formats gated by GPUFeatures.ExtendedFormats.
-func (f GPUTextureFormat) IsExtended() bool {
 	switch f {
-	case GPUFormatBGRA8UnormSRGB, GPUFormatRG11B10Float, GPUFormatR32Float, GPUFormatRGBA32Float, GPUFormatStencil8:
+	case GPUFormatRGBA16Float, GPUFormatRG11B10Float, GPUFormatR32Float, GPUFormatRGBA32Float, GPUFormatR16Float, GPUFormatRG16Float:
 		return true
 	default:
 		return false
 	}
 }
 
-// IsImportOnly reports whether f is a format only imported textures have (GPUOpImportTexture).
-func (f GPUTextureFormat) IsImportOnly() bool {
-	return f == GPUFormatR16Unorm || f == GPUFormatRG16Unorm
+// IsExtended reports whether f is one of the extended formats, which a device may lack or support in some usages only (GPUFeatures.ExtendedFormatUsage).
+func (f GPUTextureFormat) IsExtended() bool {
+	switch f {
+	case GPUFormatBGRA8UnormSRGB, GPUFormatRG11B10Float, GPUFormatR32Float, GPUFormatRGBA32Float, GPUFormatStencil8:
+		return true
+	default:
+		return f.is16Bit()
+	}
+}
+
+// GPU16BitFormats returns the extended formats of 16 bits a channel, whose usages GPUFeatures.FormatUsages alone tells.
+func GPU16BitFormats() []GPUTextureFormat {
+	return []GPUTextureFormat{GPUFormatR16Unorm, GPUFormatRG16Unorm, GPUFormatRGBA16Unorm, GPUFormatR16Float, GPUFormatRG16Float}
+}
+
+func (f GPUTextureFormat) is16Bit() bool {
+	return f.IsUnorm16() || f == GPUFormatR16Float || f == GPUFormatRG16Float
+}
+
+// IsUnorm16 reports whether f stores 16-bit normalized channels.
+func (f GPUTextureFormat) IsUnorm16() bool {
+	return f == GPUFormatR16Unorm || f == GPUFormatRG16Unorm || f == GPUFormatRGBA16Unorm
 }
 
 // IsCompressed reports whether f is a block-compressed GPU texture format.
@@ -217,7 +235,7 @@ func (f GPUTextureFormat) BlockSize() (width, height uint32) {
 		GPUFormatRG8Unorm, GPUFormatR8Unorm, GPUFormatRGBA16Float,
 		GPUFormatDepth24Plus, GPUFormatDepth24PlusStencil8, GPUFormatDepth32Float,
 		GPUFormatBGRA8UnormSRGB, GPUFormatRG11B10Float, GPUFormatR32Float, GPUFormatRGBA32Float, GPUFormatStencil8,
-		GPUFormatR16Unorm, GPUFormatRG16Unorm, GPUFormatRGB10A2Unorm:
+		GPUFormatR16Unorm, GPUFormatRG16Unorm, GPUFormatRGBA16Unorm, GPUFormatR16Float, GPUFormatRG16Float, GPUFormatRGB10A2Unorm:
 		return 1, 1
 	default:
 		return 0, 0
@@ -285,11 +303,11 @@ func (f GPUTextureFormat) BytesPerPixel() uint32 {
 	switch f {
 	case GPUFormatR8Unorm:
 		return 1
-	case GPUFormatRG8Unorm, GPUFormatR16Unorm:
+	case GPUFormatRG8Unorm, GPUFormatR16Unorm, GPUFormatR16Float:
 		return 2
-	case GPUFormatRGBA8Unorm, GPUFormatRGBA8UnormSRGB, GPUFormatBGRA8Unorm, GPUFormatBGRA8UnormSRGB, GPUFormatRG11B10Float, GPUFormatR32Float, GPUFormatRG16Unorm, GPUFormatRGB10A2Unorm:
+	case GPUFormatRGBA8Unorm, GPUFormatRGBA8UnormSRGB, GPUFormatBGRA8Unorm, GPUFormatBGRA8UnormSRGB, GPUFormatRG11B10Float, GPUFormatR32Float, GPUFormatRG16Unorm, GPUFormatRG16Float, GPUFormatRGB10A2Unorm:
 		return 4
-	case GPUFormatRGBA16Float:
+	case GPUFormatRGBA16Float, GPUFormatRGBA16Unorm:
 		return 8
 	case GPUFormatRGBA32Float:
 		return 16
@@ -371,6 +389,12 @@ func (f GPUTextureFormat) String() string {
 		return "R16Unorm"
 	case GPUFormatRG16Unorm:
 		return "RG16Unorm"
+	case GPUFormatRGBA16Unorm:
+		return "RGBA16Unorm"
+	case GPUFormatR16Float:
+		return "R16Float"
+	case GPUFormatRG16Float:
+		return "RG16Float"
 	case GPUFormatRGB10A2Unorm:
 		return "RGB10A2Unorm"
 	default:
@@ -827,7 +851,7 @@ type GPUFeatures struct {
 	CompressedFormats []GPUTextureFormat
 	// ExtendedFormats reports support for GPUFormatBGRA8UnormSRGB, GPUFormatRG11B10Float, GPUFormatR32Float, GPUFormatRGBA32Float and GPUFormatStencil8.
 	ExtendedFormats bool
-	// FormatUsages is what the device does with each extended format when ExtendedFormats is false. A format it leaves out is unsupported.
+	// FormatUsages is what the device does with each 16-bit format (GPU16BitFormats), and with the other extended formats when ExtendedFormats is false. A format it leaves out is unsupported.
 	FormatUsages map[GPUTextureFormat]GPUFormatUsage
 	// StencilTest reports support for pipeline stencil testing (GPUDepthStencilState stencil faces and masks).
 	StencilTest bool
@@ -871,17 +895,20 @@ const (
 	GPUFormatMultisampled
 )
 
+// gpuFormatEveryUsage is what a device does with a color format it supports in full.
+const gpuFormatEveryUsage = GPUFormatSampled | GPUFormatFilterable | GPUFormatRenderable | GPUFormatBlendable | GPUFormatMultisampled
+
 // ExtendedFormatUsage reports what the device does with the extended format f.
 func (f GPUFeatures) ExtendedFormatUsage(format GPUTextureFormat) GPUFormatUsage {
 	switch {
 	case !format.IsExtended():
 		return 0
-	case !f.ExtendedFormats:
+	case !f.ExtendedFormats || format.is16Bit():
 		return f.FormatUsages[format]
 	case format == GPUFormatStencil8:
 		return GPUFormatRenderable
 	default:
-		return GPUFormatSampled | GPUFormatFilterable | GPUFormatRenderable | GPUFormatBlendable | GPUFormatMultisampled
+		return gpuFormatEveryUsage
 	}
 }
 
@@ -903,6 +930,10 @@ func (f GPUFeatures) SupportsImport(kind GPUExternalTextureKind) bool {
 
 // DefaultSoftwareGPUFeatures returns the capabilities supported by the pure-Go headless software GPU device.
 func DefaultSoftwareGPUFeatures() GPUFeatures {
+	usages := map[GPUTextureFormat]GPUFormatUsage{}
+	for _, f := range GPU16BitFormats() {
+		usages[f] = gpuFormatEveryUsage
+	}
 	return GPUFeatures{
 		StorageBuffers:         true,
 		StorageTextures:        true,
@@ -915,6 +946,7 @@ func DefaultSoftwareGPUFeatures() GPUFeatures {
 		TextureCompressionETC2: true,
 		TextureCompressionASTC: true,
 		ExtendedFormats:        true,
+		FormatUsages:           usages,
 		StencilTest:            true,
 		MipmapGeneration:       true,
 		InstanceStepRate:       true,
@@ -936,17 +968,18 @@ func DefaultSoftwareGPULimits() GPULimits {
 
 // BaselineGLES3GPUFeatures returns what a view has on both WebGL 2 and OpenGL ES 3.0 without extensions, new for each call. Where the backends' baselines differ, it takes what both have: OpenGL ES 3.0 always reads ETC2 textures, which WebGL 2 needs an extension for, and the WebGL 2 backend reads indirect arguments on the CPU, so it starts at their first instance, which OpenGL ES needs an extension for. Tests in internal/platform/webgl and internal/platform/android hold it to those backends.
 func BaselineGLES3GPUFeatures() GPUFeatures {
-	const all = GPUFormatSampled | GPUFormatFilterable | GPUFormatRenderable | GPUFormatBlendable | GPUFormatMultisampled
 	return GPUFeatures{
 		MSAA4x:           true,
 		Depth32Float:     true,
 		Texture3D:        true,
 		InstanceStepRate: true,
 		FormatUsages: map[GPUTextureFormat]GPUFormatUsage{
-			GPUFormatBGRA8UnormSRGB: all,
+			GPUFormatBGRA8UnormSRGB: gpuFormatEveryUsage,
 			GPUFormatRG11B10Float:   GPUFormatSampled | GPUFormatFilterable,
 			GPUFormatR32Float:       GPUFormatSampled,
 			GPUFormatRGBA32Float:    GPUFormatSampled,
+			GPUFormatR16Float:       GPUFormatSampled | GPUFormatFilterable,
+			GPUFormatRG16Float:      GPUFormatSampled | GPUFormatFilterable,
 		},
 	}
 }

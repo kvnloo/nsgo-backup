@@ -142,6 +142,11 @@ const (
 	glRGBA8                 uint32 = 0x8058
 	glSRGB8Alpha8           uint32 = 0x8C43
 	glRGBA16F               uint32 = 0x881A
+	glR16F                  uint32 = 0x822D
+	glRG16F                 uint32 = 0x822F
+	glR16                   uint32 = 0x822A
+	glRG16                  uint32 = 0x822C
+	glRGBA16                uint32 = 0x805B
 	glRGBA32F               uint32 = 0x8814
 	glR32F                  uint32 = 0x822E
 	glR11FG11FB10F          uint32 = 0x8C3A
@@ -205,6 +210,16 @@ func glFormatInfo(f driver.GPUTextureFormat) glTextureFormatInfo {
 		return glTextureFormatInfo{glR8, glRed, glUnsignedByte, 1, false, false, false}
 	case driver.GPUFormatRGBA16Float:
 		return glTextureFormatInfo{glRGBA16F, glRGBA, glHalfFloat, 8, false, false, false}
+	case driver.GPUFormatR16Unorm:
+		return glTextureFormatInfo{glR16, glRed, glUnsignedShort, 2, false, false, false}
+	case driver.GPUFormatRG16Unorm:
+		return glTextureFormatInfo{glRG16, glRG, glUnsignedShort, 4, false, false, false}
+	case driver.GPUFormatRGBA16Unorm:
+		return glTextureFormatInfo{glRGBA16, glRGBA, glUnsignedShort, 8, false, false, false}
+	case driver.GPUFormatR16Float:
+		return glTextureFormatInfo{glR16F, glRed, glHalfFloat, 2, false, false, false}
+	case driver.GPUFormatRG16Float:
+		return glTextureFormatInfo{glRG16F, glRG, glHalfFloat, 4, false, false, false}
 	case driver.GPUFormatRGBA32Float:
 		return glTextureFormatInfo{glRGBA32F, glRGBA, glFloat, 16, false, false, false}
 	case driver.GPUFormatR32Float:
@@ -959,6 +974,7 @@ type gl2Extensions struct {
 	compS3TCSRGB     bool
 	compBPTC         bool
 	compRGTC         bool
+	norm16           bool // EXT_texture_norm16
 }
 
 // features is what a context with the extensions e does, and with anisotropic filtering and timer queries where it has those.
@@ -1009,7 +1025,7 @@ func (e gl2Extensions) features(anisotropy, timerQueries bool) driver.GPUFeature
 	return f
 }
 
-// formatUsages is what the context does with the extended formats. 4x attachments of the float formats are left out, because a context may refuse them.
+// formatUsages is what the context does with the extended formats. 4x attachments of the float and 16-bit formats are left out, because a context may refuse them.
 func (e gl2Extensions) formatUsages() map[driver.GPUTextureFormat]driver.GPUFormatUsage {
 	float32 := driver.GPUFormatSampled
 	rg11b10 := driver.GPUFormatSampled | driver.GPUFormatFilterable
@@ -1023,12 +1039,21 @@ func (e gl2Extensions) formatUsages() map[driver.GPUTextureFormat]driver.GPUForm
 			float32 |= driver.GPUFormatBlendable
 		}
 	}
-	return map[driver.GPUTextureFormat]driver.GPUFormatUsage{
+	usages := map[driver.GPUTextureFormat]driver.GPUFormatUsage{
 		driver.GPUFormatBGRA8UnormSRGB: driver.GPUFormatSampled | driver.GPUFormatFilterable | driver.GPUFormatRenderable | driver.GPUFormatBlendable | driver.GPUFormatMultisampled,
 		driver.GPUFormatRG11B10Float:   rg11b10,
 		driver.GPUFormatR32Float:       float32,
 		driver.GPUFormatRGBA32Float:    float32,
+		driver.GPUFormatR16Float:       rg11b10,
+		driver.GPUFormatRG16Float:      rg11b10,
 	}
+	if e.norm16 {
+		const all = driver.GPUFormatSampled | driver.GPUFormatFilterable | driver.GPUFormatRenderable | driver.GPUFormatBlendable
+		usages[driver.GPUFormatR16Unorm] = all
+		usages[driver.GPUFormatRG16Unorm] = all
+		usages[driver.GPUFormatRGBA16Unorm] = all
+	}
+	return usages
 }
 
 // ClampLimits fills zero fields with conservative Stage 1 defaults.

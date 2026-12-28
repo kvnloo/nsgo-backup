@@ -181,6 +181,11 @@ const (
 	vkFormatR32G32B32Sfloat        = 106
 	vkFormatR32G32B32A32Sfloat     = 109
 	vkFormatR32Sfloat              = 100
+	vkFormatR16Unorm               = 70
+	vkFormatR16Sfloat              = 76
+	vkFormatR16G16Unorm            = 77
+	vkFormatR16G16Sfloat           = 83
+	vkFormatR16G16B16A16Unorm      = 91
 	vkFormatR16G16B16A16Sfloat     = 97
 	vkFormatB10G11R11UfloatPack32  = 122
 
@@ -205,6 +210,7 @@ const (
 	vkFormatASTC4x4SrgbBlock       = 158
 
 	vkFormatFeatureSampledImageBit = 0x00000001
+	vkFormatFeatureFilterLinearBit = 0x00001000
 	vkFormatFeatureTransferSrcBit  = 0x00004000
 	vkFormatFeatureTransferDstBit  = 0x00008000
 

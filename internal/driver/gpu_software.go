@@ -1319,6 +1319,9 @@ func (d *GPUSoftwareDevice) execOp(op GPUResourceOp) (*GPUSoftReadback, error) {
 				avg[1] *= invSamp
 				avg[2] *= invSamp
 				avg[3] *= invSamp
+				if tex.samples == 1 {
+					avg = [4]float32(tex.color[pixIdx*4:]) // The sum would drop the sign of a negative zero.
+				}
 				di := (y*rw + x) * bpp
 				encodePixelBytes(out[di:di+bpp], tex.desc.Format, avg)
 			}
@@ -4238,8 +4241,20 @@ func unpackRG11B10F(v uint32) (r, g, b float32) {
 	return
 }
 
+// floatToUnorm16 is the 16-bit normalized value nearest v.
+func floatToUnorm16(v float32) uint16 {
+	if !(v > 0) {
+		return 0
+	}
+	return uint16(math.Round(float64(min(v, 1)) * 65535))
+}
+
 func quantizeColorForFormat(format GPUTextureFormat, c [4]float32) [4]float32 {
 	switch format {
+	case GPUFormatR16Unorm, GPUFormatRG16Unorm, GPUFormatRGBA16Unorm, GPUFormatR16Float, GPUFormatRG16Float:
+		var stored [8]byte
+		encodePixelBytes(stored[:], format, c)
+		return decodePixelBytes(stored[:], format)
 	case GPUFormatRGBA8UnormSRGB, GPUFormatBGRA8UnormSRGB:
 		return [4]float32{
 			srgbToLinear(float32(floatToByte(linearToSRGB(c[0]))) / 255.0),
@@ -4322,6 +4337,18 @@ func decodePixelBytes(src []byte, format GPUTextureFormat) [4]float32 {
 		return [4]float32{float32(src[0]) / 255.0, 0, 0, 1}
 	case GPUFormatRG8Unorm:
 		return [4]float32{float32(src[0]) / 255.0, float32(src[1]) / 255.0, 0, 1}
+	case GPUFormatR16Unorm, GPUFormatRG16Unorm, GPUFormatRGBA16Unorm:
+		c := [4]float32{3: 1}
+		for i := range format.BytesPerPixel() / 2 {
+			c[i] = float32(binary.LittleEndian.Uint16(src[i*2:])) / 65535
+		}
+		return c
+	case GPUFormatR16Float, GPUFormatRG16Float:
+		c := [4]float32{3: 1}
+		for i := range format.BytesPerPixel() / 2 {
+			c[i] = float16ToFloat32(binary.LittleEndian.Uint16(src[i*2:]))
+		}
+		return c
 	case GPUFormatRGBA16Float:
 		return [4]float32{
 			float16ToFloat32(binary.LittleEndian.Uint16(src[0:2])),
@@ -4367,12 +4394,14 @@ func readbackBytesPerPixel(format GPUTextureFormat) int {
 		return 4
 	case GPUFormatRGBA32Float:
 		return 16
+	case GPUFormatR16Unorm, GPUFormatRG16Unorm, GPUFormatRGBA16Unorm, GPUFormatR16Float, GPUFormatRG16Float:
+		return int(format.BytesPerPixel())
 	default:
 		return 4
 	}
 }
 
-// GPUReadbackBytesPerPixel is how many bytes a pixel of a color texture of format takes in a GPUOpReadTexture's pixels: as the format stores it for RGBA16Float, RGBA32Float, R32Float, RG11B10Float and RGB10A2Unorm, and 8-bit RGBA otherwise.
+// GPUReadbackBytesPerPixel is how many bytes a pixel of a color texture of format takes in a GPUOpReadTexture's pixels: as the format stores it for the 16-bit formats, RGBA16Float, RGBA32Float, R32Float, RG11B10Float and RGB10A2Unorm, and 8-bit RGBA otherwise.
 func GPUReadbackBytesPerPixel(format GPUTextureFormat) int { return readbackBytesPerPixel(format) }
 
 // EncodeGPUReadbackPixel writes the linear color c into dst as a GPUOpReadTexture's pixels hold a pixel of a color texture of format, which a hardware backend that reads the texture as floats uses to match the software GPU's layout. dst holds GPUReadbackBytesPerPixel(format) bytes.
@@ -4380,8 +4409,33 @@ func EncodeGPUReadbackPixel(dst []byte, format GPUTextureFormat, c [4]float32) {
 	encodePixelBytes(dst, format, c)
 }
 
+// PackGPUReadback packs raw as a GPUOpReadTexture's pixels hold a texture of format, which is a float format or a 16-bit normalized one. OpenGL reads those back as RGBA whatever channels they have: raw holds four little-endian float32s a pixel for a float format, and four uint16s for a normalized one.
+func PackGPUReadback(format GPUTextureFormat, raw []byte) []byte {
+	bpp := readbackBytesPerPixel(format)
+	if format.IsUnorm16() {
+		out := make([]byte, 0, len(raw)/8*bpp)
+		for ; len(raw) >= 8; raw = raw[8:] {
+			out = append(out, raw[:bpp]...)
+		}
+		return out
+	}
+	out := make([]byte, len(raw)/16*bpp)
+	for i := range len(raw) / 16 {
+		encodePixelBytes(out[i*bpp:], format, decodePixelBytes(raw[i*16:], GPUFormatRGBA32Float))
+	}
+	return out
+}
+
 func encodePixelBytes(dst []byte, format GPUTextureFormat, c [4]float32) {
 	switch format {
+	case GPUFormatR16Unorm, GPUFormatRG16Unorm, GPUFormatRGBA16Unorm:
+		for i := range format.BytesPerPixel() / 2 {
+			binary.LittleEndian.PutUint16(dst[i*2:], floatToUnorm16(c[i]))
+		}
+	case GPUFormatR16Float, GPUFormatRG16Float:
+		for i := range format.BytesPerPixel() / 2 {
+			binary.LittleEndian.PutUint16(dst[i*2:], float32ToFloat16(c[i]))
+		}
 	case GPUFormatRGBA8UnormSRGB, GPUFormatBGRA8UnormSRGB:
 		dst[0] = floatToByte(linearToSRGB(c[0]))
 		dst[1] = floatToByte(linearToSRGB(c[1]))

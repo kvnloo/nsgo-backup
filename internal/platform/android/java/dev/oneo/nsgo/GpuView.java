@@ -78,6 +78,8 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
     static final int FORMAT_RG11B10_FLOAT = 21;
     static final int FORMAT_R32_FLOAT = 22;
     static final int FORMAT_RGBA32_FLOAT = 23;
+    static final int FORMAT_R16_UNORM = 25;
+    static final int FORMAT_RG16_UNORM = 26;
     static final int FORMAT_ETC2_RGB8_UNORM_SRGB = 28;
     static final int FORMAT_ETC2_RGBA8_UNORM_SRGB = 29;
     static final int FORMAT_BC6H_RGB_UFLOAT = 30;
@@ -86,8 +88,14 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
     static final int FORMAT_BC5_RG_UNORM = 33;
     static final int FORMAT_EAC_R11_UNORM = 34;
     static final int FORMAT_EAC_RG11_UNORM = 35;
+    static final int FORMAT_RGBA16_UNORM = 36;
+    static final int FORMAT_R16_FLOAT = 37;
+    static final int FORMAT_RG16_FLOAT = 38;
 
     // OpenGL ES compressed texture internal formats.
+    static final int GL_R16_EXT = 0x822A;
+    static final int GL_RG16_EXT = 0x822C;
+    static final int GL_RGBA16_EXT = 0x805B;
     static final int GL_COMPRESSED_RGBA_S3TC_DXT1_EXT = 0x83F1;
     static final int GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT = 0x8C4D;
     static final int GL_COMPRESSED_RGBA_S3TC_DXT5_EXT = 0x83F3;
@@ -841,10 +849,12 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 && exts.contains("GL_EXT_texture_compression_s3tc_srgb")
                 && exts.contains("GL_EXT_texture_compression_bptc");
         boolean compRGTC = exts != null && exts.contains("GL_EXT_texture_compression_rgtc");
-        // What gpu.go's glFormatUsages reads: linear filtering of, drawing to, and blending into float textures.
+        // What gpu.go's glFormatUsages reads: linear filtering of, drawing to, and blending into float textures, that this maps R16_FLOAT and RG16_FLOAT, and 16-bit normalized textures.
         int floatCaps = (exts != null && exts.contains("GL_OES_texture_float_linear") ? 1 : 0)
                 | (es32 || (exts != null && exts.contains("GL_EXT_color_buffer_float")) ? 2 : 0)
-                | (exts != null && exts.contains("GL_EXT_float_blend") ? 4 : 0);
+                | (exts != null && exts.contains("GL_EXT_float_blend") ? 4 : 0)
+                | 8
+                | (exts != null && exts.contains("GL_EXT_texture_norm16") ? 16 : 0);
         surfaceSamples = msaa4x && requestedSampleCount == 4 && ensureMsaa() && presentsMsaa() ? 4 : 1;
         if (surfaceSamples == 1) releaseMsaa();
         emitDeviceReady(generation, width, height, FORMAT_RGBA8_UNORM,
@@ -2300,7 +2310,9 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
         int srcW, srcH;
         // A texture holds its top row first, the window's framebuffer its bottom row.
         boolean flipY = readSurface;
-        int floatFormat = FORMAT_UNDEFINED;
+        int wideFormat = FORMAT_UNDEFINED;
+        int pixelBytes = 4;
+        int pixelType = GLES30.GL_UNSIGNED_BYTE;
         if (readSurface) {
             if (msaaFbo != 0) {
                 resolveMsaa();
@@ -2324,9 +2336,27 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
             }
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, readFbo);
             attachTextureToFbo(GLES30.GL_FRAMEBUFFER, GLES30.GL_COLOR_ATTACHMENT0, tex, mipLevel, arrayLayer);
-            if (tex.format == FORMAT_RGBA16_FLOAT || tex.format == FORMAT_RG11B10_FLOAT
-                    || tex.format == FORMAT_R32_FLOAT || tex.format == FORMAT_RGBA32_FLOAT) {
-                floatFormat = tex.format;
+            // OpenGL ES reads float formats back as four 32-bit floats and 16-bit normalized ones as four shorts, which gpu.go packs as the format stores them.
+            switch (tex.format) {
+                case FORMAT_RGBA16_FLOAT:
+                case FORMAT_RG11B10_FLOAT:
+                case FORMAT_R32_FLOAT:
+                case FORMAT_RGBA32_FLOAT:
+                case FORMAT_R16_FLOAT:
+                case FORMAT_RG16_FLOAT:
+                    wideFormat = tex.format;
+                    pixelBytes = 16;
+                    pixelType = GLES30.GL_FLOAT;
+                    break;
+                case FORMAT_R16_UNORM:
+                case FORMAT_RG16_UNORM:
+                case FORMAT_RGBA16_UNORM:
+                    wideFormat = tex.format;
+                    pixelBytes = 8;
+                    pixelType = GLES30.GL_UNSIGNED_SHORT;
+                    break;
+                default:
+                    break;
             }
             if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) {
                 GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
@@ -2342,13 +2372,10 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
             return;
         }
         int glY = flipY ? Math.max(0, srcH - (ry + h)) : ry;
-        // OpenGL ES reads every float format back as four 32-bit floats, which gpu.go packs as the format stores them.
-        int pixelBytes = floatFormat != FORMAT_UNDEFINED ? 16 : 4;
         byte[] raw = new byte[w * h * pixelBytes];
         ByteBuffer buf = ByteBuffer.wrap(raw);
         GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1);
-        GLES30.glReadPixels(rx, glY, w, h, GLES30.GL_RGBA,
-                floatFormat != FORMAT_UNDEFINED ? GLES30.GL_FLOAT : GLES30.GL_UNSIGNED_BYTE, buf);
+        GLES30.glReadPixels(rx, glY, w, h, GLES30.GL_RGBA, pixelType, buf);
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0);
 
         if (flipY && h > 1) {
@@ -2362,7 +2389,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 System.arraycopy(tmp, 0, raw, bot, rowBytes);
             }
         }
-        emitReadback(generation, readbackId, "", raw, floatFormat);
+        emitReadback(generation, readbackId, "", raw, wideFormat);
     }
 
     private static final class CopyOp {
@@ -3628,7 +3655,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
         emitReadback(gen, readbackId, errorMessage, pixels, FORMAT_UNDEFINED);
     }
 
-    private void emitReadback(int gen, long readbackId, String errorMessage, byte[] pixels, int floatFormat) {
+    private void emitReadback(int gen, long readbackId, String errorMessage, byte[] pixels, int wideFormat) {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream(32 + pixels.length);
         DataOutputStream d = new DataOutputStream(bytes);
         try {
@@ -3640,7 +3667,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
             Protocol.writeString(d, errorMessage == null ? "" : errorMessage);
             d.writeInt(pixels.length);
             d.write(pixels);
-            d.writeByte(floatFormat);
+            d.writeByte(wideFormat);
         } catch (IOException impossible) {
             throw new AssertionError(impossible);
         }
@@ -3784,6 +3811,16 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                 return new int[] {GLES30.GL_R32F, GLES30.GL_RED, GLES30.GL_FLOAT, 4, 0, 0};
             case FORMAT_RGBA32_FLOAT:
                 return new int[] {GLES30.GL_RGBA32F, GLES30.GL_RGBA, GLES30.GL_FLOAT, 16, 0, 0};
+            case FORMAT_R16_UNORM:
+                return new int[] {GL_R16_EXT, GLES30.GL_RED, GLES30.GL_UNSIGNED_SHORT, 2, 0, 0};
+            case FORMAT_RG16_UNORM:
+                return new int[] {GL_RG16_EXT, GLES30.GL_RG, GLES30.GL_UNSIGNED_SHORT, 4, 0, 0};
+            case FORMAT_RGBA16_UNORM:
+                return new int[] {GL_RGBA16_EXT, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_SHORT, 8, 0, 0};
+            case FORMAT_R16_FLOAT:
+                return new int[] {GLES30.GL_R16F, GLES30.GL_RED, GLES30.GL_HALF_FLOAT, 2, 0, 0};
+            case FORMAT_RG16_FLOAT:
+                return new int[] {GLES30.GL_RG16F, GLES30.GL_RG, GLES30.GL_HALF_FLOAT, 4, 0, 0};
             case FORMAT_BC1_RGBA_UNORM:
                 return new int[] {GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 0, 0, 8, 0, 1};
             case FORMAT_BC1_RGBA_UNORM_SRGB:

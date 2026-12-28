@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
@@ -67,7 +68,7 @@ func TestLinuxOpenGLFloatTexturesKeepTheirBits(t *testing.T) {
 	}
 }
 
-func TestLinuxOpenGLSamplesChannelBlocks(t *testing.T) {
+func TestLinuxOpenGLSamplesTexels(t *testing.T) {
 	prog, err := wgsl.CompilePipeline(testhost.GPUTexelsWGSL)
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +85,7 @@ func TestLinuxOpenGLSamplesChannelBlocks(t *testing.T) {
 			}
 			defer h.Release()
 			ready := h.Ready()
-			cases := testhost.SupportedGPUTexels(t.Logf, ready.Features, testhost.GPUChannelBlocks())
+			cases := testhost.SupportedGPUTexels(t.Logf, ready.Features, slices.Concat(testhost.GPUChannelBlocks(), testhost.GPU16BitTexels()))
 			t.Logf("%s, %d formats", ready.Adapter.Description, len(cases))
 			h.Submit(testhost.GPUTexelsFrame(ready.Generation, cases, driver.GPUShaderStage{IR: prog.IR}))
 			h.Wait()

@@ -187,7 +187,7 @@ img, err := nsgotest.Render(app.Find("id:score").Drawing, core.Size{Width: 600, 
 - `nsgotest.PlatformTextEngine()` 在桌面上使用系统真实的文字度量。
 - `GPUReadPixels` 读取 GPU 视图的像素；软件 GPU 在同一架构上结果完全一致，跨机器比较时请留出少量容差。
 - `nsgotest.NoGPU()` 测试没有 GPU 时的回退。
-- `nsgotest.NoGPUCompute()` 让 GPU 视图只有 WebGL 2 和 OpenGL ES 3.0 在没有扩展时共有的能力和限制：没有计算着色器和压缩纹理，只有一个颜色目标，浮点纹理只能用 `textureLoad` 读取（用 `Device.SupportsFormatUsage` 查询）。
+- `nsgotest.NoGPUCompute()` 让 GPU 视图只有 WebGL 2 和 OpenGL ES 3.0 在没有扩展时共有的能力和限制：没有计算着色器、压缩纹理和 16 位归一化纹理，只有一个颜色目标，32 位浮点纹理只能用 `textureLoad` 读取（用 `Device.SupportsFormatUsage` 查询）。
 - `nsgotest.EditGPUFeatures` 单独关闭某项能力并保留计算着色器，也能修改 `NoGPUCompute` 留下的能力：
 
   ```go

@@ -22,7 +22,7 @@ func NoCanvasShaders() Option {
 	return func(a *App) { a.noCanvasShaders = true }
 }
 
-// NoGPUCompute gives GPU views the features and limits that WebGL 2 and OpenGL ES 3.0 both have without extensions, to test in headless runs what an app does on such devices: no compute shaders, storage buffers, storage textures or ray queries, no compressed textures, stencil tests, timestamps or mipmap generation, one color target, textures of 2048 pixels a side, and float textures that shaders only read with textureLoad (Device.SupportsFormatUsage). EditGPUFeatures turns single features back on; the limits, such as the texture size and the one color target, are fixed.
+// NoGPUCompute gives GPU views the features and limits that WebGL 2 and OpenGL ES 3.0 both have without extensions, to test in headless runs what an app does on such devices: no compute shaders, storage buffers, storage textures or ray queries, no compressed or 16-bit normalized textures, stencil tests, timestamps or mipmap generation, one color target, textures of 2048 pixels a side, and 32-bit float textures that shaders only read with textureLoad (Device.SupportsFormatUsage). EditGPUFeatures turns single features back on; the limits, such as the texture size and the one color target, are fixed.
 func NoGPUCompute() Option {
 	return func(a *App) { a.noGPUCompute = true }
 }

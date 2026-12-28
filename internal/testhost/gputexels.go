@@ -86,6 +86,41 @@ func GPUChannelBlocks() []GPUTexels {
 	}
 }
 
+// half16s are half floats and their values, worked out by hand.
+var half16s = [8]struct {
+	bits  uint16
+	value float32
+}{{0x3c00, 1}, {0xc000, -2}, {0x3555, 1365.0 / 4096}, {0x7bff, 65504}, {0x0000, 0}, {0xb800, -0.5}, {0x0400, 1.0 / 16384}, {0x4248, 3.140625}}
+
+var unorm16s = [8]uint16{0xffff, 0x8000, 0x1234, 0xfffe, 0x0000, 0x0101, 0x7fff, 0xabcd}
+
+// GPU16BitTexels are textures of the 16-bit formats, 8 by 4 texels whose rows and channels all differ.
+func GPU16BitTexels() []GPUTexels {
+	var out []GPUTexels
+	for _, f := range driver.GPU16BitFormats() {
+		bpp := f.BytesPerPixel()
+		c := GPUTexels{Format: f, Width: 8, Height: 4, BytesPerRow: 8 * bpp, Texels: make([][4]float32, 32)}
+		if f.IsUnorm16() {
+			c.Tolerance = 1e-6 // A device may divide by 65535 inexactly; a step is 15 times this.
+		}
+		for i := range c.Texels {
+			c.Texels[i][3] = 1
+			for ch := range int(bpp / 2) {
+				n := (i + i/8 + ch*3) % 8
+				bits, v := half16s[n].bits, half16s[n].value
+				if f.IsUnorm16() {
+					bits = unorm16s[n]
+					v = float32(bits) / 65535
+				}
+				c.Data = binary.LittleEndian.AppendUint16(c.Data, bits)
+				c.Texels[i][ch] = v
+			}
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 // GPUTexelsWGSL is the shader GPUTexelsFrame draws with, which copies a texture with textureLoad.
 const GPUTexelsWGSL = `
 @group(0) @binding(0) var data: texture_2d<f32>;
@@ -206,7 +241,7 @@ func half(h uint16) float32 {
 func SupportedGPUTexels(logf func(string, ...any), f driver.GPUFeatures, cases []GPUTexels) []GPUTexels {
 	var out []GPUTexels
 	for _, c := range cases {
-		if !c.Format.IsCompressed() || f.SupportsCompressedFormat(c.Format) {
+		if f.SupportsCompressedFormat(c.Format) || f.ExtendedFormatUsage(c.Format)&driver.GPUFormatSampled != 0 {
 			out = append(out, c)
 		} else {
 			logf("no %s on this device", c.Format)

@@ -34,6 +34,34 @@ func TestFormatUsagesFollowTheContext(t *testing.T) {
 	}
 }
 
+func TestSixteenBitFormatUsagesFollowTheContext(t *testing.T) {
+	const s, f, r, b = driver.GPUFormatSampled, driver.GPUFormatFilterable, driver.GPUFormatRenderable, driver.GPUFormatBlendable
+	for _, tc := range []struct {
+		name        string
+		ext         string
+		minor       int32
+		es          bool
+		unorm, half driver.GPUFormatUsage
+	}{
+		{"desktop", "", 3, false, s | f | r | b, s | f | r | b},
+		{"ES 3.0", "", 0, true, 0, s | f},
+		{"ES 3.0 norm16", "GL_EXT_texture_norm16", 0, true, s | f | r | b, s | f},
+		{"ES 3.0 render", "GL_EXT_color_buffer_float", 0, true, 0, s | f | r | b},
+		{"ES 3.2", "", 2, true, 0, s | f | r | b},
+	} {
+		got := FormatUsages(map[string]bool{tc.ext: true}, 3, tc.minor, tc.es)
+		for _, format := range driver.GPU16BitFormats() {
+			want := tc.half
+			if format.IsUnorm16() {
+				want = tc.unorm
+			}
+			if got[format] != want {
+				t.Errorf("%s: %s = %b, want %b", tc.name, format, got[format], want)
+			}
+		}
+	}
+}
+
 func TestIndirectFirstInstance(t *testing.T) {
 	for _, tc := range []struct {
 		ext          string

@@ -209,7 +209,7 @@ img, err := nsgotest.Render(app.Find("id:score").Drawing, core.Size{Width: 600, 
 - `nsgotest.PlatformTextEngine()` uses the system's real text metrics on desktops.
 - `GPUReadPixels` reads a GPU view's pixels; the software GPU is exact on one architecture, so allow a small tolerance across machines.
 - `nsgotest.NoGPU()` tests the fallback without a GPU, and `nsgotest.NoCanvasShaders()` the one for canvases that cannot shade (`Env.SupportsCanvasShaders`).
-- `nsgotest.NoGPUCompute()` gives GPU views only the features and limits that WebGL 2 and OpenGL ES 3.0 both have without extensions: no compute, no compressed textures, one color target, and float textures that shaders read with `textureLoad` alone, which `Device.SupportsFormatUsage` tells.
+- `nsgotest.NoGPUCompute()` gives GPU views only the features and limits that WebGL 2 and OpenGL ES 3.0 both have without extensions: no compute, no compressed textures, no 16-bit normalized textures, one color target, and 32-bit float textures that shaders read with `textureLoad` alone, which `Device.SupportsFormatUsage` tells.
 - `nsgotest.EditGPUFeatures` turns single features off, compute left on, and changes what `NoGPUCompute` leaves:
 
   ```go

@@ -108,6 +108,8 @@ type Headless struct {
 	preservesNaNInf bool
 	// compression holds the TextureCompressionBC, ETC2 and ASTC flags and the compressed formats the device samples and copies (compressedFormatSupport).
 	compression driver.GPUFeatures
+	// formatUsages is what the device does with the 16-bit formats (formatUsages).
+	formatUsages map[driver.GPUTextureFormat]driver.GPUFormatUsage
 
 	cmdPool  uint64
 	cmdFree  []*cmdSlot
@@ -417,14 +419,15 @@ func newHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.
 	for _, i := range []int{vkFeatureTextureCompressionBC, vkFeatureTextureCompressionETC2, vkFeatureTextureCompressionASTCLDR} {
 		enabledFeats.flags[i] = supportedFeats.flags[i]
 	}
-	compression := compressedFormatSupport(enabledFeats, func(format uint32) uint32 {
+	formatFeatures := func(format uint32) uint32 {
 		if getFormatProps == 0 {
 			return 0
 		}
 		var fp vkFormatProperties
 		vkCall(getFormatProps, best.pd, uintptr(format), uintptr(unsafe.Pointer(&fp)))
 		return fp.optimalTilingFeatures
-	})
+	}
+	compression, usages := compressedFormatSupport(enabledFeats, formatFeatures), formatUsages(formatFeatures)
 
 	// Create logical device.
 	prio := float32(1.0)
@@ -511,6 +514,7 @@ func newHeadless(cfg driver.GPUViewConfig, width, height int, emit func(*driver.
 		accelFloat2Format: accelFloat2,
 		preservesNaNInf:   floatControls.signedZeroInfNanPreserve[1] != 0,
 		compression:       compression,
+		formatUsages:      usages,
 		width:             width,
 		height:            height,
 		surfaceRGBA:       make([]byte, width*height*4),
@@ -728,6 +732,7 @@ func (h *Headless) buildReadyEvent(cfg driver.GPUViewConfig) *driver.GPUEvent {
 		StorageSubresources:    true,
 		Compute:                true,
 		ExtendedFormats:        true,
+		FormatUsages:           h.formatUsages,
 		Texture3D:              true,
 		RayQuery:               h.hasRayQuery,
 		RayQueryHardware:       h.hasRayQuery,

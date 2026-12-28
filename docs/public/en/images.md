@@ -143,6 +143,15 @@ In a GPU view, `gpu.Device.CreateTextureFromSource(cx, src, desc, done)` decodes
 
 Set `Format` to `gpu.FormatRGBA8UnormSRGB` for sRGB sampling, `AlphaMode` to `gpu.AlphaPremultiplied` (default) or `gpu.AlphaStraight`, and `GenerateMipmaps: true` for mipmaps. Fetch and decode failures wrap `core.ImageNetwork` and `core.ImageDecode`.
 
+For data of more than 8 bits, such as heightmaps, lookup tables and flow maps, create a texture in `gpu.FormatR16Unorm`, `FormatRG16Unorm`, `FormatRGBA16Unorm`, `FormatR16Float` or `FormatRG16Float` and upload little-endian values with `WriteTexture`. Some WebGL, WebGPU, Android and Vulkan devices lack the `Unorm` ones, and WebGPU reads those with `textureLoad` only, so ask first and fall back to a float format:
+
+```go
+format := gpu.FormatR16Unorm
+if !dev.SupportsFormatUsage(format, gpu.FormatUsageSampled) {
+	format = gpu.FormatR32Float
+}
+```
+
 ## Decode without a view
 
 `core.DecodeImage` and `core.DecodeImageFile` decode a raster image off the main thread with the platform's native decoder (ImageIO on Apple platforms, glycin on Linux, WIC on Windows and the runtime's `ImageDecoder` on Android), in premultiplied sRGB; Linux and Windows fall back to the Go codecs, and other targets return `core.ErrImageDecodeUnsupported`. Apple platforms, glycin and `ImageDecoder` turn every format upright by its orientation, while WIC and the Go codecs turn only JPEG upright by its EXIF orientation. `core.ProbeImage` and `core.ProbeImageFile` read the dimensions as decoding gives them, without decoding a frame:

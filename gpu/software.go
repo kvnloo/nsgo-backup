@@ -55,7 +55,8 @@ func newSoftwareRenderer(width, height int, colorFormat, depthFormat TextureForm
 		FramesInFlight: fif,
 	}
 	soft := driver.NewGPUSoftwareDevice(width, height, cfg)
-	soft.Restrict(driver.GPUFeatures{ExtendedFormats: features.ExtendedFormats, IndirectFirstInstance: features.IndirectFirstInstance}, driver.DefaultSoftwareGPULimits())
+	usages := driver.DefaultSoftwareGPUFeatures().FormatUsages
+	soft.Restrict(driver.GPUFeatures{ExtendedFormats: features.ExtendedFormats, FormatUsages: usages, IndirectFirstInstance: features.IndirectFirstInstance}, driver.DefaultSoftwareGPULimits())
 	r := &SoftwareRenderer{soft: soft}
 	dev := newDevice(
 		nil,
@@ -72,6 +73,7 @@ func newSoftwareRenderer(width, height int, colorFormat, depthFormat TextureForm
 		AdapterInfo{API: APISoftware, Vendor: "nsgo", Architecture: "software", Description: "NSGo Software Renderer"},
 	)
 	dev.directMapped = true
+	dev.formatUsages = usages
 	dev.surfaceSamples = sampleCount
 	dev.surfaceDepth = depthFormat
 	soft.SetReadbackHandler(func(rbs []driver.GPUSoftReadback, err error) {
