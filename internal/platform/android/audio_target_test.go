@@ -14,6 +14,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/testhost"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
@@ -390,6 +391,15 @@ looped:
 	})
 	if pos := awaitAudio(t, progress); pos != 600*time.Millisecond {
 		t.Fatalf("paused seek position %v, want the latest seek to 600ms", pos)
+	}
+	// Between milliseconds, the decoder lands on the microsecond and MediaPlayer on the nearest millisecond, as every engine does under a runtime built before featAudioMicros.
+	between := 601 * time.Millisecond
+	if mono && testhost.Current().(*host).live.s.protocolFeatures.Load()&featAudioMicros != 0 {
+		between = 600700 * time.Microsecond
+	}
+	step(func() { p.Seek(600700 * time.Microsecond) })
+	if pos := awaitAudio(t, progress); pos != between {
+		t.Fatalf("seek to 600.7ms landed at %v, want %v", pos, between)
 	}
 	step(func() { p.SetLoop(false); p.Play(func(err error) { played <- err }) })
 	if err := awaitAudio(t, played); err != nil {

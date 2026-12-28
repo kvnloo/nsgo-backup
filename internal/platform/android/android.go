@@ -1427,7 +1427,7 @@ func (s *surface) prepare(owner uint32, t *driver.AttributedText) preparedText {
 		p.attachments = append(p.attachments, a.Size)
 	}
 	bp := s.getTextKeyBuf()
-	w := writer{(*bp)[:0]}
+	w := writer{buf: (*bp)[:0]}
 	writeTextPrepare(&w, t, owner)
 	*bp = w.buf
 
@@ -1542,14 +1542,14 @@ func parseMeasureSize(data []byte) (driver.Size, bool) {
 }
 
 func encodePrepareOpBody(id uint32, key string) []byte {
-	w := writer{make([]byte, 0, 4+len(key))}
+	w := writer{buf: make([]byte, 0, 4+len(key))}
 	w.u32(id)
 	w.buf = append(w.buf, key...)
 	return w.buf
 }
 
 func encodeMeasureOpBody(id uint32, maxWidth driver.Points, owner uint32) []byte {
-	w := writer{make([]byte, 0, 12)}
+	w := writer{buf: make([]byte, 0, 12)}
 	w.u32(id)
 	w.points(maxWidth)
 	w.u32(owner)
@@ -1557,7 +1557,7 @@ func encodeMeasureOpBody(id uint32, maxWidth driver.Points, owner uint32) []byte
 }
 
 func encodeLayoutOpBody(prepID, layoutID uint32, width driver.Points, owner uint32) []byte {
-	w := writer{make([]byte, 0, 16)}
+	w := writer{buf: make([]byte, 0, 16)}
 	w.u32(prepID)
 	w.u32(layoutID)
 	w.points(width)
@@ -1566,7 +1566,7 @@ func encodeLayoutOpBody(prepID, layoutID uint32, width driver.Points, owner uint
 }
 
 func encodeLayoutLinesOpBody(layoutID, owner uint32) []byte {
-	w := writer{make([]byte, 0, 8)}
+	w := writer{buf: make([]byte, 0, 8)}
 	w.u32(layoutID)
 	w.u32(owner)
 	return w.buf
@@ -2349,6 +2349,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 		err := s.sendBatch(frames, func(w *writer) {
 			w.u32(v.id)
 			feats := s.protocolFeatures.Load()
+			w.audioMicros = feats&featAudioMicros != 0
 			encodeBatchWithCanvasTextLanguage(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.canvasTextLanguageCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
 		})
 		if err != nil {
@@ -2858,7 +2859,7 @@ func (s *surface) sendBefore(kind byte, deadline time.Time, body func(w *writer)
 	if !deadline.IsZero() && !time.Now().Before(deadline) {
 		return errTextTimeout
 	}
-	w := writer{append(s.buf[:0], kind, 0, 0, 0, 0)}
+	w := writer{buf: append(s.buf[:0], kind, 0, 0, 0, 0)}
 	body(&w)
 	if err := checkMessage(kind, len(w.buf)-5); err != nil {
 		return err
