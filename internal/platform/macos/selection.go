@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf16"
 
 	"github.com/ebitengine/purego/objc"
@@ -24,8 +23,8 @@ import (
 // surface takes the focus while an area has a selection, for Copy and
 // Select All (the Edit menu, Cmd-C and Cmd-A) and Escape, which clears
 // it; a press anywhere else clears it, so the window shows one selection.
-// A drag past the edge of the scroll view around the area scrolls it on
-// the frame clock, held still too, as NSH's does.
+// A drag past the edge of the scroll view it began in scrolls it on the
+// frame clock, held still too, then the ones around it (selection_scroll.go).
 
 // selection is the surface's selection: an area's model over its texts.
 type selection struct {
@@ -44,6 +43,8 @@ type selection struct {
 	from           apple.CGPoint
 	// at is where the drag is, in the window.
 	at apple.CGPoint
+	// scroll is the innermost scroll view around the press, if any.
+	scroll *view
 	// told, toldText, toldRanges and toldGeometry are the extent, the
 	// text, the per-text ranges and the geometry the area last reported.
 	told         driver.Bounds
@@ -53,11 +54,6 @@ type selection struct {
 }
 
 const (
-	// selectionScroll is how far a drag past a scroll view's edge scrolls
-	// it a 60 Hz frame, per point past the edge, and selectionScrollMax
-	// the most.
-	selectionScroll    = 0.4
-	selectionScrollMax = 40
 	// selectPressSlop is how far a press on a press target in an area
 	// drags before it selects instead, as NSH's does.
 	selectPressSlop = 10
@@ -252,16 +248,6 @@ func (s *selection) drag() {
 	s.show()
 }
 
-// scroller returns the scroll view around the area, if any.
-func (s *selection) scroller() *view {
-	for n := s.area; n != nil; n = n.up {
-		if n.surface.alive(n) {
-			return n
-		}
-	}
-	return nil
-}
-
 // show updates only texts whose selected range changed and reports the
 // selection to the area when it changed.
 func (s *selection) show() {
@@ -375,14 +361,15 @@ func (s *surface) selectPress(event objc.ID) bool {
 	// before the first drag event, from where the last drag ended.
 	sl.from = eventLocation(event)
 	sl.at = sl.from
+	sl.scroll = s.scrollAround(sl.from)
 	sl.show()
 	s.window.Send(selMakeFirstResponer, s.native)
 	return press == nil
 }
 
 // selectDrag follows a drag of the press that started a selection; the
-// frame clock scrolls the scroll view around the area while the drag is
-// past its edge (autoscrollSelection).
+// frame clock scrolls the scroll views it began in while the drag is past
+// their edges (autoscrollSelection).
 func (s *surface) selectDrag(event objc.ID) bool {
 	sl := s.selecting
 	if sl == nil || !sl.down {
@@ -404,49 +391,9 @@ func (s *surface) selectDrag(event objc.ID) bool {
 		}
 	}
 	sl.drag()
-	if sl.scroller() != nil {
+	if sl.scroll != nil {
 		s.startTicking()
 	}
-	return true
-}
-
-// autoscrollSelection scrolls the scroll view around a selection's area
-// for a frame of dt while the drag is past its edge, extending the
-// selection, and reports whether it does.
-func (s *surface) autoscrollSelection(dt time.Duration) bool {
-	sl := s.selecting
-	if sl == nil || !sl.dragging {
-		return false
-	}
-	v := sl.scroller()
-	if v == nil || v.sc.phase.kind != atRest {
-		return false
-	}
-	p := v.windowPoint(sl.at)
-	along, length := p.Y, float64(v.frame.Size.Height)
-	if v.sc.config.Horizontal {
-		along, length = p.X, float64(v.frame.Size.Width)
-	}
-	var over float64
-	switch {
-	case along < 0:
-		over = along
-	case along > length:
-		over = along - length
-	default:
-		return false
-	}
-	step := min(max(over*selectionScroll, -selectionScrollMax), selectionScrollMax) * dt.Seconds() * 60
-	lo, hi := v.restLimits()
-	to := min(max(v.pos()+driver.Points(step), lo), hi)
-	if to == v.pos() {
-		return false
-	}
-	v.cancelScrollFollow()
-	v.showIndicator() // the user's drag moves the view
-	v.moveTo(to)
-	v.commit()
-	sl.drag()
 	return true
 }
 

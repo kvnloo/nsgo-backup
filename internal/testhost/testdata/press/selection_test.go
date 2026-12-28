@@ -121,13 +121,28 @@ func TestSelectionFollowsTheTextDrawn(t *testing.T) {
 	}
 }
 
+// numberedLines are n texts 20 points high, "line 00" on.
+func numberedLines(n int) []core.Node {
+	var lines []core.Node
+	for i := range n {
+		lines = append(lines, core.Text{Content: fmt.Sprintf("line %02d", i), Style: core.Style{FontSize: 16, LineHeight: 20, FlexShrink: core.NoShrink}})
+	}
+	return lines
+}
+
+// restingAt is a drag's path to end, where it rests for 40 frames.
+func restingAt(end core.Point) []core.Point {
+	path := []core.Point{end}
+	for i := range 40 {
+		path = append(path, core.Point{X: end.X, Y: end.Y + core.Points(i%2)})
+	}
+	return path
+}
+
 // TestSelectionScrollsAtTheEdgeDrawn drags past the edges of scroll views drawn elsewhere than their layout puts them, resting there while they scroll.
 func TestSelectionScrollsAtTheEdgeDrawn(t *testing.T) {
 	selectionTarget(t)
-	var lines []core.Node
-	for i := range 40 {
-		lines = append(lines, core.Text{Content: fmt.Sprintf("line %02d", i), Style: core.Style{FontSize: 16, LineHeight: 20, FlexShrink: core.NoShrink}})
-	}
+	lines := numberedLines(40)
 	for _, c := range []struct {
 		name string
 		tr   core.Transform
@@ -144,25 +159,76 @@ func TestSelectionScrollsAtTheEdgeDrawn(t *testing.T) {
 				return core.Scroll{OnScroll: func(e core.ScrollEvent) { offset = e.Offset.Y }, Children: []core.Node{v},
 					Style: core.Style{Position: core.Absolute, Left: core.Pt(180), Top: core.Pt(130), Width: core.Pt(120), Height: core.Pt(100), Transform: c.tr}}
 			})
-			rest := func(end core.Point) []core.Point {
-				path := []core.Point{end}
-				for i := range 40 {
-					path = append(path, core.Point{X: end.X, Y: end.Y + core.Points(i%2)})
-				}
-				return path
-			}
 			start := core.Point{X: 4, Y: 10}
-			app.DragAt("text:line 02", start, rest(c.within)...)
+			app.DragAt("text:line 02", start, restingAt(c.within)...)
 			app.Settle()
 			if offset != 0 || last.Text == "" {
 				t.Errorf("a drag inside the viewport scrolled to %v and selected %q", offset, last.Text)
 			}
-			app.DragAt("text:line 02", start, rest(c.past)...)
+			app.DragAt("text:line 02", start, restingAt(c.past)...)
 			app.Settle()
 			if offset < 40 || !strings.Contains(last.Text, "line 07") {
 				t.Errorf("a drag past the edge scrolled to %v and selected %q", offset, last.Text)
 			}
 		})
+	}
+}
+
+// TestSelectionScrollsWhatItBeganIn drags past the edge of a scroll view inside the area, which scrolls before the one around it does.
+func TestSelectionScrollsWhatItBeganIn(t *testing.T) {
+	selectionTarget(t)
+	var inner, outer core.Point
+	app, last := startSelection(t, func(v core.View) core.Node {
+		v.Style = core.Style{FlexGrow: 1}
+		v.Children = []core.Node{core.Scroll{
+			OnScroll: func(e core.ScrollEvent) { outer = e.Offset },
+			Style:    core.Style{Position: core.Absolute, Left: core.Pt(20), Top: core.Pt(20), Width: core.Pt(300), Height: core.Pt(280)},
+			Children: []core.Node{
+				core.Scroll{TestID: "inner", OnScroll: func(e core.ScrollEvent) { inner = e.Offset },
+					Style: core.Style{Height: core.Pt(100), FlexShrink: core.NoShrink}, Children: numberedLines(12)},
+				core.View{Style: core.Style{Height: core.Pt(700), FlexShrink: core.NoShrink}},
+			},
+		}}
+		return v
+	})
+	// The pointer rests past the inner view's edge, 130 points above the outer's.
+	app.DragAt("text:line 01", core.Point{X: 4, Y: 10}, restingAt(core.Point{Y: 120})...)
+	app.Settle()
+	if inner.Y != 140 || outer.Y != 0 || !strings.Contains(last.Text, "line 11") {
+		t.Errorf("a drag past the inner view's edge scrolled it to %v and the outer one to %v, and selected %q", inner.Y, outer.Y, last.Text)
+	}
+	app.DragAt("text:line 09", core.Point{X: 4, Y: 10}, restingAt(core.Point{Y: 280})...)
+	app.Settle()
+	if inner.Y != 140 || outer.Y < 40 {
+		t.Errorf("a drag past the outer view's edge scrolled it to %v and the inner one to %v", outer.Y, inner.Y)
+	}
+}
+
+// TestSelectionScrollsAZoomedViewBothWays drags past the corner of a zoomed scroll view inside the area.
+func TestSelectionScrollsAZoomedViewBothWays(t *testing.T) {
+	selectionTarget(t)
+	var scroll core.Ref
+	var offset core.Point
+	app, last := startSelection(t, func(v core.View) core.Node {
+		v.Style = core.Style{FlexGrow: 1}
+		v.Children = []core.Node{core.Scroll{Ref: &scroll, MinZoomScale: 1, MaxZoomScale: 3, OnScroll: func(e core.ScrollEvent) { offset = e.Offset },
+			Style:    core.Style{Position: core.Absolute, Left: core.Pt(60), Top: core.Pt(60), Width: core.Pt(240), Height: core.Pt(160)},
+			Children: []core.Node{core.View{Style: core.Style{Width: core.Pt(400), AlignItems: core.AlignStart, FlexShrink: core.NoShrink}, Children: numberedLines(20)}},
+		}}
+		return v
+	})
+	app.Post(func() { scroll.ZoomTo(2, nil, false); scroll.ScrollTo(core.Point{}, false) })
+	app.Settle()
+	app.DragAt("text:line 01", core.Point{X: 4, Y: 10}, restingAt(core.Point{X: 270, Y: 140})...)
+	app.Settle()
+	if offset.X < 40 || offset.Y < 40 || !strings.Contains(last.Text, "line 05") {
+		t.Errorf("a drag past the corner scrolled to %v and selected %q", offset, last.Text)
+	}
+	was := offset
+	app.DragAt("text:line 01", core.Point{X: 4, Y: 10}, core.Point{X: 10})
+	app.Settle()
+	if offset.X > was.X || offset.Y > was.Y {
+		t.Errorf("a drag inside the view scrolled from %v to %v", was, offset)
 	}
 }
 
