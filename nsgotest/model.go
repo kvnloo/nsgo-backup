@@ -2509,13 +2509,14 @@ func (a *App) commitComposingOnEnd(v *View) {
 		if add, ok := driver.LimitEdit(v.Text, driver.UTF16Len(v.Text[left:right]), text, v.Input.MaxLength); ok && add != "" {
 			next := v.Text[:left] + add + v.Text[right:]
 			caret := driver.UTF16Len(v.Text[:left] + add)
+			shown := v.Text
 			v.Text = next
 			v.Selection = driver.TextRange{Start: caret, End: caret}
 			a.edits[v.ID]++
 			count := a.edits[v.ID]
-			a.post(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: next, Count: count})
+			a.post(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: next, Count: count, Shown: &shown})
 			if v.Events.Has(driver.EventSelectionChange) {
-				a.post(driver.Event{Kind: driver.EventSelectionChange, ID: v.ID, Index: caret, Count: uint32(caret)})
+				a.post(driver.Event{Kind: driver.EventSelectionChange, ID: v.ID, Index: caret, Count: uint32(caret), Shown: &next})
 			}
 			a.syncInputContent(v)
 		}
@@ -2571,16 +2572,16 @@ func (a *App) insertText(v *View, text string) {
 		return
 	}
 	changed := edit.Value != v.Text
-	prevSel := v.Selection
+	prevSel, shown := v.Selection, v.Text
 	v.Text = edit.Value
 	v.Selection = driver.TextRange{Start: edit.Caret, End: edit.Caret}
 	if changed {
 		a.edits[v.ID]++
-		a.post(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: edit.Value, Count: a.edits[v.ID]})
+		a.post(driver.Event{Kind: driver.EventChangeText, ID: v.ID, Text: edit.Value, Count: a.edits[v.ID], Shown: &shown})
 		a.syncInputContent(v)
 	}
 	if v.Selection != prevSel && v.Events.Has(driver.EventSelectionChange) {
-		a.post(driver.Event{Kind: driver.EventSelectionChange, ID: v.ID, Index: edit.Caret, Count: uint32(edit.Caret)})
+		a.post(driver.Event{Kind: driver.EventSelectionChange, ID: v.ID, Index: edit.Caret, Count: uint32(edit.Caret), Shown: &edit.Value})
 	}
 	if (changed || v.Selection != prevSel) && v.Focused && v.Events.Has(driver.EventCaretMove) && !a.noCaretMoves {
 		at, size := v.caret()

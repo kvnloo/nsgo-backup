@@ -256,6 +256,7 @@ var coreFileSubsystem = map[string]coreSubsystem{
 	"scrollanchor.go":           subReconciler,
 	"scrollbars.go":             subReconciler,
 	"scrolltarget.go":           subReconciler,
+	"rebase.go":                 subReconciler,
 	"suggest.go":                subReconciler,
 	"tooltip.go":                subReconciler,
 	"touch.go":                  subReconciler,

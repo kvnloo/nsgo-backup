@@ -2122,7 +2122,7 @@ func (t *Tree) emitParts(n *node) bool {
 			in.sent = c
 			t.items = append(t.items, driver.MountItem{Kind: driver.ItemInput, ID: n.id, Payload: &c})
 		}
-		if first || in.value != in.shown {
+		if first || in.value != in.shown && !in.composesRebased() {
 			in.shown = in.value
 			t.items = append(t.items, driver.MountItem{Kind: driver.ItemInputValue, ID: n.id, Value: in.value, Count: in.count, On: in.config.Masked})
 		}

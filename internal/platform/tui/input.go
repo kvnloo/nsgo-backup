@@ -193,7 +193,8 @@ func (t *tree) key(name, text string, mods driver.Modifiers, repeat bool) bool {
 
 func (t *tree) selection(v *view, from, to int) {
 	v.selection = driver.TextRange{Start: from, End: to}
-	t.emit(driver.Event{Kind: driver.EventSelectionChange, ID: v.id, Index: from, Count: uint32(to)})
+	shown := v.value
+	t.emit(driver.Event{Kind: driver.EventSelectionChange, ID: v.id, Index: from, Count: uint32(to), Shown: &shown})
 }
 
 func (t *tree) replace(v *view, text string) {
@@ -210,9 +211,10 @@ func (t *tree) replace(v *view, text string) {
 		return
 	}
 	from, to := driver.UTF16Offset(v.value, start), driver.UTF16Offset(v.value, end)
+	shown := v.value
 	v.value = v.value[:from] + insert + v.value[to:]
 	v.edits++
-	t.emit(driver.Event{Kind: driver.EventChangeText, ID: v.id, Text: v.value, Count: v.edits})
+	t.emit(driver.Event{Kind: driver.EventChangeText, ID: v.id, Text: v.value, Count: v.edits, Shown: &shown})
 	t.selection(v, start+driver.UTF16Len(insert), start+driver.UTF16Len(insert))
 }
 

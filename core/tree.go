@@ -1525,6 +1525,8 @@ type inputNode struct {
 	at            TextRange
 	// typedCaret is where the platform reports the caret after a line break that a list went on from, and listCaret where the value sent for it puts it. They are equal when no report is due.
 	typedCaret, listCaret int
+	// rebased is the value an edit of a text older than the app's value made of it, nil once the app set another (rebase.go).
+	rebased *string
 	// Multiline scrolling and app-drawn scroll bar (scrollbars.go).
 	ownBar            ScrollbarMaker
 	hideIndicator     bool
@@ -4009,7 +4011,7 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
 		// After the value, which the commit sends before its commands.
 		cx.renderEffect(func() {
 			r := v.SelectedRange()
-			t.commands = append(t.commands, driver.MountItem{Kind: driver.ItemSelection, ID: n.id, Selection: r})
+			t.selectText(n, r)
 			t.changed = true
 		})
 	}
@@ -4542,12 +4544,21 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		if in == nil {
 			return
 		}
-		if devtools.Available && t.record != nil && ev.Text != in.value {
+		text, rebased := in.rebase(ev)
+		if devtools.Available && t.record != nil && text != in.value {
 			t.devFlushScrolls()
-			t.devRecordEdit(n, in.value, ev.Text)
+			t.devRecordEdit(n, in.value, text)
 		}
-		text := in.continued(ev.Text)
+		if !rebased {
+			text = in.continued(text)
+		}
+		unheard := rebased && text == in.value
 		in.shown, in.value, in.count = ev.Text, text, ev.Count
+		if unheard {
+			// The user edited what the app has taken out already. The field gets the app's value again.
+			t.markResolve(n)
+			return
+		}
 		if s := in.suggest; s != nil {
 			// The app's OnOpen and OnClose run in it.
 			t.within(n.owner, func() { s.changed(text) })
@@ -4567,12 +4578,22 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		t.markResolve(n)
 	case driver.EventSubmitEditing:
 		if h.submit != nil {
-			t.within(n.owner, func() { h.submit(ev.Text) })
+			text := ev.Text
+			if in := n.input; in != nil && in.valueFn != nil {
+				// The field may still show what the app has replaced.
+				text = in.value
+			}
+			t.within(n.owner, func() { h.submit(text) })
 		}
 	case driver.EventSelectionChange:
 		if in := n.input; in != nil {
 			r := TextRange{Start: ev.Index, End: int(ev.Count)}
-			r = in.selected(r)
+			if s := in.selected(r); s != r || ev.Shown == nil {
+				r = s
+			} else {
+				r = placed(*ev.Shown, in.value, r)
+				in.at = r
+			}
 			if s := in.suggest; s != nil {
 				t.within(n.owner, func() { s.selectionChanged(r) })
 			}
@@ -4627,6 +4648,10 @@ func (t *Tree) Dispatch(ev driver.Event) {
 		if in := n.input; in != nil {
 			wasComposing := in.composing
 			in.composing = !ev.Finished
+			if ev.Finished && in.rebased != nil {
+				// The value composesRebased kept back goes now.
+				t.markResolve(n)
+			}
 			if ev.Finished && wasComposing && in.composedSize {
 				// Re-report the settled content size once a composition ends,
 				// even when the committed or cancelled text measures the same
@@ -5689,7 +5714,7 @@ func (n *node) events() driver.EventMask {
 		bit(driver.EventScroll, in.config.Multiline)
 		bit(driver.EventSelectionChange, in.selection != nil)
 		bit(driver.EventKeyPress, in.keyPress != nil)
-		bit(driver.EventCompositionChange, in.composition != nil || in.contentSize != nil)
+		bit(driver.EventCompositionChange, in.composition != nil || in.contentSize != nil || in.valueFn != nil)
 		bit(driver.EventCaretMove, in.caret != nil)
 		bit(driver.EventPaste, in.paste != nil)
 	}

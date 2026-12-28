@@ -96,7 +96,7 @@ func (r *Ref) SetSelection(start, end int) {
 	if r.n == nil || r.n.deleted || r.n.input == nil {
 		return
 	}
-	r.t.commands = append(r.t.commands, driver.MountItem{Kind: driver.ItemSelection, ID: r.n.id, Selection: TextRange{Start: start, End: end}})
+	r.t.selectText(r.n, TextRange{Start: start, End: end})
 	r.t.changed = true
 }
 

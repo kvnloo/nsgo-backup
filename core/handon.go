@@ -203,7 +203,7 @@ func (t *Tree) takeView(o, n *node) {
 // for it, and the text the user typed into an uncontrolled field, which
 // the view keeps with its selection. A controlled field shows its value.
 func (t *Tree) takeInput(oi, ni *inputNode) {
-	ni.sent, ni.shown, ni.count, ni.edits = oi.sent, oi.shown, oi.count, oi.edits
+	ni.sent, ni.shown, ni.count, ni.edits, ni.rebased = oi.sent, oi.shown, oi.count, oi.edits, oi.rebased
 	if ni.valueFn == nil {
 		ni.value = oi.value
 	}

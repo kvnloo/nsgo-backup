@@ -376,3 +376,32 @@ func TestCompositionsEndOverAHeldValue(t *testing.T) {
 		}
 	}
 }
+
+func TestEventsSayWhatTheFieldShowed(t *testing.T) {
+	s, got := newState(driver.EventSelectionChange)
+	s.Edited("a")
+	s.Edited("ab")
+	s.Value("", 1) // too late
+	if !s.Late(2) || s.Late(3) || s.Late(0) {
+		t.Fatal("a selection does not go with its value")
+	}
+	s.Selected(driver.TextRange{Start: 2, End: 2})
+	s.Value("AB", 2)
+	s.Edited("ABc")
+	// A value held for the composition's end is not shown before.
+	s.Compose(true, "n", nil, nil, "")
+	s.Value("x", 3)
+	if !s.Late(4) {
+		t.Fatal("a selection moves the caret of a composition its value waits for")
+	}
+	s.Selected(driver.TextRange{Start: 1, End: 1})
+	s.Compose(false, "", nil, nil, "ABc")
+	s.Edited("xy")
+	var shown []string
+	for _, ev := range *got {
+		shown = append(shown, *ev.Shown)
+	}
+	if want := []string{"", "a", "ab", "AB", "ABc", "x"}; !slices.Equal(shown, want) {
+		t.Fatalf("shown %q, want %q", shown, want)
+	}
+}

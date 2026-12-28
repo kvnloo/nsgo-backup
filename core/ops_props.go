@@ -2391,7 +2391,7 @@ func (t *Tree) applyElementProp(cx *Scope, n *node, prop ElementProp) elemDirty 
 			return 0
 		}
 		r, _ := prop.val.(TextRange)
-		t.commands = append(t.commands, driver.MountItem{Kind: driver.ItemSelection, ID: n.id, Selection: r})
+		t.selectText(n, r)
 		t.changed = true
 		return 0
 	case epInputAccessoryViewID:

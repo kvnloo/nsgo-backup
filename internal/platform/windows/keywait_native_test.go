@@ -51,6 +51,14 @@ func TestValueWaitsForTheInputMethodsKey(t *testing.T) {
 			in.selectRange(driver.TextRange{})
 			return service.compose("n")
 		}, "abn", "abn"},
+		{"edited", func(w *window, in *textInput, _ *tsfTestService) error {
+			press(w, in)
+			in.re.typeText(".") // as an input method inserts a punctuation mark at once
+			if s, e := in.re.getSel(); s != 3 || e != 3 {
+				t.Errorf("after the edit the selection is %d to %d, want 3", s, e)
+			}
+			return nil
+		}, "ab.", ""},
 		{"released", func(w *window, in *textInput, _ *tsfTestService) error {
 			press(w, in)
 			tsfKeySinkOnKeyTraceUp(in.re.tsfKeys, key, lParam)
