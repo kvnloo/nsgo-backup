@@ -302,8 +302,14 @@ final class Scrolling {
         default void scrollTouch(MotionEvent e, boolean scrolled) {}
     }
 
+    /** Whether a scroll view judged the touch's tap already: the innermost one's policy stands for those around it, which see the lift after it. */
+    private static boolean judged;
+
     /** A tap while the keyboard shows dismisses it, as KeyboardShouldPersistTaps says. */
     private static void tapped(Config config, Host host, MotionEvent e) {
+        // A finger held for a long press makes no tap: the press may just have focused a field.
+        if (judged || e.getEventTime() - e.getDownTime() >= ViewConfiguration.getLongPressTimeout()) return;
+        judged = true;
         float x = e.getRawX(), y = e.getRawY();
         if (config.taps == 1 || host.onInput(x, y)) return; // always
         if (config.taps == 2 && host.handlesTap(x, y)) return; // handled
@@ -779,6 +785,7 @@ final class Scrolling {
         boolean before(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    judged = false;
                     braked = moving();
                     absorbing = false; // the platform ends its fling too
                     stop();
@@ -1574,6 +1581,7 @@ final class Scrolling {
             boolean gliding = false;
             if (action == MotionEvent.ACTION_DOWN) {
                 ownDown = false;
+                judged = false;
                 gliding = moving();
                 tapping = !config.noScroll && !gliding;
                 downX = e.getX();

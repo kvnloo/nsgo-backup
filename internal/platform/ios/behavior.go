@@ -34,6 +34,7 @@ type scrollState struct {
 	zoom    objc.ID      // the zoom view, while it zooms
 	refresh objc.ID      // the UIRefreshControl, while refreshable
 	tap     objc.ID      // the keyboard's tap recognizer
+	tapAt   float64      // when the touch it follows landed, in system uptime
 
 	zoomPanYield objc.ID // the single-finger pan gate on iOS, while zoomable
 
@@ -726,7 +727,14 @@ func scrollSafeAreaChanged(self objc.ID, cmd objc.SEL) {
 	}
 }
 
+// uikitLongPress is how long, in seconds, UIKit's long press holds a finger by default.
+const uikitLongPress = 0.5
+
 func dismissKeyboardTap(self objc.ID, _ objc.SEL, _ objc.ID) {
+	// A finger held for a long press makes no tap: the press may just have focused a field.
+	if v := scrollView(self); v == nil || webUptime()-v.sc.tapAt >= uikitLongPress {
+		return
+	}
 	if w := self.Send(sel("window")); w != 0 {
 		w.Send(sel("endEditing:"), true)
 	}
@@ -734,7 +742,8 @@ func dismissKeyboardTap(self objc.ID, _ objc.SEL, _ objc.ID) {
 
 // scrollTapReceives lets the keyboard's tap see a touch as
 // KeyboardShouldPersistTaps says: never on a field, and with "handled"
-// only where nothing takes presses. Other recognizers receive every touch.
+// only where nothing takes presses. A touch in a scroll view inside this
+// one is that one's to judge. Other recognizers receive every touch.
 func scrollTapReceives(self objc.ID, cmd objc.SEL, r, touch objc.ID) bool {
 	v := scrollView(self)
 	if v == nil || r != v.sc.tap {
@@ -744,6 +753,12 @@ func scrollTapReceives(self objc.ID, cmd objc.SEL, r, touch objc.ID) bool {
 		return true
 	}
 	under := touch.Send(selView)
+	for p := under; p != 0 && p != self; p = p.Send(selSuperview) {
+		if scrollView(p) != nil {
+			return false
+		}
+	}
+	v.sc.tapAt = objc.Send[float64](touch, selTimestamp)
 	switch v.sc.config.Behavior.KeyboardShouldPersistTaps {
 	case driver.KeyboardTapsAlways:
 		return false
