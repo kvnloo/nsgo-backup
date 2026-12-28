@@ -517,6 +517,18 @@ func fromWindow(n objc.ID, loc apple.CGPoint) apple.CGPoint {
 	return objc.Send[apple.CGPoint](n, selConvertPoint, loc, objc.ID(0))
 }
 
+// toWindow is fromWindow's inverse.
+func toWindow(n objc.ID, at apple.CGPoint) apple.CGPoint {
+	loc := objc.Send[apple.CGPoint](n, sel("convertPoint:toView:"), at, objc.ID(0))
+	if len(overlayPanels) != 0 {
+		w := n.Send(selWindow)
+		if p := overlayPanelOfWindow(w); p != nil && p.owner != 0 {
+			loc = windowToWindow(w, p.owner, loc)
+		}
+	}
+	return loc
+}
+
 // adopted reports whether v's view is in a popup's panel, where it is the
 // top of what shows.
 func adopted(v *view) bool {

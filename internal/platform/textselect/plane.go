@@ -31,20 +31,42 @@ func (pl *Plane) drawn(p driver.Point) driver.Point {
 	return pl.Out(driver.Point{X: p.X - pl.Origin.X, Y: p.Y - pl.Origin.Y})
 }
 
-// at maps the window's point p to the layout through the text drawn nearest to it, the frontmost where several are.
+// at maps the window's point p to the layout through the text drawn nearest to it.
 func (s *Selection) at(p driver.Point) driver.Point {
+	return LayoutPoint(p, len(s.Texts), func(i int) (*Plane, driver.Bounds) { return s.Texts[i].Plane, s.Texts[i].Box })
+}
+
+// LayoutPoint maps the window's point p to the layout through whichever of n texts is drawn nearest to it, the frontmost where several are. text returns the plane text i is drawn in and its content box in the layout.
+func LayoutPoint(p driver.Point, n int, text func(i int) (*Plane, driver.Bounds)) driver.Point {
+	if n == 0 {
+		return p
+	}
+	// Texts all drawn in one plane need no search.
+	first, _ := text(0)
+	one := true
+	for i := 1; i < n && one; i++ {
+		pl, _ := text(i)
+		one = pl == first
+	}
+	if one {
+		if q := first.layout(p); finite(q) {
+			return q
+		}
+		return p
+	}
 	out, best := p, math.Inf(1)
-	for _, t := range s.Texts {
-		q := t.Plane.layout(p)
+	for i := range n {
+		pl, box := text(i)
+		q := pl.layout(p)
 		if !finite(q) {
 			continue
 		}
-		near := t.Plane.drawn(driver.Point{
-			X: min(max(q.X, t.Box.Origin.X), t.Box.Origin.X+t.Box.Size.Width),
-			Y: min(max(q.Y, t.Box.Origin.Y), t.Box.Origin.Y+t.Box.Size.Height),
-		})
-		if t.Box.Contains(q) {
-			near = p // whatever mapping there and back rounds
+		near := p // whatever mapping there and back rounds
+		if !box.Contains(q) {
+			near = pl.drawn(driver.Point{
+				X: min(max(q.X, box.Origin.X), box.Origin.X+box.Size.Width),
+				Y: min(max(q.Y, box.Origin.Y), box.Origin.Y+box.Size.Height),
+			})
 		}
 		if d := math.Hypot(float64(p.X-near.X), float64(p.Y-near.Y)); d <= best {
 			out, best = q, d

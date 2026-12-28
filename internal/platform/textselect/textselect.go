@@ -1,6 +1,7 @@
 // Package textselect is what the Windows and Linux backends share of a
 // selection across the texts of an area (driver.SelectionModel): the
-// texts as the model reads them, hit-tested through their layouts.
+// texts as the model reads them, hit-tested through their layouts. macOS,
+// whose texts AppKit places, shares its Plane.
 package textselect
 
 import (
