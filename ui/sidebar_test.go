@@ -698,3 +698,75 @@ func TestSidebarDynamicTintsAndDuplicateIDs(t *testing.T) {
 		}
 	}
 }
+
+// TestSidebarRingsWhereTheKeysGo rings an item for the keyboard focus while no selected one shows: the first with none selected, the next showing one while the selected one's section is folded, moving as the sections change.
+func TestSidebarRingsWhereTheKeysGo(t *testing.T) {
+	var selected *core.Signal[string]
+	var open, extra *core.Signal[bool]
+	app, _ := start(t, desktopEnv, func(cx *core.Scope) core.Node {
+		selected, open, extra = core.NewSignal(cx, ""), core.NewSignal(cx, true), core.NewSignal(cx, false)
+		return core.View{Style: core.Style{Height: core.Pt(400)}, Children: []core.Node{
+			Sidebar{Selected: selected.Get, OnSelect: selected.Set, SectionsFunc: func() []SidebarSection {
+				all := sidebarSections(open.Get, open.Set)
+				if extra.Get() {
+					all = slices.Insert(all, 0, SidebarSection{Title: "New", Items: []SidebarItem{{ID: "top", Text: "Top", TestID: "top"}}})
+				}
+				return all
+			}},
+			Button{Text: "After"},
+		}}
+	})
+	check := func(when, want string) {
+		t.Helper()
+		for _, id := range []string{"top", "inbox", "web", "docs", "old"} {
+			if !app.Exists(id) {
+				continue
+			}
+			if ringed := app.Find(id).Style.Outline.Width != 0; ringed != (id == want) {
+				t.Errorf("%s: %s ringed = %v, want the ring on %q", when, id, ringed, want)
+			}
+		}
+	}
+	set := func(change func()) {
+		app.Post(change)
+		app.Settle()
+	}
+	check("before the focus", "")
+	app.Key("tab")
+	check("with none selected", "inbox")
+	set(func() { extra.Set(true) })
+	check("with a section added before", "top")
+	set(func() { extra.Set(false) })
+	app.Key("down")
+	check("after down", "inbox")
+	set(func() { selected.Set("web") })
+	check("with Website selected", "web")
+	set(func() { open.Set(false) })
+	check("with its section folded", "old")
+	app.Key("down")
+	if got := selected.GetUntracked(); got != "old" {
+		t.Errorf("down from a folded section selected %q, want the ringed old", got)
+	}
+	app.Key("tab")
+	check("after the focus left", "")
+}
+
+// TestSidebarKeysPassASectionNeverOpened moves on from the selected item of a section that has not rendered its items, rather than from the top.
+func TestSidebarKeysPassASectionNeverOpened(t *testing.T) {
+	var selected *core.Signal[string]
+	app, _ := start(t, desktopEnv, func(cx *core.Scope) core.Node {
+		selected = core.NewSignal(cx, "web")
+		sections := sidebarSections(nil, nil)
+		sections[1].DefaultClosed = true
+		return core.View{Style: core.Style{Height: core.Pt(400)}, Children: []core.Node{
+			Sidebar{Selected: selected.Get, OnSelect: selected.Set, Sections: sections}}}
+	})
+	app.Key("tab")
+	if app.Find("old").Style.Outline.Width == 0 {
+		t.Error("the focus rings no item after the folded section")
+	}
+	app.Key("down")
+	if got := selected.GetUntracked(); got != "old" {
+		t.Errorf("down selected %q, want old", got)
+	}
+}
