@@ -141,6 +141,8 @@ desktop.SetApplicationMenu(cx, []desktop.MenuItem{{
 
 Package `desktop/locales` provides localized titles for standard menus (`File`, `Edit`, `View`, `Window`, `Help`, `Services`, `Speech`) in the app's language.
 
+On Windows and Linux each window shows only the menu set in it, but a shortcut its own menu lacks runs the item of the app's menu, set in `nsgo.Run`'s scope. Items such as Close act on the window in front.
+
 ## Lifecycle and the device
 
 - `cx.Env().Lifecycle()` says whether the app is active, inactive or in the background.

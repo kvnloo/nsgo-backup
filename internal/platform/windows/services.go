@@ -376,7 +376,7 @@ func (w *window) fullScreenKey(vk, lParam uintptr) bool {
 	if vk != vkF11 || keyDown(vkControl) || keyMessageAlt(lParam) || keyDown(vkShift) || keyDown(vkLWin) || keyDown(vkRWin) || !w.canGoFullScreen() {
 		return false
 	}
-	if ref, ok := w.chrome.keys["f11"]; ok && (ref.id != 0 || ref.role != driver.MenuToggleFullScreen) {
+	if ref, _, ok := w.lookupMenuShortcut("f11"); ok && (ref.id != 0 || ref.role != driver.MenuToggleFullScreen) {
 		return false
 	}
 	if !repeated(lParam) {
@@ -543,12 +543,18 @@ func (w *window) shortcutTakes(vk, lParam uintptr) bool {
 	}
 	matcher := w.keyMatcher // Match advances only the copy
 	_, consumed := matcher.Match(names, w.focusKeyUse(), repeated(lParam), time.Now())
-	return consumed || slices.ContainsFunc(names, func(name string) bool { _, ok := w.chrome.keys[name]; return ok })
+	return consumed || slices.ContainsFunc(names, func(name string) bool { _, _, ok := w.lookupMenuShortcut(name); return ok })
+}
+
+// hasMenuShortcuts reports whether an application menu's shortcuts reach w (lookupMenuShortcut).
+func (w *window) hasMenuShortcuts() bool {
+	opener := w.menuOpener()
+	return len(w.chrome.keys) > 0 || opener != nil && len(opener.chrome.keys) > 0
 }
 
 // shortcutNames returns the names a key press may have among the app's and the application menu's shortcuts, none when it can be none of them.
 func (w *window) shortcutNames(vk, lParam uintptr) []string {
-	if len(w.keys) == 0 && len(w.chrome.keys) == 0 || w.isComposingKey(vk) {
+	if len(w.keys) == 0 && !w.hasMenuShortcuts() || w.isComposingKey(vk) {
 		return nil
 	}
 	layout, _, _ := activeKeyboardLayout.Call(0)

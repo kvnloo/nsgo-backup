@@ -1511,10 +1511,31 @@ func (w *window) menuCommand(command uint16) {
 	}
 }
 
+// lookupMenuShortcut finds the application menu item with shortcut key and the window whose menu it is in: w's own, else, in a window the app opened, the app's own surface's, which is every such window's opener.
+func (w *window) lookupMenuShortcut(key string) (ref menuRef, owner *window, ok bool) {
+	if ref, ok := w.chrome.keys[key]; ok {
+		return ref, w, true
+	}
+	if opener := w.menuOpener(); opener != nil {
+		if ref, ok := opener.chrome.keys[key]; ok {
+			return ref, opener, true
+		}
+	}
+	return menuRef{}, nil, false
+}
+
+// menuOpener returns the window whose menu's shortcuts w falls back to, nil for the app's own surface and once that one closes.
+func (w *window) menuOpener() *window {
+	if opener := w.appWindow(); opener != w && !opener.destroying && !opener.destroyed {
+		return opener
+	}
+	return nil
+}
+
 // menuShortcut chooses the item with shortcut key, reporting whether
 // there is one.
 func (w *window) menuShortcut(key string) bool {
-	ref, ok := w.chrome.keys[key]
+	ref, owner, ok := w.lookupMenuShortcut(key)
 	if ok && (ref.notInText || ref.role.EditsText()) && w.editing() {
 		return false // the field's or the page's key
 	}
@@ -1522,15 +1543,18 @@ func (w *window) menuShortcut(key string) bool {
 		return false // the app's key, in a window that cannot go full screen
 	}
 	if ok {
-		w.chooseMenu(ref)
+		w.chooseMenuOf(owner, ref)
 	}
 	return ok
 }
 
-// chooseMenu carries out an item's role and tells the app about it. An editing role tells the app only when neither the focused field, the focused page nor the text selection takes it.
-func (w *window) chooseMenu(ref menuRef) {
+// chooseMenu carries out an item of w's own menu (chooseMenuOf).
+func (w *window) chooseMenu(ref menuRef) { w.chooseMenuOf(w, ref) }
+
+// chooseMenuOf carries out an item's role on w and tells the app about it through owner, the window whose menu it is in. An editing role tells the app only when neither the focused field, the focused page nor the text selection takes it.
+func (w *window) chooseMenuOf(owner *window, ref menuRef) {
 	if ref.id != 0 && !ref.role.EditsText() && ref.role != driver.MenuPasteAndMatchStyle {
-		w.engine.Dispatch(driver.Event{Kind: driver.EventMenu, Count: ref.id})
+		owner.engine.Dispatch(driver.Event{Kind: driver.EventMenu, Count: ref.id})
 		return
 	}
 	edited := false
@@ -1555,7 +1579,7 @@ func (w *window) chooseMenu(ref menuRef) {
 		w.speakMenu(false)
 	}
 	if ref.id != 0 && !edited {
-		w.engine.Dispatch(driver.Event{Kind: driver.EventMenu, Count: ref.id})
+		owner.engine.Dispatch(driver.Event{Kind: driver.EventMenu, Count: ref.id})
 	}
 }
 

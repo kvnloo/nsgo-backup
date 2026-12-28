@@ -301,7 +301,7 @@ func TestSurfaceEndWebProcess(t *testing.T) {
 	}
 }
 
-// Each window's keys look in its own application menu on Windows and Linux, where a window without an item for the key asks the app's own surface on Linux; macOS has one menu bar for every window. A role item acts on the window the key was pressed in.
+// Each window's keys look in its own application menu on Windows and Linux, where a window without an item for the key asks the app's own surface; macOS has one menu bar for every window. A role item acts on the window the key was pressed in.
 func TestMenuShortcutsInASecondWindow(t *testing.T) {
 	if Target() != "" {
 		t.Skip("checks the headless menu model")
@@ -310,7 +310,7 @@ func TestMenuShortcutsInASecondWindow(t *testing.T) {
 		os         core.OS
 		notes, app string // what the shortcut both windows have, and the app's own surface's, run in the second window
 	}{
-		{core.OSWindows, "notes", ""},
+		{core.OSWindows, "notes", "app"},
 		{core.OSLinux, "notes", "app"},
 		{core.OSMacOS, "main", ""},
 	} {

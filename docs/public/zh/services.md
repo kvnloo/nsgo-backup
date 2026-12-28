@@ -140,6 +140,8 @@ desktop.SetApplicationMenu(cx, []desktop.MenuItem{{
 
 `desktop/locales` 包按应用的语言提供标准菜单标题（`File`、`Edit`、`View`、`Window`、`Help`、`Services`、`Speech`）。
 
+在 Windows 和 Linux 上，每个窗口只显示在它里面设置的菜单；它自己的菜单里没有的快捷键，会触发应用菜单（在 `nsgo.Run` 的作用域里设置）中的菜单项。“关闭”等菜单项作用于最前面的窗口。
+
 ## 生命周期与设备
 
 - `cx.Env().Lifecycle()` 说明应用处于活跃、非活跃还是后台。
