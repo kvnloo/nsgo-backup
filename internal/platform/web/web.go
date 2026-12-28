@@ -3625,6 +3625,7 @@ func (s *surface) listenModifiers(ls *listeners) {
 		s.selectionChanged()
 		if v := s.fieldOf(s.doc.Get("activeElement")); v != nil && !v.input.inserting {
 			s.fieldSelection(v)
+			s.composedSelection(v, false)
 			s.caretMoved(v)
 		}
 	})

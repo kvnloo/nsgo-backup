@@ -352,7 +352,7 @@ func (v *view) drawNext(d *core.Drawing, size core.Size) {
 		return
 	}
 	_, next := v.paintCursorAndComposition(d, cur, &v.lastCursorRun, v.lastColors, v.lastTheme, v.lastMetrics, v.lastFonts,
-		v.lastFocused, v.lastComposing, v.lastClauses, true, true)
+		v.lastFocused, v.lastComposing, v.lastClauses, v.lastComposeAt, true, true)
 	if next > 0 && v.p.Style.Visibility != core.VisibilityHidden && !v.cx.Env().Minimized() {
 		v.cx.AfterFunc(max(next, time.Millisecond), v.redrawNext)
 	}

@@ -1395,11 +1395,47 @@ func readEvent(r *reader, ids *eventIDs) (uint32, driver.Event, string, uint64) 
 		// A canvas node action carries its node ID in data and optional progress flag in finished.
 		ev.CanvasNode, ev.HasValue, ev.Finished, data = data, ev.Finished, false, ""
 	}
+	if ev.Kind == driver.EventCompositionChange && data != "" {
+		readComposition(&ev, data)
+		data = ""
+	}
 	var gen uint64
 	if len(r.buf) >= 8 {
 		gen = r.u64()
 	}
 	return from, ev, data, gen
+}
+
+// readComposition reads the selection and clauses of a composition as ComposingSpans.describe writes them: numbers a space apart, the selection's start and end, -1 for none, then six for each clause.
+func readComposition(ev *driver.Event, detail string) {
+	var n []int
+	for f := range strings.FieldsSeq(detail) {
+		v, err := strconv.Atoi(f)
+		if err != nil {
+			return
+		}
+		n = append(n, v)
+	}
+	if len(n) < 2 {
+		return
+	}
+	if n[0] >= 0 {
+		ev.CompositionSelection, ev.HasCompositionSelection = driver.TextRange{Start: n[0], End: n[1]}, true
+	}
+	color := func(argb int) driver.Color {
+		c := uint32(int32(argb))
+		return driver.Color(c<<8 | c>>24)
+	}
+	for c := range slices.Chunk(n[2:], 6) {
+		if len(c) < 6 {
+			return
+		}
+		clause := driver.CompositionClause{Range: driver.TextRange{Start: c[0], End: c[1]}, Color: color(c[3]), Background: color(c[4]), LineColor: color(c[5])}
+		if c[2] == 0 {
+			clause.Underline = driver.CompositionUnderlineNone
+		}
+		ev.Clauses = append(ev.Clauses, clause)
+	}
 }
 
 // notificationActionsJSON is a notification's actions as Notifications.show reads and a scheduled one keeps them, "" for none.

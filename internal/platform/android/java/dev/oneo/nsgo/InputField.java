@@ -49,6 +49,14 @@ final class InputField extends EditText {
 
         void send(int kind, long count, int index, String text, boolean finished);
 
+        /** Whether the engine reads a composition's detail. */
+        default boolean composesInDetail() { return false; }
+
+        /** The input method composes text, with its selection and clauses in detail (ComposingSpans.describe), or ended when finished. */
+        default void composition(String text, String detail, boolean finished) {
+            send(Protocol.EVENT_COMPOSITION_CHANGE, 0, 0, text, finished);
+        }
+
         void blur();
 
         /** Offers an IME's Return to the keymap; null is a software action or committed newline. */
@@ -110,6 +118,8 @@ final class InputField extends EditText {
     private int caretTint;
     private boolean inComposition;
     private String composed = "";
+    /** The selection and clauses last reported with composed. */
+    private String composedDetail = "";
     /** The composition in known, as the edit last reported held it; field.State's inText. */
     private String composedInText = "";
     private String pendingText;
@@ -279,6 +289,7 @@ final class InputField extends EditText {
                 caretMoved();
             });
         }
+        if (listener != null && !applying) moveInComposition();
         if (listener == null || applying || !listener.has(Protocol.EVENT_SELECTION_CHANGE)) return;
         if (start == selStart && end == selEnd || cancels(String.valueOf(getText()))) return;
         selStart = start;
@@ -899,12 +910,15 @@ final class InputField extends EditText {
         int end = text == null ? -1 : BaseInputConnection.getComposingSpanEnd(text);
         boolean now = start >= 0 && end >= 0 && start != end;
         String composedNow = now ? text.subSequence(Math.min(start, end), Math.max(start, end)).toString() : "";
-        if (now == inComposition && composedNow.equals(composed)) return;
+        String detail = now && listener.composesInDetail()
+                ? ComposingSpans.describe(text, Math.min(start, end), Math.max(start, end), getSelectionStart(), getSelectionEnd()) : "";
+        if (now == inComposition && composedNow.equals(composed) && detail.equals(composedDetail)) return;
         inComposition = now;
         composed = composedNow;
+        composedDetail = detail;
         if (!now) composedInText = "";
         if (listener.has(Protocol.EVENT_COMPOSITION_CHANGE)) {
-            listener.send(Protocol.EVENT_COMPOSITION_CHANGE, 0, 0, composedNow, !now);
+            listener.composition(composedNow, detail, !now);
         }
         if (!now && pendingText != null) {
             // Not from inside the text watcher: the edit that ended the
@@ -912,6 +926,14 @@ final class InputField extends EditText {
             if (watching) post(this::applyPending);
             else applyPending();
         }
+    }
+
+    /** Reports the selection moving in the composing text, unless an edit is under way, which changes the span or the text and reports itself. */
+    private void moveInComposition() {
+        Editable text = getText();
+        if (!inComposition || !hasComposingSpan(text)) return;
+        int start = BaseInputConnection.getComposingSpanStart(text), end = BaseInputConnection.getComposingSpanEnd(text);
+        if (text.subSequence(Math.min(start, end), Math.max(start, end)).toString().equals(composed)) syncComposition();
     }
 
     private void applyPending() {

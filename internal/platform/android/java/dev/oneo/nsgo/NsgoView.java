@@ -9660,6 +9660,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 event(kind, n.id, count, 0, 0, text, 0, 0, index, 0, 0, 0, 0, null, 0, 0, false, "", finished);
             }
 
+            @Override public boolean composesInDetail() {
+                return engine != null && engine.hasFeature(Protocol.FEAT_COMPOSITION_DETAIL);
+            }
+
+            @Override public void composition(String text, String detail, boolean finished) {
+                event(Protocol.EVENT_COMPOSITION_CHANGE, n.id, 0, 0, 0, text, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, detail, finished);
+            }
+
             @Override public void caret(float x, float y, float w, float h) {
                 if (n.has(Protocol.EVENT_CARET_MOVE)) {
                     event(Protocol.EVENT_CARET_MOVE, n.id, 0, x, y, "", w, h, 0);

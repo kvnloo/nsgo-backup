@@ -12,6 +12,11 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.UnderlineSpan;
 import android.util.Base64;
 import android.view.ActionMode;
 import android.view.InputDevice;
@@ -28,8 +33,10 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -438,10 +445,10 @@ final class TestAgent {
                 type(op.getString("text"));
                 break;
             case "compose":
-                compose(op.getString("text"), false);
+                compose(op.getString("text"), false, op.optJSONArray("selection"), op.optJSONArray("highlight"));
                 break;
             case "commit":
-                compose(op.getString("text"), true);
+                compose(op.getString("text"), true, null, null);
                 break;
             case "key":
                 key(op.getJSONArray("parts"));
@@ -1289,9 +1296,11 @@ final class TestAgent {
     /**
      * Composes text in the focused field through its InputConnection, as an
      * input method does, or commits it; composing nothing ends the
-     * composition.
+     * composition. selection is where the input method then puts its
+     * selection in the text, and highlight the part it fills and in which
+     * ARGB color, underlining it all, each null for none.
      */
-    private void compose(String text, boolean commit) {
+    private void compose(String text, boolean commit, JSONArray selection, JSONArray highlight) throws JSONException {
         View f = activity().getCurrentFocus();
         InputConnection ic = f == null ? null : f.onCreateInputConnection(new EditorInfo());
         if (ic == null) throw new IllegalStateException("no field has the keyboard");
@@ -1304,7 +1313,19 @@ final class TestAgent {
                 ic.setComposingText("", 1);
                 ic.finishComposingText();
             } else {
-                ic.setComposingText(text, 1);
+                CharSequence composed = text;
+                if (highlight != null) {
+                    SpannableString styled = new SpannableString(text);
+                    styled.setSpan(new UnderlineSpan(), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    styled.setSpan(new BackgroundColorSpan(highlight.getInt(2)), highlight.getInt(0), highlight.getInt(1), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    composed = styled;
+                }
+                ic.setComposingText(composed, 1);
+                if (selection != null) {
+                    Editable value = ((EditText) f).getText();
+                    int start = BaseInputConnection.getComposingSpanStart(value);
+                    ic.setSelection(start + selection.getInt(0), start + selection.getInt(1));
+                }
             }
             ic.endBatchEdit();
         } finally {

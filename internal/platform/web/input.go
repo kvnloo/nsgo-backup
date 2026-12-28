@@ -66,6 +66,8 @@ type webInput struct {
 	deleted bool
 	// composed is the text the input method composed last.
 	composed string
+	// composition is what the input method composes, and where.
+	composition composition
 	// refocusing is commitComposition or setFieldElement taking the focus away and back, which the app does not hear.
 	refocusing bool
 	// doc is the custom editor's document the field shows in place of its value (docfield.go), nil for none.
@@ -128,10 +130,17 @@ func (s *surface) setFieldElement(v *view, tag string) {
 		}
 		s.fieldEdited(v)
 		s.fieldSelection(v)
+		s.composedSelection(v, true)
 	})
 	on("beforeinput", func(e js.Value) { s.fieldTyped(v, e) })
-	on("compositionstart", func(e js.Value) { s.compose(v, true, eventData(e)) })
-	on("compositionupdate", func(e js.Value) { s.compose(v, true, eventData(e)) })
+	for _, name := range []string{"compositionstart", "compositionupdate"} {
+		on(name, func(e js.Value) {
+			text := eventData(e)
+			start, end, _ := selectionOf(el)
+			in.composition.update(name == "compositionstart", text, start, end)
+			s.compose(v, true, text)
+		})
+	}
 	on("compositionend", func(e js.Value) {
 		if text := eventData(e); !in.soft && text != "" {
 			in.fs.Key(text)
@@ -255,17 +264,41 @@ func eventData(e js.Value) string {
 
 func (s *surface) compose(v *view, composing bool, text string) {
 	el := v.inner
+	if !composing {
+		v.input.composition = composition{}
+	}
+	selection := v.input.composition.selection
 	if in := v.input; in.doc != nil {
 		// A value the app set meanwhile is the document's, which comes in now.
-		in.fs.Compose(composing, text, nil, nil, in.fs.Known())
+		in.fs.Compose(composing, text, selection, nil, in.fs.Known())
 		if !composing {
 			s.showDocument(v)
 		}
 		return
 	}
-	if value, apply := v.input.fs.Compose(composing, text, nil, nil, el.Get("value").String()); apply {
+	if value, apply := v.input.fs.Compose(composing, text, selection, nil, el.Get("value").String()); apply {
 		s.setFieldValue(v, value)
 	}
+}
+
+// composedSelection reports the selection in what an input method composes in v's field, from the edit's input event or a selectionchange.
+func (s *surface) composedSelection(v *view, input bool) {
+	in, el := v.input, v.inner
+	if !in.fs.Composing() {
+		return
+	}
+	if start, end, ok := selectionOf(el); ok && in.composition.selected(el.Get("value").String(), start, end, input) {
+		s.compose(v, true, in.composition.text)
+	}
+}
+
+// selectionOf returns the selection of a text field's element, in UTF-16 units, or false for one of a type without any, such as an email field in Chrome.
+func selectionOf(el js.Value) (start, end int, ok bool) {
+	from, to := el.Get("selectionStart"), el.Get("selectionEnd")
+	if from.Type() != js.TypeNumber || to.Type() != js.TypeNumber {
+		return 0, 0, false
+	}
+	return from.Int(), to.Int(), true
 }
 
 // setFieldValue puts the app's text in v's field, whose caret the browser would move to the end, and keeps a focused field's caret where driver.CaretAfter puts it. Setting the text the field shows would move the caret too.

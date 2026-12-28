@@ -81,6 +81,8 @@ const (
 	featAudioMicros uint64 = 1 << 31
 	// featTextLoupe marks a runtime that reads ITEM_TEXT_LOUPE in mount batches (NsgoView.magnify).
 	featTextLoupe uint64 = 1 << 32
+	// featCompositionDetail marks a runtime that sends a composition's selection and clauses in EVENT_COMPOSITION_CHANGE's data (ComposingSpans, readComposition); without it only the text comes.
+	featCompositionDetail uint64 = 1 << 35
 
 	supportedProtocolFeatures uint64 = featExtendedMessages |
 		featBulkTransfer |
@@ -114,7 +116,8 @@ const (
 		featGPUBindGroupSubresource |
 		featSystemProxy |
 		featAudioMicros |
-		featTextLoupe
+		featTextLoupe |
+		featCompositionDetail
 )
 
 // errIncompatibleProtocol wraps protocol version negotiation failures so callers
@@ -242,7 +245,7 @@ func negotiateHandshake(localVersion, localMinVersion uint32, localFeatures uint
 	features := localFeatures & req.Features
 	if negotiated < 2 {
 		// Legacy v1 protocol does not negotiate v2 extensions.
-		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe
+		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe | featCompositionDetail
 	}
 	reply.Status = handshakeAccepted
 	reply.NegotiatedVersion = negotiated
