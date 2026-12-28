@@ -29,9 +29,10 @@ type scrollLayer struct {
 	edges *core.Signal[int]
 
 	// top is the viewport's row the rows were drawn at, end the last one the
-	// scrollback has, and alt that the alternate screen shows.
-	top, end int
-	alt      bool
+	// scrollback has, total the rows it had with the screen as they were drawn,
+	// and alt that the alternate screen shows.
+	top, end, total int
+	alt             bool
 	// align asks the next frame to rest the scroll view on the viewport's row,
 	// as scrolling by whole lines does.
 	align bool
@@ -125,6 +126,7 @@ func (v *view) moveLayer() {
 func (v *view) setPast(past core.Points) {
 	v.layer.past.Set(past)
 	v.layer.clipped.Set(past != 0 || v.layer.hasNext)
+	v.syncViewport()
 }
 
 // hoverScrolled finds the link under a still pointer after the rows moved.
@@ -148,7 +150,7 @@ func (v *view) hoverScrolled() {
 func (v *view) readNext(sb vt.Scrollbar, alt bool) {
 	l, term := &v.layer, v.t.term
 	cols, rows := term.Size()
-	l.top, l.alt = int(sb.Offset), alt
+	l.top, l.total, l.alt = int(sb.Offset), int(sb.Total), alt
 	l.nextSel, l.nextCursorX = selSpan{}, -1
 	l.hasNext = !alt && l.top+rows < int(sb.Total) && term.ReadRow(rows, &l.nextCells)
 	if !l.hasNext {

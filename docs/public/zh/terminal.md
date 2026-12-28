@@ -60,6 +60,16 @@ view := terminal.View{
 
 `Ref.SetFontSize` 和 `Ref.Perform` 从应用自己的控件执行操作。`Ref.ScrollToTop`、`Ref.ScrollToBottom`、`Ref.ScrollLines` 和 `Ref.ScrollPages`（以及 `ScrollToTop`、`ScrollToBottom`、`ScrollPageUp`、`ScrollPageDown` 动作）用于在主屏幕上滚动视口。
 
+`Ref.Viewport` 返回视图当前显示的内容和位置，供应用在行旁边或上方绘制自己的内容：首行（与 `CommandMark.Row` 的计数相同）、超出首行的偏移、网格行列数、单元格尺寸、内边距、视图尺寸、包含回滚区的总行数，以及是否显示备用屏幕。它是信号，读取它的样式会随行一起移动；`View.OnViewportChange` 接收它的变化：
+
+```go
+marker := core.View{StyleFunc: func() core.Style {
+	vp := ref.Viewport()
+	top := vp.Padding.Y + core.Points(mark.Row-vp.Row)*vp.Cell.Height - vp.Offset
+	return core.Style{Position: core.Absolute, Top: core.Pt(top), Width: core.Pt(4), Height: core.Pt(vp.Cell.Height)}
+}}
+```
+
 如需以编程方式编码或发送命名按键（如 `"ctrl+shift+left"`、`"alt+b"` 或 `"enter"`），可调用 `terminal.EncodeKey(name, modes)` 并传入 `KeyModes`（或 `term.Modes().KeyModes()`），或直接调用 `term.EncodeKey(name)` / `term.SendKey(name)` 使用运行中终端的实时模式。
 
 ## 鼠标与菜单

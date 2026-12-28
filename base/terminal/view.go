@@ -144,6 +144,11 @@ type View struct {
 	// OnSizeChange receives the size of the screen in cells as the view
 	// sets it.
 	OnSizeChange func(cols, rows int)
+	// OnViewportChange receives what the view shows and where whenever that
+	// changes: as it scrolls, output comes, the grid or its cells change size
+	// or the alternate screen comes and goes. It runs once the frame is drawn,
+	// at most once a frame, and Ref.Viewport returns the same.
+	OnViewportChange func(Viewport)
 	// OnOpenLink, when set, sees an activated link first. Returning true means
 	// the app handled it; false falls back to Scope.OpenFile for local paths
 	// and Scope.OpenURL for URLs allowed by core.CheckLinkURL (http, https,
@@ -193,7 +198,8 @@ func (p View) Render(cx *core.Scope) core.Node {
 		fontSize: core.NewSignal(cx, configuredFontSize(p.Font)),
 		gridSize: core.NewSignal(cx, [2]int{clampGridDim(p.Cols), clampGridDim(p.Rows)}),
 		bounds:   core.NewSignal(cx, core.Bounds{}), rootRef: &core.Ref{},
-		layer: newScrollLayer(cx)}
+		layer:    newScrollLayer(cx),
+		viewport: core.NewSignal(cx, Viewport{})}
 	v.selOffscreen = cx.NewOffscreenImage(core.Size{}, 0, func(d *core.Drawing) {
 		v.paintSelectedScreen(d, v.lastSize, 0, len(v.rowCache)-1)
 	})
@@ -351,8 +357,13 @@ type view struct {
 	cellW, cellH, padX, padY float32
 	cols, rows               int
 	reported                 [2]int // the size OnSizeChange last had
-	ratio                    float32
-	lastSize                 core.Size
+	// viewport is what Ref.Viewport returns, viewportReported what
+	// OnViewportChange last had and viewportPosted that it is to be called.
+	viewport         *core.Signal[Viewport]
+	viewportReported Viewport
+	viewportPosted   bool
+	ratio            float32
+	lastSize         core.Size
 	// scrollY is the scroll layer's offset; setY the one the view last
 	// scrolled it to, whose report it ignores as it ignores stale ones.
 	scrollY, setY     float64
@@ -632,7 +643,10 @@ func (v *view) draw(d *core.Drawing, size core.Size) {
 // drawBlank draws the view without a terminal to show.
 func (v *view) drawBlank(d *core.Drawing, th *Theme, size core.Size) {
 	d.SetFillColor(th.Background).FillRect(0, 0, float32(size.Width), float32(size.Height))
-	v.cx.Untrack(func() { v.layer.back.Set(th.Background) })
+	v.cx.Untrack(func() {
+		v.layer.back.Set(th.Background)
+		v.setViewport(Viewport{})
+	})
 }
 
 // searchColors returns the match colors under a cell, including the configured foreground. Search backgrounds are painted before glyphs and the cursor.

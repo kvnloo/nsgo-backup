@@ -67,6 +67,16 @@ view := terminal.View{
 
 `Ref.SetFontSize` and `Ref.Perform` run actions from the app's own controls. `Ref.SelectedText` gives the text that Copy would take, for an app's own action on a selection; `Ref.Selected` is a signal that says whether there is one. `Ref.ScrollToTop`, `Ref.ScrollToBottom`, `Ref.ScrollLines` and `Ref.ScrollPages` (plus the `ScrollToTop`, `ScrollToBottom`, `ScrollPageUp` and `ScrollPageDown` actions) scroll the viewport on the primary screen.
 
+`Ref.Viewport` says what the view shows and where, for content of the app's own beside or over the rows: the first row (as `CommandMark.Row` counts), the offset past it, the grid, a cell's size, the padding, the view's size, the rows there are with the scrollback, and whether the alternate screen shows. It is a signal, so a style that reads it moves with the rows, and `View.OnViewportChange` hears its changes:
+
+```go
+marker := core.View{StyleFunc: func() core.Style {
+	vp := ref.Viewport()
+	top := vp.Padding.Y + core.Points(mark.Row-vp.Row)*vp.Cell.Height - vp.Offset
+	return core.Style{Position: core.Absolute, Top: core.Pt(top), Width: core.Pt(4), Height: core.Pt(vp.Cell.Height)}
+}}
+```
+
 To encode or send named keystrokes programmatically (such as `"ctrl+shift+left"`, `"alt+b"` or `"enter"`), call `terminal.EncodeKey(name, modes)` with explicit `KeyModes` (or `term.Modes().KeyModes()`), or `term.EncodeKey(name)` and `term.SendKey(name)` to use a running terminal's live modes.
 
 ## Mouse and menus
