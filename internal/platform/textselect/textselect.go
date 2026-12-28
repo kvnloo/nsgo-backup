@@ -12,8 +12,8 @@ import (
 )
 
 // Text is one text of an area: its node, its content as ItemText gave it,
-// its content box in the coordinates the selection is driven in, and its
-// layout.
+// its content box where the layout puts it in the window, its layout, and
+// the plane it is drawn in, nil where its box is.
 type Text struct {
 	ID        driver.NodeID
 	Content   string
@@ -21,6 +21,7 @@ type Text struct {
 	Box       driver.Bounds
 	Layout    driver.TextHitTester
 	Continues bool
+	Plane     *Plane
 }
 
 // Selection is the selection of one area: the model over the area's
@@ -49,16 +50,17 @@ type Selection struct {
 // and still press it rather than select.
 const PressSlop = 10
 
-// Press starts the selection's drag at p, on a press target if onPress.
+// Press starts the selection's drag at p, a point of the window, on a
+// press target if onPress.
 // When the press itself selects text (a double or triple click, or a
 // Shift-click extending a selection), the selection takes the press rather
 // than the target.
 func (s *Selection) Press(p driver.Point, clicks int, extend, onPress bool) {
-	s.Model.Press(s, p, clicks, extend)
+	s.Model.Press(s, s.at(p), clicks, extend)
 	s.Dragging, s.OnPress, s.pressedAt = true, onPress && s.Model.IsEmpty(), p
 }
 
-// Drag reports whether a drag to p selects. A drag from a press target
+// Drag reports whether a drag to p, a point of the window, selects. A drag from a press target
 // selects once it passes PressSlop; endsPress reports that moment, when
 // the target's press is no press.
 func (s *Selection) Drag(p driver.Point) (selects, endsPress bool) {
@@ -71,7 +73,7 @@ func (s *Selection) Drag(p driver.Point) (selects, endsPress bool) {
 		}
 		s.OnPress, endsPress = false, true
 	}
-	s.Model.Drag(s, p)
+	s.Follow(p)
 	return true, endsPress
 }
 
