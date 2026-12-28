@@ -214,7 +214,7 @@ func (c Combobox) Render(cx *core.Scope) core.Node {
 			c.OnChange(next)
 		}
 	}
-	pick := func(item int) {
+	pick := func(item int, _ core.Modifiers) {
 		if core.Untracked(cx, disabled) {
 			return
 		}

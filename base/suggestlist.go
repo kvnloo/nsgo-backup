@@ -10,7 +10,7 @@ import (
 // SuggestItem is a row of a SuggestList, which shows the rows in the app's order and filters none.
 type SuggestItem struct {
 	ID, Label, Detail string
-	// Insert replaces the trigger and the query as the row is accepted; Label does when it is empty.
+	// Insert is what accepting the row inserts in place of the trigger and query, or before them with Several; Label does when it is empty.
 	Insert   string
 	Disabled bool
 }
@@ -23,13 +23,15 @@ func (it SuggestItem) Text() string {
 	return it.Label
 }
 
-// SuggestList shows the rows Items returns for a core.Suggest's query in an overlay at the caret, beside the field the Suggest follows, while the query is open and has rows, on the list Select and Combobox open. While it shows and no input method composes in the field, Up and Down move the highlight over the enabled rows and around the ends, Page Up and Page Down by a page, stopping at the ends, Return and Tab accept the highlighted row and Escape closes the query; the field keeps its own keys otherwise. A press accepts a row, on a desktop as the button goes down. The rows take no focus and a tap on them keeps the software keyboard up, so the field keeps the focus, and a highlight the keys move is announced while a screen reader runs. Give the field the combobox role, with Expanded following OnOpen and OnClose. It has no look.
+// SuggestList shows the rows Items returns for a core.Suggest's query in an overlay at the caret, beside the field the Suggest follows, while the query is open and has rows, on the list Select and Combobox open. While it shows and no input method composes in the field, Up and Down move the highlight over the enabled rows and around the ends, Page Up and Page Down by a page, stopping at the ends, Return and Tab accept the highlighted row and Escape closes the query; with Several, Command-Return on Apple platforms or Control-Return elsewhere inserts it before the trigger and keeps the list open; the field keeps its own keys otherwise. A press accepts a row, on a desktop as the button goes down; with Several, a press with that command key down inserts it before the trigger. The rows take no focus and a tap on them keeps the software keyboard up, so the field keeps the focus, and a highlight the keys move is announced while a screen reader runs. Give the field the combobox role, with Expanded following OnOpen and OnClose. It has no look.
 type SuggestList struct {
 	Suggest *core.Suggest
 	// Items returns the rows for a query. It runs untracked on the engine goroutine, once per query and trigger while the query is open; an app may memoize it, and reads which trigger opened the query with Suggest.Trigger.
 	Items func(query string) []SuggestItem
-	// OnAccept hears an enabled row accepted, by a key or a press, and returns the text that replaces the trigger and the query, "" to remove them, such as for a row that attaches an item or runs a command instead; item.Text() is what is inserted when OnAccept is nil.
+	// OnAccept hears an enabled row accepted, by a key or a press, and returns the text to insert, "" to remove the trigger and query, or with Several to leave the field unchanged and the list open, such as for a row that attaches an item or runs a command instead; item.Text() is what is inserted when OnAccept is nil.
 	OnAccept func(item SuggestItem, index int) string
+	// Several lets a row accepted with the platform's command key held go before the trigger and keeps the query and highlight. The command key is Command on Apple platforms and Control elsewhere, with Return or a press. A row accepted without the key replaces the trigger and query, and an empty OnAccept text leaves the field and list as they are. It is off by default.
+	Several bool
 
 	// Placement, Align, Offset and Margin place the overlay beside the caret, as core.Overlay's.
 	Placement      core.Placement
@@ -131,7 +133,13 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 		s.SetActiveDescendant(nil)
 		s.SetControls(nil)
 	})
-	accept := func(item int) {
+	command := func(mods core.Modifiers) bool {
+		if core.Untracked(cx, cx.Env().AppleKeys) {
+			return mods.Platform
+		}
+		return mods.Control
+	}
+	accept := func(item int, add bool) {
 		r := rows.GetUntracked()
 		if item < 0 || item >= len(r) || r[item].Disabled {
 			return
@@ -139,6 +147,15 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 		text := r[item].Text()
 		if l.OnAccept != nil {
 			text = l.OnAccept(r[item], item)
+		}
+		if l.Several {
+			if text == "" {
+				return
+			}
+			if add {
+				s.Insert(text)
+				return
+			}
 		}
 		s.Accept(text)
 	}
@@ -155,8 +172,11 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 		cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, s.Close)
 		// With no enabled row to accept, Return and Tab stay the field's.
 		return core.Show{When: func() bool { return lb.highlight.Get() >= 0 }, Then: func(cx *core.Scope) core.Node {
-			acceptHighlighted := func() { accept(lb.highlight.GetUntracked()) }
+			acceptHighlighted := func() { accept(lb.highlight.GetUntracked(), false) }
 			cx.OnKeyWith("enter", core.KeyOptions{When: core.KeyAlways}, acceptHighlighted)
+			if l.Several {
+				cx.OnKeyWith("mod+enter", core.KeyOptions{When: core.KeyAlways}, func() { accept(lb.highlight.GetUntracked(), true) })
+			}
 			cx.OnKeyWith("tab", core.KeyOptions{When: core.KeyAlways}, acceptHighlighted)
 			return nil
 		}}
@@ -171,7 +191,7 @@ func (l SuggestList) Render(cx *core.Scope) core.Node {
 			return nil
 		}
 	}
-	hooks := listHooks{open: shown, choose: accept, selected: func(string) bool { return false }}
+	hooks := listHooks{open: shown, choose: func(item int, mods core.Modifiers) { accept(item, l.Several && command(mods)) }, selected: func(string) bool { return false }}
 	return core.Group{keys, core.Show{When: shown, Then: func(cx *core.Scope) core.Node {
 		leaveBar(cx)
 		return core.Overlay{AnchorBounds: s.Anchor, Placement: l.Placement, Align: l.Align, Offset: l.Offset, Margin: l.Margin, HoldToRoom: true,

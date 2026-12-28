@@ -197,7 +197,7 @@ func (s Select) Render(cx *core.Scope) core.Node {
 		}
 		return nil
 	}
-	pick := func(item int) {
+	pick := func(item int, _ core.Modifiers) {
 		if core.Untracked(cx, disabled) {
 			return
 		}

@@ -883,6 +883,47 @@ func TestComposerSuggestionsPressDown(t *testing.T) {
 	}
 }
 
+// TestComposerSuggestSeveral inserts rows with the command key and accepts the last without it, asking for the rows of the query once.
+func TestComposerSuggestSeveral(t *testing.T) {
+	rows := []Suggestion{file("alice", "alice"), file("bob", "bob"), file("carol", "carol")}
+	rows[0].Insert += " "
+	rows[1].Insert += " "
+	var draft *core.Signal[string]
+	asks := 0
+	app := start(t, desktopEnv, func(cx *core.Scope) core.Node {
+		draft = core.NewSignal(cx, "")
+		return Composer{Draft: draft.Get, OnDraftChange: draft.Set, Label: "Message", SendLabel: "Send", SuggestSeveral: true,
+			Suggest: func(query string) []Suggestion {
+				asks++
+				var out []Suggestion
+				for _, row := range rows {
+					if strings.HasPrefix(row.Label, query) {
+						out = append(out, row)
+					}
+				}
+				return out
+			}}
+	})
+	app.Type("id:composer", "@")
+	app.Key("mod+enter")
+	if got := app.Find("id:composer"); draft.GetUntracked() != "alice @" || got.Selection != (core.TextRange{Start: 7, End: 7}) || !app.Exists("id:composer-suggestions") {
+		t.Fatalf("first insert: draft %q, selection %v, list shown %v", draft.GetUntracked(), got.Selection, app.Exists("id:composer-suggestions"))
+	}
+	app.Key("down")
+	app.Key("mod+enter")
+	if got := app.Find("id:composer"); draft.GetUntracked() != "alice bob @" || got.Selection != (core.TextRange{Start: 11, End: 11}) || !app.Exists("id:composer-suggestions") {
+		t.Fatalf("second insert: draft %q, selection %v, list shown %v", draft.GetUntracked(), got.Selection, app.Exists("id:composer-suggestions"))
+	}
+	app.Key("down")
+	app.Key("enter")
+	if got := app.Find("id:composer"); draft.GetUntracked() != "alice bob carol" || got.Selection != (core.TextRange{Start: 15, End: 15}) || app.Exists("id:composer-suggestions") {
+		t.Fatalf("accept: draft %q, selection %v, list shown %v", draft.GetUntracked(), got.Selection, app.Exists("id:composer-suggestions"))
+	}
+	if asks != 1 {
+		t.Fatalf("asked for rows %d times", asks)
+	}
+}
+
 // TestComposerSuggestionsEscape closes the list and keeps the draft, which Return then sends.
 func TestComposerSuggestionsEscape(t *testing.T) {
 	app, s := startSuggest(t, desktopEnv)

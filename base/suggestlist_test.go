@@ -189,6 +189,108 @@ func TestSuggestListPressDown(t *testing.T) {
 	}
 }
 
+// startSeveralSuggestList starts a desktop field with a SuggestList that takes several rows from one query.
+func startSeveralSuggestList(t *testing.T, onAccept func(base.SuggestItem, int) string) (*nsgotest.App, *[]string) {
+	t.Helper()
+	var queries []string
+	rows := []base.SuggestItem{
+		{ID: "alice", Label: "alice", Insert: "alice "},
+		{ID: "bob", Label: "bob", Insert: "bob "},
+		{ID: "carol", Label: "carol"},
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		s := core.NewSuggest(cx, core.SuggestOptions{})
+		return core.View{Children: []core.Node{
+			core.Input{TestID: "f", Label: "To", Suggest: s},
+			base.SuggestList{Suggest: s, Several: true, Label: "People", TestID: "rows", PopupStyle: core.Style{Width: core.Pt(200)}, ItemStyle: core.Style{Height: core.Pt(30)},
+				Items: func(query string) []base.SuggestItem {
+					queries = append(queries, query)
+					var out []base.SuggestItem
+					for _, it := range rows {
+						if strings.HasPrefix(it.Label, query) {
+							out = append(out, it)
+						}
+					}
+					return out
+				},
+				OnAccept: onAccept,
+			},
+		}}
+	}, nsgotest.Environment(suggestDesktop))
+	return app, &queries
+}
+
+// TestSuggestListSeveral inserts rows before the trigger with the command key and accepts the last without it, asking for the rows of the query once.
+func TestSuggestListSeveral(t *testing.T) {
+	app, queries := startSeveralSuggestList(t, nil)
+	app.Type("id:f", "@")
+	app.Key("mod+enter")
+	if v := app.Find("id:f"); v.Text != "alice @" || v.Selection != (core.TextRange{Start: 7, End: 7}) || !app.Exists("id:rows") {
+		t.Fatalf("first insert: text %q, selection %v, list shown %v", v.Text, v.Selection, app.Exists("id:rows"))
+	}
+	app.Key("down")
+	if got := app.Announced; got[len(got)-1] != "bob" {
+		t.Fatalf("after moving down: announced %q", got[len(got)-1])
+	}
+	app.Key("mod+enter")
+	if v := app.Find("id:f"); v.Text != "alice bob @" || v.Selection != (core.TextRange{Start: 11, End: 11}) || !app.Exists("id:rows") {
+		t.Fatalf("second insert: text %q, selection %v, list shown %v", v.Text, v.Selection, app.Exists("id:rows"))
+	}
+	app.Key("down")
+	if got := app.Announced; got[len(got)-1] != "carol" {
+		t.Fatalf("after the second insert: announced %q, want carol", got[len(got)-1])
+	}
+	app.Key("enter")
+	if v := app.Find("id:f"); v.Text != "alice bob carol" || v.Selection != (core.TextRange{Start: 15, End: 15}) || app.Exists("id:rows") {
+		t.Fatalf("accept: text %q, selection %v, list shown %v", v.Text, v.Selection, app.Exists("id:rows"))
+	}
+	if want := []string{""}; !slices.Equal(*queries, want) {
+		t.Fatalf("queries %q, want %q", *queries, want)
+	}
+}
+
+// TestSuggestListSeveralPressWithCommand inserts a pressed row before the trigger, while a press without the command key accepts it.
+func TestSuggestListSeveralPressWithCommand(t *testing.T) {
+	app, queries := startSeveralSuggestList(t, nil)
+	app.Type("id:f", "@")
+	app.PressWith("role:option alice", core.Modifiers{Platform: true})
+	if v := app.Find("id:f"); v.Text != "alice @" || v.Selection != (core.TextRange{Start: 7, End: 7}) || !app.Exists("id:rows") {
+		t.Fatalf("command press: text %q, selection %v, list shown %v", v.Text, v.Selection, app.Exists("id:rows"))
+	}
+	app.Press("role:option bob")
+	if v := app.Find("id:f"); v.Text != "alice bob " || v.Selection != (core.TextRange{Start: 10, End: 10}) || app.Exists("id:rows") {
+		t.Fatalf("plain press: text %q, selection %v, list shown %v", v.Text, v.Selection, app.Exists("id:rows"))
+	}
+	if want := []string{""}; !slices.Equal(*queries, want) {
+		t.Fatalf("queries %q, want %q", *queries, want)
+	}
+}
+
+// TestSuggestListSeveralEmptyAcceptLeavesTheFieldAndList leaves both unchanged when OnAccept returns no text.
+func TestSuggestListSeveralEmptyAcceptLeavesTheFieldAndList(t *testing.T) {
+	accepts := 0
+	app, _ := startSeveralSuggestList(t, func(base.SuggestItem, int) string {
+		accepts++
+		return ""
+	})
+	app.Type("id:f", "@")
+	app.Key("enter")
+	if v := app.Find("id:f"); v.Text != "@" || !app.Exists("id:rows") || accepts != 1 {
+		t.Fatalf("text %q, list shown %v, %d accepts", v.Text, app.Exists("id:rows"), accepts)
+	}
+}
+
+// TestSuggestListWithoutSeveralIgnoresTheCommandKey keeps a modified press accepting and closing as before when Several is off.
+func TestSuggestListWithoutSeveralIgnoresTheCommandKey(t *testing.T) {
+	st := startSuggestList(t, suggestDesktop)
+	app := st.app
+	app.Type("id:f", "@")
+	app.PressWith("role:option alice", core.Modifiers{Platform: true})
+	if v := app.Find("id:f"); v.Text != "@alice" || app.Exists("id:people") {
+		t.Fatalf("text %q, list shown %v", v.Text, app.Exists("id:people"))
+	}
+}
+
 // TestSuggestListTapOnAPhone accepts a tapped row and keeps the field's focus and the software keyboard: a phone's keyboard sends no arrow keys.
 func TestSuggestListTapOnAPhone(t *testing.T) {
 	st := startSuggestList(t, suggestPhone)

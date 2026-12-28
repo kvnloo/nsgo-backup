@@ -1078,7 +1078,7 @@ func (lb *listbox) typeAhead(r rune) {
 // the highlight around the ends, Home and End to the first and last, Page
 // Up and Down by a page, Return chooses and, without a search field, Space.
 // With a search field they fire while it edits, Home and End staying its.
-func (lb *listbox) keys(open func() bool, choose func(int)) core.Node {
+func (lb *listbox) keys(open func() bool, choose func(int, core.Modifiers)) core.Node {
 	return core.Show{When: open, Then: func(*core.Scope) core.Node {
 		return core.Dynamic(func(cx *core.Scope) core.Node {
 			searchable := lb.searchable()
@@ -1101,7 +1101,7 @@ func (lb *listbox) keys(open func() bool, choose func(int)) core.Node {
 			move("pagedown", when, func() listMove { return listMove{movePageDown, lb.page()} })
 			accept := func() {
 				if item := lb.highlight.GetUntracked(); item >= 0 {
-					choose(item)
+					choose(item, core.Modifiers{})
 				}
 			}
 			bind("enter", when, false, accept)
@@ -1166,7 +1166,7 @@ type listParts struct {
 type listHooks struct {
 	open     func() bool
 	selected func(value string) bool
-	choose   func(item int)
+	choose   func(item int, mods core.Modifiers)
 	// queryChanged hears the user typing in the search field.
 	queryChanged func(string)
 	dismiss      func(Reason)
@@ -1306,12 +1306,12 @@ func (lb *listbox) itemRow(cx *core.Scope, row *core.Memo[listRow], p listParts,
 	})
 	desktop := core.Untracked(cx, cx.Env().Desktop)
 	downed := false
-	choose := func() {
+	choose := func(mods core.Modifiers) {
 		if !core.Untracked(cx, h.open) {
 			return
 		}
 		if e := item.GetUntracked(); e.Index >= 0 && !e.Disabled {
-			h.choose(e.Index)
+			h.choose(e.Index, mods)
 		}
 	}
 	content := core.Node(core.Text{ContentFunc: func() string { return item.Get().Title }})
@@ -1346,15 +1346,15 @@ func (lb *listbox) itemRow(cx *core.Scope, row *core.Memo[listRow], p listParts,
 		},
 		// Desktops choose as the button goes down, so a search field keeps
 		// the keyboard focus; the press that ends it chooses nothing more.
-		OnPressDown: func(core.PressEvent) {
+		OnPressDown: func(e core.PressEvent) {
 			if desktop {
 				downed = true
-				choose()
+				choose(e.Modifiers)
 			}
 		},
-		OnPress: func(core.PressEvent) {
+		OnPress: func(e core.PressEvent) {
 			if !downed {
-				choose()
+				choose(e.Modifiers)
 			}
 			downed = false
 		},

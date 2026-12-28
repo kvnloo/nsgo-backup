@@ -1,6 +1,9 @@
 package core
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestSuggestionRange(t *testing.T) {
 	for _, tc := range []struct {
@@ -91,6 +94,41 @@ func TestSuggestionRangeTriggers(t *testing.T) {
 				t.Fatalf("got (%d, %d, %q, %q, %v), want (%d, %q, %q, %v)", from, to, query, trigger, ok, tc.from, tc.query, tc.trigger, tc.ok)
 			}
 		})
+	}
+}
+
+func TestSuggestInsertsIntoACustomEditor(t *testing.T) {
+	var s *Suggest
+	type edit struct {
+		from, to int
+		text     string
+	}
+	var edits []edit
+	h := newHost(t, Size{Width: 200, Height: 100}, func(cx *Scope) Node {
+		s = NewSuggest(cx, SuggestOptions{
+			Triggers: []SuggestTrigger{{Text: "@"}},
+			OnAccept: func(from, to int, text string) { edits = append(edits, edit{from, to, text}) },
+		})
+		return View{}
+	})
+	h.commit()
+	s.SetFocused(true)
+	s.Feed("see @ma", TextRange{Start: 7, End: 7})
+	s.Insert("")
+	if len(edits) != 0 || !s.Open() {
+		t.Fatalf("empty insert: %v edits, open %v", edits, s.Open())
+	}
+	s.Insert("x ")
+	if want := []edit{{4, 4, "x "}}; !slices.Equal(edits, want) || !s.Open() {
+		t.Fatalf("insert edits %v, open %v, want %v", edits, s.Open(), want)
+	}
+	s.Feed("see x @ma", TextRange{Start: 9, End: 9})
+	if !s.Open() || s.Query() != "ma" {
+		t.Fatalf("after feeding the insert: open %v, query %q", s.Open(), s.Query())
+	}
+	s.Accept("@main.go")
+	if want := []edit{{4, 4, "x "}, {6, 9, "@main.go"}}; !slices.Equal(edits, want) || s.Open() {
+		t.Fatalf("accept edits %v, open %v, want %v", edits, s.Open(), want)
 	}
 }
 

@@ -135,6 +135,33 @@ func (s *Suggest) Accept(text string) {
 	s.value, s.selection = value, TextRange{Start: caret, End: caret}
 	s.dismissed = s.from
 	s.close()
+	s.applyValue(value)
+}
+
+// Insert puts text before the trigger, moves the caret and the trigger by its length and leaves the query open. Empty text leaves the field unchanged. When SuggestOptions.OnAccept is set, it runs with the UTF-16 range [from, from) instead of editing an Input.
+func (s *Suggest) Insert(text string) {
+	if !s.Open() || text == "" {
+		return
+	}
+	if s.opts.OnAccept != nil {
+		s.opts.OnAccept(s.from, s.from, text)
+		return
+	}
+	start := UTF16Offset(s.value, s.from)
+	if start < 0 || start > len(s.value) {
+		return
+	}
+	n := UTF16Len(text)
+	value := s.value[:start] + text + s.value[start:]
+	caret := s.selection.Start + n
+	s.value, s.selection = value, TextRange{Start: caret, End: caret}
+	s.from += n
+	s.to += n
+	s.applyValue(value)
+}
+
+// applyValue sends the field the value and caret after an edit by Accept or Insert.
+func (s *Suggest) applyValue(value string) {
 	t, n := s.t, s.n
 	if n == nil || n.deleted || n.input == nil {
 		return

@@ -41,6 +41,41 @@ func TestSuggestAcceptsIntoAnUncontrolledField(t *testing.T) {
 	}
 }
 
+// TestSuggestInsertsBeforeTheTrigger puts text before the trigger and moves the caret and query with it until an accept replaces the query.
+func TestSuggestInsertsBeforeTheTrigger(t *testing.T) {
+	var s *core.Suggest
+	inserts := []string{"alice ", "bob "}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		s = core.NewSuggest(cx, core.SuggestOptions{})
+		return core.View{Children: []core.Node{
+			core.Input{TestID: "f", Label: "To", Suggest: s},
+			core.Show{When: s.Open, Then: func(cx *core.Scope) core.Node {
+				cx.OnKeyWith("mod+enter", core.KeyOptions{When: core.KeyAlways}, func() {
+					if len(inserts) > 0 {
+						s.Insert(inserts[0])
+						inserts = inserts[1:]
+					}
+				})
+				cx.OnKeyWith("enter", core.KeyOptions{When: core.KeyAlways}, func() { s.Accept("carol") })
+				return nil
+			}},
+		}}
+	})
+	app.Type("id:f", "hi @al")
+	app.Key("mod+enter")
+	if v := app.Find("id:f"); !s.Open() || s.Query() != "al" || v.Text != "hi alice @al" || v.Selection != (core.TextRange{Start: 12, End: 12}) {
+		t.Fatalf("first insert: open %v, query %q, text %q, selection %v", s.Open(), s.Query(), v.Text, v.Selection)
+	}
+	app.Key("mod+enter")
+	if v := app.Find("id:f"); !s.Open() || s.Query() != "al" || v.Text != "hi alice bob @al" || v.Selection != (core.TextRange{Start: 16, End: 16}) {
+		t.Fatalf("second insert: open %v, query %q, text %q, selection %v", s.Open(), s.Query(), v.Text, v.Selection)
+	}
+	app.Key("enter")
+	if v := app.Find("id:f"); s.Open() || v.Text != "hi alice bob carol" || v.Selection != (core.TextRange{Start: 18, End: 18}) {
+		t.Fatalf("accept: open %v, text %q, selection %v", s.Open(), v.Text, v.Selection)
+	}
+}
+
 // TestSuggestStaysClosedOnAnAcceptedTrigger keeps the query closed on an insert that starts with the trigger, as the platform reports the caret the insert moves, until a trigger starts elsewhere.
 func TestSuggestStaysClosedOnAnAcceptedTrigger(t *testing.T) {
 	app, s := startSuggestField(t, "@alice")
