@@ -2350,6 +2350,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 			w.u32(v.id)
 			feats := s.protocolFeatures.Load()
 			w.audioMicros = feats&featAudioMicros != 0
+			w.imageSize = feats&featImageSize != 0
 			encodeBatchWithCanvasTextLanguage(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.canvasTextLanguageCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
 		})
 		if err != nil {
