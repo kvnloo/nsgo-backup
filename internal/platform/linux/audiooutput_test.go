@@ -134,22 +134,29 @@ func TestQuittingEndsTheWaitForAnAudioOutput(t *testing.T) {
 // audioPlatform is an engine's platform with a window's audio devices.
 type audioPlatform struct {
 	wheelPlatform
-	w *window
+	w      *window
+	choice error
 }
+
+func (p *audioPlatform) CheckAudioOutputChoice() error { return p.choice }
 
 func (p *audioPlatform) QueryAudioOutputDevices() ([]driver.AudioOutputDevice, error) {
 	return p.w.QueryAudioOutputDevices()
 }
 
 // startAudioDevices starts an engine whose window lists its outputs through query, waiting limit for it.
-func startAudioDevices(t *testing.T, limit time.Duration, query func() ([]driver.AudioOutputDevice, error), app func(*core.Scope)) (*engine.Engine, *core.Scope) {
+func startAudioDevices(t *testing.T, limit time.Duration, query func() ([]driver.AudioOutputDevice, error), app func(*core.Scope), with ...func(*audioPlatform)) (*engine.Engine, *core.Scope) {
 	t.Helper()
 	outputs := pulseOutputs
 	pulseOutputs = &syswait.List[driver.AudioOutputDevice]{What: outputs.What, Limit: limit, Query: query}
 	t.Cleanup(func() { pulseOutputs = outputs })
 	w := &window{}
 	var root *core.Scope
-	eng := engine.Start(&audioPlatform{w: w}, func(cx *core.Scope) core.Node {
+	platform := &audioPlatform{w: w}
+	for _, f := range with {
+		f(platform)
+	}
+	eng := engine.Start(platform, func(cx *core.Scope) core.Node {
 		root = cx
 		app(cx)
 		return core.View{}

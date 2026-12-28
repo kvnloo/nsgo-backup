@@ -53,9 +53,9 @@ func OnOutputDevicesChange(cx *core.Scope, fn func([]OutputDevice)) {
 	cx.OnAudioOutputDevicesChange(fn)
 }
 
-// SetOutputDevice selects the preferred output device ID for the engine's sounds and players ("" resets to the system default). Unknown IDs fail with ErrNoDevice.
+// SetOutputDevice selects the preferred output device ID for the engine's sounds and players ("" resets to the system default). Unknown IDs fail with ErrNoDevice. Sounds and players that already play move to it. Videos stay on the system default, as does NewOutput without a Device.
 //
-// On Linux it changes nothing and returns another error if the sound server does not list its devices within 3 seconds.
+// On Linux it changes nothing and returns another error if the sound server does not list its devices within 3 seconds, or if GStreamer lacks the pulsesink element.
 func SetOutputDevice(cx *core.Scope, deviceID string) error {
 	return cx.SetAudioOutputDevice(deviceID)
 }
