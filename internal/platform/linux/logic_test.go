@@ -2476,6 +2476,31 @@ func TestBackdropPath(t *testing.T) {
 	}
 }
 
+func TestAccessibleNoWithoutRoleStaysGeneric(t *testing.T) {
+	hidden := &driver.ViewProps{Accessible: driver.AccessibleNo}
+	if got := roleNick(driver.KindView, hidden, true); got != "generic" {
+		t.Errorf("pressable AccessibleNo view roleNick = %q, want generic", got)
+	}
+	if got := roleNick(driver.KindImage, &driver.ViewProps{Accessible: driver.AccessibleNo, Label: "Logo"}, false); got != "generic" {
+		t.Errorf("labelled AccessibleNo image roleNick = %q, want generic", got)
+	}
+	if got := roleNick(driver.KindView, &driver.ViewProps{Accessible: driver.AccessibleNo, Role: driver.RoleButton}, true); got != "button" {
+		t.Errorf("AccessibleNo view with explicit role roleNick = %q, want button", got)
+	}
+	if got := accessLabel(&view{kind: driver.KindView, props: &driver.ViewProps{Accessible: driver.AccessibleNo, Label: "Panel"}}); got != "" {
+		t.Errorf("AccessibleNo view label = %q, want empty", got)
+	}
+	if got := accessLabel(&view{kind: driver.KindView, props: &driver.ViewProps{Accessible: driver.AccessibleNo, Role: driver.RoleButton, Label: "Save"}}); got != "Save" {
+		t.Errorf("AccessibleNo view with explicit role label = %q, want Save", got)
+	}
+	if got := roleNick(driver.KindText, &driver.ViewProps{}, false); got != "label" {
+		t.Errorf("child text roleNick = %q, want label", got)
+	}
+	if got := accessLabel(&view{kind: driver.KindText, plain: "Inside"}); got != "Inside" {
+		t.Errorf("child text label = %q, want Inside", got)
+	}
+}
+
 func TestAccessibilityLevelAndSpinButton(t *testing.T) {
 	if got := roleNick(driver.KindInput, &driver.ViewProps{Role: driver.RoleSpinButton}, false); got != "spin-button" {
 		t.Errorf("spin button input roleNick = %q, want spin-button", got)
