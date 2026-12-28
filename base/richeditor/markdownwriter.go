@@ -142,16 +142,31 @@ func blockMarkdown(n *Node, alternate bool, in mdNesting, first bool) string {
 // others, without trailing spaces on empty ones.
 func prefixLines(text, first, rest string) string {
 	var b strings.Builder
+	b.Grow(len(text) + len(first) + 16)
 	prefix := first
-	for i, line := range strings.Split(text, "\n") {
-		if i > 0 {
+	firstLine := true
+	for {
+		if !firstLine {
 			b.WriteByte('\n')
+		}
+		firstLine = false
+		nl := strings.IndexByte(text, '\n')
+		var line string
+		if nl < 0 {
+			line = text
+		} else {
+			line = text[:nl]
 		}
 		if line == "" {
 			prefix = strings.TrimRight(prefix, " ")
 		}
-		b.WriteString(prefix + line)
+		b.WriteString(prefix)
+		b.WriteString(line)
 		prefix = rest
+		if nl < 0 {
+			break
+		}
+		text = text[nl+1:]
 	}
 	return b.String()
 }
