@@ -40,7 +40,10 @@ type Checkbox struct {
 	LabelFunc func() string
 	Hint      string
 	HintFunc  func() string
-	TestID    string
+	// KeyShortcuts tells assistive technology which keys press it, as core.View's; it binds none.
+	KeyShortcuts     string
+	KeyShortcutsFunc func() string
+	TestID           string
 	// HitSlop is how far outside the checkbox presses count.
 	HitSlop core.Edges
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
@@ -65,7 +68,7 @@ func (c Checkbox) Render(*core.Scope) core.Node {
 	if c.Indicator != nil {
 		mark = []core.Node{c.Indicator}
 	}
-	return core.View{Class: c.Class, Style: c.Style, StyleFunc: c.StyleFunc, Ref: c.Ref, LabelledBy: c.LabelledBy, Role: role, Label: c.Label, LabelFunc: c.LabelFunc, Hint: c.Hint, HintFunc: c.HintFunc,
+	return core.View{Class: c.Class, Style: c.Style, StyleFunc: c.StyleFunc, Ref: c.Ref, LabelledBy: c.LabelledBy, Role: role, Label: c.Label, LabelFunc: c.LabelFunc, Hint: c.Hint, HintFunc: c.HintFunc, KeyShortcuts: c.KeyShortcuts, KeyShortcutsFunc: c.KeyShortcutsFunc,
 		TestID: c.TestID, OnLayout: c.OnLayout, OnFocusIn: c.OnFocusIn, OnFocusOut: c.OnFocusOut, Tooltip: c.Tooltip, HitSlop: c.HitSlop, Disabled: c.Disabled, Invalid: c.Invalid, Indeterminate: c.Indeterminate,
 		Checked: func() bool { return is(c.Checked) && !is(c.Indeterminate) },
 		OnPress: func(e core.PressEvent) {

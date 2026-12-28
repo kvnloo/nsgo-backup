@@ -20,7 +20,7 @@ type CommandItem struct {
 	// Group is the section it is in: the items of one group show together
 	// under one header, wherever they are among the items.
 	Group string
-	// Shortcut shows as what it is pressed with: "mod+n". The app binds it.
+	// Shortcut shows as what it is pressed with: "mod+n", and is the row's KeyShortcuts for assistive technology. The app binds it.
 	Shortcut string
 	// Icon is the glyph for the app's row to draw, and Leading content to
 	// draw in its place. Trailing is content for the row's end. Queries
@@ -1170,6 +1170,14 @@ func (p *palette) row(cx *core.Scope, r core.ListRow) core.Node {
 	}
 }
 
+// commandKeyShortcuts is an item's Shortcut as its row's KeyShortcuts, or "" for a sequence, whose strokes KeyShortcuts would read as alternatives.
+func commandKeyShortcuts(shortcut string) string {
+	if strings.Contains(core.NormalizeShortcut(shortcut, false), " ") {
+		return ""
+	}
+	return shortcut
+}
+
 // commandEntry is item as RenderItem draws it.
 func commandEntry(cx *core.Scope, item CommandItem) CommandEntry {
 	e := CommandEntry{ID: item.ID, Label: item.Label, Description: item.Description, Keywords: item.Keywords, Group: item.Group, Shortcut: item.Shortcut,
@@ -1194,6 +1202,7 @@ func (p *palette) itemRow(cx *core.Scope, r core.ListRow, row *core.Memo[command
 	checked := core.NewMemo(cx, func() bool { it, _ := item(); return it.Checked })
 	label := core.NewMemo(cx, func() string { it, _ := item(); return it.Label })
 	description := core.NewMemo(cx, func() string { it, _ := item(); return it.Description })
+	shortcut := core.NewMemo(cx, func() string { it, _ := item(); return commandKeyShortcuts(it.Shortcut) })
 	highlighted := core.NewMemo(cx, func() bool { i := index(); return i >= 0 && p.lit[i%listLit].Get() == i })
 	me := new(core.Ref)
 	regItem := -1
@@ -1253,7 +1262,7 @@ func (p *palette) itemRow(cx *core.Scope, r core.ListRow, row *core.Memo[command
 	default:
 		content = core.Text{ContentFunc: label.Get}
 	}
-	return core.View{Ref: me, Role: core.RoleOption, NoFocus: true, Disabled: disabled.Get, Checked: checked.Get, LabelFunc: label.Get, AccessibilityDescriptionFunc: description.Get,
+	return core.View{Ref: me, Role: core.RoleOption, NoFocus: true, Disabled: disabled.Get, Checked: checked.Get, LabelFunc: label.Get, AccessibilityDescriptionFunc: description.Get, KeyShortcutsFunc: shortcut.Get,
 		PartStates: func() core.PartStates { return core.PartStates{Focused: highlighted.Get()} },
 		Class:      c.ItemClass, Style: c.ItemStyle, StyleFunc: c.ItemStyleFunc,
 		OnMouseMove: func(e core.MouseEvent) {

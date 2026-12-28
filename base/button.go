@@ -45,6 +45,9 @@ type Button struct {
 	// Hint says what pressing the button does, for assistive technology.
 	Hint     string
 	HintFunc func() string
+	// KeyShortcuts tells assistive technology which keys press the button, as core.View's; it binds none.
+	KeyShortcuts     string
+	KeyShortcutsFunc func() string
 	// Tooltip shows above the button once the pointer rests over it on
 	// desktops, as core.View's.
 	Tooltip core.Node
@@ -111,6 +114,8 @@ func (b Button) Render(cx *core.Scope) core.Node {
 		Tooltip:                     b.Tooltip,
 		Hint:                        b.Hint,
 		HintFunc:                    b.HintFunc,
+		KeyShortcuts:                b.KeyShortcuts,
+		KeyShortcutsFunc:            b.KeyShortcutsFunc,
 		HitSlop:                     b.HitSlop,
 		NoFocus:                     b.NoFocus,
 		AccessibilityElementsHidden: b.AccessibilityElementsHidden,

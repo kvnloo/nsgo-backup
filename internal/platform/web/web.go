@@ -3294,6 +3294,7 @@ func setViewProps(v *view, p *driver.ViewProps) {
 	setAttr(el, "role", role)
 	setAttr(el, "aria-label", p.Label)
 	setAttr(el, "aria-description", p.HelpText())
+	setAttr(el, "aria-keyshortcuts", driver.SpellKeyShortcuts(p.KeyShortcuts, nil))
 	setAttr(el, "aria-disabled", flag(p.Disabled))
 	// A selected view says so; an item of a selectable collection, a tab or an option also says when it is not.
 	selected := flag(p.Selected)

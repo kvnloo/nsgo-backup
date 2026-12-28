@@ -35,6 +35,9 @@ import (
 //   accessibilityAttributeValue:, posting AXInvalidStatusChanged as it
 //   changes; views marking a current item expose AXARIACurrent and post
 //   AXCurrentStateChanged as it changes.
+// - Views with KeyShortcuts expose AXKeyShortcutsValue, which WebKit gives
+//   aria-keyshortcuts, with the names Apple's keyboards have; AppKit has no
+//   attribute of its own for a control's shortcut.
 // - An input's editor is its element and answers for the input (editorAccessMethods); one with RoleCombobox is an editable combobox, AXComboBox, where a view with RoleCombobox is a select's pop-up button, and one with RoleSpinButton an editable AXIncrementor with the input's actions, where a view with RoleSpinButton is an incrementor of its own.
 
 const (
@@ -43,6 +46,7 @@ const (
 	axAttrChildrenInNavigationOrder = "AXChildrenInNavigationOrder"
 	axAttrInvalid                   = "AXInvalid"
 	axAttrARIACurrent               = "AXARIACurrent"
+	axAttrKeyShortcuts              = "AXKeyShortcutsValue"
 	axAttrActiveElement             = "AXActiveElement"
 	axAttrLinkedUIElements          = "AXLinkedUIElements"
 	axInvalidStatusChanged          = "AXInvalidStatusChanged"
@@ -161,6 +165,9 @@ func accessMethods() []objc.MethodDef {
 				if v.viewProps().Current.String() != "" {
 					names = axAddAttr(names, axAttrARIACurrent)
 				}
+				if v.viewProps().KeyShortcuts != "" {
+					names = axAddAttr(names, axAttrKeyShortcuts)
+				}
 				if v.activeDescendantElement() != 0 {
 					names = axAddAttr(names, axAttrActiveElement)
 				}
@@ -183,6 +190,8 @@ func accessMethods() []objc.MethodDef {
 						return axInvalidValue(v.viewProps().Invalid)
 					case axAttrARIACurrent:
 						return axCurrentValue(v.viewProps().Current)
+					case axAttrKeyShortcuts:
+						return nsOrNil(driver.SpellKeyShortcuts(v.viewProps().KeyShortcuts, axKeyNames))
 					case axAttrActiveElement:
 						return v.activeDescendantElement()
 					case axAttrLinkedUIElements:
@@ -196,7 +205,7 @@ func accessMethods() []objc.MethodDef {
 			return accessOnMain(func() bool {
 				if v := views[self]; v != nil && v.axElement {
 					switch apple.GoString(name) {
-					case axAttrInvalid, axAttrARIACurrent, axAttrActiveElement, axAttrLinkedUIElements:
+					case axAttrInvalid, axAttrARIACurrent, axAttrKeyShortcuts, axAttrActiveElement, axAttrLinkedUIElements:
 						return false
 					}
 				}
@@ -385,6 +394,9 @@ func axCurrentValue(current driver.AccessibilityCurrent) objc.ID {
 	}
 	return apple.NSString("false")
 }
+
+// axKeyNames are the names of keys in AXKeyShortcutsValue over ARIA's, as WebKit writes them.
+var axKeyNames = map[string]string{"meta": "Command", "alt": "Option"}
 
 func axAddAttr(names objc.ID, name string) objc.ID {
 	if ns := apple.NSString(name); !objc.Send[bool](names, sel("containsObject:"), ns) {

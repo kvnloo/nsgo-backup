@@ -365,6 +365,8 @@ func (t *Tree) setView(n *node, v *View) {
 	p.Label = readText(v.Label, v.LabelFunc)
 	p.TestID = readText(v.TestID, v.TestIDFunc)
 	p.Hint = readText(v.Hint, v.HintFunc)
+	t.bindKeyShortcuts(nil, n, v.KeyShortcuts, v.KeyShortcutsFunc)
+	p.KeyShortcuts = n.props.KeyShortcuts
 	p.Description = readText(v.AccessibilityDescription, v.AccessibilityDescriptionFunc)
 	if v.AccessibilityValue != nil {
 		p.Value = v.AccessibilityValue()

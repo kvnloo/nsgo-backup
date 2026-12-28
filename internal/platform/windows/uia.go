@@ -35,7 +35,7 @@ import (
 //
 // While an alert shows, which the window draws rather than a view, the root holds only the alert: a dialog with its message and its buttons (uiaalert.go).
 //
-// Each element has a control type, its TestID as the automation id, its Hint as help text, and the patterns its role and state call for: Invoke (presses), Toggle (Checked, except a radio's, which SelectionItem reports), ExpandCollapse, SelectionItem, RangeValue (a range Value) and Value (fields). An element clients were given raises a property-changed event when its name, description, toggle state, range value, expanded state, selection or field text changes, so a screen reader hears the change on the element it is on. Live regions raise LiveRegionChanged; Announce is a notification.
+// Each element has a control type, its TestID as the automation id, its Hint as help text, its KeyShortcuts as the accelerator key, which Narrator and NVDA read and which is for shortcuts where the access key is for a label's Alt mnemonic, and the patterns its role and state call for: Invoke (presses), Toggle (Checked, except a radio's, which SelectionItem reports), ExpandCollapse, SelectionItem, RangeValue (a range Value) and Value (fields). An element clients were given raises a property-changed event when its name, description, shortcuts, toggle state, range value, expanded state, selection or field text changes, so a screen reader hears the change on the element it is on. Live regions raise LiveRegionChanged; Announce is a notification.
 
 var (
 	uiaCore                                = syscall.NewLazyDLL("uiautomationcore.dll")
@@ -98,6 +98,7 @@ const (
 	propControlType           = 30003
 	propLocalizedType         = 30004
 	propName                  = 30005
+	propAcceleratorKey        = 30006
 	propHasKeyboardFocus      = 30008
 	propIsKeyboardFocusable   = 30009
 	propIsEnabled             = 30010
@@ -411,6 +412,7 @@ type uiaSpec struct {
 	name, help, automationID                        string
 	localizedType                                   string
 	description                                     string
+	accelerator                                     string // the shortcuts, "Ctrl+Shift+K"
 	valueText                                       string
 	current                                         driver.AccessibilityCurrent
 	invalid                                         bool
@@ -547,7 +549,7 @@ func (e *uiaElement) spec(v *view) uiaSpec {
 		return s
 	}
 	p := v.viewProps()
-	s := uiaSpec{name: p.Label, help: p.Hint, description: p.Description, current: p.Current, invalid: p.Invalid, automationID: p.TestID, enabled: !p.Disabled, toggle: -1, live: p.LiveRegion,
+	s := uiaSpec{name: p.Label, help: p.Hint, description: p.Description, accelerator: driver.SpellKeyShortcuts(p.KeyShortcuts, uiaKeyNames), current: p.Current, invalid: p.Invalid, automationID: p.TestID, enabled: !p.Disabled, toggle: -1, live: p.LiveRegion,
 		orientation: [...]int32{driver.AccessibilityHorizontal: 1, driver.AccessibilityVertical: 2}[p.Orientation]}
 	if p.Role == driver.RoleSearchField {
 		// UIA has no search control type: an edit says what it is, as browsers name ARIA's searchbox, in the language the app shows. A status bar's own type is the system's, in its language.
@@ -878,6 +880,8 @@ func uiaGetPropertyValue(i *uiaIface, id uintptr, out *variant) uintptr {
 		out.setString(s.help)
 	case propFullDescription:
 		out.setString(s.description)
+	case propAcceleratorKey:
+		out.setString(s.accelerator)
 	case propAriaProperties:
 		out.setString(uiaAriaProperties(s.current, s.invalid))
 	case propIsDataValidForForm:
@@ -1487,7 +1491,7 @@ func (w *window) uiaHeld(v *view) []uiaShown {
 	return held
 }
 
-// uiaChanged raises a property-changed event for each property clients hear change that changed on the elements held: the name, the description, the toggle state, the range's value, the expanded state, whether it is selected and the orientation.
+// uiaChanged raises a property-changed event for each property clients hear change that changed on the elements held: the name, the description, the shortcuts, the toggle state, the range's value, the expanded state, whether it is selected and the orientation.
 func (w *window) uiaChanged(held []uiaShown) {
 	for _, h := range held {
 		v, ok := h.e.alive()
@@ -1500,6 +1504,9 @@ func (w *window) uiaChanged(held []uiaShown) {
 		}
 		if was.description != now.description {
 			h.e.raiseString(propFullDescription, was.description, now.description)
+		}
+		if was.accelerator != now.accelerator {
+			h.e.raiseString(propAcceleratorKey, was.accelerator, now.accelerator)
 		}
 		if was.invalid != now.invalid {
 			var a, b variant

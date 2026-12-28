@@ -181,6 +181,25 @@ func (t *Tree) bindAccessibilityText(cx *Scope, n *node, dst *string, text func(
 	}
 }
 
+// bindKeyShortcuts sets the shortcuts n tells assistive technology of, following keysFunc over keys, and which key "mod" is.
+func (t *Tree) bindKeyShortcuts(cx *Scope, n *node, keys string, keysFunc func() string) {
+	if keys == "" && keysFunc == nil && n.props.KeyShortcuts == "" {
+		return
+	}
+	set := func() {
+		shortcuts := driver.NormalizeKeyShortcuts(readText(keys, keysFunc), n.owner.Env().AppleKeys())
+		if shortcuts != n.props.KeyShortcuts {
+			n.ownProps().KeyShortcuts = shortcuts
+			t.touch(n)
+		}
+	}
+	if cx == nil {
+		set()
+		return
+	}
+	cx.renderEffect(set)
+}
+
 // bindIllustrationLabel makes a labeled icon, shader or GPU view an image and lets an unlabeled one remain decorative.
 func (t *Tree) bindIllustrationLabel(cx *Scope, n *node, text func() string) {
 	set := func(label string) {

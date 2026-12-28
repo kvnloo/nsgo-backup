@@ -120,7 +120,8 @@ type MenuItem struct {
 	Icon     func() *core.SVG
 	// Shortcut is the keys that choose it, such as "mod+c", shown at its
 	// end in a popup as the platform writes them when a hardware keyboard
-	// is connected.
+	// is connected, and told to assistive technology
+	// (base.MenuItem.KeyShortcuts). The app binds them.
 	Shortcut string
 	// Leading goes before its text, after its check and icon, and Trailing
 	// at its end, where a button's presses stay its own.
@@ -217,7 +218,7 @@ func (i MenuItem) Render(cx *core.Scope) core.Node {
 		children = append(children, i.Trailing)
 	}
 	return base.MenuItem{OnSelect: i.OnSelect, Disabled: i.Disabled, NoCloseOnSelect: i.NoCloseOnSelect, Style: style,
-		Children: children, Label: text, LabelFunc: i.TextFunc, TestID: i.TestID}
+		Children: children, Label: text, LabelFunc: i.TextFunc, KeyShortcuts: keyShortcuts(i.Shortcut), TestID: i.TestID}
 }
 
 // MenuSeparator divides groups of items.

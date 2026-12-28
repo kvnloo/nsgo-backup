@@ -1501,7 +1501,9 @@ type ViewProps struct {
 	// ARIA's aria-description; Hint says what activating it does.
 	Description string
 	Hint        string
-	Disabled    bool
+	// KeyShortcuts are the shortcuts that activate the element, alternatives separated by spaces, as NormalizeKeyShortcuts writes them (ARIA's aria-keyshortcuts). They describe and bind nothing; SpellKeyShortcuts writes them for a platform.
+	KeyShortcuts string
+	Disabled     bool
 	// Selected, Checked and Indeterminate (mixed) are reported to
 	// assistive technology, and Expanded when Expandable.
 	Selected bool

@@ -310,6 +310,9 @@ type View struct {
 	// Hint says what activating the element does, read after its label.
 	Hint     string
 	HintFunc func() string
+	// KeyShortcuts tells assistive technology which keys activate the element, as OnKey spells a stroke ("3", "mod+k"), with spaces between alternatives rather than the strokes of a sequence (ARIA's aria-keyshortcuts). It only describes: it binds no key, which OnKey does, and shows nothing. A value OnKey would bind nothing for is ignored whole, as is a modifier alone. It is aria-keyshortcuts on the web, AcceleratorKey on Windows, AXKeyShortcutsValue on macOS and GTK's key-shortcuts property on Linux; the other platforms have nothing to report it with, and none adds it to the Hint.
+	KeyShortcuts     string
+	KeyShortcutsFunc func() string
 	// AccessibilityDescription says more about the element, read after
 	// its label and before Hint, as ARIA's aria-description: a dialog's
 	// message, what a field expects.
