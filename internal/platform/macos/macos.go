@@ -816,6 +816,10 @@ func loadAppKit() {
 		objc.MethodDef{Cmd: sel("prepareForDragOperation:"), Fn: prepareForDrag},
 		objc.MethodDef{Cmd: sel("performDragOperation:"), Fn: performDrag},
 		objc.MethodDef{Cmd: sel("scrollWheel:"), Fn: scrollWheel},
+		objc.MethodDef{Cmd: sel("touchesBeganWithEvent:"), Fn: touchesBegan},
+		objc.MethodDef{Cmd: sel("touchesMovedWithEvent:"), Fn: touchesMoved},
+		objc.MethodDef{Cmd: sel("touchesEndedWithEvent:"), Fn: touchesEnded},
+		objc.MethodDef{Cmd: sel("touchesCancelledWithEvent:"), Fn: touchesCancelled},
 	))
 	classObserver = register("NsgoObserver", apple.Class("NSObject"), nil, []objc.MethodDef{{
 		Cmd: sel("observeValueForKeyPath:ofObject:change:context:"),
@@ -1314,6 +1318,12 @@ func newSurface(opts Options, embedded bool) *surface {
 	s.native = objc.ID(classSurface).Send(selAlloc).Send(sel("initWithFrame:"),
 		apple.Rect(0, 0, float64(opts.Width), float64(opts.Height)))
 	s.native.Send(selSetWantsLayer, true)
+	if !embedded {
+		// Accept indirect trackpad touches so two-finger navigation swipes track
+		// physical NSTouch.normalizedPosition (matching Chromium's HistorySwiper).
+		const nsTouchTypeMaskIndirect = uint(1 << 1)
+		s.native.Send(sel("setAllowedTouchTypes:"), nsTouchTypeMaskIndirect)
+	}
 	views[s.native] = &view{surface: s}
 	// Moves over the whole surface pick the hovers (filterEvent), in a background window too and over views with no mouse handlers, and set the cursor while the app is active: macOS shows only the active app's cursors. AppKit sends no cursorUpdate: to an area that is active always, so the cursor updates it asks for as the mouse comes in, and as the app becomes active under a resting mouse, take a second area, active in the active app only.
 	const mouseMoved, cursorUpdate, activeInActiveApp, activeAlways, inVisibleRect = 0x02, 0x04, 0x40, 0x80, 0x200
@@ -2217,6 +2227,8 @@ func (s *surface) observe() {
 				s.releaseMouseButtons()
 				s.cancelPan()
 			}
+			s.cancelNavSwipe()
+			s.wheels.touch.reset()
 		}
 	}))
 
