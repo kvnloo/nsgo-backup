@@ -44,6 +44,9 @@ type splitView struct {
 	cx *driver.NativeContext
 	// holder is the component's view, which the controller's fills.
 	holder, controller, compactNav objc.ID
+	// compactContentPop is compactNav's iOS 26+ interactiveContentPopGestureRecognizer,
+	// and compactContentDeleg the delegate UIKit gave it before splitNavDelegate wrapped it.
+	compactContentPop, compactContentDeleg objc.ID
 	// hosts are the expanded columns' controllers and pages the collapsed
 	// stack's, by column; containers the view in each that the column's
 	// box goes in.
@@ -199,19 +202,56 @@ func registerSplit() {
 					sp.compactShown()
 				}
 			}},
-			// The swipe from the edge goes back a column only from its
-			// stack's first page: further ones go back in the column's
-			// stack, by its own swipe.
-			{Cmd: sel("gestureRecognizerShouldBegin:"), Fn: func(_ objc.ID, _ objc.SEL, g objc.ID) bool {
-				for nav, sp := range splitsOf {
-					if nav == sp.compactNav && nav.Send(sel("interactivePopGestureRecognizer")) == g {
-						return sp.canGoBackColumn()
-					}
+			// The swipe goes back a column only from its stack's first page:
+			// further ones go back in the column's stack, by its own swipe.
+			{Cmd: selShouldBegin, Fn: func(_ objc.ID, _ objc.SEL, g objc.ID) bool {
+				sp := splitForGesture(g)
+				if sp == nil {
+					return false
+				}
+				if g == sp.compactContentPop {
+					return contentPopShouldBegin(g, sp.compactContentDeleg, sp.canGoBackColumn(), sp.s)
+				}
+				return sp.canGoBackColumn()
+			}},
+			{Cmd: selShouldReceive, Fn: func(_ objc.ID, _ objc.SEL, g, touch objc.ID) bool {
+				if sp := splitForGesture(g); sp != nil && g == sp.compactContentPop {
+					return contentPopShouldReceiveTouch(g, touch, sp.compactContentDeleg)
+				}
+				return true
+			}},
+			{Cmd: selShouldRequireFail, Fn: func(_ objc.ID, _ objc.SEL, g, other objc.ID) bool {
+				if sp := splitForGesture(g); sp != nil && g == sp.compactContentPop {
+					return contentPopShouldRequireFailure(g, other, sp.compactContentDeleg)
+				}
+				return false
+			}},
+			{Cmd: selShouldBeRequired, Fn: func(_ objc.ID, _ objc.SEL, g, other objc.ID) bool {
+				if sp := splitForGesture(g); sp != nil && g == sp.compactContentPop {
+					return contentPopForwardPair(sp.compactContentDeleg, selShouldBeRequired, g, other)
+				}
+				return false
+			}},
+			{Cmd: selShouldSimul, Fn: func(_ objc.ID, _ objc.SEL, g, other objc.ID) bool {
+				if sp := splitForGesture(g); sp != nil && g == sp.compactContentPop {
+					return contentPopForwardPair(sp.compactContentDeleg, selShouldSimul, g, other)
 				}
 				return false
 			}},
 		})
 	splitNavDelegate = objc.ID(classSplitNavDelegate).Send(selNew)
+}
+
+func splitForGesture(g objc.ID) *splitView {
+	if sp := splitsOf[g]; sp != nil {
+		return sp
+	}
+	for nav, sp := range splitsOf {
+		if nav == sp.compactNav && (nav.Send(selPopGesture) == g || sp.compactContentPop == g) {
+			return sp
+		}
+	}
+	return nil
 }
 
 // newSplitView makes a split for the native view v of surface s.
@@ -244,7 +284,19 @@ func newSplitView(s *surface, cx *driver.NativeContext) driver.NativeComponent {
 	sp.compactNav = objc.ID(apple.Class("UINavigationController")).Send(selNew)
 	sp.compactNav.Send(sel("setNavigationBarHidden:"), true)
 	sp.compactNav.Send(sel("setDelegate:"), splitNavDelegate)
-	sp.compactNav.Send(sel("interactivePopGestureRecognizer")).Send(sel("setDelegate:"), splitNavDelegate)
+	s.direct(sp.compactNav.Send(sel("view")))
+	if r := sp.compactNav.Send(selPopGesture); r != 0 {
+		splitsOf[r] = sp
+		r.Send(sel("setDelegate:"), splitNavDelegate)
+	}
+	if r := contentPopGesture(sp.compactNav); r != 0 {
+		sp.compactContentPop = r
+		if d := r.Send(selDelegate); d != 0 && d != splitNavDelegate {
+			sp.compactContentDeleg = d.Send(sel("retain"))
+		}
+		splitsOf[r] = sp
+		r.Send(sel("setDelegate:"), splitNavDelegate)
+	}
 	splitsOf[sp.compactNav] = sp
 	return sp
 }
@@ -325,6 +377,19 @@ func (sp *splitView) Close() {
 	}
 	clear(sp.containers)
 	delete(splitsOf, sp.compactNav)
+	if r := sp.compactNav.Send(selPopGesture); r != 0 {
+		delete(splitsOf, r)
+		r.Send(sel("setDelegate:"), objc.ID(0))
+	}
+	if r := sp.compactContentPop; r != 0 {
+		delete(splitsOf, r)
+		r.Send(sel("setDelegate:"), sp.compactContentDeleg)
+		sp.compactContentPop = 0
+	}
+	if sp.compactContentDeleg != 0 {
+		sp.compactContentDeleg.Send(selRelease)
+		sp.compactContentDeleg = 0
+	}
 	sp.compactNav.Send(sel("setDelegate:"), objc.ID(0))
 	sp.compactNav.Send(selRelease)
 	sp.releaseOwnBehind()
@@ -920,7 +985,7 @@ func (sp *splitView) canGoBackColumn() bool {
 	}
 	top := sp.columnsShown()[sp.compactCount-1]
 	screen := sp.topScreen(top)
-	return screen == nil || !screen.bar.config.CanGoBack
+	return screen == nil || (!screen.bar.config.CanGoBack && !screen.bar.config.NoPopOnSwipe && !screen.bar.config.NoPopOnBack)
 }
 
 // goBackColumn goes back from column at's first page to the column

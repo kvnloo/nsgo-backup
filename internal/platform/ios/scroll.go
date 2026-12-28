@@ -136,7 +136,7 @@ func scrollPanWaits(self objc.ID, cmd objc.SEL, r, other objc.ID) bool {
 			return true
 		}
 		if inner != 0 && objc.Send[bool](other, selIsKindOf, apple.Class("UIScreenEdgePanGestureRecognizer")) &&
-			objc.Send[bool](self, selIsDescendant, inner) {
+			!isContentPopGesture(other) && objc.Send[bool](self, selIsDescendant, inner) {
 			return true
 		}
 	}
