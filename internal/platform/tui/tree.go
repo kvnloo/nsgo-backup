@@ -466,6 +466,9 @@ func (t *tree) apply(b *driver.MountBatch) {
 					v.selection = driver.TextRange{Start: at, End: at}
 				}
 			case driver.ItemSelection:
+				if it.Count > 0 && it.Count-1 < v.edits {
+					break
+				}
 				v.selection = driver.TextRange{Start: min(max(it.Selection.Start, 0), driver.UTF16Len(v.value)), End: min(max(it.Selection.End, 0), driver.UTF16Len(v.value))}
 			case driver.ItemFocus:
 				t.setFocus(v)

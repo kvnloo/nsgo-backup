@@ -21,6 +21,7 @@ ui.Input{
 }
 ```
 
+- `OnSubmit` 在按下回车时运行，收到的是你的 `Value`（即 `OnChange` 处理后的值）；没有设置 `Value` 时收到输入框里的文字。
 - `Masked`（`MaskedFunc`）隐藏字符；`Multiline` 换行并随内容增高。
 - `Readonly`（`ReadonlyFunc`）允许选择但不能编辑；`Disabled` 禁用。
 - `KeyboardType`（`KeyboardTypeFunc`）选择手机键盘，比如 `core.KeyboardEmail`；`ReturnKeyType`（`ReturnKeyTypeFunc`）和 `SubmitBehavior`（`SubmitBehaviorFunc`）原地更新回车键外观与提交行为，保留焦点与选区。

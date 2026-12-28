@@ -4117,7 +4117,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 		case driver.ItemInputValue:
 			v.input.value(it.Value, it.Count)
 		case driver.ItemSelection:
-			if v.input != nil {
+			if v.input != nil && !v.input.fs.Late(it.Count) {
 				if hasDeferredInsert {
 					focus = append(focus, *it)
 				} else {
@@ -4180,7 +4180,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			case driver.ItemBlur:
 				v.blur()
 			case driver.ItemSelection:
-				if v.input != nil {
+				if v.input != nil && !v.input.fs.Late(it.Count) {
 					v.input.setSelection(it.Selection)
 				}
 			case driver.ItemInsertText:
