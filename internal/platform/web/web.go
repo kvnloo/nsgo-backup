@@ -206,6 +206,8 @@ type surface struct {
 	// while the focus is in it, as another app on the page has them
 	// otherwise.
 	whole, pressedIn bool
+	// menuKey is the last key down that asks browsers for a context menu, until a pointer goes down.
+	menuKey js.Value
 	// forced is the appearance the app forces and hosted the one the
 	// page's host sets, which the browser's own parts follow
 	// (setAppearance).
@@ -4490,6 +4492,9 @@ func (s *surface) listen() {
 				return
 			}
 		}
+		if k := e.Get("key").String(); k == "ContextMenu" || k == "F10" && e.Get("shiftKey").Bool() {
+			s.menuKey = e
+		}
 		if s.owns() {
 			s.handleAudioGesture(e)
 			if !modifierKey(e.Get("key").String()) && !keyModifiers(e).HoldsShortcut(altGraph(e)) {
@@ -4510,6 +4515,7 @@ func (s *surface) listen() {
 	})
 	// Captured, so it sees presses that views stop from bubbling.
 	ls.add(s.doc, "pointerdown", true, func(e js.Value) {
+		s.menuKey = js.Undefined()
 		s.pressedIn = s.host.Call("contains", e.Get("target")).Bool()
 		if s.pressedIn {
 			s.handleAudioGesture(e)
@@ -4671,6 +4677,19 @@ func editing(el js.Value) bool {
 // it, instead of the browser's menu; a text field keeps its own unless it
 // asks for it, with the edit actions it can take.
 func (s *surface) contextMenu(e js.Value) {
+	byKey := s.menuKey.Truthy()
+	if byKey && (s.menuKey.Get("defaultPrevented").Bool() || s.menuKey.Get("repeat").Bool()) {
+		// The app took the key, whose menu Windows' browsers open as it comes up all the same, or it is held.
+		e.Call("preventDefault")
+		return
+	}
+	pointer := func(v *view) driver.Event {
+		ev := s.pointer(v, driver.EventContextMenu, e)
+		if kind := e.Get("pointerType"); kind.Type() == js.TypeString && !byKey {
+			ev.Pointer = pointerKindOf(kind.String())
+		}
+		return ev
+	}
 	for el := e.Get("target"); el.Truthy() && !el.Equal(s.host); el = el.Get("parentElement") {
 		v := s.viewOf(el)
 		switch {
@@ -4679,9 +4698,16 @@ func (s *surface) contextMenu(e js.Value) {
 		case v.kind == driver.KindInput:
 			if v.events.Has(driver.EventContextMenu) {
 				e.Call("preventDefault")
-				ev := s.pointer(v, driver.EventContextMenu, e)
-				ev.Count = uint32(s.inputEdits(v))
+				ev := pointer(v)
+				ev.Count, ev.Keyboard = uint32(s.inputEdits(v)), byKey
 				s.send(v, ev)
+			}
+			return
+		case byKey:
+			// The view with the focus: the engine finds the menu, its own or the nearest around it, and where it opens. Without one the browser's opens, as for a secondary click.
+			if s.opensContextMenu(el) || s.holdsContextMenu(v) {
+				e.Call("preventDefault")
+				s.engine.Dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Modifiers: keyModifiers(s.menuKey), Keyboard: true})
 			}
 			return
 		case v.events.Has(driver.EventContextMenu):
@@ -4691,13 +4717,13 @@ func (s *surface) contextMenu(e js.Value) {
 					continue
 				}
 				e.Call("preventDefault")
-				ev := s.pointer(v, driver.EventContextMenu, e)
+				ev := pointer(v)
 				ev.Index = idx
 				s.send(v, ev)
 				return
 			}
 			e.Call("preventDefault")
-			s.send(v, s.pointer(v, driver.EventContextMenu, e))
+			s.send(v, pointer(v))
 			return
 		}
 	}

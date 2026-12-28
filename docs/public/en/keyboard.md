@@ -21,6 +21,7 @@ stop := cx.OnKeySequence([]string{"ctrl+k", "ctrl+c"}, commentLine)
   A literal plus is not shorthand for the US layout's `shift+=`.
 - `left`, `right`, `up` and `down` are the arrow keys, which `ArrowLeft`, `ArrowRight`, `ArrowUp` and `ArrowDown` name too, as on the web.
 - `print`, `prtsc` and `printscreen` bind Print Screen (labelled `PrtSc` by `KeyLabel`), including as a desktop global shortcut via `desktop.RegisterHotKey`.
+- `contextmenu` is the Menu key on Windows, Linux and the web. It and `shift+f10` open the [context menu](ui/menu.md#context-menus) of the focused view unless a shortcut or the view takes them, as `ctrl+enter` does from macOS 15.
 - `insert` is a PC keyboard's Insert, on a Mac too. A Mac reports that keyboard's Print Screen as `f13`.
 - `cx.OnKeyWith` takes options, such as a `Title` that lists the shortcut in iPad's keyboard menu.
 - `cx.KeyLabel` writes a shortcut the platform's way, such as `⌘K` or `Ctrl+K`, localizing named word keys (such as Space, and Enter, Esc, Tab and Backspace outside Apple glyphs) through `desktop/locales`.

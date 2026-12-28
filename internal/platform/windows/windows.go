@@ -540,6 +540,8 @@ type window struct {
 	opts         Options
 	skipChar     bool
 	skipSysChar  bool
+	// menuKeyTaken is whether the app took the menu key going down, for which Windows sends WM_CONTEXTMENU as it comes up all the same.
+	menuKeyTaken bool
 	engine       *engine.Engine
 	boundEngine  atomic.Pointer[engine.Engine]
 	windowLost   atomic.Bool
@@ -1176,7 +1178,7 @@ func serveMessage(m *msg, own func(t *window) bool) {
 		if m.Message == wmKeyDown && t.escapeFullscreenVideo(m.WParam, m.LParam) {
 			return
 		}
-		if (m.Message == wmKeyDown || m.Message == wmSysKeyDown) && !t.typedInto(m) && (t.keyDown(m.WParam, m.LParam) || t.shortcut(m.WParam, m.LParam)) {
+		if (m.Message == wmKeyDown || m.Message == wmSysKeyDown) && !t.typedInto(m) && t.appTakesKey(m.WParam, m.LParam) {
 			// A consumed system key still counts as a key with Alt held.
 			// Otherwise releasing Alt would look like Alt was pressed alone
 			// and toggle an auto-hiding menu bar or popup menu.
@@ -4261,7 +4263,10 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		}
 	case wmContextMenu:
 		if lParam&0xffffffff == contextFromKey&0xffffffff {
-			w.fieldContextMenu(nil)
+			if !w.menuKeyTaken {
+				w.contextMenuKey()
+			}
+			w.menuKeyTaken = false
 		} else {
 			at := point{int32(int16(lParam & 0xffff)), int32(int16(lParam >> 16 & 0xffff))}
 			screenToClient.Call(hwnd, uintptr(unsafe.Pointer(&at)))
@@ -4305,7 +4310,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		}
 		// The host's loop translated the key before it came here; Run's
 		// loop asks the shortcuts first.
-		if !w.typedRaw(lParam) && w.embedded && (w.keyDown(wParam, lParam) || w.shortcut(wParam, lParam)) {
+		if !w.typedRaw(lParam) && w.embedded && w.appTakesKey(wParam, lParam) {
 			w.skipChar = true
 			return 0
 		}
@@ -4360,6 +4365,14 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		if w.skipSysChar {
 			// As in Run's loop, a consumed key means Alt was not pressed alone, so its release opens no menu.
 			w.chrome.altAlone = false
+			return 0
+		}
+		if wParam == vkF10 && keyDown(vkShift) && !keyDown(vkControl) && !keyDown(vkMenu) {
+			// DefWindowProc would ask for the context menu too, on each repeat, but enter menu mode as F10 comes up unless a menu of Windows' own took the up, and there keep the keys from a menu the app draws.
+			w.chrome.altAlone = false
+			if !repeated(lParam) {
+				w.contextMenuKey()
+			}
 			return 0
 		}
 		if w.menuBarKey(message, wParam, lParam) {

@@ -1455,7 +1455,7 @@ func (a *App) KeyCommands() []KeyCommand {
 	return out
 }
 
-// Key presses a key on a hardware keyboard, as the app's keymap reads it ("mod+s", "Escape", "ArrowLeft" or "left", "a", or a modifier alone, "shift"), and lets it come up: the focused view's OnKeyDown hears it first, and a key it consumes goes no further; else a binding of the keymap fires, unless the focused view uses the key itself as on a device (core.KeyAuto), a field its editing keys, a pressable view Return and Space, a slider or a tab bar its arrows; else, in a desktop or web environment, Tab and Shift+Tab move the keyboard focus between fields and pressable views, and Return or Space press the pressable view it is on with the modifiers held, except with Alt on Windows, where they go to the window menu; then a key that types text moves the focus to the field of core.FocusOnTyping, in a desktop or web environment where nothing has it; the focused field takes a character, Backspace or Enter, which Shift or Alt makes a line break in a multiline field, mod+a selects all its text, and mod+c, mod+x and mod+v copy, cut and paste with Clipboard when no application-menu item has the key as its shortcut; else, in a macOS, Windows or Linux environment, the enabled application-menu item with the key as its shortcut is chosen, unless it is NotInText and a field or web view has the focus; else Escape goes back, once however long it is held. A key nothing takes does nothing, as on a device. Then the key comes up, which OnKeyUp of the view that heard it go down hears, with the key's modifiers still held. The modifiers KeyDown holds join the key, so KeyDown("shift") then Key("a") presses shift+a.
+// Key presses a key on a hardware keyboard, as the app's keymap reads it ("mod+s", "Escape", "ArrowLeft" or "left", "a", or a modifier alone, "shift"), and lets it come up: the focused view's OnKeyDown hears it first, and a key it consumes goes no further; else a binding of the keymap fires, unless the focused view uses the key itself as on a device (core.KeyAuto), a field its editing keys, a pressable view Return and Space, a slider or a tab bar its arrows; else, in a desktop or web environment, Tab and Shift+Tab move the keyboard focus between fields and pressable views, and Return or Space press the pressable view it is on with the modifiers held, except with Alt on Windows, where they go to the window menu; then a key that types text moves the focus to the field of core.FocusOnTyping, in a desktop or web environment where nothing has it; the focused field takes a character, Backspace or Enter, which Shift or Alt makes a line break in a multiline field, mod+a selects all its text, and mod+c, mod+x and mod+v copy, cut and paste with Clipboard when no application-menu item has the key as its shortcut; else, in a macOS, Windows or Linux environment, the enabled application-menu item with the key as its shortcut is chosen, unless it is NotInText and a field or web view has the focus; else, on Windows and Linux, contextmenu and shift+f10 open the focused view's context menu or the nearest around it, as they do a focused field's own; else Escape goes back, once however long it is held. A key nothing takes does nothing, as on a device. Then the key comes up, which OnKeyUp of the view that heard it go down hears, with the key's modifiers still held. The modifiers KeyDown holds join the key, so KeyDown("shift") then Key("a") presses shift+a.
 func (a *App) Key(key string) {
 	a.t.Helper()
 	a.step("key(%s)", key)
@@ -1661,15 +1661,24 @@ func (a *App) press(key, code string) {
 			}
 		}
 	}
-	// Shift+F10 opens the focused field's context menu at its bottom-start corner, on Windows and Linux, when the field asks for its menus.
-	if k == "shift+f10" && a.env != nil && (a.env.OS == driver.OSWindows || a.env.OS == driver.OSLinux) {
+	// The Menu key or Shift+F10 on Windows and Linux, and Control+Return on macOS, open the focused field's context menu at its bottom-start corner when the field asks for its menus.
+	menuKey := false
+	if a.env != nil {
+		switch a.env.OS {
+		case driver.OSWindows, driver.OSLinux:
+			menuKey = k == "shift+f10" || k == "contextmenu"
+		case driver.OSMacOS:
+			menuKey = k == "ctrl+enter"
+		}
+	}
+	if menuKey {
 		for _, v := range a.views {
 			if v.Focused && v.Kind == KindInput && !v.Input.Disabled && v.Events.Has(driver.EventContextMenu) {
 				local := driver.Point{Y: v.Frame.Size.Height}
 				page := v.pagePoint(local)
 				a.pressOutside(v, page)
 				a.send(v, driver.Event{Kind: driver.EventContextMenu, Point: local, Page: page,
-					Modifiers: a.keyModifiers(keyMods), Count: uint32(a.inputEdits(v))})
+					Modifiers: a.keyModifiers(keyMods), Count: uint32(a.inputEdits(v)), Keyboard: true})
 				return
 			}
 		}
@@ -1764,6 +1773,11 @@ func (a *App) press(key, code string) {
 	}
 	if entry, tree, consumed := a.menuShortcut(names); consumed {
 		a.chooseMenuEntry(entry, tree)
+		return
+	}
+	// Any other view with the focus opens the menu of the nearest view around it that has one, which the engine finds.
+	if v := a.focusedView(); menuKey && !repeat && v != nil && v.Kind != KindInput && v.Kind != KindWeb {
+		a.dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.ID, Modifiers: a.keyModifiers(keyMods), Keyboard: true})
 		return
 	}
 	if a.selectedArea != 0 {

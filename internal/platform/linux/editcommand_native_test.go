@@ -84,7 +84,7 @@ func TestInputContextMenuGoesToTheApp(t *testing.T) {
 		v := field("line")
 		w.focusEntry(v)
 		w.selectRange(v, driver.TextRange{Start: 6, End: 11})
-		if w.inputMenuKey(gdkMenuKey, 0) == false {
+		if !w.contextMenuKey(gdkMenuKey, 0, false) {
 			t.Error("the menu key went to GTK's menu")
 		}
 	})
@@ -100,7 +100,7 @@ func TestInputContextMenuGoesToTheApp(t *testing.T) {
 			v := field("line")
 			text := w.editorText(v)
 			start, end := w.selection(v)
-			w.inputMenuKey(gdkMenuKey, 0)
+			w.contextMenuKey(gdkMenuKey, 0, false)
 			if s, e := w.selection(v); w.editorText(v) != text || s != start || e != end {
 				t.Errorf("%s: the menu left %q with %d–%d selected, want %q with %d–%d", when, w.editorText(v), s, e, text, start, end)
 			}

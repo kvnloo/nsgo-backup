@@ -48,6 +48,8 @@ ui.ContextMenu{Trigger: fileRow, Children: []core.Node{
 }}
 ```
 
+The Menu key and Shift+F10 open it too on Windows, Linux and the web, and Control+Return from macOS 15, when nothing else takes them. On a view with `OnPress`, Control+Return presses it instead. The menu comes from the focused view or the nearest view around it that has one, opens beside that view or the selected row of a list, tree or table, and focuses its first item.
+
 A text field in the trigger opens these items in place of the platform's edit menu ([Input](input.md#focus-and-events)).
 
 ## System menus

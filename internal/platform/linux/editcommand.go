@@ -175,7 +175,7 @@ func (w *window) inputSelectionBounds(v *view) driver.Bounds {
 // inputMenuAt reports the secondary click at the input under at, in place
 // of GTK's menu, when the input asks for its menus; the field takes the
 // focus first, as it would for GTK's menu.
-func (w *window) inputMenuAt(at driver.Point, mods driver.Modifiers) bool {
+func (w *window) inputMenuAt(at driver.Point, mods driver.Modifiers, pointer driver.PointerKind) bool {
 	root := w.view(w.root)
 	if root == nil {
 		return false
@@ -189,19 +189,34 @@ func (w *window) inputMenuAt(at driver.Point, mods driver.Modifiers) bool {
 	}
 	w.pressOutside(at)
 	w.engine.Dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Point: v.surfacePoint(at), Page: at,
-		Bounds: w.inputSelectionBounds(v), Modifiers: mods, Count: uint32(w.menuEdits(v))})
+		Bounds: w.inputSelectionBounds(v), Modifiers: mods, Count: uint32(w.menuEdits(v)), Pointer: pointer})
+	return true
+}
+
+// contextMenuKey takes the menu key and Shift+F10, once what else uses keys left them: the focused input's menu, or the one of the view with the focus or the nearest around it, once per press. It reports whether it took the key.
+func (w *window) contextMenuKey(keyval, state uint32, repeat bool) bool {
+	other := uint32(gdkControl | gdkAlt | gdkSuper | gdkMeta)
+	if !(keyval == gdkMenuKey && state&(other|gdkShift) == 0 || keyval == gdkF10 && state&gdkShift != 0 && state&other == 0) {
+		return false
+	}
+	if w.inputMenuKey(state) {
+		return true
+	}
+	v := w.controlFocus
+	if !w.focusableView(v) {
+		return false
+	}
+	if !repeat {
+		w.engine.Dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Modifiers: modifiers(state), Keyboard: true})
+	}
 	return true
 }
 
 // inputMenuKey reports the menu key or Shift+F10 in the focused input at
 // its caret, in place of GTK's menu, when the input asks for its menus.
-func (w *window) inputMenuKey(keyval, state uint32) bool {
+func (w *window) inputMenuKey(state uint32) bool {
 	v := w.focus
 	if v == nil || v.entry == 0 || !v.events.Has(driver.EventContextMenu) {
-		return false
-	}
-	other := uint32(gdkControl | gdkAlt | gdkSuper | gdkMeta)
-	if !(keyval == gdkMenuKey && state&(other|gdkShift) == 0 || keyval == gdkF10 && state&gdkShift != 0 && state&other == 0) {
 		return false
 	}
 	var page driver.Point
@@ -220,6 +235,6 @@ func (w *window) inputMenuKey(keyval, state uint32) bool {
 	page = driver.Point{X: driver.Points(caret.x), Y: driver.Points(caret.y)}
 	w.pressOutside(page)
 	w.engine.Dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Point: v.surfacePoint(page), Page: page,
-		Bounds: w.inputSelectionBounds(v), Modifiers: modifiers(state), Count: uint32(w.menuEdits(v))})
+		Bounds: w.inputSelectionBounds(v), Modifiers: modifiers(state), Count: uint32(w.menuEdits(v)), Keyboard: true})
 	return true
 }

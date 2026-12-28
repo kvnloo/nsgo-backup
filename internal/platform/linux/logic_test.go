@@ -37,8 +37,8 @@ func TestKeyNamesMatchOnKeys(t *testing.T) {
 		{gdkPageUp, false, "pageup"}, {gdkDown, false, "down"}, {gdkPrint, false, "printscreen"},
 		{'?', true, "/"}, {'+', true, "="}, {'_', true, "-"},
 		{0, false, ""},
-		// Modifiers, Caps Lock and Menu: keyvals that are no characters.
-		{0xffe1, false, ""}, {0xffe5, false, ""}, {0xff67, false, ""},
+		// Modifiers and Caps Lock: keyvals that are no characters.
+		{0xffe1, false, ""}, {0xffe5, false, ""}, {gdkMenuKey, false, "contextmenu"},
 		// Unicode's keyvals, such as Georgian's, and the keypad's.
 		{gdkUnicode | 0x10d0, false, "ა"},
 		{0xff96, false, "left"}, {0xff95, false, "home"}, {0xff9e, false, "insert"}, {0xff9f, false, "delete"},

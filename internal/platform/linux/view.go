@@ -939,7 +939,7 @@ func (v *view) contextIndexAt(at driver.Point) int {
 // asks for it, at p in the view's coordinates.
 func (w *window) contextMenu(at driver.Point) {
 	root := w.view(w.root)
-	if root == nil || w.inputMenuAt(at, w.down.Modifiers) {
+	if root == nil || w.inputMenuAt(at, w.down.Modifiers, w.down.Pointer) {
 		return
 	}
 	idx := 0
@@ -958,7 +958,7 @@ func (w *window) contextMenu(at driver.Point) {
 	})
 	if v != nil {
 		ev := driver.Event{Kind: driver.EventContextMenu, ID: v.id,
-			Point: v.surfacePoint(at), Page: at, Modifiers: w.down.Modifiers}
+			Point: v.surfacePoint(at), Page: at, Modifiers: w.down.Modifiers, Pointer: w.down.Pointer}
 		if v.kind == driver.KindText {
 			ev.Index = idx
 		}

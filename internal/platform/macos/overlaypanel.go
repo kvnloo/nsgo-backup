@@ -721,7 +721,9 @@ func (s *surface) keyToOverlayPanel(event objc.ID) bool {
 	}
 	const keyDown = 10
 	if objc.Send[uint](event, sel("type")) == keyDown {
-		first.Send(sel("keyDown:"), event)
+		if !passContextMenuKey(first, event) {
+			first.Send(sel("keyDown:"), event)
+		}
 	} else {
 		first.Send(sel("keyUp:"), event)
 	}

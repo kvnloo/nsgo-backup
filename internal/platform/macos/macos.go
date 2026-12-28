@@ -4621,20 +4621,26 @@ func (v *view) pointer(kind driver.EventKind, event objc.ID) driver.Event {
 	if kind == driver.EventMouseMove {
 		ev.PointerState = eventDevice(event)
 	}
+	if kind == driver.EventContextMenu {
+		ev.Pointer = driver.PointerMouse
+	}
 	return ev
 }
 
-// page converts a window point to the root view v is in: the modal
-// around it, or the surface.
-func (v *view) page(loc apple.CGPoint) driver.Point {
+// pageRoot is the root view v is in: the modal around it, or the surface.
+func (v *view) pageRoot() objc.ID {
 	root := v.surface.native
 	for n := v.native; n != 0 && n != root; n = n.Send(selSuperview) {
 		if m := views[n]; m != nil && m.native == n && m.kind == driver.KindModal {
-			root = n
-			break
+			return n
 		}
 	}
-	p := objc.Send[apple.CGPoint](root, selConvertPoint, loc, objc.ID(0))
+	return root
+}
+
+// page converts a window point to the coordinates of v's pageRoot.
+func (v *view) page(loc apple.CGPoint) driver.Point {
+	p := objc.Send[apple.CGPoint](v.pageRoot(), selConvertPoint, loc, objc.ID(0))
 	return driver.Point{X: driver.Points(p.X), Y: driver.Points(p.Y)}
 }
 

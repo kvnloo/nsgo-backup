@@ -942,6 +942,11 @@ func (t *testSurface) key(kind uint, code uint16, flags uint, chars, ignoring st
 		ev := apple.KeyEvent(kind, flags, uptime(), objc.Send[int](t.s.window, sel("windowNumber")), chars, ignoring, repeat, code)
 		rememberTestInput(ev)
 		if objc.Send[bool](t.s.window, sel("isKeyWindow")) {
+			if cg := apple.Msg(ev, sel("CGEvent")); kind == evKeyDown && code == 36 && flags == flagControl && cg != 0 {
+				// AppKit asks for a context menu only for an event of the window server's.
+				ev = objc.ID(apple.Class("NSEvent")).Send(sel("eventWithCGEvent:"), cg)
+				rememberTestInput(ev)
+			}
 			nsApp().Send(sel("postEvent:atStart:"), ev, false)
 		} else if ev = t.s.filter(ev); ev != 0 {
 			// A background app can have no key window. Its monitors still see queued keys, but AppKit never hands them to the responder: run the same filter and deliver to that responder, without activating the app.
@@ -949,6 +954,7 @@ func (t *testSurface) key(kind uint, code uint16, flags uint, chars, ignoring st
 			switch {
 			case kind == evKeyDown && flags&(flagCommand|flagControl) != 0 && t.keyEquivalent(ev):
 				// A view or the menu bar took it.
+			case kind == evKeyDown && passContextMenuKey(r, ev):
 			case code == 48 && kind == evKeyDown && (r == t.s.window || r == t.s.native || r == 0):
 				t.s.tabFromSurface(flags&flagShift != 0)
 			case kind == evKeyUp:

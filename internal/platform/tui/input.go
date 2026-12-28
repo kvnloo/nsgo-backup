@@ -176,6 +176,12 @@ func (t *tree) key(name, text string, mods driver.Modifiers, repeat bool) bool {
 		t.emit(driver.Event{Kind: driver.EventPress, ID: v.id, Modifiers: mods, Count: 1})
 		return true
 	}
+	if v != nil && v.kind != driver.KindInput && name == "f10" && mods == (driver.Modifiers{Shift: true}) {
+		if !repeat {
+			t.emit(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Modifiers: mods, Keyboard: true})
+		}
+		return true
+	}
 	if name == "escape" {
 		if !repeat { // one press closes one layer
 			t.emit(driver.Event{Kind: driver.EventBack, Text: "escape"})
@@ -568,7 +574,7 @@ func (t *tree) contextMenu(p driver.Point, mods driver.Modifiers) {
 		return true
 	})
 	if v != nil {
-		ev := driver.Event{Kind: driver.EventContextMenu, ID: v.id, Page: p, Point: t.local(v, p), Modifiers: mods}
+		ev := driver.Event{Kind: driver.EventContextMenu, ID: v.id, Page: p, Point: t.local(v, p), Modifiers: mods, Pointer: driver.PointerMouse}
 		if v.kind == driver.KindText {
 			ev.Index = idx
 		}

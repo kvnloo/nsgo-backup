@@ -49,7 +49,7 @@ const (
 	scanRightShift = 0x36
 	vkLButton      = 0x01
 	wmContextMenu  = 0x007B
-	contextFromKey = ^uintptr(0) // lParam -1: Shift+F10 or the menu key
+	contextFromKey = ^uintptr(0) // lParam -1: the menu key
 )
 
 // Another app holds the clipboard only for the moment it reads or writes it, as clipboard managers, remote desktops and virtual machines do right after each change.
@@ -470,6 +470,15 @@ func (w *window) passingField(name string, vk, lParam uintptr) *view {
 	return nil
 }
 
+// appTakesKey offers a key going down to the view with the focus and then to the app's and the application menu's shortcuts, and reports whether one took it. The menu key opens no context menu then (menuKeyTaken).
+func (w *window) appTakesKey(vk, lParam uintptr) bool {
+	taken := w.keyDown(vk, lParam) || w.shortcut(vk, lParam)
+	if vk == vkApps {
+		w.menuKeyTaken = taken
+	}
+	return taken
+}
+
 // keyUp reports a key the window recorded going down coming up (driver.EventKeyUp), to the view its down went to wherever the focus is now, with the modifiers still held, which GetKeyState no longer counts the released key among. An up the window recorded no down for (a key pressed in a field, or before the window had the keyboard) is not reported.
 func (w *window) keyUp(vk, lParam uintptr) {
 	if w.engine == nil {
@@ -594,7 +603,7 @@ func modifiers() driver.Modifiers {
 var keyNames = map[uintptr]string{
 	0x08: "backspace", 0x09: "tab", 0x0D: "enter", 0x1B: "escape", 0x20: "space",
 	0x21: "pageup", 0x22: "pagedown", 0x23: "end", 0x24: "home",
-	0x25: "left", 0x26: "up", 0x27: "right", 0x28: "down", 0x2C: "printscreen", 0x2D: "insert", 0x2E: "delete",
+	0x25: "left", 0x26: "up", 0x27: "right", 0x28: "down", 0x2C: "printscreen", 0x2D: "insert", 0x2E: "delete", vkApps: "contextmenu",
 	vkAdd: "+",
 }
 
@@ -724,6 +733,16 @@ func textOf(v *view) (indexedText, bool) {
 	return l, ok
 }
 
+// contextMenuKey opens the context menu the menu key or Shift+F10 asks for, once what else uses keys left them: the focused field's, or the one of the view with the focus or the nearest around it.
+func (w *window) contextMenuKey() {
+	if w.scanner != nil || w.alert != nil || w.fullscreenVideo != nil || w.fieldContextMenu(nil) {
+		return
+	}
+	if v := w.controlFocus; w.focusableView(v) {
+		w.engine.Dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Modifiers: modifiers(), Keyboard: true})
+	}
+}
+
 // contextIndexAt returns the UTF-8 byte offset of the glyph under surface
 // point at in text view v, or -1 outside its glyphs.
 func (v *view) contextIndexAt(at driver.Point) int {
@@ -758,7 +777,7 @@ func (w *window) contextMenu(at driver.Point) {
 	})
 	if v != nil {
 		ev := driver.Event{Kind: driver.EventContextMenu, ID: v.id,
-			Point: v.surfacePoint(at), Page: at, Modifiers: modifiers()}
+			Point: v.surfacePoint(at), Page: at, Modifiers: modifiers(), Pointer: mousePointerKind()}
 		if v.kind == driver.KindText {
 			ev.Index = idx
 		}

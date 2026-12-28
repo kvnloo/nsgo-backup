@@ -82,9 +82,12 @@ type View struct {
 	// the app calling the function returned by Ref.LockPointer: Escape, focus
 	// loss, a refused request, or the view becoming hidden or detached.
 	OnPointerUnlock func()
-	// OnContextMenu receives a secondary click in the view. Calling
-	// ContextMenuEvent.Decline passes the event to the next enclosing view
-	// with OnContextMenu.
+	// OnContextMenu receives a secondary click in the view, and the Menu key
+	// or Shift+F10 on Windows, Linux and the web and Control+Return from macOS
+	// 15, while the view or one in it has the keyboard focus and nothing took
+	// the key, as Control+Return presses a focused view with OnPress
+	// (ContextMenuEvent.Keyboard). Calling ContextMenuEvent.Decline passes the
+	// event to the next enclosing view with OnContextMenu.
 	OnContextMenu func(ContextMenuEvent)
 	// OnTouch hears the fingers on the surface while one that went down
 	// on the view or inside it is down, from the innermost view out, after
@@ -685,7 +688,7 @@ type Input struct {
 	OnPaste func(PasteEvent)
 	// OnEditAction receives Cut, Copy or Select All chosen from the edit menu Ref.OpenEditMenu opened on the input; Paste runs OnPaste.
 	OnEditAction func(EditAction)
-	// OnContextMenu, set, replaces the platform's context menu on the field: a secondary click, Control-click, the menu key or Shift+F10, and the touch edit menu a long press or a tap on the selection opens on iOS and Android, report here instead, while selecting a word and its handles stay the platform's. Ref.EditActions then says which of Ref's edit actions the field can take, for the app's menu to offer. Unset, the field keeps the platform's menu, unless ProvideInputContextMenu gives it one.
+	// OnContextMenu, set, replaces the platform's context menu on the field: a secondary click, Control-click, the Menu key or Shift+F10, or Control+Return from macOS 15, and the touch edit menu a long press or a tap on the selection opens on iOS and Android, report here instead, while selecting a word and its handles stay the platform's. Ref.EditActions then says which of Ref's edit actions the field can take, for the app's menu to offer. Unset, the field keeps the platform's menu, unless ProvideInputContextMenu gives it one.
 	OnContextMenu func(ContextMenuEvent)
 	// OnTextCommand, set, takes the editing commands the platform's key bindings give the input, so the field no longer runs them on its own text: an editor that draws its own text, behind a hidden sink, runs them on its document instead. macOS and iOS report them, named by Cocoa's NSResponder selectors ("moveToBeginningOfParagraph:", "deleteToEndOfParagraph:", "yank:"): macOS from Control and Emacs keys and ~/Library/KeyBindings alike, iOS from a hardware keyboard's standard Control and Emacs keys; neither while an input method composes.
 	OnTextCommand func(command string)
