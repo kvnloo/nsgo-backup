@@ -2102,7 +2102,7 @@ func (t *Tree) emitParts(n *node) bool {
 		}
 		if first || in.value != in.shown {
 			in.shown = in.value
-			t.items = append(t.items, driver.MountItem{Kind: driver.ItemInputValue, ID: n.id, Value: in.value, Count: in.count})
+			t.items = append(t.items, driver.MountItem{Kind: driver.ItemInputValue, ID: n.id, Value: in.value, Count: in.count, On: in.config.Masked})
 		}
 		if first && in.deferredSelection != nil {
 			sel := *in.deferredSelection

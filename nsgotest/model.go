@@ -2835,7 +2835,8 @@ func (a *App) LayoutTree() *LayoutNode {
 }
 
 // Dump returns the visible views as an indented outline, for failure
-// messages and golden files.
+// messages and golden files. A masked input's text is a fixed run of
+// bullets; Find(selector).Text is what it holds.
 func (a *App) Dump() string {
 	var b strings.Builder
 	var walk func(*View, int)
@@ -2853,7 +2854,7 @@ func (a *App) Dump() string {
 			fmt.Fprintf(&b, " id=%s", v.Props.TestID)
 		}
 		if v.Kind == KindText || v.Kind == KindInput {
-			fmt.Fprintf(&b, " %q", v.Text)
+			fmt.Fprintf(&b, " %q", v.printedText())
 		}
 		b.WriteByte('\n')
 		for _, c := range v.Children {
@@ -2866,13 +2867,21 @@ func (a *App) Dump() string {
 	return b.String()
 }
 
+// printedText is v's text as Dump, traces and the agent print it: bullets for a masked input's.
+func (v *View) printedText() string {
+	if v.Kind == KindInput && v.Input.Masked {
+		return driver.MaskedText(v.Text)
+	}
+	return v.Text
+}
+
 // outlineName names v as Dump lists it: its kind, and its test ID or else its text.
 func (v *View) outlineName() string {
 	switch {
 	case v.Props.TestID != "":
 		return fmt.Sprintf("%s id=%s", v.Kind, v.Props.TestID)
 	case v.Text != "":
-		return fmt.Sprintf("%s %q", v.Kind, v.Text)
+		return fmt.Sprintf("%s %q", v.Kind, v.printedText())
 	}
 	return fmt.Sprint(v.Kind)
 }

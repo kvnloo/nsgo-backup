@@ -104,7 +104,8 @@ const (
 	// ItemInput configures a text field (Input).
 	ItemInput
 	// ItemInputValue sets a text field's value (Value) unless the user
-	// edited it after the edit numbered Count.
+	// edited it after the edit numbered Count. On says the field is masked,
+	// so traces hide the value.
 	ItemInputValue
 	// ItemEvents sets which events the view reports (Events).
 	ItemEvents
@@ -479,7 +480,8 @@ const (
 	ItemClearClipboard
 	// ItemInsertText replaces the selection in text field ID with Value, or
 	// inserts Value at a collapsed caret, as one edit obeying the field's
-	// single-line, MaxLength, Readonly and Disabled rules.
+	// single-line, MaxLength, Readonly and Disabled rules. On says the field
+	// is masked, so traces hide the text.
 	ItemInsertText
 	// ItemStartDrag begins an explicit desktop drag session configured by
 	// DragSession (*DragSessionConfig). The platform reports completion once
@@ -729,7 +731,7 @@ type MountItem struct {
 	BackTaken        bool          // ItemHistory
 	HeldKeys         bool          // ItemKeymap
 	HeldMouseButtons bool          // ItemKeymap
-	On               bool          // ItemDock, ItemSetLaunchAtLogin, ItemCheckForUpdates, ItemOpenDirectory, ItemReleaseDirectory
+	On               bool          // ItemInputValue, ItemInsertText, ItemDock, ItemSetLaunchAtLogin, ItemCheckForUpdates, ItemOpenDirectory, ItemReleaseDirectory
 	Primary          bool          // ItemSetClipboard, ItemReadClipboard
 }
 

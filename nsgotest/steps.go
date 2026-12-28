@@ -1250,6 +1250,23 @@ func (a *App) moveSelection(v *View, r driver.TextRange) {
 	}
 }
 
+// printedFor is text, meant for the field selector names, as a step's name prints it: bullets when the field is masked.
+func (a *App) printedFor(selector, text string) string {
+	if a.masksText(selector) {
+		return driver.MaskedText(text)
+	}
+	return text
+}
+
+// masksText reports whether the field a step on selector types into, a match or the first field in it, is masked.
+func (a *App) masksText(selector string) bool {
+	sel, err := parseSelector(selector)
+	return err == nil && slices.ContainsFunc(a.resolve(sel), func(v *View) bool {
+		f := v.downTo(func(v *View) bool { return v.Kind == KindInput })
+		return f != nil && f.Input.Masked
+	})
+}
+
 // Compose has an input method compose text in the field selector names;
 // "" ends the composition, after the Type of what it commits, or Commit
 // commits it, and Escape no binding takes drops it, as the input method does.
@@ -1261,7 +1278,7 @@ func (a *App) moveSelection(v *View, r driver.TextRange) {
 func (a *App) Compose(selector, text string) {
 	a.t.Helper()
 	if a.target != nil {
-		a.step("compose(%s, %q)", selector, text)
+		a.step("compose(%s, %q)", selector, a.printedFor(selector, text))
 		a.Find(selector)
 		a.target.compose(text)
 		a.done()
@@ -1332,7 +1349,7 @@ func (a *App) endComposition(v *View) {
 func (a *App) Commit(selector, text string) {
 	a.t.Helper()
 	if a.target != nil {
-		a.step("commit(%s, %q)", selector, text)
+		a.step("commit(%s, %q)", selector, a.printedFor(selector, text))
 		a.Find(selector)
 		a.target.commit(text)
 		a.done()

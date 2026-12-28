@@ -152,8 +152,10 @@ DevTools open in the browser, for any target, phones included:
 - **State**: your signals and their values, editable.
 - **Profiler**: each update's time, and the lines that caused it.
 - **Causal**: which writes ran which computations.
-- **Recorder**: turns what you do into an `nsgotest` test.
+- **Recorder**: turns what you do into an `nsgotest` test. What you type into a `Masked` input is left as a placeholder to fill in.
 - **Highlight updates** and **Layout**: as `-highlight` and `-layout` below.
+
+DevTools' elements, `-trace` and automation show a `Masked` input's text as eight bullets, whatever its length. **State** shows your signals as they are, a password's too.
 
 DevTools need the token in the address `nsgo dev` prints, so others on your network cannot reach them.
 
@@ -279,7 +281,7 @@ func TestRecorded(t *testing.T) {
 }
 ```
 
-When recording, choose a selector that checks the result. A `find` for `id:name` returns the field's text live, but the exported lookup checks only that the field exists. Here `wait` for `text:"Hello, Ada"` checks the whole greeting. To check that a dialog closed, use `wait` for its selector with `gone: true`. For results outside the view tree, add a Go assertion to the exported test.
+When recording, choose a selector that checks the result. A `find` for `id:name` returns the field's text live, but the exported lookup checks only that the field exists. Here `wait` for `text:"Hello, Ada"` checks the whole greeting. To check that a dialog closed, use `wait` for its selector with `gone: true`. For results outside the view tree, add a Go assertion to the exported test. Text typed into a `Masked` input is exported as `<masked text>`, for you to replace.
 
 ### App-defined MCP tools
 
