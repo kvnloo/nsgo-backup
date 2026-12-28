@@ -764,6 +764,11 @@ type Scroll struct {
 	ContentOffset Point
 	// AnchorContent keeps what shows at the start of the viewport in place as content before it is added, removed or resized, as browsers' scroll anchoring does: after each layout it scrolls by as much as the first view showing moved, unless the app scrolled it to an offset or revealed a view in it (Ref.Reveal) in the same commit. It does not look inside a List or another scroll view, nor zoom.
 	AnchorContent bool
+	// AnchorContentPastStart keeps AnchorContent from scrolling a view that
+	// rests at its start, at its inset, before a layout, as browsers leave a
+	// scroller at its start alone: content added there shows instead of
+	// keeping the first view in place.
+	AnchorContentPastStart bool
 	// EdgeEffects set the bars over its sides (View.EdgeBar) apart from
 	// the content scrolling under them (EdgeEffect).
 	EdgeEffects EdgeEffects
