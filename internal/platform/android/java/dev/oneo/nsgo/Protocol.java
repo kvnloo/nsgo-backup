@@ -413,7 +413,7 @@ final class Protocol {
     static final long FEAT_LINE_BREAK = 1L << 34;
     /** Reads LayoutTransition.CONTINUES for a frame's transition in ITEM_FRAME and turns the motion the view is in toward the frame (NsgoView.setFrame; featLayoutContinue in handshake.go). */
     static final long FEAT_LAYOUT_CONTINUE = 1L << 36;
-    /** Reads the size in points a canvas image declares after an image op's flags (CanvasNode.Picture.at; featImageSize in handshake.go). */
+    /** Reads the size in points a canvas image declares after an image op's flags (CanvasNode.Player.scaleImage; featImageSize in handshake.go). */
     static final long FEAT_IMAGE_SIZE = 1L << 42;
     static final long SUPPORTED_FEATURES = FEAT_EXTENDED_MESSAGES | FEAT_BULK_TRANSFER | FEAT_MULTI_SURFACE
             | FEAT_GENERATION_FENCING | FEAT_PROCESS_CHANNEL | FEAT_NATIVE_CHECKPOINT | FEAT_TEXT_BATCH | FEAT_CLIPBOARD
