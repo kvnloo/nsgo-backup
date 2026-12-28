@@ -102,6 +102,7 @@ const (
 	tpmReturnCmd     = 0x0100
 	tpmRightButton   = 0x0002
 	tpmRightAlign    = 0x0008
+	tpmVertical      = 0x0040 // moves a menu off tpmParams.exclude up or down before sideways
 	tpmLayoutRTL     = 0x8000
 
 	// caretTimer blinks the focused field's caret.

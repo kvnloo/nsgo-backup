@@ -34,7 +34,7 @@ func (w *window) popupApplicationMenu(entries []driver.MenuEntry) {
 	if w.dir == 2 { // GTK_TEXT_DIR_RTL
 		at.X = driver.Points(gtkWidgetGetWidth(w.surface))
 	}
-	w.showPopupMenu(entries, at, 0, true)
+	w.showPopupMenu(entries, at, driver.Bounds{}, 0, true)
 }
 
 // restoreMenuFocus gives native menus' actions and dismissal back the editor or view that owned the keyboard before opening. A retained widget may have left the tree while the menu was open; only one still in this window returns.

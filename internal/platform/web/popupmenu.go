@@ -94,7 +94,12 @@ func (s *surface) showPopup(it *driver.MountItem) {
 
 	// pagePoint's way back.
 	x, y := clientMatrix(s.host).Apply(float64(it.Point.X)+s.host.Get("clientLeft").Float(), float64(it.Point.Y)+s.host.Get("clientTop").Float())
-	s.openPopupPanel(p, p.entries, x, x, y, y)
+	top := y
+	if it.Frame.Size.Height > 0 {
+		// Up from the top of the frame it opens from, so it does not cover it.
+		_, top = clientMatrix(s.host).Apply(float64(it.Frame.Origin.X)+s.host.Get("clientLeft").Float(), float64(it.Frame.Origin.Y)+s.host.Get("clientTop").Float())
+	}
+	s.openPopupPanel(p, p.entries, x, x, y, top)
 	p.panels[0].el.Call("focus", map[string]any{"preventScroll": true})
 }
 

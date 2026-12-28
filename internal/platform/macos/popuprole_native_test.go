@@ -178,7 +178,7 @@ func TestPopupMenuEditsItsOwnWindow(t *testing.T) {
 			}
 			other.popupMenu(append(edit, driver.MenuEntry{Label: "More", Items: edit}, driver.MenuEntry{Label: "Window", Items: []driver.MenuEntry{
 				{Role: driver.MenuClose}, {Role: driver.MenuMinimize}, {Role: driver.MenuZoom}, {Role: driver.MenuToggleFullScreen},
-			}}), driver.Point{}, 1)
+			}}), driver.Point{}, driver.Bounds{}, 1)
 		})
 		select {
 		case <-checked:
