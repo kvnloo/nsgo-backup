@@ -1020,6 +1020,15 @@ type StorageBackend interface {
 	Write(change StorageChange)
 }
 
+// StorageBackendWithChanges reports changes others make to the entries, such
+// as other tabs of a web app. core.StorageBackendWithChanges, which the engine
+// adapts it to, has the contract.
+type StorageBackendWithChanges interface {
+	StorageBackend
+	Watch(changed func(keys ...string))
+	Read(key string) (value string, ok bool, err error)
+}
+
 // StorageBackendWithErrors acknowledges a change only after it is kept.
 type StorageBackendWithErrors interface {
 	StorageBackend

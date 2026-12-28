@@ -48,6 +48,9 @@ func NewStorageWithQuota(backend driver.StorageBackend, quota int) *core.Store {
 	if backend == nil {
 		return core.NewStoreWithQuota(nil, quota)
 	}
+	if shared, ok := backend.(driver.StorageBackendWithChanges); ok {
+		return core.NewStoreWithQuota(sharedStorageBackend{storageBackend{backend}, shared}, quota)
+	}
 	return core.NewStoreWithQuota(storageBackend{backend}, quota)
 }
 
@@ -56,6 +59,16 @@ func NewStorageWithQuota(backend driver.StorageBackend, quota int) *core.Store {
 type storageBackend struct {
 	driver.StorageBackend
 }
+
+// sharedStorageBackend is storageBackend for entries others change too.
+type sharedStorageBackend struct {
+	storageBackend
+	shared driver.StorageBackendWithChanges
+}
+
+func (b sharedStorageBackend) Watch(changed func(keys ...string)) { b.shared.Watch(changed) }
+
+func (b sharedStorageBackend) Read(key string) (string, bool, error) { return b.shared.Read(key) }
 
 func (b storageBackend) Write(c core.StorageChange) {
 	_ = b.WriteErr(c)
