@@ -1136,7 +1136,7 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	unbindCamera := driver.BindCamera(a.root, a.camera.host())
 	unbindVoice := driver.BindVoice(a.root, a.voice.host())
 	unbindMiniProgramPayment := driver.BindMiniProgramPayment(a.root, a.requestMiniProgramPayment)
-	t.Cleanup(func() {
+	atCleanup(t, func() {
 		// Keys KeyDown and buttons MouseDown still hold go with the app; on a target they come up through the platform (target.releaseHeld).
 		a.held = nil
 		a.heldButtons = nil
