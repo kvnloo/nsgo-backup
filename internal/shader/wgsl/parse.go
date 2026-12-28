@@ -2,7 +2,6 @@ package wgsl
 
 import "strings"
 
-
 // The syntax tree: what parse reads, with each node's byte offset in the
 // source, which check turns into the IR.
 
