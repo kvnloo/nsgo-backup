@@ -236,6 +236,105 @@ func overlayPanelCloseFocusedInput(t *testing.T) {
 	p.close()
 }
 
+// A step's Command shortcut edits the field of an overlay's panel while the app is in the background, where neither the panel nor its window is key: selecting all and deleting, as nsgotest's Clear does, empties it.
+func TestOverlayPanelInputTakesEditShortcuts(t *testing.T) {
+	onMain(func() { overlayPanelInputTakesEditShortcuts(t) })
+}
+
+func overlayPanelInputTakesEditShortcuts(t *testing.T) {
+	loadAppKit()
+	pool := objc.ID(apple.Class("NSAutoreleasePool")).Send(selNew)
+	defer pool.Send(sel("drain"))
+	window := objc.ID(classWindow).Send(selAlloc).Send(sel("initWithContentRect:styleMask:backing:defer:"),
+		apple.Rect(200, 400, 300, 200), uint(0), uint(2), false)
+	window.Send(sel("setReleasedWhenClosed:"), false)
+	defer func() {
+		window.Send(sel("close"))
+		window.Send(selRelease)
+	}()
+
+	var (
+		scope    *core.Scope
+		inputRef core.Ref
+	)
+	ev := NewView(func(cx *core.Scope) core.Node {
+		scope = cx
+		var trigger core.Ref
+		return core.View{Style: core.Style{Width: core.Pt(300), Height: core.Pt(200)}, Children: []core.Node{
+			core.View{Ref: &trigger, Style: core.Style{Position: core.Absolute, Left: core.Pt(20), Top: core.Pt(150),
+				Width: core.Pt(80), Height: core.Pt(30)}},
+			core.Overlay{Anchor: &trigger, Placement: core.PlaceBottom, Align: core.AlignStart, TestID: "menu",
+				Style: core.Style{Width: core.Pt(160), Height: core.Pt(150), Background: core.RGB(0xeeeeee)},
+				Children: []core.Node{
+					core.Input{Ref: &inputRef, DefaultValue: "Beta", TestID: "search",
+						Style: core.Style{Width: core.Pt(140), Height: core.Pt(30)}},
+				}},
+		}}
+	}, Options{Width: 300, Height: 200})
+	defer ev.Close()
+	window.Send(sel("setContentView:"), objc.ID(ev.Handle()))
+	window.Send(sel("orderFrontRegardless"))
+
+	pump := func(cond func() bool) bool {
+		app := nsApp()
+		mode := apple.NSString("kCFRunLoopDefaultMode")
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); {
+			if cond() {
+				return true
+			}
+			until := objc.ID(apple.Class("NSDate")).Send(sel("dateWithTimeIntervalSinceNow:"), 0.01)
+			if e := app.Send(sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), ^uint64(0), until, mode, true); e != 0 {
+				app.Send(sel("sendEvent:"), e)
+			}
+		}
+		return cond()
+	}
+	find := func(id string) *view {
+		for _, v := range ev.s.views {
+			if v != nil && v.viewProps().TestID == id {
+				return v
+			}
+		}
+		return nil
+	}
+	if !pump(func() bool { return find("menu") != nil && overlayPanelOf(find("menu")) != nil }) {
+		t.Fatal("the overlay panel did not open")
+	}
+	p := overlayPanelOf(find("menu"))
+	scope.Post(inputRef.Focus)
+	if !pump(func() bool { return p.focused && windowEditingIn(p.panel) }) {
+		t.Fatal("the panel's field did not take the focus")
+	}
+	text := func() string { return apple.GoString(p.panel.Send(sel("firstResponder")).Send(selString)) }
+	if got := text(); got != "Beta" {
+		t.Fatalf("the field holds %q, want its text", got)
+	}
+
+	ts := &testSurface{s: ev.s, fixed: true}
+	done := make(chan error, 1)
+	go func() {
+		err := ts.Key("mod+a")
+		if err == nil {
+			err = ts.Key("Backspace")
+		}
+		done <- err
+	}()
+	var err error
+	if !pump(func() bool {
+		select {
+		case err = <-done:
+			return true
+		default:
+			return false
+		}
+	}) || err != nil {
+		t.Fatalf("the keys were not sent: %v", err)
+	}
+	if !pump(func() bool { return text() == "" }) {
+		t.Errorf("the field holds %q after selecting all and deleting, want nothing", text())
+	}
+}
+
 // An anchored overlay with a menu backdrop material in an overlay panel uses
 // NSVisualEffectMaterialMenu blending behind the panel, clipped by a rounded
 // mask, and leaves its translucent tint to the tint view instead of painting

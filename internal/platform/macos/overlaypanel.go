@@ -766,7 +766,8 @@ func windowEditingIn(w objc.ID) bool {
 
 // keyToOverlayPanel hands key event event, which the surface's window got, to the
 // view of a popup that has the keyboard focus while its panel is not key,
-// and reports whether it did.
+// and reports whether it did. An editor knows an Edit menu shortcut by its
+// action, not as a key, and the menu would send it to the key window's.
 func (s *surface) keyToOverlayPanel(event objc.ID) bool {
 	w := s.focusWindow()
 	if w == s.window || objc.Send[bool](w, sel("isKeyWindow")) {
@@ -778,6 +779,12 @@ func (s *surface) keyToOverlayPanel(event objc.ID) bool {
 	}
 	const keyDown = 10
 	if objc.Send[uint](event, sel("type")) == keyDown {
+		if windowEditingIn(w) {
+			if action := editAction(keyName(event), objc.Send[uint](event, sel("modifierFlags"))); action != "" {
+				first.Send(sel("tryToPerform:with:"), sel(action), objc.ID(0))
+				return true
+			}
+		}
 		if !passContextMenuKey(first, event) {
 			first.Send(sel("keyDown:"), event)
 		}
