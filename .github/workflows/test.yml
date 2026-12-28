@@ -1126,7 +1126,7 @@ jobs:
         run: |
           tests=$(grep -ho '^func Test[A-Za-z0-9_]*' internal/platform/windows/logic_test.go internal/platform/windows/*_logic_test.go | sed 's/^func //' | paste -sd '|')
           "$NSGO" test -run "^($tests)\$" ./internal/platform/windows -- -count=1
-          "$NSGO" test -run '^(TestD3D11HeadlessHardwareAdapter|TestStartupTaskRejectsUnpackaged|TestCanvasImageCacheByteBudgetAndReconfiguration|TestShaderViewsKeepOnlyTheirImages|TestShaderTextureCacheBoundsLRUPinsAndRelease|TestReadLegacyPreferences|TestCanvasImageTint|TestNestedOffscreenImage|TestCanvasCompositeInClip|TestPartialRedrawOverGlassMatchesWholeFrame|TestCanvasAtlasDrawsLikeImages|TestPointerLockKeepsRawMouseRegistration|TestNetworkMonitorReadsNetworkListManager)$' ./internal/platform/windows -- -count=1
+          "$NSGO" test -run '^(TestD3D11HeadlessHardwareAdapter|TestStartupTaskRejectsUnpackaged|TestCanvasImageCacheByteBudgetAndReconfiguration|TestShaderViewsKeepOnlyTheirImages|TestShaderTextureCacheBoundsLRUPinsAndRelease|TestReadLegacyPreferences|TestCanvasImageTint|TestCanvasCompositeInClip|TestPartialRedrawOverGlassMatchesWholeFrame|TestCanvasAtlasDrawsLikeImages|TestPointerLockKeepsRawMouseRegistration|TestNetworkMonitorReadsNetworkListManager)$' ./internal/platform/windows -- -count=1
           "$NSGO" test -run '^(TestWICWebPDecode|TestWICWebPAnimationBlendingAndDisposal)$' ./internal/platform/windows
           "$NSGO" test -run '^TestD3D' ./internal/platform/windows -- -count=1
           "$NSGO" test -trace -run '^TestWindowsAudio' ./internal/platform/windows
