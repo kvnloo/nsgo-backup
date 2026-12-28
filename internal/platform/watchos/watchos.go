@@ -617,7 +617,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 		case driver.ItemMatch:
 			s.matchNode(v.watchNode, s.node(it.Before), lb)
 		case driver.ItemFrame:
-			s.setFrame(v, it.Frame, lb, now)
+			s.setFrame(v, it, lb, now)
 		case driver.ItemViewStyle:
 			s.setNodeStyle(v.watchNode, it.ViewStyle, now, s.motionReduced())
 		case driver.ItemViewProps:

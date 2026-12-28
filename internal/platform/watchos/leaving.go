@@ -530,9 +530,8 @@ func (t *watchTree) setNodeStyle(n *watchNode, st *driver.ViewStyle, now time.Ti
 	t.motions[n] = true
 }
 
-// setNodeFrame applies frame to n, moving to it with the batch's Update when n
-// existed before the batch.
-func (t *watchTree) setNodeFrame(n *watchNode, frame driver.Bounds, lb *layoutBatch, now time.Time) {
+// setNodeFrame applies frame to n, moving to it with the batch's Update, or else the frame's own transition, when n existed before the batch.
+func (t *watchTree) setNodeFrame(n *watchNode, frame driver.Bounds, own *driver.LayoutTransition, lb *layoutBatch, now time.Time) {
 	old := n.shownFrame()
 	target := n.frame
 	if n.moving != nil && n.moving.move != nil {
@@ -540,7 +539,11 @@ func (t *watchTree) setNodeFrame(n *watchNode, frame driver.Bounds, lb *layoutBa
 	}
 	n.frame = frame
 	t.touchedNode(n)
-	if lb == nil || lb.anim.Update == nil || lb.created[n] || n.kind == driver.KindModal {
+	tr := own
+	if lb != nil && lb.anim.Update != nil {
+		tr = lb.anim.Update
+	}
+	if tr == nil || lb != nil && lb.created[n] || n.kind == driver.KindModal {
 		if m := n.moving; m != nil {
 			m.move = nil
 			t.dropMotionNode(n)
@@ -552,7 +555,7 @@ func (t *watchTree) setNodeFrame(n *watchNode, frame driver.Bounds, lb *layoutBa
 		if frame == target {
 			return
 		}
-		n.moving.move.Retarget(frame, *lb.anim.Update, stamp)
+		n.moving.move.Retarget(frame, *tr, stamp)
 		if n.moving.move.Done() {
 			n.moving.move = nil
 			t.dropMotionNode(n)
@@ -563,7 +566,7 @@ func (t *watchTree) setNodeFrame(n *watchNode, frame driver.Bounds, lb *layoutBa
 		return
 	}
 	m := t.motionOfNode(n)
-	lm := driver.StartLayoutMotion(old, frame, *lb.anim.Update, stamp)
+	lm := driver.StartLayoutMotion(old, frame, *tr, stamp)
 	m.move = &lm
 }
 

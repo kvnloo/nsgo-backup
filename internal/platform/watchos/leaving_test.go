@@ -152,9 +152,9 @@ func TestLeavingGhostFadesOutAndEmitsDelayedDelete(t *testing.T) {
 	tr.insertNode(card, root, nil, nil)
 	tr.insertNode(child, card, nil, nil)
 	tr.setRootNode(1)
-	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, t0)
-	tr.setNodeFrame(card, rectBounds(10, 20, 100, 80), nil, t0)
-	tr.setNodeFrame(child, rectBounds(5, 5, 40, 20), nil, t0)
+	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, nil, t0)
+	tr.setNodeFrame(card, rectBounds(10, 20, 100, 80), nil, nil, t0)
+	tr.setNodeFrame(child, rectBounds(5, 5, 40, 20), nil, nil, t0)
 	st := driver.DefaultViewStyle
 	st.Opacity = 0.8
 	tr.setNodeStyle(card, &st, t0, false)
@@ -273,10 +273,10 @@ func TestLeavingGhostScaleDelaySpringAndMidEntrance(t *testing.T) {
 	tr.insertNode(delayed, root, nil, nil)
 	tr.insertNode(spring, root, nil, nil)
 	tr.setRootNode(1)
-	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, t0)
-	tr.setNodeFrame(scaled, rectBounds(0, 0, 100, 60), nil, t0)
-	tr.setNodeFrame(delayed, rectBounds(0, 60, 80, 40), nil, t0)
-	tr.setNodeFrame(spring, rectBounds(0, 100, 80, 40), nil, t0)
+	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, nil, t0)
+	tr.setNodeFrame(scaled, rectBounds(0, 0, 100, 60), nil, nil, t0)
+	tr.setNodeFrame(delayed, rectBounds(0, 60, 80, 40), nil, nil, t0)
+	tr.setNodeFrame(spring, rectBounds(0, 100, 80, 40), nil, nil, t0)
 	tr.flushNodeLooks(t0)
 	_ = takeOps(t, &tr)
 
@@ -378,7 +378,7 @@ func TestLeavingGhostScaleDelaySpringAndMidEntrance(t *testing.T) {
 	entering := tr.createNode(driver.KindView, 5)
 	lbIn.created[entering] = true
 	tr.insertNode(entering, root, nil, lbIn)
-	tr.setNodeFrame(entering, rectBounds(0, 0, 50, 50), lbIn, t4)
+	tr.setNodeFrame(entering, rectBounds(0, 0, 50, 50), nil, lbIn, t4)
 	tr.flushNodeLooks(t4)
 	_ = takeOps(t, &tr)
 
@@ -416,10 +416,10 @@ func TestImmediateIDReuseDoesNotCollideWithLeavingGhost(t *testing.T) {
 	tr.insertNode(oldChild, oldCard, nil, nil)
 	tr.insertNode(sibling, root, nil, nil)
 	tr.setRootNode(1)
-	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, t0)
-	tr.setNodeFrame(oldCard, rectBounds(0, 0, 100, 100), nil, t0)
-	tr.setNodeFrame(oldChild, rectBounds(10, 10, 30, 20), nil, t0)
-	tr.setNodeFrame(sibling, rectBounds(0, 100, 50, 50), nil, t0)
+	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, nil, t0)
+	tr.setNodeFrame(oldCard, rectBounds(0, 0, 100, 100), nil, nil, t0)
+	tr.setNodeFrame(oldChild, rectBounds(10, 10, 30, 20), nil, nil, t0)
+	tr.setNodeFrame(sibling, rectBounds(0, 100, 50, 50), nil, nil, t0)
 	tr.flushNodeLooks(t0)
 	_ = takeOps(t, &tr)
 
@@ -447,8 +447,8 @@ func TestImmediateIDReuseDoesNotCollideWithLeavingGhost(t *testing.T) {
 	freshCard := tr.createNode(driver.KindView, 2)
 	lb.created[freshCard] = true
 	tr.insertNode(freshCard, root, sibling, lb)
-	tr.setNodeFrame(freshCard, rectBounds(0, 0, 100, 40), lb, t1)
-	tr.setNodeFrame(sibling, rectBounds(0, 40, 50, 50), lb, t1)
+	tr.setNodeFrame(freshCard, rectBounds(0, 0, 100, 40), nil, lb, t1)
+	tr.setNodeFrame(sibling, rectBounds(0, 40, 50, 50), nil, lb, t1)
 	tr.flushNodeLooks(t1)
 	ops := takeOps(t, &tr)
 
@@ -492,7 +492,7 @@ func TestImmediateIDReuseDoesNotCollideWithLeavingGhost(t *testing.T) {
 	tr.batch = 4
 	fresh4 := tr.createNode(driver.KindView, 4)
 	tr.insertNode(fresh4, root, nil, nil)
-	tr.setNodeFrame(fresh4, rectBounds(0, 60, 50, 50), nil, tMid)
+	tr.setNodeFrame(fresh4, rectBounds(0, 60, 50, 50), nil, nil, tMid)
 	if fresh4.hostID == siblingHost || fresh4.hostID == oldCardHost {
 		t.Fatalf("next-batch fresh4 hostID %d collided with active ghosts (%d, %d)", fresh4.hostID, siblingHost, oldCardHost)
 	}
@@ -547,13 +547,13 @@ func TestDeleteWithoutLayoutAnimationAndNonEligibleViewsEmitImmediateDelete(t *t
 
 	for _, n := range []*watchNode{plain, hidden, culled, zero, modal, matchedOld, reduced, instant} {
 		tr.insertNode(n, root, nil, nil)
-		tr.setNodeFrame(n, rectBounds(0, 0, 40, 40), nil, t0)
+		tr.setNodeFrame(n, rectBounds(0, 0, 40, 40), nil, nil, t0)
 	}
 	tr.setRootNode(1)
-	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, t0)
+	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, nil, t0)
 	hidden.ownStyle().Hidden = true
 	culled.culled = true
-	tr.setNodeFrame(zero, rectBounds(0, 0, 0, 0), nil, t0)
+	tr.setNodeFrame(zero, rectBounds(0, 0, 0, 0), nil, nil, t0)
 	tr.flushNodeLooks(t0)
 	_ = takeOps(t, &tr)
 
@@ -585,7 +585,7 @@ func TestDeleteWithoutLayoutAnimationAndNonEligibleViewsEmitImmediateDelete(t *t
 	matchedNew := tr.createNode(driver.KindView, 10)
 	lb.created[matchedNew] = true
 	tr.insertNode(matchedNew, root, nil, lb)
-	tr.setNodeFrame(matchedNew, rectBounds(50, 50, 40, 40), lb, t1)
+	tr.setNodeFrame(matchedNew, rectBounds(50, 50, 40, 40), nil, lb, t1)
 	tr.matchNode(matchedNew, matchedOld, lb)
 	_ = takeOps(t, &tr)
 
@@ -634,10 +634,10 @@ func TestHitTestIgnoresLeavingGhosts(t *testing.T) {
 	tr.insertNode(overlay, root, nil, nil)
 	tr.insertNode(badge, overlay, nil, nil)
 	tr.setRootNode(1)
-	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, t0)
-	tr.setNodeFrame(under, rectBounds(0, 0, 100, 100), nil, t0)
-	tr.setNodeFrame(overlay, rectBounds(0, 0, 100, 100), nil, t0)
-	tr.setNodeFrame(badge, rectBounds(10, 10, 40, 40), nil, t0)
+	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, nil, t0)
+	tr.setNodeFrame(under, rectBounds(0, 0, 100, 100), nil, nil, t0)
+	tr.setNodeFrame(overlay, rectBounds(0, 0, 100, 100), nil, nil, t0)
+	tr.setNodeFrame(badge, rectBounds(10, 10, 40, 40), nil, nil, t0)
 
 	pressMatch := func(n *watchNode) bool { return n.events.Has(driver.EventPress) }
 	if got := tr.hitNode(root, driver.Point{X: 25, Y: 25}, t0, pressMatch); got != badge {
@@ -665,7 +665,7 @@ func TestHitTestIgnoresLeavingGhosts(t *testing.T) {
 	fresh := tr.createNode(driver.KindView, 3)
 	fresh.events = 1 << driver.EventPress
 	tr.insertNode(fresh, root, nil, nil)
-	tr.setNodeFrame(fresh, rectBounds(120, 120, 50, 50), nil, t1)
+	tr.setNodeFrame(fresh, rectBounds(120, 120, 50, 50), nil, nil, t1)
 	if got := tr.hitNode(root, driver.Point{X: 130, Y: 130}, t1, pressMatch); got != fresh {
 		t.Fatalf("hit on reused ID = %v, want fresh", got)
 	}
@@ -691,12 +691,12 @@ func TestAncestorDeletionAndSurfaceTeardownReapGhosts(t *testing.T) {
 	tr.insertNode(other, root, nil, nil)
 	tr.insertNode(otherChild, other, nil, nil)
 	tr.setRootNode(1)
-	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, t0)
-	tr.setNodeFrame(section, rectBounds(0, 0, 100, 100), nil, t0)
-	tr.setNodeFrame(item, rectBounds(0, 0, 80, 40), nil, t0)
-	tr.setNodeFrame(badge, rectBounds(5, 5, 20, 10), nil, t0)
-	tr.setNodeFrame(other, rectBounds(0, 100, 80, 40), nil, t0)
-	tr.setNodeFrame(otherChild, rectBounds(5, 5, 20, 10), nil, t0)
+	tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, nil, t0)
+	tr.setNodeFrame(section, rectBounds(0, 0, 100, 100), nil, nil, t0)
+	tr.setNodeFrame(item, rectBounds(0, 0, 80, 40), nil, nil, t0)
+	tr.setNodeFrame(badge, rectBounds(5, 5, 20, 10), nil, nil, t0)
+	tr.setNodeFrame(other, rectBounds(0, 100, 80, 40), nil, nil, t0)
+	tr.setNodeFrame(otherChild, rectBounds(5, 5, 20, 10), nil, nil, t0)
 	tr.flushNodeLooks(t0)
 	_ = takeOps(t, &tr)
 
@@ -756,7 +756,7 @@ func TestCustomKeyframesAndReduceMotion(t *testing.T) {
 	tr.epoch = t0
 	root := tr.createNode(driver.KindView, 1)
 	tr.setRootNode(1)
-	tr.setNodeFrame(root, rectBounds(0, 0, 100, 40), nil, t0)
+	tr.setNodeFrame(root, rectBounds(0, 0, 100, 40), nil, nil, t0)
 
 	pulse := driver.ViewStyle{
 		Opacity: 1,
@@ -839,9 +839,9 @@ func TestBulkDetachPreservesOrder(t *testing.T) {
 	}
 
 	// Trailing bulk delete with exit animation flushes pending detaches before retiring.
-	tr.setNodeFrame(root, rectBounds(0, 0, 100, 100), nil, t0)
-	tr.setNodeFrame(tr.node(4), rectBounds(0, 0, 40, 20), nil, t0)
-	tr.setNodeFrame(tr.node(7), rectBounds(0, 20, 40, 20), nil, t0)
+	tr.setNodeFrame(root, rectBounds(0, 0, 100, 100), nil, nil, t0)
+	tr.setNodeFrame(tr.node(4), rectBounds(0, 0, 40, 20), nil, nil, t0)
+	tr.setNodeFrame(tr.node(7), rectBounds(0, 20, 40, 20), nil, nil, t0)
 	lb := tr.newLayoutBatch(&driver.LayoutAnimation{
 		Delete: &driver.LayoutTransition{Duration: 200 * time.Millisecond},
 	}, t0, false)
@@ -861,5 +861,41 @@ func TestBulkDetachPreservesOrder(t *testing.T) {
 	}
 	if len(root.leaving) != 1 || root.leaving[0].id != 4 {
 		t.Fatalf("root.leaving = %v, want [4]", root.leaving)
+	}
+}
+
+// A frame's own transition, which a style with TransitionLayout or a follower sends, moves the view with no layout animation in the batch, which wins when there is one.
+func TestFrameTransitionMovesView(t *testing.T) {
+	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	own := &driver.LayoutTransition{Curve: driver.LayoutLinear, Duration: 400 * time.Millisecond}
+	for _, tc := range []struct {
+		name   string
+		anim   *driver.LayoutAnimation
+		shownX driver.Points // 100 ms into a move from 0 to 100
+	}{
+		{"own", nil, 25},
+		{"own beside Create", &driver.LayoutAnimation{Create: &driver.LayoutTransition{Duration: 100 * time.Millisecond}}, 25},
+		{"batch Update", &driver.LayoutAnimation{Update: &driver.LayoutTransition{Curve: driver.LayoutLinear, Duration: 200 * time.Millisecond}}, 50},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var tr watchTree
+			tr.initTree(t0)
+			root := tr.createNode(driver.KindView, 1)
+			box := tr.createNode(driver.KindView, 2)
+			tr.insertNode(box, root, nil, nil)
+			tr.setRootNode(1)
+			tr.setNodeFrame(root, rectBounds(0, 0, 200, 200), nil, nil, t0)
+			tr.setNodeFrame(box, rectBounds(0, 0, 40, 40), nil, nil, t0)
+
+			tr.setNodeFrame(box, rectBounds(100, 0, 40, 40), own, tr.newLayoutBatch(tc.anim, t0, false), t0)
+			tr.stepNodes(t0.Add(100*time.Millisecond), nil)
+			if got := box.shownFrame().Origin.X; !nearFloat(float64(got), float64(tc.shownX), 1e-3) {
+				t.Fatalf("shown x = %v after 100 ms, want %v", got, tc.shownX)
+			}
+			tr.stepNodes(t0.Add(time.Second), nil)
+			if got := box.shownFrame(); got != rectBounds(100, 0, 40, 40) {
+				t.Fatalf("shown %v at the end", got)
+			}
+		})
 	}
 }
