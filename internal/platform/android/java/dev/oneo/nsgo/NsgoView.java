@@ -1058,6 +1058,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             hardwareKeys.cancel();
             activationKeys.clear();
             keyMatcher.reset();
+            magnifier.suspend();
+        } else {
+            magnifier.resume();
         }
         webFiles.focusChanged(hasFocus);
         environment();
@@ -1094,6 +1097,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         super.onVisibilityAggregated(visible);
         visibilityChanged();
         if (!visible) {
+            if (magnifier != null) magnifier.suspend();
             if (!audioInBackground()) pauseAudio();
             pauseHiddenVideos();
         } else {
@@ -1178,6 +1182,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         cancelModalBack();
         cancelScrollPress(false);
         releaseGlass(false);
+        magnifier.suspend();
         hardwareKeys.cancel();
         cancelViewDragLift();
         activeViewDrag = null;
@@ -4709,6 +4714,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (down) {
             modality(Protocol.MODALITY_POINTER);
             keyMatcher.reset();
+            magnifier.resume();
         }
         boolean mouseHandled = mouse.touch(e);
         if (Build.VERSION.SDK_INT >= 33 && !backdropNodes.isEmpty()) touchGlass(e);
@@ -4759,6 +4765,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      * end (Selection.java).
      */
     private Selection selection;
+    /** The magnifier of the selection, or of the custom text control a finger selects in. */
+    private final TextMagnifier magnifier = new TextMagnifier(this);
     private Runnable selectLater;
     private boolean selectingTouch, selectMoved;
     private int lastPressID, lastPressCount;
@@ -4787,7 +4795,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 long downTime = e.getDownTime();
                 selectLater = () -> {
                     selectLater = null;
-                    Selection s = new Selection(this, area, (text, bx, by, bw, bh) -> reportSelection(area, text, bx, by, bw, bh), places);
+                    Selection s = new Selection(this, area, (text, bx, by, bw, bh) -> reportSelection(area, text, bx, by, bw, bh), places, magnifier);
                     if (!s.selectWordAt(selectDownX, selectDownY)) return;
                     // The app's touch responder and a view drag about to lift lose it too.
                     touchesTaken();
@@ -4801,6 +4809,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                             MotionEvent.ACTION_CANCEL, selectDownX, selectDownY, 0);
                     super.dispatchTouchEvent(cancel);
                     cancel.recycle();
+                    // The app may have cleared it as its views heard the cancel.
+                    if (selection == s) s.touch(selectDownX, selectDownY);
                 };
                 postDelayed(selectLater, ViewConfiguration.getLongPressTimeout());
                 return clears;
@@ -4812,6 +4822,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                             > ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
                         if (!selectMoved) selection.beginDrag(1);
                         selectMoved = true;
+                        selection.follow(x, y);
                         selection.drag(x, y);
                     }
                     return true;
@@ -4830,7 +4841,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 }
                 if (selectingTouch) {
                     selectingTouch = false;
-                    if (selection != null) selection.showToolbar();
+                    if (selection != null) {
+                        selection.lift();
+                        selection.showToolbar();
+                    }
                     return true;
                 }
                 return false;
@@ -4892,6 +4906,27 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             return touchPoint(view, x, y);
         }
     };
+
+    /**
+     * ITEM_TEXT_LOUPE: magnifies the caret of a custom text control's view n
+     * for a finger at x, y, both in the points of the root view n is in. The
+     * finger is where the screen has it, but the caret's box is as the engine
+     * lays views out, before transforms, so it goes through n's own.
+     */
+    private void magnify(Node n, float x, float y, float caretX, float caretY, float width, float height) {
+        View root = n.view;
+        float left = 0, top = 0;
+        while (root != this && !(root instanceof Layer) && root.getParent() instanceof ViewGroup) {
+            ViewGroup parent = (ViewGroup) root.getParent();
+            left += root.getLeft() - parent.getScrollX();
+            top += root.getTop() - parent.getScrollY();
+            root = parent;
+        }
+        float middle = (caretX + width / 2) * density - left, above = caretY * density - top;
+        float[] finger = places.toHost(root, x * density, y * density);
+        float[] from = places.toHost(n.view, middle, above), to = places.toHost(n.view, middle, above + height * density);
+        magnifier.show(n.view, finger[0], finger[1], from[0], from[1], to[0], to[1]);
+    }
 
     /** Reports an area's selection change in points in the area when the area listens for it. */
     private void reportSelection(View area, String text, int x, int y, int width, int height) {
@@ -5387,6 +5422,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             stopTicking();
         }
         syncAnimatorDeadline();
+        magnifier.prune();
         // The selection keeps to its texts, and goes with its area.
         if (selection != null) post(this::refreshSelection);
         // Views that moved, appeared, hid or opened a modal under a resting pointer.
@@ -5619,6 +5655,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     wheelScroll.cancel(n.id);
                 }
                 byView.remove(n.view);
+                magnifier.hide(n.view);
                 if (heldGlass == n) releaseGlass(false);
                 releaseBackdrops(n);
                 if (backdropNodes.remove(n) || !backdropAncestors.isEmpty()) updateBackdropAncestors();
@@ -5725,6 +5762,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         n.field.openEditMenu(this, x, y, w, h, actions, density);
                     }
                 }
+                break;
+            }
+            case Protocol.ITEM_TEXT_LOUPE: {
+                if (!Protocol.flag(in.readUnsignedByte(), 0)) {
+                    if (n != null) magnifier.hide(n.view);
+                    break;
+                }
+                float x = in.readFloat(), y = in.readFloat();
+                float caretX = in.readFloat(), caretY = in.readFloat(), w = in.readFloat(), h = in.readFloat();
+                if (n != null) magnify(n, x, y, caretX, caretY, w, h);
                 break;
             }
             case Protocol.ITEM_EVENTS:

@@ -48,7 +48,7 @@ public final class SelectionCheck {
         List<Report> reports = new ArrayList<>();
         WindowPlaces places = new WindowPlaces(host);
         Selection selection = new Selection(host, area,
-                (text, x, y, width, height) -> reports.add(new Report(text, x, y, width, height)), places);
+                (text, x, y, width, height) -> reports.add(new Report(text, x, y, width, height)), places, new TextMagnifier(host));
         try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(System.out))) {
             int steps = in.readInt();
             for (int i = 0; i < steps; i++) {

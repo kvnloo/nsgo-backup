@@ -70,6 +70,7 @@ final class Selection {
     private final Places places;
     final View area;
     private final Listener listener;
+    private final TextMagnifier magnifier;
     /** The area's texts in document order, and their content boxes in the area. */
     private final List<TextNode> texts = new ArrayList<>();
     private final List<Rect> boxes = new ArrayList<>();
@@ -81,17 +82,21 @@ final class Selection {
     private final int[] shape = new int[2], tint = new int[2];
     /** Whether a drag moves the start. */
     private boolean movesStart;
+    /** Whether a finger moves an end, and where it holds it in the host, for the magnifier. */
+    private boolean fingerDown;
+    private float fingerX, fingerY;
     private ActionMode toolbar;
     private final int[] hostAt = new int[2];
     /** The extent (in area pixels) and text last reported. */
     private int toldX, toldY, toldWidth, toldHeight;
     private String toldText = "";
 
-    Selection(ViewGroup host, View area, Listener listener, Places places) {
+    Selection(ViewGroup host, View area, Listener listener, Places places, TextMagnifier magnifier) {
         this.host = host;
         this.area = area;
         this.listener = listener;
         this.places = places;
+        this.magnifier = magnifier;
     }
 
     /** Lists the area's texts again, with their boxes in it. */
@@ -284,6 +289,36 @@ final class Selection {
         movesStart = h == 0;
     }
 
+    /** Magnifies the text at the end that moves, with the finger holding it at x, y, until lift. */
+    void touch(float x, float y) {
+        follow(x, y);
+        magnify();
+    }
+
+    /** Has the magnifier go to a finger at x, y as the drag after it moves the end. */
+    void follow(float x, float y) {
+        fingerDown = true;
+        fingerX = x;
+        fingerY = y;
+    }
+
+    /** Ends what touch began. */
+    void lift() {
+        fingerDown = false;
+        magnifier.hide(area);
+    }
+
+    /** Follows the end that moves with the magnifier while a finger is down. */
+    private void magnify() {
+        if (!fingerDown) return;
+        if (isEmpty()) {
+            magnifier.hide(area);
+            return;
+        }
+        float[] c = caret(movesStart ? 0 : 1);
+        magnifier.show(area, fingerX, fingerY, c[5], c[1], c[0], c[2]);
+    }
+
     /** Moves the end beginDrag took to x, y; past the other end it becomes that end, which stays where it is. */
     void drag(float x, float y) {
         if (start == null) return;
@@ -321,6 +356,7 @@ final class Selection {
         }
         tell();
         placeHandles();
+        magnify();
         if (toolbar != null) toolbar.invalidateContentRect();
     }
 
@@ -340,8 +376,9 @@ final class Selection {
         return true;
     }
 
-    /** Clears the highlight, the handles and the toolbar. */
+    /** Clears the highlight, the handles, the magnifier and the toolbar. */
     void clear() {
+        lift();
         for (TextNode t : texts) t.select(0, 0);
         for (ImageView h : handles) {
             if (h != null) host.removeView(h);
@@ -432,7 +469,7 @@ final class Selection {
         return l.getText().length() > 0 && l.isRtlCharAt(h == 0 ? Math.min(p.offset, l.getText().length() - 1) : Math.max(p.offset - 1, 0));
     }
 
-    /** The caret of end h in the host: x at the edge of what it selects at its line's bottom, the line's top and bottom there, and the caret's middle. */
+    /** The caret of end h in the host: x at the edge of what it selects at its line's bottom, the line's top and bottom there, the caret's middle, and x at the line's top, which a turned text has elsewhere. */
     private float[] caret(int h) {
         Position p = end(h);
         TextNode t = texts.get(p.text);
@@ -442,7 +479,7 @@ final class Selection {
         float x = t.textX() + (rtlAt(h) == rtlLine ? l.getPrimaryHorizontal(p.offset) : l.getSecondaryHorizontal(p.offset));
         float[] top = places.toHost(t, x, t.textY() + l.getLineTop(line));
         float[] bottom = places.toHost(t, x, t.textY() + l.getLineBottom(line));
-        return new float[] {bottom[0], top[1], bottom[1], (top[0] + bottom[0]) / 2, (top[1] + bottom[1]) / 2};
+        return new float[] {bottom[0], top[1], bottom[1], (top[0] + bottom[0]) / 2, (top[1] + bottom[1]) / 2, top[0]};
     }
 
     /**
@@ -505,13 +542,16 @@ final class Selection {
                     grab[0] = x - c[3];
                     grab[1] = y - c[4];
                     hideToolbar();
+                    touch(c[3], c[4]);
                     break;
                 }
                 case MotionEvent.ACTION_MOVE:
+                    follow(x - grab[0], y - grab[1]);
                     drag(x - grab[0], y - grab[1]);
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    lift();
                     showToolbar();
                     break;
             }

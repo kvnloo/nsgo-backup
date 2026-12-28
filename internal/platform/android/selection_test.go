@@ -62,7 +62,7 @@ func runSelectionFixture(t *testing.T, host, area driver.Point, nodes selectionF
 		input.byte(step.op)
 		input.floats(float32(step.x), float32(step.y))
 	}
-	return runJavaAlgorithm(t, "selection", "SelectionCheck", input.buf, "Selection", "WordBreak", "Protocol", "TextCopy", "SelectionColors")
+	return runJavaAlgorithm(t, "selection", "SelectionCheck", input.buf, "Selection", "WordBreak", "Protocol", "TextCopy", "SelectionColors", "TextMagnifier")
 }
 
 type selectionFixture struct {
@@ -251,11 +251,16 @@ func TestSelectionRefreshReportsChanges(t *testing.T) {
 }
 
 func TestSelectionHandles(t *testing.T) {
-	runJavaAlgorithm(t, "selection", "HandleCheck", nil, "Selection", "WordBreak", "Protocol", "TextCopy", "SelectionColors")
+	runJavaAlgorithm(t, "selection", "HandleCheck", nil, "Selection", "WordBreak", "Protocol", "TextCopy", "SelectionColors", "TextMagnifier")
+}
+
+// TestSelectionMagnifier checks that the system's magnifier follows the caret a finger moves and goes with what ends the drag: a lift, a cancel, a clear, a hidden or removed view and a paused window.
+func TestSelectionMagnifier(t *testing.T) {
+	runJavaAlgorithm(t, "selection", "MagnifierCheck", nil, "Selection", "WordBreak", "Protocol", "TextCopy", "SelectionColors", "TextMagnifier")
 }
 
 func TestSelectionProcessTextToolbar(t *testing.T) {
-	out := runJavaAlgorithm(t, "selection", "ProcessTextCheck", nil, "Selection", "WordBreak", "Protocol", "TextCopy", "SelectionColors")
+	out := runJavaAlgorithm(t, "selection", "ProcessTextCheck", nil, "Selection", "WordBreak", "Protocol", "TextCopy", "SelectionColors", "TextMagnifier")
 	r := reader{out}
 
 	if action, mime, flags := r.str(), r.str(), r.u32(); action != "android.intent.action.PROCESS_TEXT" || mime != "text/plain" || flags != 0 {

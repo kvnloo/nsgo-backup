@@ -507,7 +507,7 @@ const (
 	ItemPickMedia
 	// ItemTextLoupe shows or updates (On true) or hides (On false) the
 	// platform's native text selection magnifier (UITextLoupeSession on iOS
-	// 17+) for view ID, with Point the touch center and Frame the active caret
+	// 17+, Magnifier on Android) for view ID, with Point the touch center and Frame the active caret
 	// or handle box, both in the surface's points (a zero-height Frame tracks
 	// Point directly). Platforms without a native loupe ignore it.
 	ItemTextLoupe

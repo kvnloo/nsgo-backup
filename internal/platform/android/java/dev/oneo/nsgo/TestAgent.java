@@ -509,6 +509,17 @@ final class TestAgent {
                 }
                 break;
             }
+            case "magnifier": {
+                // What the text magnifier shows the middle of, in the view's points, and "" while none shows (TextMagnifier.java).
+                android.widget.Magnifier shown = (android.widget.Magnifier) field(field(view, "magnifier"), "magnifier");
+                android.graphics.Point at = shown == null ? null : shown.getSourcePosition();
+                int[] window = new int[2];
+                view.getLocationInWindow(window);
+                view.testReply(id, "", at == null ? "" : new JSONObject()
+                        .put("X", (at.x + shown.getSourceWidth() / 2f - window[0]) / view.getResources().getDisplayMetrics().density)
+                        .put("Y", (at.y + shown.getSourceHeight() / 2f - window[1]) / view.getResources().getDisplayMetrics().density).toString());
+                return;
+            }
             case "copy-selection": {
                 Selection selected = (Selection) field(view, "selection");
                 if (selected == null || selected.isEmpty()) throw new IllegalStateException("no native text selection");

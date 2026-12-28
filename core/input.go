@@ -184,7 +184,7 @@ func (r *Ref) CloseEditMenu() {
 }
 
 // ShowTextLoupe shows or updates the platform's native text selection
-// magnifier (UITextLoupeSession on iOS 17+) for the element, with point the
+// magnifier (UITextLoupeSession on iOS 17+, Magnifier on Android) for the element, with point the
 // touch center and caret the active caret or handle box, both in the surface's
 // points. Passing a zero-height caret tracks point directly. It is a no-op
 // where the platform has none.
