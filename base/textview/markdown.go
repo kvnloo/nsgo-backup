@@ -2,6 +2,7 @@ package textview
 
 import (
 	"maps"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -2524,8 +2525,7 @@ func parseBareAutolink(src string, pos int) (url, label string, end int, ok bool
 		}
 		break
 	}
-	host := raw[len(prefix):]
-	if host == "" || !strings.ContainsRune(host, '.') {
+	if !isValidBareAutolinkHost(prefix, raw[len(prefix):]) {
 		return "", "", 0, false
 	}
 	u := raw
@@ -2533,6 +2533,107 @@ func parseBareAutolink(src string, pos int) (url, label string, end int, ok bool
 		u = "http://" + raw
 	}
 	return u, raw, pos + len(raw), true
+}
+
+// isValidBareAutolinkHost validates the authority portion (before '/', '?', or '#')
+// of a bare autolink. For "www." links it requires a dotted host; for explicit
+// "http://" / "https://" links it accepts dotted hosts (domains, IDNs, IPv4),
+// "localhost", bracketed IPv6 literals, and single-label hosts with a valid port.
+func isValidBareAutolinkHost(prefix, remainder string) bool {
+	authority := remainder
+	if sep := strings.IndexAny(authority, "/?#"); sep >= 0 {
+		authority = authority[:sep]
+	}
+	if authority == "" {
+		return false
+	}
+
+	hostPort := authority
+	if prefix != "www." {
+		if at := strings.LastIndexByte(hostPort, '@'); at >= 0 {
+			hostPort = hostPort[at+1:]
+		}
+	}
+	if hostPort == "" {
+		return false
+	}
+
+	if hostPort[0] == '[' {
+		if prefix == "www." {
+			return false
+		}
+		closeIdx := strings.IndexByte(hostPort, ']')
+		if closeIdx < 2 {
+			return false
+		}
+		addr, err := netip.ParseAddr(hostPort[1:closeIdx])
+		if err != nil || !addr.Is6() {
+			return false
+		}
+		restPort := hostPort[closeIdx+1:]
+		if restPort == "" {
+			return true
+		}
+		return restPort[0] == ':' && isValidBareAutolinkPort(restPort[1:])
+	}
+
+	host := hostPort
+	hasPort := false
+	if colon := strings.LastIndexByte(hostPort, ':'); colon >= 0 {
+		if !isValidBareAutolinkPort(hostPort[colon+1:]) {
+			return false
+		}
+		host = hostPort[:colon]
+		hasPort = true
+	}
+	if host == "" || strings.ContainsAny(host, ":[]") {
+		return false
+	}
+	if prefix == "www." {
+		return hasValidDottedHost(host)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	if hasValidDottedHost(host) {
+		return true
+	}
+	return hasPort && isValidSingleLabelHost(host)
+}
+
+func isValidBareAutolinkPort(s string) bool {
+	if len(s) == 0 || len(s) > 5 {
+		return false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if !isDigit(s[i]) {
+			return false
+		}
+		n = n*10 + int(s[i]-'0')
+	}
+	return n >= 1 && n <= 65535
+}
+
+func hasValidDottedHost(host string) bool {
+	if !strings.ContainsRune(host, '.') || host[0] == '.' || host[len(host)-1] == '.' || strings.Contains(host, "..") {
+		return false
+	}
+	return true
+}
+
+func isValidSingleLabelHost(host string) bool {
+	var first, last rune
+	for i, r := range host {
+		if i == 0 {
+			first = r
+		}
+		last = r
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
+			return false
+		}
+	}
+	return (unicode.IsLetter(first) || unicode.IsDigit(first)) && (unicode.IsLetter(last) || unicode.IsDigit(last))
 }
 
 // isTagNameByte reports whether c may continue a tag name: CommonMark's
