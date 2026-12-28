@@ -3417,7 +3417,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     CompressedCanvasBlitter.Texture tex = CompressedCanvasBlitter.upload(data);
                     if (tex != null) picture = new CanvasNode.Picture(tex, scale);
                 } else if (data.length != 0) {
-                    android.graphics.Bitmap bitmap = encoded.decode(null);
+                    android.graphics.Bitmap bitmap = encoded.decodeUpright();
                     if (bitmap != null) picture = new CanvasNode.Picture(bitmap, scale);
                 }
             } catch (IOException | RuntimeException | OutOfMemoryError e) {

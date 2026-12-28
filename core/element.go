@@ -1390,7 +1390,8 @@ type Image struct {
 	OnLoadStart func()
 	// OnProgress receives bytes loaded and the total, 0 when unknown.
 	OnProgress func(loaded, total int64)
-	// OnLoad receives the source's size in pixels.
+	// OnLoad receives the source's size in pixels, turned upright by its
+	// EXIF orientation as the image is drawn.
 	OnLoad    func(pixels Size)
 	OnError   func(err error)
 	OnLoadEnd func()

@@ -125,7 +125,7 @@ final class Services {
                 if (mime == null || !mime.startsWith("image/")) continue;
                 try {
                     byte[] bytes = read(context.getContentResolver(), uri);
-                    Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    Bitmap bitmap = Upright.turn(BitmapFactory.decodeByteArray(bytes, 0, bytes.length), bytes);
                     if (bitmap == null) {
                         out.setLength(0);
                         out.append("error\tno decoder reads its ").append(mime);
@@ -175,7 +175,7 @@ final class Services {
      * pasting it read.
      */
     static void setClipboardImage(Context context, ClipboardManager cm, byte[] bytes) {
-        Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        Bitmap bitmap = Upright.turn(BitmapFactory.decodeByteArray(bytes, 0, bytes.length), bytes);
         if (bitmap == null || cm == null) return;
         File dir = new File(context.getCacheDir(), CLIP_DIR);
         dir.mkdirs();
@@ -1169,7 +1169,14 @@ final class Services {
                 bounds.inJustDecodeBounds = true;
                 BitmapFactory.decodeFile(file.getPath(), bounds);
                 int w = bounds.outWidth, h = bounds.outHeight;
-                if (turned(file)) {
+                int left; // what ImageDecoder does not turn
+                boolean turned;
+                try (Exif.Source header = new Exif.Source(() -> new FileInputStream(file))) {
+                    int orientation = Exif.orientation(header);
+                    left = Upright.leftByImageDecoder(header, orientation);
+                    turned = Exif.quarter(orientation) || orientation == 1 && turned(file);
+                }
+                if (turned) {
                     int t = w;
                     w = h;
                     h = t;
@@ -1190,6 +1197,7 @@ final class Services {
                                             Math.max(1, Math.round((float) ih * max / longer)));
                                 }
                             });
+                    bitmap = Upright.turn(bitmap, left);
                     try {
                         boolean asPNG = png && scale;
                         float quality = p.quality > 0 ? Math.min(p.quality, 1f) : 0.9f;
@@ -1220,7 +1228,7 @@ final class Services {
         return out.toString();
     }
 
-    /** Whether an image's EXIF orientation turns it a quarter. */
+    /** Whether the EXIF orientation of an image Upright does not read, such as a HEIC, turns it a quarter. */
     private static boolean turned(File file) {
         try {
             int o = new ExifInterface(file.getPath())

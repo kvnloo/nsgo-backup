@@ -6,6 +6,7 @@ import (
 	"bytes"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/exif"
 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
 	"github.com/nsgo-dev/nsgo/internal/platform/svgdecode"
 )
@@ -70,8 +71,17 @@ func (s *surface) EnableCanvasImages() {
 func (s *surface) EnableImageSizes() {
 	s.enableImageLoad()
 	andImageSizes.Enable(func(s *surface, surfaceID uint32, it driver.MountItem) {
-		go s.dispatchTo(surfaceID, imageload.Info(&it, svgdecode.ImageSize))
+		go s.dispatchTo(surfaceID, imageload.Info(&it, imageSize))
 	})
+}
+
+// imageSize reads an image's size from its header, upright as a view shows it.
+func imageSize(data []byte) (driver.Size, error) {
+	size, err := svgdecode.ImageSize(data)
+	if exif.Orientation(bytes.NewReader(data)) >= 5 {
+		size.Width, size.Height = size.Height, size.Width
+	}
+	return size, err
 }
 
 // EnableCamera implements driver.CameraEnabler.

@@ -136,9 +136,13 @@ ui.Image{
 
 设置 `Source.Pixels` 后，`ui.Image` 会立即显示像素缓冲区，跳过占位图且不触发加载事件。未指定 `AspectRatio` 或 `Source.Size` 时，图片沿用缓冲区的宽高比。
 
+## 图片方向
+
+在 macOS、iOS、tvOS、Android、Windows、Linux 和网页上，NSGo 解码 JPEG、PNG 和 WebP 时会按 EXIF 方向摆正，手机横着拍的照片不需要应用再处理。画面、`OnLoad`、`cx.ImageSize`、`core.ProbeImage` 和 `core.DecodeImage` 都用摆正后的尺寸。浏览器可能按原始方向显示 WebP。`Pixels` 按应用给的样子绘制。
+
 ## 不依赖视图解码
 
-`core.DecodeImage` 和 `core.DecodeImageFile` 在任意 goroutine 上用平台自带的解码器解码位图（Apple 平台用 ImageIO，Linux 用 glycin，Windows 用 WIC，Android 用运行时的 `ImageDecoder`），输出预乘 sRGB；Linux 和 Windows 会回退到 Go 解码器，其余目标返回 `core.ErrImageDecodeUnsupported`。Apple 平台、glycin 和 `ImageDecoder` 对所有格式都按方向摆正，WIC 和 Go 解码器只按 EXIF 方向摆正 JPEG。`core.ProbeImage` 和 `core.ProbeImageFile` 不请求帧，只读出解码后会得到的尺寸：
+`core.DecodeImage` 和 `core.DecodeImageFile` 在任意 goroutine 上用平台自带的解码器解码位图（Apple 平台用 ImageIO，Linux 用 glycin，Windows 用 WIC，Android 用运行时的 `ImageDecoder`），输出预乘 sRGB；Linux 和 Windows 会回退到 Go 解码器，其余目标返回 `core.ErrImageDecodeUnsupported`。图片会[按方向摆正](#图片方向)，`MaxEdge` 也按摆正后的尺寸计算。`core.ProbeImage` 和 `core.ProbeImageFile` 不请求帧，只读出解码后会得到的尺寸：
 
 ```go
 decoded, err := core.DecodeImageFile(ctx, path, core.DecodeImageOptions{MaxEdge: 1024})

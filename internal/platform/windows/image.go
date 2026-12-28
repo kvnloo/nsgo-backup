@@ -434,7 +434,11 @@ func decodeImageFileRequest(ctx context.Context, lf imageload.LocalFile, request
 		}
 	}
 	if tryWIC {
-		pic, werr := wicDecodeFileRequest(ctx, lf, request, progress)
+		turn := lf.Orientation(head)
+		pic, werr := wicDecodeFileRequest(ctx, lf, request.asStored(turn), progress)
+		if werr == nil {
+			pic, werr = pic.upright(turn)
+		}
 		if werr == nil {
 			if progress != nil && lf.Size > 0 {
 				progress(lf.Size, lf.Size)

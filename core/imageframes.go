@@ -9,6 +9,7 @@ import (
 	"iter"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/internal/exif"
 	"github.com/nsgo-dev/nsgo/internal/imageframes"
 	"github.com/nsgo-dev/nsgo/internal/platform/svgdecode"
 )
@@ -81,7 +82,7 @@ func nextFrame(ctx context.Context, a *imageframes.Animation, player *imageframe
 	err = player.Next(func(canvas *image.RGBA) {
 		m = canvas
 		if a.Orientation > 1 {
-			m = imageframes.Orient(m, a.Orientation)
+			m = exif.Orient(m, a.Orientation)
 		}
 		if m = fitRGBA(m, maxEdge); m == canvas {
 			m = &image.RGBA{Pix: append([]byte(nil), canvas.Pix...), Stride: canvas.Stride, Rect: canvas.Rect}

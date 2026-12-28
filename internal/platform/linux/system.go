@@ -19,6 +19,8 @@ import (
 	"github.com/ebitengine/purego"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/exif"
+	"github.com/nsgo-dev/nsgo/internal/platform/imagedecode"
 	"github.com/nsgo-dev/nsgo/internal/platform/picked"
 )
 
@@ -267,14 +269,33 @@ func setClipboardImage(data []byte) {
 	if clip == 0 || len(data) == 0 {
 		return
 	}
-	b := gBytesNew(unsafe.Pointer(&data[0]), uintptr(len(data)))
-	defer gBytesUnref(b)
-	texture := gdkTextureNewFromBytes(b, 0)
+	texture := uprightTexture(data)
+	if texture == 0 {
+		b := gBytesNew(unsafe.Pointer(&data[0]), uintptr(len(data)))
+		texture = gdkTextureNewFromBytes(b, 0)
+		gBytesUnref(b)
+	}
 	if texture == 0 {
 		return
 	}
 	gdkClipboardSetTexture(clip, texture)
 	gObjectUnref(texture)
+}
+
+// uprightTexture returns a texture of an image that has an EXIF orientation,
+// which GDK's loaders leave to the app, and 0 for any other.
+func uprightTexture(data []byte) uintptr {
+	if exif.Orientation(bytes.NewReader(data)) == 1 {
+		return 0
+	}
+	img, err := imagedecode.Decode(data, imagedecode.Options{Layout: imagedecode.BGRA, Still: true})
+	if err != nil {
+		return 0
+	}
+	pix := img.Frames[0].Pix
+	b := gBytesNew(unsafe.Pointer(&pix[0]), uintptr(len(pix)))
+	defer gBytesUnref(b)
+	return gdkMemoryTextureNew(int32(img.Width), int32(img.Height), gdkMemoryBGRA8Premultiplied, b, uintptr(img.Width*4))
 }
 
 // setClipboardFiles puts the files at paths on the clipboard as a GdkFileList, which GTK offers as text/uri-list and through the file transfer portal, together with x-special/gnome-copied-files, the copy GNOME's Files, Nemo, Caja and Thunar paste.

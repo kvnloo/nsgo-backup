@@ -316,6 +316,7 @@ func (w *window) loadNowPlayingArtwork(n *linuxNowPlaying, src *driver.ImageSour
 		if err != nil || len(data) == 0 || ctx.Err() != nil {
 			return
 		}
+		data = imagedecode.Upright(data)
 		path := filepath.Join(artDir, fmt.Sprintf("art-%d.png", gen))
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			return

@@ -35,7 +35,7 @@ func TestAndroidGPUSurfaceSamples(t *testing.T) {
 	runGPUJavaCheck(t, "dev.oneo.nsgo.GpuSurfaceSamplesCheck")
 }
 
-// runGPUJavaCheck compiles ShaderNode.java, GpuView.java and Protocol.java with the testdata/gpuloss harness and runs class's main.
+// runGPUJavaCheck compiles ShaderNode.java, GpuView.java, Protocol.java and Exif.java with the testdata/gpuloss harness and runs class's main.
 func runGPUJavaCheck(t *testing.T, class string) {
 	javac, java := androidJDK(t)
 	classes := t.TempDir()
@@ -44,6 +44,7 @@ func runGPUJavaCheck(t *testing.T, class string) {
 		"java/dev/oneo/nsgo/ShaderNode.java",
 		"java/dev/oneo/nsgo/GpuView.java",
 		"java/dev/oneo/nsgo/Protocol.java",
+		"java/dev/oneo/nsgo/Exif.java",
 	}
 	if err := filepath.WalkDir("testdata/gpuloss", func(path string, entry fs.DirEntry, err error) error {
 		if err == nil && !entry.IsDir() && strings.HasSuffix(path, ".java") {

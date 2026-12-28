@@ -35,6 +35,7 @@ import (
 	"golang.org/x/image/webp"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/exif"
 	"github.com/nsgo-dev/nsgo/internal/imageframes"
 	"github.com/nsgo-dev/nsgo/internal/platform/svgdecode"
 )
@@ -170,7 +171,8 @@ func Sniff(data []byte) Format {
 	return Unknown
 }
 
-// Decode decodes an image in any format Sniff tells.
+// Decode decodes an image in any format Sniff tells, upright by its EXIF
+// orientation (exif.Orientation).
 func Decode(data []byte, opts Options) (img *Image, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -211,6 +213,7 @@ func Decode(data []byte, opts Options) (img *Image, err error) {
 		return nil, err
 	}
 	img.Format = format
+	img.orient(exif.Orientation(bytes.NewReader(data)))
 	if opts.Layout == BGRA {
 		for _, f := range img.Frames {
 			swapRB(f.Pix)
@@ -220,8 +223,8 @@ func Decode(data []byte, opts Options) (img *Image, err error) {
 }
 
 // Size returns an image's size as an image view's EventLoad reports it,
-// read from its header without decoding its pixels: a bitmap's pixels,
-// an SVG's intrinsic size in whole points.
+// read from its header without decoding its pixels: a bitmap's pixels once
+// upright, an SVG's intrinsic size in whole points.
 func Size(data []byte) (size driver.Size, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -255,7 +258,68 @@ func Size(data []byte) (size driver.Size, err error) {
 	if err != nil {
 		return driver.Size{}, err
 	}
-	return driver.Size{Width: driver.Points(cfg.Width), Height: driver.Points(cfg.Height)}, nil
+	return uprightSize(cfg, bytes.NewReader(data)), nil
+}
+
+// uprightSize returns cfg's size turned by the EXIF orientation src gives.
+func uprightSize(cfg image.Config, src io.ReaderAt) driver.Size {
+	w, h := exif.UprightSize(cfg.Width, cfg.Height, exif.Orientation(src))
+	return driver.Size{Width: driver.Points(w), Height: driver.Points(h)}
+}
+
+// orient turns img's frames upright from EXIF orientation turn.
+func (img *Image) orient(turn int) {
+	if turn == 1 {
+		return
+	}
+	w, h := img.Width, img.Height
+	for i, f := range img.Frames {
+		pix := make([]byte, len(f.Pix))
+		exif.OrientPixels(pix, f.Pix, w, h, w*4, turn)
+		img.Frames[i].Pix = pix
+	}
+	img.Width, img.Height = exif.UprightSize(w, h, turn)
+	if turn >= 5 {
+		img.Size.Width, img.Size.Height = img.Size.Height, img.Size.Width
+	}
+}
+
+// Upright returns an encoded image other programs show upright whether they
+// read its EXIF orientation or not: data itself unless it has one, else its
+// first frame turned, as a PNG.
+func Upright(data []byte) []byte {
+	if exif.Orientation(bytes.NewReader(data)) == 1 {
+		return data
+	}
+	img, err := Decode(data, Options{Layout: RGBA, Still: true})
+	if err != nil {
+		return data
+	}
+	out, err := EncodePNG(img.Frames[0].Pix, img.Width, img.Height, RGBA)
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+// headReader reads a file from its start, keeping what it has read so that
+// ReadAt does not read it from the disk or network again.
+type headReader struct {
+	f    *os.File
+	head []byte
+}
+
+func (r *headReader) Read(p []byte) (int, error) {
+	n, err := r.f.Read(p)
+	r.head = append(r.head, p[:n]...)
+	return n, err
+}
+
+func (r *headReader) ReadAt(p []byte, off int64) (int, error) {
+	if off >= 0 && off+int64(len(p)) <= int64(len(r.head)) {
+		return copy(p, r.head[off:]), nil
+	}
+	return r.f.ReadAt(p, off)
 }
 
 // SizeFile returns an image file's size as Size does, streaming only its
@@ -273,8 +337,9 @@ func SizeFile(path string) (size driver.Size, err error) {
 		return driver.Size{}, err
 	}
 	defer f.Close()
-	var hdr [4096]byte
-	n, rerr := io.ReadFull(f, hdr[:])
+	r := &headReader{f: f}
+	hdr := make([]byte, 4096)
+	n, rerr := io.ReadFull(r, hdr)
 	if rerr != nil && !errors.Is(rerr, io.EOF) && !errors.Is(rerr, io.ErrUnexpectedEOF) {
 		return driver.Size{}, rerr
 	}
@@ -282,15 +347,15 @@ func SizeFile(path string) (size driver.Size, err error) {
 	var cfg image.Config
 	switch Sniff(head) {
 	case PNG:
-		cfg, err = png.DecodeConfig(io.MultiReader(bytes.NewReader(head), f))
+		cfg, err = png.DecodeConfig(io.MultiReader(bytes.NewReader(head), r))
 	case BMP:
-		cfg, err = bmp.DecodeConfig(io.MultiReader(bytes.NewReader(head), f))
+		cfg, err = bmp.DecodeConfig(io.MultiReader(bytes.NewReader(head), r))
 	case JPEG:
-		cfg, err = jpeg.DecodeConfig(io.MultiReader(bytes.NewReader(head), f))
+		cfg, err = jpeg.DecodeConfig(io.MultiReader(bytes.NewReader(head), r))
 	case GIF:
-		cfg, err = gif.DecodeConfig(io.MultiReader(bytes.NewReader(head), f))
+		cfg, err = gif.DecodeConfig(io.MultiReader(bytes.NewReader(head), r))
 	case WebP:
-		cfg, err = webp.DecodeConfig(io.MultiReader(bytes.NewReader(head), f))
+		cfg, err = webp.DecodeConfig(io.MultiReader(bytes.NewReader(head), r))
 	case KTX2:
 		return driver.KTX2Size(head)
 	default:
@@ -299,7 +364,7 @@ func SizeFile(path string) (size driver.Size, err error) {
 	if err != nil {
 		return driver.Size{}, err
 	}
-	return driver.Size{Width: driver.Points(cfg.Width), Height: driver.Points(cfg.Height)}, nil
+	return uprightSize(cfg, r), nil
 }
 
 // decodeStill decodes a PNG, JPEG or BMP.
