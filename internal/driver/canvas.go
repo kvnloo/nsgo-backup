@@ -1087,6 +1087,10 @@ type CanvasNode struct {
 	Expanded  ExpandedState
 	Checked   CheckedState
 	Busy      bool
+	// Orientation is the axis the node runs along, as a vertical slider's
+	// track, reported as a view's AccessibilityOrientation is. The zero
+	// value reports none.
+	Orientation AccessibilityOrientation
 	// Live marks text or values that assistive technology should announce
 	// as they change.
 	Live LiveRegion
@@ -1202,6 +1206,7 @@ func CanvasNodeViewProps(n CanvasNode) ViewProps {
 		Indeterminate: n.Checked == CheckedMixed,
 		Value:         n.AccessibilityValue(),
 		LiveRegion:    n.Live,
+		Orientation:   n.Orientation,
 	}
 	if acts := n.ActionList(); len(acts) > 0 {
 		p.Actions = &acts
