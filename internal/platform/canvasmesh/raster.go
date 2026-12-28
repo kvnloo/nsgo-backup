@@ -105,40 +105,75 @@ func Visible(d *driver.Drawing, op *driver.DrawOp, texture Texture, m [6]float64
 				X: x.origin, Y: y.origin, ScaleX: math.Abs(m[0]), ScaleY: math.Abs(m[3])}, true
 		}
 	}
-	shown, ok := unmap(m, view.Grow(2))
+	whole := Fit(d, op, texture, m, view)
+	if whole.Width == 0 {
+		return Target{}, false
+	}
+	return whole.Part(whole.Pixels(m), view), false
+}
+
+// Fit returns a Target without pixels that spans op's bounds as Bounds does at the larger scale of m, a context's transform as Visible takes it, for a context that resamples the whole raster or the Part of it that shows. Where Bounds would have to draw coarser than m but what shows in view fits, it is finer than Bounds allows, for Part to cut. Its Width is zero when nothing of the bounds shows.
+func Fit(d *driver.Drawing, op *driver.DrawOp, texture Texture, m [6]float64, view Rect) Target {
+	scale := max(math.Hypot(m[0], m[1]), math.Hypot(m[2], m[3]))
+	bounds := Bounds(d, op, texture, scale)
+	if bounds.Width == 0 || view.Empty() {
+		return Target{}
+	}
+	shown, ok := unmap(m, view.Grow(resampled))
 	if !ok {
-		return bounds, false
+		return bounds
 	}
 	w, h := float64(op.W), float64(op.H)
 	shown = shown.Intersect(Rect{bounds.X, bounds.Y, bounds.X + w, bounds.Y + h})
 	// Boxes that meet in the canvas's points may still lie apart in the device's.
-	if shown.Empty() || Map(m, shown).Intersect(view.Grow(2)).Empty() {
-		return Target{}, false
+	if shown.Empty() || Map(m, shown).Intersect(view.Grow(resampled)).Empty() {
+		return Target{}
 	}
-	// The margin the context resamples from, on each side, with the pixels the edges cut.
-	const margin = 2
-	grid := scale
-	if grid > min(maxSide/max(w, h), math.Sqrt(maxPixels/float64(w*h))) {
-		// The bounds pass the cap, so only what shows has to fit: the largest scale at which its sides and area do.
-		sw, sh := shown.X1-shown.X0, shown.Y1-shown.Y0
-		const around = 2*margin + 2
-		b, c := float64(around*(sw+sh)), float64(maxPixels-around*around)
-		area := 2 * c / (b + math.Sqrt(float64(b*b)+float64(4*float64(sw*sh)*c)))
-		grid = min(grid, (maxSide-around)/max(sw, sh), area, maxGrid/max(w, h))
-		if grid <= min(bounds.ScaleX, bounds.ScaleY) {
-			return bounds, false
-		}
+	if scale <= min(maxSide/max(w, h), math.Sqrt(maxPixels/float64(w*h))) {
+		return bounds
 	}
-	gw, gh := math.Ceil(w*grid), math.Ceil(h*grid)
-	out := Target{X: bounds.X, Y: bounds.Y, ScaleX: gw / w, ScaleY: gh / h}
-	part := func(lo, hi, origin, scale, size float64) (int, int) {
-		first := max(math.Floor((lo-origin)*scale)-margin, 0)
-		last := min(math.Ceil((hi-origin)*scale)+margin, size)
+	// The bounds pass the cap, so only what shows has to fit: the largest scale at which its sides and area do.
+	sw, sh := shown.X1-shown.X0, shown.Y1-shown.Y0
+	// The margins Part adds, with the pixels the edges cut.
+	const around = 2*resampled + 2
+	b, c := float64(around*(sw+sh)), float64(maxPixels-around*around)
+	area := 2 * c / (b + math.Sqrt(float64(b*b)+float64(4*float64(sw*sh)*c)))
+	scale = min(scale, (maxSide-around)/max(sw, sh), area, maxGrid/max(w, h))
+	if scale <= min(bounds.ScaleX, bounds.ScaleY) {
+		return bounds
+	}
+	gw, gh := math.Ceil(w*scale), math.Ceil(h*scale)
+	return Target{Width: int(gw), Height: int(gh), X: bounds.X, Y: bounds.Y, ScaleX: gw / w, ScaleY: gh / h}
+}
+
+// Capped reports whether t is no larger than Bounds allows, so that a context can take a picture of its size.
+func (t Target) Capped() bool {
+	return t.Width <= maxSide && t.Height <= maxSide && t.Width*t.Height <= maxPixels
+}
+
+// resampled is how many pixels beside one a context reads to resample it.
+const resampled = 2
+
+// Pixels returns the transform that maps t's grid, whose pixels count from its corner, where m maps the canvas's points.
+func (t Target) Pixels(m [6]float64) [6]float64 {
+	return [6]float64{m[0] / t.ScaleX, m[1] / t.ScaleX, m[2] / t.ScaleY, m[3] / t.ScaleY,
+		float64(m[0]*t.X) + float64(m[2]*t.Y) + m[4], float64(m[1]*t.X) + float64(m[3]*t.Y) + m[5]}
+}
+
+// Part returns the part of t, a whole grid, that shows in view when a context maps its pixels by m, with those the context resamples the edges from. It holds at least a pixel, the nearest to the view.
+func (t Target) Part(m [6]float64, view Rect) Target {
+	shown, ok := unmap(m, view.Grow(resampled))
+	if !ok {
+		return t
+	}
+	cut := func(lo, hi float64, size int) (int, int) {
+		first := min(max(math.Floor(lo)-resampled, 0), float64(size-1))
+		last := max(min(math.Ceil(hi)+resampled, float64(size)), first+1)
 		return int(first), int(last - first)
 	}
-	out.Left, out.Width = part(shown.X0, shown.X1, out.X, out.ScaleX, gw)
-	out.Top, out.Height = part(shown.Y0, shown.Y1, out.Y, out.ScaleY, gh)
-	return out, false
+	t.Left, t.Width = cut(shown.X0, shown.X1, t.Width)
+	t.Top, t.Height = cut(shown.Y0, shown.Y1, t.Height)
+	return t
 }
 
 // span is a side of the device pixels a side of an op's bounds touches: whole of them from canvas point origin on, of which size from pixel from on show.
@@ -155,6 +190,12 @@ func spanOf(lo, size, s, t, v0, v1 float64) span {
 		corner, skip = last, last-to
 	}
 	return span{(corner - t) / s, last - first, skip, to - from}
+}
+
+// Casting returns r and the pixels whose shadow falls in it, cast x, y away and spread by reach.
+func (r Rect) Casting(x, y, reach float64) Rect {
+	from := Rect{r.X0 - x, r.Y0 - y, r.X1 - x, r.Y1 - y}.Grow(reach)
+	return Rect{min(r.X0, from.X0), min(r.Y0, from.Y0), max(r.X1, from.X1), max(r.Y1, from.Y1)}
 }
 
 // Map returns the device pixels around the canvas points of r under m.
