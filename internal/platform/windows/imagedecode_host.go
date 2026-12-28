@@ -12,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/imageframes"
 	"github.com/nsgo-dev/nsgo/internal/platform/imagedecode"
 	"github.com/nsgo-dev/nsgo/internal/platform/picked"
 	"github.com/nsgo-dev/nsgo/internal/platform/raster"
@@ -142,7 +143,7 @@ func (imageDecodeHost) ReadRaster(ctx context.Context, r raster.Request) (driver
 	}
 	img := &image.RGBA{Pix: pix, Stride: outW * 4, Rect: image.Rect(0, 0, outW, outH)}
 	if turn > 1 {
-		img = picked.Orient(img, turn)
+		img = imageframes.Orient(img, turn)
 	}
 	d.Image = img
 	return d, nil

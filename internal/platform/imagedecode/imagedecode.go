@@ -35,6 +35,7 @@ import (
 	"golang.org/x/image/webp"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/imageframes"
 	"github.com/nsgo-dev/nsgo/internal/platform/svgdecode"
 )
 
@@ -423,12 +424,7 @@ func swapRB(pix []byte) { svgdecode.SwapRB(pix) }
 
 // FrameDelay returns how long a frame of an animation shows, as browsers
 // time them.
-func FrameDelay(d time.Duration) time.Duration {
-	if d <= 10*time.Millisecond {
-		return 100 * time.Millisecond
-	}
-	return d
-}
+func FrameDelay(d time.Duration) time.Duration { return imageframes.FrameDelay(d) }
 
 // AnimationOutputSize returns the frame dimensions (outW, outH) that fit
 // keep frames within MaxAnimationBytes while preserving aspect ratio.

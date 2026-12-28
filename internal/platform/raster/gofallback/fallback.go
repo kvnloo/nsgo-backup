@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/imageframes"
 	"github.com/nsgo-dev/nsgo/internal/platform/imagedecode"
 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
 	"github.com/nsgo-dev/nsgo/internal/platform/picked"
@@ -80,7 +81,7 @@ func Read(ctx context.Context, r raster.Request, nativeErr error) (driver.Decode
 	}
 	d.Image = &image.RGBA{Pix: img.Frames[0].Pix, Stride: 4 * img.Width, Rect: image.Rect(0, 0, img.Width, img.Height)}
 	if turn > 1 {
-		d.Image = picked.Orient(d.Image, turn)
+		d.Image = imageframes.Orient(d.Image, turn)
 	}
 	return d, nil
 }
