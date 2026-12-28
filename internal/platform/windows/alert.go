@@ -53,7 +53,7 @@ type shownAlert struct {
 	hover, pressed, focus int // a button's index, -1 for none
 	cancel                int // the cancel action's index, -1 for none
 	cancelable            bool
-	uia                   []*uiaElement // the parts' UI Automation providers, made on demand (uiaalert.go)
+	uia                   []*uiaElement // the parts' UI Automation providers, made on demand (uiadialog.go)
 }
 
 // showAlert shows the first queued alert unless one is showing.
@@ -102,7 +102,7 @@ func (w *window) showAlert() {
 		w.showAlertWindow(s)
 	}
 	w.redrawAll()
-	w.alertAccessShown()
+	w.dialogAccessShown(s)
 }
 
 // showAlertWindow shows a hidden root window as the window of an alert the app asked from its own scope, which has no window to show it over, as macOS runs such an alert app-modal: sized to the alert's card and in front.
@@ -127,7 +127,7 @@ func (w *window) answerAlert(index int) {
 		releaseAll(&s.buttonLayouts[i])
 	}
 	w.alert, w.alerting = nil, false
-	w.alertAccessClosed(s)
+	w.dialogAccessClosed(s)
 	w.dispatchModalEvent(driver.Event{Kind: driver.EventAlert, Count: s.config.ID, Index: index})
 	if !w.modalAlive() {
 		w.alertRestore = nil
@@ -139,7 +139,7 @@ func (w *window) answerAlert(index int) {
 	if in != nil && !in.v.deleted && in != w.focusedField() {
 		w.setFocus(in)
 	} else if w.alert == nil {
-		w.alertFocusReturned()
+		w.dialogFocusReturned()
 	}
 	w.redrawAll()
 	if len(w.alerts) > 0 {
@@ -424,7 +424,7 @@ func (w *window) alertKey(vk uintptr) bool {
 		}
 	}
 	if s.focus != was {
-		w.alertFocusChanged()
+		w.dialogFocusChanged(s)
 	}
 	w.redrawAll()
 	return true
