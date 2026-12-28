@@ -134,11 +134,8 @@ func (w *window) listSelection() {
 		}
 		if v.kind == driver.KindText {
 			if l, ok := v.text.(driver.TextHitTester); ok && v.viewProps().Selectable != driver.SelectableOff {
-				b, _ := w.surfaceBounds(v)
-				box := v.content
-				box.Origin.X += b.Origin.X
-				box.Origin.Y += b.Origin.Y
-				sl.Texts = append(sl.Texts, textselect.Text{ID: v.id, Content: v.plain, Spans: v.spans, Box: box, Layout: l, Continues: v.viewProps().ContinuesText})
+				box, matrix := textselect.Place(v.content.Size, v.contentMatrix())
+				sl.Texts = append(sl.Texts, textselect.Text{ID: v.id, Content: v.plain, Spans: v.spans, Box: box, Matrix: matrix, Layout: l, Continues: v.viewProps().ContinuesText})
 			}
 			return
 		}

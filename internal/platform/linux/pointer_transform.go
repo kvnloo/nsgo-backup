@@ -24,3 +24,20 @@ func (v *view) surfacePoint(p driver.Point) driver.Point {
 	}
 	return v.local(p)
 }
+
+// contentMatrix maps a point in v's content box into the surface, as it is
+// drawn: its content inset, its own and its ancestors' transforms and
+// frames, and the scroll offsets and zoom of the views around it.
+func (v *view) contentMatrix() driver.Matrix3D {
+	m := driver.Translate3D(float64(v.content.Origin.X), float64(v.content.Origin.Y), 0)
+	for cur := v; cur != nil; cur = cur.parent {
+		m = cur.placement(0, 0).Mul(m)
+		if p := cur.parent; p != nil {
+			if z := p.zoomScale(); z != 1 {
+				m = driver.Matrix3D{z, 0, 0, 0, 0, z, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}.Mul(m)
+			}
+			m = driver.Translate3D(-float64(p.offset.X), -float64(p.offset.Y), 0).Mul(m)
+		}
+	}
+	return m
+}

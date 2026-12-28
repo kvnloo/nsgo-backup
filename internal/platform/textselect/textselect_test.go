@@ -193,6 +193,41 @@ func TestLinkMultiClickAndShiftExtendTakePress(t *testing.T) {
 	}
 }
 
+// TestTransformedTextSelectsTheWordDrawnUnderThePointer holds a text drawn
+// through a scale and translation to selecting and dragging in the surface
+// coordinates it is drawn in, not its layout box.
+func TestTransformedTextSelectsTheWordDrawnUnderThePointer(t *testing.T) {
+	const content = "alpha beta"
+	scale := driver.Matrix3D{3, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	box, matrix := Place(driver.Size{Width: 100, Height: 20}, driver.Translate3D(100, 40, 0).Mul(scale))
+	if want := (driver.Bounds{Origin: driver.Point{X: 100, Y: 40}, Size: driver.Size{Width: 300, Height: 60}}); box != want {
+		t.Fatalf("Place box = %+v, want %+v", box, want)
+	}
+	layout := monospace(len(content))
+	s := &Selection{Area: 1, Texts: []Text{{ID: 2, Content: content, Box: box, Matrix: matrix, Layout: layout}}}
+
+	// "beta" is content x 60..100, drawn at surface x 280..400, y 40..100.
+	s.Press(driver.Point{X: 310, Y: 70}, 2, false, false)
+	if got := s.Model.Text(s); got != "beta" {
+		t.Fatalf("double-click selected %q, want beta", got)
+	}
+	s.Release()
+
+	// Dragging across the drawn text selects it in order.
+	s.Press(driver.Point{X: 100, Y: 70}, 1, false, false)
+	s.Drag(driver.Point{X: 400, Y: 70})
+	if got := s.Model.Text(s); got != content {
+		t.Fatalf("drag selected %q, want %q", got, content)
+	}
+	s.Release()
+
+	// The transformed word box is reported relative to the drawn frame.
+	rects := s.RangeRects(0, 0, 5, nil)
+	if want := []driver.Bounds{{Origin: driver.Point{}, Size: driver.Size{Width: 150, Height: 60}}}; len(rects) != 1 || rects[0] != want[0] {
+		t.Fatalf("RangeRects = %+v, want %+v", rects, want)
+	}
+}
+
 func TestSelectionContinuesJoinsWrappedPartsAndKeepsTrailingSpace(t *testing.T) {
 	// monospace is 10pt per UTF-16 unit: "time zone " is 10 units, box 90pt wide (9 units) leaving the trailing space hanging.
 	s := &Selection{

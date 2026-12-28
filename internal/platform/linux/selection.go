@@ -140,11 +140,8 @@ func (w *window) listSelection() {
 		}
 		if v.kind == driver.KindText {
 			if l, ok := v.text.(*textLayout); ok && l != nil && v.viewProps().Selectable != driver.SelectableOff {
-				b, _ := w.surfaceBounds(v)
-				box := v.content
-				box.Origin.X += b.Origin.X
-				box.Origin.Y += b.Origin.Y
-				sl.Texts = append(sl.Texts, textselect.Text{ID: v.id, Content: v.plain, Spans: v.spans, Box: box, Layout: l, Continues: v.viewProps().ContinuesText})
+				box, matrix := textselect.Place(v.content.Size, v.contentMatrix())
+				sl.Texts = append(sl.Texts, textselect.Text{ID: v.id, Content: v.plain, Spans: v.spans, Box: box, Matrix: matrix, Layout: l, Continues: v.viewProps().ContinuesText})
 			}
 			return
 		}
@@ -371,13 +368,7 @@ func (w *window) touchSelectionHandles() (start, end driver.Bounds, ok bool) {
 		if t.Layout == nil {
 			return driver.Bounds{}, false
 		}
-		c, ok := t.Layout.CaretRect(driver.Caret{Offset: pos.Offset})
-		if !ok {
-			return driver.Bounds{}, false
-		}
-		c.Origin.X += t.Box.Origin.X
-		c.Origin.Y += t.Box.Origin.Y
-		return c, true
+		return t.CaretBounds(driver.Caret{Offset: pos.Offset})
 	}
 	var okS, okE bool
 	start, okS = caretAt(sPos)

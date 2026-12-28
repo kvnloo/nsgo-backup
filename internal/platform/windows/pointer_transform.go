@@ -43,6 +43,24 @@ func (v *view) surfacePoint(p driver.Point) driver.Point {
 	return v.local(p)
 }
 
+// contentMatrix maps a point in v's content box into the surface, as it is
+// drawn: its content inset, its own and its ancestors' transforms and
+// frames, and the scroll offsets and zoom of the views around it.
+func (v *view) contentMatrix() driver.Matrix3D {
+	m := driver.Translate3D(float64(v.content.Origin.X), float64(v.content.Origin.Y), 0)
+	for cur := v; cur != nil; cur = cur.parent {
+		f := frameOf(cur)
+		m = driver.Translate3D(float64(f.Origin.X), float64(f.Origin.Y), 0).Mul(cur.pointerMatrix()).Mul(m)
+		if p := cur.parent; p != nil {
+			if z := p.zoomScale(); z != 1 {
+				m = driver.Matrix3D{z, 0, 0, 0, 0, z, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}.Mul(m)
+			}
+			m = driver.Translate3D(-float64(p.offset.X), -float64(p.offset.Y), 0).Mul(m)
+		}
+	}
+	return m
+}
+
 // placed returns the box of the surface that box b of v's viewport shows in, through v's transforms and those, the scrolling and the zoom of the views around it, and the part of it that they and the window leave in sight. Both are empty when v shows nowhere, as edge-on in 3D.
 func (v *view) placed(b driver.Bounds) (box, visible driver.Bounds) {
 	corners := func(b driver.Bounds) [4]driver.Point {

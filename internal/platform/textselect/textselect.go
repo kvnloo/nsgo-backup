@@ -12,15 +12,84 @@ import (
 )
 
 // Text is one text of an area: its node, its content as ItemText gave it,
-// its content box in the coordinates the selection is driven in, and its
-// layout.
+// its content box as drawn in the coordinates the selection is driven in,
+// how its content draws into that box, and its layout.
 type Text struct {
-	ID        driver.NodeID
-	Content   string
-	Spans     []driver.TextSpan
-	Box       driver.Bounds
+	ID      driver.NodeID
+	Content string
+	Spans   []driver.TextSpan
+	// Box is the content box as drawn in the surface: the bounds of the
+	// text's content through Matrix.
+	Box driver.Bounds
+	// Matrix maps the text's content coordinates (its layout's, from the
+	// content box's top left) into Box, as drawn: its transform, its
+	// ancestors' transforms and scroll zoom. The zero value is identity.
+	Matrix    driver.Matrix3D
 	Layout    driver.TextHitTester
 	Continues bool
+}
+
+// Place maps a content box of size drawn through m, from content
+// coordinates into the surface, to the box it occupies in the surface and
+// the matrix mapping its content coordinates into that box, relative to
+// its origin.
+func Place(size driver.Size, m driver.Matrix3D) (box driver.Bounds, relative driver.Matrix3D) {
+	box = mapBounds(m, driver.Bounds{Size: size})
+	relative = driver.Translate3D(-float64(box.Origin.X), -float64(box.Origin.Y), 0).Mul(m)
+	return box, relative
+}
+
+// mapBounds returns the bounds in the surface of a box b mapped through m.
+func mapBounds(m driver.Matrix3D, b driver.Bounds) driver.Bounds {
+	if m == driver.Identity3D {
+		return b
+	}
+	x0, y0 := b.Origin.X, b.Origin.Y
+	x1, y1 := x0+b.Size.Width, y0+b.Size.Height
+	corners := [4]driver.Point{{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}}
+	for i, c := range corners {
+		x, y := m.Apply(float64(c.X), float64(c.Y))
+		corners[i] = driver.Point{X: driver.Points(x), Y: driver.Points(y)}
+	}
+	minX, maxX := corners[0].X, corners[0].X
+	minY, maxY := corners[0].Y, corners[0].Y
+	for _, c := range corners[1:] {
+		minX, maxX = min(minX, c.X), max(maxX, c.X)
+		minY, maxY = min(minY, c.Y), max(maxY, c.Y)
+	}
+	return driver.Bounds{Origin: driver.Point{X: minX, Y: minY}, Size: driver.Size{Width: maxX - minX, Height: maxY - minY}}
+}
+
+// matrix returns t's mapping of its content coordinates into Box.
+func (t Text) matrix() driver.Matrix3D {
+	if t.Matrix == (driver.Matrix3D{}) {
+		return driver.Identity3D
+	}
+	return t.Matrix
+}
+
+// Local maps a surface point into the text's content coordinates, and false
+// when the text's transform cannot be undone there.
+func (t Text) Local(p driver.Point) (driver.Point, bool) {
+	return t.matrix().Unproject(driver.Point{X: p.X - t.Box.Origin.X, Y: p.Y - t.Box.Origin.Y})
+}
+
+// Rect returns the surface bounds of a box b in the text's content
+// coordinates, as drawn.
+func (t Text) Rect(b driver.Bounds) driver.Bounds {
+	box := mapBounds(t.matrix(), b)
+	box.Origin.X += t.Box.Origin.X
+	box.Origin.Y += t.Box.Origin.Y
+	return box
+}
+
+// CaretBounds returns the surface bounds of the caret at c, as drawn.
+func (t Text) CaretBounds(c driver.Caret) (driver.Bounds, bool) {
+	b, ok := t.Layout.CaretRect(c)
+	if !ok {
+		return driver.Bounds{}, false
+	}
+	return t.Rect(b), true
 }
 
 // Selection is the selection of one area: the model over the area's
@@ -138,7 +207,11 @@ func (s *Selection) Key(i int) uint64 { return uint64(s.Texts[i].ID) }
 // OffsetAt implements driver.SelectionTexts.
 func (s *Selection) OffsetAt(i int, p driver.Point) int {
 	t := s.Texts[i]
-	return t.Layout.HitTest(driver.Point{X: p.X - t.Box.Origin.X, Y: p.Y - t.Box.Origin.Y}).Offset
+	local, ok := t.Local(p)
+	if !ok {
+		return 0
+	}
+	return t.Layout.HitTest(local).Offset
 }
 
 // WordRange implements driver.WordBreaker with ICU.
@@ -153,7 +226,16 @@ func (*Selection) NextWord(text string, offset int, dir int) int {
 
 // RangeRects implements driver.SelectionCharacters.
 func (s *Selection) RangeRects(i, start, end int, out []driver.Bounds) []driver.Bounds {
-	return s.Texts[i].Layout.RangeRects(start, end, out)
+	t := s.Texts[i]
+	n := len(out)
+	out = t.Layout.RangeRects(start, end, out)
+	for k := n; k < len(out); k++ {
+		b := t.Rect(out[k])
+		b.Origin.X -= t.Box.Origin.X
+		b.Origin.Y -= t.Box.Origin.Y
+		out[k] = b
+	}
+	return out
 }
 
 // Ranges returns what each text, by its ID, has selected.

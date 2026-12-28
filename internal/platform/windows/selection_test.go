@@ -45,3 +45,32 @@ func TestTouchResponderBlocksSelection(t *testing.T) {
 		t.Fatal("selectable text outside a touch responder does not select")
 	}
 }
+
+// TestButtonInSelectionAreaPassesPressToSelection holds a pressable button
+// inside a selection area to reaching the area and the button's press, so a
+// drag past the slop selects the text beside it as on macOS.
+func TestButtonInSelectionAreaPassesPressToSelection(t *testing.T) {
+	visible := &driver.ViewStyle{Opacity: 1}
+	area := &view{
+		id: 1, kind: driver.KindView,
+		frame: driver.Bounds{Size: driver.Size{Width: 400, Height: 200}},
+		style: visible, props: &driver.ViewProps{SelectionArea: true},
+	}
+	button := &view{
+		id: 2, kind: driver.KindView, parent: area,
+		frame: driver.Bounds{Size: driver.Size{Width: 100, Height: 40}},
+		style: visible, events: driver.EventMask(1) << driver.EventPress,
+	}
+	text := &view{
+		id: 3, kind: driver.KindText, parent: area,
+		frame: driver.Bounds{Origin: driver.Point{X: 120}, Size: driver.Size{Width: 200, Height: 20}},
+		style: visible, props: &driver.ViewProps{Selectable: driver.SelectableOn},
+	}
+	area.children = []*view{button, text}
+	w := &window{root: 1, views: []*view{nil, area, button, text}}
+
+	got, onPress := w.areaAt(driver.Point{X: 20, Y: 20})
+	if got != area || !onPress {
+		t.Fatalf("areaAt over button = %v, %v; want area %v pressing", got, onPress, area)
+	}
+}
