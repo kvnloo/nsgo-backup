@@ -80,11 +80,12 @@ type Option func(*options)
 type options struct {
 	// platform is what the backend takes.
 	platform backend.Options
-	// What NewView takes besides: the data directory, the error handler
-	// and the host channel.
-	dataDir string
-	onError func(error)
-	host    *core.Host
+	// What NewView takes besides: the data directory, the error and stop
+	// handlers, and the host channel.
+	dataDir   string
+	onError   func(error)
+	onStopped func(error)
+	host      *core.Host
 }
 
 // Appearance starts the app in appearance whatever the system's, its
