@@ -474,9 +474,9 @@ func (s *surface) orderPanelFront() {
 	s.queuePanelRepick()
 }
 
-// watchOutsideClicks hides a HideOnBlur panel on a click into another app until it hides. Showing it leaves the app in front as it was, so a click back into that app, such as its window or Finder's desktop, changes no app in front and the panel never resigns key (#2946). A global monitor needs no Accessibility permission and never hears the app's own clicks, such as one on the tray icon that hides the panel itself.
+// watchOutsideClicks hides a HideOnBlur panel on a click into another app until it hides. Showing it leaves the app in front as it was, so a click back into that app, such as its window or Finder's desktop, changes no app in front and the panel never resigns key (#2946). A global monitor needs no Accessibility permission and never hears the app's own clicks, such as one on the tray icon that hides the panel itself. A test's panel stays: the clicks are the user's, and the test blurs it with BlurWindow.
 func (s *surface) watchOutsideClicks() {
-	if s.outsideClicks != 0 {
+	if s.outsideClicks != 0 || testInputFilter != nil {
 		return
 	}
 	const leftDown, rightDown, otherDown = 1 << 1, 1 << 3, 1 << 25
