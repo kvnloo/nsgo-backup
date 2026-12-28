@@ -22,6 +22,7 @@ const (
 const (
 	tdUndo          = 22 // ITextDocument::Undo
 	tdRange         = 24 // ITextDocument::Range
+	trSetText       = 8  // ITextRange::SetText
 	trGetFont       = 18 // ITextRange::GetFont
 	tfSetLanguageID = 35 // ITextFont::SetLanguageID
 
@@ -215,6 +216,7 @@ const (
 	emSetParaFormat   uint32 = wmUser + 71
 	emRequestResize   uint32 = wmUser + 65
 	emSetZoom         uint32 = wmUser + 225
+	emSetOLECallback  uint32 = wmUser + 70
 	emRedo            uint32 = wmUser + 84
 	emCanRedo         uint32 = wmUser + 85
 	emStopGroupTyping uint32 = wmUser + 88
@@ -263,6 +265,7 @@ const (
 
 	// Language options (EM_SETLANGOPTIONS / IMF_*).
 	imfAutoFont          uint32 = 0x0002
+	imfUIFonts           uint32 = 0x0020
 	imfIMECancelComplete uint32 = 0x0004
 	imfSpellChecking     uint32 = 0x0800
 	imfIMEUIIntegration  uint32 = 0x2000
@@ -484,25 +487,24 @@ func richEditSingleLineYOffset(boxHeight, lineHeight float32) float32 {
 }
 
 // richEditYOffset returns the vertical offset in DIPs applied when drawing and
-// hit-testing RichEdit so its first line's baseline matches core.Text
-// (multiline) or the centered DirectWrite line box (single-line). RichEdit's
-// exact line spacing (rule 4) places glyphs at the top of the line without
-// half-leading, and some font families also get a positive top inset (line0Top)
-// on line 0 inside msftedit.dll (#3261).
+// hit-testing a RichEdit in plain text mode. A single line is centered in its
+// box as DirectWrite centers it, with half of what lineHeight leaves of the
+// font's height above it. Some font families get a positive top inset
+// (line0Top) on line 0 inside msftedit.dll, which it cancels (#3261).
 func richEditYOffset(multiline bool, boxHeight, lineHeight, fontHeight, line0Top float32) float32 {
-	var halfLeading float32
-	if lineHeight > 0 && fontHeight > 0 {
-		halfLeading = (lineHeight - fontHeight) / 2
+	if multiline {
+		return -line0Top
 	}
-	var center float32
-	if !multiline {
-		lh := lineHeight
-		if lh <= 0 {
-			lh = fontHeight
-		}
-		center = richEditSingleLineYOffset(boxHeight, lh)
+	if lineHeight <= 0 {
+		return richEditSingleLineYOffset(boxHeight, fontHeight) - line0Top
 	}
-	return center + halfLeading - line0Top
+	return richEditSingleLineYOffset(boxHeight, lineHeight) + (lineHeight-fontHeight)/2 - line0Top
+}
+
+// richTextYOffset returns the offset for an editor in rich text mode, whose lines are lineHeight tall with everything the font leaves of it above the glyphs, where a Text has half of it. RichEdit rounds the font's descent up to a pixel.
+func richTextYOffset(lineHeight, fontHeight, descent, scale, line0Top float32) float32 {
+	rounded := float32(math.Ceil(float64(descent*scale))) / scale
+	return (fontHeight-lineHeight)/2 + rounded - descent - line0Top
 }
 
 // richEditClientHeight returns the virtual client height in DIPs needed so
@@ -513,6 +515,16 @@ func richEditClientHeight(boxHeight, yOffset float32) float32 {
 		return boxHeight - yOffset
 	}
 	return boxHeight
+}
+
+// richEditRich reports whether cfg's editor is in rich text mode, the only one in which RichEdit lays lines out at a LineHeight. Its text stays plain all the same: NSGo pastes, copies and handles the formatting shortcuts itself, plainTextCallback has drags carry text alone, and readsAsRTF finds text that RichEdit would take for RTF.
+func richEditRich(cfg driver.InputConfig) bool {
+	return cfg.Multiline && cfg.Style.LineHeight > 0
+}
+
+// readsAsRTF reports whether RichEdit in rich text mode would read text as RTF.
+func readsAsRTF(text string) bool {
+	return strings.HasPrefix(text, `{\rtf`) || strings.HasPrefix(text, `{\urtf`)
 }
 
 // richEditMasked reports whether cfg masks text with password bullets. Multiline fields ignore Masked, matching the other NSGo backends.
@@ -527,10 +539,13 @@ func richEditEditable(cfg driver.InputConfig) bool {
 
 // richEditPropertyBits computes the ITextHost::TxGetPropertyBits value for cfg.
 func richEditPropertyBits(cfg driver.InputConfig) uint32 {
-	// Plain-text mode (TXTBIT_RICHTEXT omitted) keeps editing plain text while enabling Direct2D/DirectWrite rendering, selection hiding when inactive, and saving the selection across focus transitions.
+	// Plain text mode (TXTBIT_RICHTEXT omitted), or rich text mode kept to plain text (richEditRich), keeps editing plain text while enabling Direct2D/DirectWrite rendering, selection hiding when inactive, and saving the selection across focus transitions.
 	bits := txtBitD2DDWrite | txtBitHideSelection | txtBitSaveSelection
 	if cfg.Multiline {
 		bits |= txtBitMultiline | txtBitWordWrap
+	}
+	if richEditRich(cfg) {
+		bits |= txtBitRichText
 	}
 	if !richEditEditable(cfg) {
 		bits |= txtBitReadOnly
@@ -573,6 +588,9 @@ func richEditEditStyleEx(cfg driver.InputConfig) (style, mask uint32) {
 // richEditLangOptions returns the EM_SETLANGOPTIONS flags for cfg. Spell checking (IMF_SPELLCHECKING) is enabled on editable, unmasked fields unless NoAutoCorrect or HideCaret is set.
 func richEditLangOptions(cfg driver.InputConfig) uint32 {
 	opts := imfAutoFont | imfIMECancelComplete | imfIMEUIIntegration
+	if richEditRich(cfg) {
+		opts |= imfUIFonts // the fallback fonts of plain text mode
+	}
 	if richEditEditable(cfg) && !richEditMasked(cfg) && !cfg.NoAutoCorrect && !cfg.HideCaret {
 		opts |= imfSpellChecking
 	}

@@ -15,8 +15,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// fieldPicture draws in at world into a picture of 320 by 240 points, cut to clip. The painter knows of the clip unless hidden, which has the editor draw all of its lines.
-func fieldPicture(t *testing.T, w *window, in *textInput, world matrix, clip rectF, hidden bool) (pix []byte, took time.Duration) {
+// drawnPicture returns the pixels of what draw draws into a picture of 320 by 240 points, white at first.
+func drawnPicture(t *testing.T, w *window, draw func(p *painter)) (pix []byte) {
 	t.Helper()
 	g, err := devices()
 	if err != nil {
@@ -38,22 +38,31 @@ func fieldPicture(t *testing.T, w *window, in *textInput, world matrix, clip rec
 	p.setTransform(identity)
 	white := colorF{1, 1, 1, 1}
 	g.dc.call(rtClear, uintptr(unsafe.Pointer(&white)))
-	p.pushClipRect(clip)
-	pushed := p.pushed
-	if hidden {
-		p.pushed = nil
-	}
-	p.setTransform(world)
-	start := time.Now()
-	in.draw(p, world)
-	took = time.Since(start)
-	p.pushed = pushed
+	draw(p)
 	p.release()
 	if hr := g.dc.call(rtEndDraw, 0, 0); failed(hr) {
 		t.Fatal(hresultError("EndDraw", hr))
 	}
 	g.dc.call(dcSetTarget, 0)
-	return bitmapPixels(g.dc, target, pw, ph, scale), took
+	return bitmapPixels(g.dc, target, pw, ph, scale)
+}
+
+// fieldPicture draws in at world into a drawnPicture, cut to clip. The painter knows of the clip unless hidden, which has the editor draw all of its lines.
+func fieldPicture(t *testing.T, w *window, in *textInput, world matrix, clip rectF, hidden bool) (pix []byte, took time.Duration) {
+	t.Helper()
+	pix = drawnPicture(t, w, func(p *painter) {
+		p.pushClipRect(clip)
+		pushed := p.pushed
+		if hidden {
+			p.pushed = nil
+		}
+		p.setTransform(world)
+		start := time.Now()
+		in.draw(p, world)
+		took = time.Since(start)
+		p.pushed = pushed
+	})
+	return pix, took
 }
 
 // drawnField starts a window with a multiline input of text, height points tall or as tall as its text, and calls fn with it on the window's thread.

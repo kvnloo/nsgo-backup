@@ -272,6 +272,16 @@ func TestRichEditFormatsAndRTL(t *testing.T) {
 			longCF.mask, longCF.lcid, longCF.charSet)
 	}
 
+	// Only a multiline input with a LineHeight is in rich text mode, with plain text mode's fallback fonts.
+	plain := cfg
+	plain.Style.LineHeight = 0
+	if richEditPropertyBits(cfg)&txtBitRichText == 0 || richEditLangOptions(cfg)&imfUIFonts == 0 {
+		t.Error("a multiline input with a LineHeight is in plain text mode")
+	}
+	if richEditPropertyBits(plain)&txtBitRichText != 0 || richEditLangOptions(plain)&imfUIFonts != 0 {
+		t.Error("a multiline input without a LineHeight is in rich text mode")
+	}
+
 	pf := buildParaFormat2(cfg)
 	if pf.cbSize != 188 {
 		t.Fatalf("pf.cbSize = %d, want 188", pf.cbSize)
@@ -331,12 +341,16 @@ func TestRichEditTextNormalizationAndUnits(t *testing.T) {
 }
 
 func TestRichEditYOffsetAndClientHeight(t *testing.T) {
-	// Multiline with explicit LineHeight adds half-leading and cancels any per-font line0Top inset (#3261).
-	if got := richEditYOffset(true, 64, 23.68, 21.28, 0); got < 1.19 || got > 1.21 {
-		t.Errorf("multiline Segoe UI yOffset = %v, want ~1.20", got)
+	// Multiline without a LineHeight only cancels a per-font line0Top inset (#3261).
+	if got := richEditYOffset(true, 64, 0, 19.34, 16); got != -16 {
+		t.Errorf("multiline Sarasa yOffset = %v, want -16", got)
 	}
-	if got := richEditYOffset(true, 64, 23.68, 19.34, 16); got < -13.84 || got > -13.82 {
-		t.Errorf("multiline Sarasa yOffset = %v, want ~-13.83", got)
+	// With one, the editor is in rich text mode, which leaves all of the leading above the glyphs and rounds the descent up (#6810).
+	if got := richTextYOffset(40, 21.28, 4.02, 1, 0); got < -8.39 || got > -8.37 {
+		t.Errorf("rich text Segoe UI yOffset = %v, want ~-8.38", got)
+	}
+	if got := richTextYOffset(40, 21.28, 4.02, 2, 16); got < -24.89 || got > -24.87 {
+		t.Errorf("rich text yOffset at 200 %% with an inset = %v, want ~-24.88", got)
 	}
 	// Single-line centers the line box, adds half-leading, and cancels line0Top.
 	if got := richEditYOffset(false, 32, 20, 17.29, 0); got < 7.35 || got > 7.36 {

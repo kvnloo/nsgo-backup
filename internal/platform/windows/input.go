@@ -264,6 +264,20 @@ func (in *textInput) ensureRichEdit() *richEditHost {
 	return re
 }
 
+// replaceRichEdit makes another RichEdit for the field, with its text, selection and focus but no undo steps, as one keeps the text mode it was made in.
+func (in *textInput) replaceRichEdit() {
+	if in.isComposing() {
+		in.w.notifyComposition(cpsComplete)
+		in.re.terminateTSFComposition()
+		in.applyTSFComposition(true)
+	}
+	in.syncFromRichEdit()
+	in.reportRichEditText()
+	in.re.close()
+	in.re, in.reTried = nil, false
+	in.ensureRichEdit()
+}
+
 // syncFromRichEdit mirrors RichEdit's authoritative text, selection, and multiline scroll metrics into in.model so UIA, speech, menus, and tests observe consistent state.
 func (in *textInput) syncFromRichEdit() (textChanged, selChanged bool) {
 	if in == nil || in.re == nil {
@@ -2101,7 +2115,9 @@ func (in *textInput) configure(c *driver.InputConfig) {
 	in.config = *c
 	in.fs.Config = *c
 	in.setSize(float32(c.Content.Size.Width), float32(c.Content.Size.Height))
-	if re := in.ensureRichEdit(); re != nil {
+	if in.re != nil && in.re.rich != richEditRich(*c) {
+		in.replaceRichEdit()
+	} else if re := in.ensureRichEdit(); re != nil {
 		re.configure(old, *c)
 	}
 	if in.focused {

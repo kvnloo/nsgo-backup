@@ -118,12 +118,14 @@ type richEditHost struct {
 	unk *comObject // IUnknown returned by CreateTextServices
 	ts2 *comObject // ITextServices2 queried from unk
 
-	cf   charFormat2W
-	pf   paraFormat2
-	lcid uint32
+	cf    charFormat2W
+	pf    paraFormat2
+	rich  bool // whether the editor is in rich text mode (richEditRich), which it keeps
+	plain plainTextCallback
+	lcid  uint32
 
 	width, height float32 // content box size in DIPs
-	yOffset       float32 // vertical alignment offset in DIPs (centering + half-leading - line0Top)
+	yOffset       float32 // vertical alignment offset in DIPs (richEditYOffset)
 	line0Top      float32 // unscrolled top of line 0 reported by RichEdit's EM_POSFROMCHAR(0), in DIPs
 	line0TopValid bool
 	clientBottom  int32 // last reported clientRect().Bottom in physical pixels
@@ -241,6 +243,9 @@ func newRichEditHost(in *textInput) *richEditHost {
 	}
 	h := makeRichEditHost(&richEditHost{in: in})
 	if h != nil {
+		if h.rich {
+			h.keepPlain()
+		}
 		h.activate()
 	}
 	return h
@@ -261,6 +266,7 @@ func (h *richEditHost) activate() {
 func makeRichEditHost(h *richEditHost) *richEditHost {
 	in := h.in
 	h.vtbl = &richEditHostVtbl
+	h.rich = richEditRich(in.config)
 	h.width, h.height = richEditLayoutWidth(in.config, in.width), max(in.height, 1)
 	h.lcid = localeToLCID(in.config.Style.Font.Language)
 	h.cf = buildCharFormat2W(in.config, fontName(in.config.Style.Font.Family), h.lcid)
@@ -390,8 +396,10 @@ func (h *richEditHost) computeYOffset() float32 {
 	if fontH <= 0 {
 		fontH = size * 1.25
 	}
-	line0Top := h.measureLine0Top()
-	return richEditYOffset(h.in.multiline(), h.height, float32(s.LineHeight), fontH, line0Top)
+	if h.rich {
+		return richTextYOffset(float32(s.LineHeight), fontH, m.descent*size, float32(h.scale()), h.measureLine0Top())
+	}
+	return richEditYOffset(h.in.multiline(), h.height, float32(s.LineHeight), fontH, h.measureLine0Top())
 }
 
 func (h *richEditHost) syncYOffset(forceNotify bool) {
@@ -560,7 +568,7 @@ func (h *richEditHost) applyAllConfig(initial bool) {
 	mask := txtBitMultiline | txtBitReadOnly | txtBitUsePassword |
 		txtBitHideSelection | txtBitSaveSelection | txtBitAutoWordSel | txtBitWordWrap |
 		txtBitAllowBeep | txtBitD2DDWrite
-	// Set plain-text mode before seeding the editor. Notifying RichEdit about
+	// Set the text mode before seeding the editor. Notifying RichEdit about
 	// its text mode again after it has text can reject the entire update,
 	// including changes to read-only state.
 	if initial {
@@ -582,7 +590,7 @@ func (h *richEditHost) applyAllConfig(initial bool) {
 		h.sendMessage(emSetCharFormat, scfDefault|scfNoKBUpdate, uintptr(unsafe.Pointer(&h.cf)))
 	})
 	h.applyLCID(lcid)
-	h.sendMessage(emSetParaFormat, 0, uintptr(unsafe.Pointer(&h.pf)))
+	h.withoutUndo(func() { h.sendMessage(emSetParaFormat, 0, uintptr(unsafe.Pointer(&h.pf))) })
 	h.sendMessage(emSetEventMask, 0, uintptr(enmChange|enmSelChange|enmScroll|enmRequestResize))
 	h.ts2.call(tsOnTxPropertyBitsChange, uintptr(txtBitCharFormatChange|txtBitParaFormatChange|txtBitScrollBarChange|txtBitMaxLengthChange|txtBitBackStyleChange),
 		uintptr(txtBitCharFormatChange|txtBitParaFormatChange|txtBitScrollBarChange|txtBitMaxLengthChange|txtBitBackStyleChange))
@@ -684,6 +692,9 @@ func (h *richEditHost) getText() string {
 		return ""
 	}
 	units := unsafe.Slice(bstr, int(n))
+	if h.rich && units[n-1] == '\r' {
+		units = units[:n-1] // the last paragraph's own mark
+	}
 	return richEditToNSGoText(string(utf16.Decode(units)))
 }
 
@@ -696,8 +707,18 @@ func (h *richEditHost) setText(text string) {
 	defer func() { h.suppressNotify-- }()
 
 	st := setTextEx{flags: stDefault | stUnicode, codepage: cpUnicode}
-	w := wide(nsgoToRichEditText(text))
-	h.sendMessage(emSetTextEx, uintptr(unsafe.Pointer(&st)), uintptr(unsafe.Pointer(w)))
+	set := nsgoToRichEditText(text)
+	rest := ""
+	if h.rich && readsAsRTF(set) {
+		set, rest = set[:1], set[1:] // no longer RTF in either part
+	}
+	h.sendMessage(emSetTextEx, uintptr(unsafe.Pointer(&st)), uintptr(unsafe.Pointer(wide(set))))
+	if rest != "" {
+		h.setSel(1, 1)
+		st.flags = stSelection | stUnicode
+		h.sendMessage(emSetTextEx, uintptr(unsafe.Pointer(&st)), uintptr(unsafe.Pointer(wide(rest))))
+		h.setSel(0, 0)
+	}
 	h.zoomed = 0 // which the message resets
 	h.syncZoom()
 	h.sendMessage(emEmptyUndoBuffer, 0, 0)
@@ -736,8 +757,37 @@ func (h *richEditHost) replaceSel(text string, canUndo bool) {
 	if canUndo {
 		undoFlag = 1
 	}
+	if h.rich && readsAsRTF(text) && h.replaceSelLiterally(text) {
+		return
+	}
 	w := wide(nsgoToRichEditText(text))
 	h.sendMessage(emReplaceSel, undoFlag, uintptr(unsafe.Pointer(w)))
+}
+
+// replaceSelLiterally replaces the selection with text that EM_REPLACESEL would read as RTF, through TOM, which does not, and reports whether it could.
+func (h *richEditHost) replaceSelLiterally(text string) bool {
+	doc := h.ts2.query(&iidTextDocument)
+	if doc == nil {
+		return false
+	}
+	defer doc.release()
+	start, end := h.getSel()
+	var rng *comObject
+	if failed(doc.call(tdRange, uintptr(int32(start)), uintptr(int32(end)), uintptr(unsafe.Pointer(&rng)))) || rng == nil {
+		return false
+	}
+	defer rng.release()
+	bstr, _, _ := sysAllocString.Call(uintptr(unsafe.Pointer(wide(nsgoToRichEditText(text)))))
+	if bstr == 0 {
+		return false
+	}
+	defer sysFreeString.Call(bstr)
+	if failed(rng.call(trSetText, bstr)) {
+		return false
+	}
+	at := start + driver.UTF16Len(text)
+	h.setSel(at, at)
+	return true
 }
 
 // getSel returns the current selection range in UTF-16 code units.
@@ -752,6 +802,14 @@ func (h *richEditHost) getSel() (start, end int) {
 		s = 0
 	}
 	e = max(e, s)
+	if h.rich && e > s {
+		// The last paragraph's own mark, which selecting all takes in, is not the text's.
+		gtl := getTextLengthEx{flags: gtlNumChars, codepage: cpUnicode}
+		if n, ok := h.sendMessage(emGetTextLengthEx, uintptr(unsafe.Pointer(&gtl)), 0); ok && int32(n) >= 0 {
+			e = min(e, int(n))
+			s = min(s, e)
+		}
+	}
 	return s, e
 }
 
@@ -897,7 +955,7 @@ func (h *richEditHost) vScrollMetrics() (pos, contentHeight float32, ok bool) {
 	return pos, max(height, h.height), true
 }
 
-// contentHeight returns the height of the text's lines in DIPs, with the space yOffset keeps above them. EM_REQUESTRESIZE answers with it through TxNotify.
+// contentHeight returns the height of the text's lines in DIPs, with the space yOffset keeps above them, which in rich text mode is part of their line height. EM_REQUESTRESIZE answers with it through TxNotify.
 func (h *richEditHost) contentHeight() (float32, bool) {
 	if h == nil || h.ts2 == nil {
 		return 0, false
@@ -905,7 +963,11 @@ func (h *richEditHost) contentHeight() (float32, bool) {
 	h.asked, h.askedHeight = true, 0
 	h.sendMessage(emRequestResize, 0, 0)
 	h.asked = false
-	return float32(float64(h.askedHeight)/h.scale()) + h.yOffset, h.askedHeight > 0
+	height := float32(float64(h.askedHeight) / h.scale())
+	if !h.rich {
+		height += h.yOffset
+	}
+	return height, h.askedHeight > 0
 }
 
 // setVScroll scrolls RichEdit vertically to y DIPs and reports whether the scroll offset changed.

@@ -73,7 +73,7 @@ func (p *preparedInput) Release() {
 }
 
 const (
-	// measuringEditors is how many values are kept laid out at most. A key in a field whose value is lays out the changed paragraph alone; beyond these a value takes another's place, laid out whole.
+	// measuringEditors is how many values are kept laid out at most, in each text mode. A key in a field whose value is lays out the changed paragraph alone; beyond these a value takes another's place, laid out whole.
 	measuringEditors = 4
 	// measuringEditorIdle is about how long a value no field has is kept for the one that replaces it, which the core prepares after it let go of the old one. Then it is cleared, as it is the user's text.
 	measuringEditorIdle = time.Second
@@ -157,8 +157,16 @@ func (m *richEditMeasurer) leave(p *preparedInput) {
 
 // editor returns an editor that holds p's text in its style, wrapped at width: one that does already, the unused one that has the least to change, a new one, or the one used longest ago.
 func (m *richEditMeasurer) editor(p *preparedInput, width float32) *measuringEditor {
+	rich := richEditRich(driver.InputConfig{Multiline: true, Style: p.style})
 	best, least := -1, 0
+	oldest, alike := -1, 0 // of those in its text mode, which an editor keeps
 	for i, e := range m.editors {
+		if e.h.rich != rich {
+			continue
+		}
+		if alike++; oldest < 0 {
+			oldest = i
+		}
 		same := e.style.Equal(p.style)
 		if same && e.text == p.text {
 			best = i
@@ -176,8 +184,8 @@ func (m *richEditMeasurer) editor(p *preparedInput, width float32) *measuringEdi
 			best, least = i, change
 		}
 	}
-	if best < 0 && len(m.editors) >= measuringEditors {
-		best = 0
+	if best < 0 && alike >= measuringEditors {
+		best = oldest
 	}
 	var e *measuringEditor
 	if best < 0 {
