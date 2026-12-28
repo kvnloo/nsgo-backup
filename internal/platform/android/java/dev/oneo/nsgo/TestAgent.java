@@ -12,6 +12,11 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.UnderlineSpan;
 import android.util.Base64;
 import android.view.ActionMode;
 import android.view.InputDevice;
@@ -28,8 +33,10 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -249,7 +256,8 @@ final class TestAgent {
                     .put("width", target.getWidth() / d).put("height", target.getHeight() / d)
                     .put("alpha", alpha).put("visible", target.isShown())
                     .put("paddingBottom", target.getPaddingBottom() / d).put("paddingTop", target.getPaddingTop() / d)
-                    .put("important", target.isImportantForAccessibility()).put("virtualViews", virtualViews(target));
+                    .put("important", target.isImportantForAccessibility()).put("virtualViews", virtualViews(target))
+                    .put("spoken", target.createAccessibilityNodeInfo().getContentDescription());
             if (target instanceof android.widget.TextView) {
                 android.widget.TextView text = (android.widget.TextView) target;
                 android.graphics.Typeface font = text.getTypeface();
@@ -438,10 +446,10 @@ final class TestAgent {
                 type(op.getString("text"));
                 break;
             case "compose":
-                compose(op.getString("text"), false);
+                compose(op.getString("text"), false, op.optJSONArray("selection"), op.optJSONArray("highlight"));
                 break;
             case "commit":
-                compose(op.getString("text"), true);
+                compose(op.getString("text"), true, null, null);
                 break;
             case "key":
                 key(op.getJSONArray("parts"));
@@ -527,9 +535,15 @@ final class TestAgent {
                         .put("Y", (at.y + shown.getSourceHeight() / 2f - window[1]) / view.getResources().getDisplayMetrics().density).toString());
                 return;
             }
+            case "popup-menu": {
+                View list = popupList();
+                view.testReply(id, "", list == null ? "" : popupMenu((ViewGroup) list).toString());
+                return;
+            }
             case "copy-selection": {
                 Selection selected = (Selection) field(view, "selection");
                 if (selected == null || selected.isEmpty()) throw new IllegalStateException("no native text selection");
+                if (op.optBoolean("all")) selected.selectAll();
                 selected.copy();
                 break;
             }
@@ -734,6 +748,53 @@ final class TestAgent {
                 throw new IllegalArgumentException("unknown step " + op);
         }
         view.testReply(id, "", "");
+    }
+
+    /** The list of the popup menu that shows in a window of its own (NsgoView.popupMenu), or null. */
+    private View popupList() {
+        if (Build.VERSION.SDK_INT < 29) throw new IllegalStateException("needs Android 10");
+        for (View root : android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+            if (root == view.getRootView() || !root.isShown()) continue;
+            View list = descendant(root, android.widget.ListView.class);
+            if (list != null) return list;
+        }
+        return null;
+    }
+
+    private static View descendant(View v, Class<?> type) {
+        if (type.isInstance(v)) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) v;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = descendant(group.getChildAt(i), type);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** A popup menu's frame, in points of the surface, and its rows as Android draws them. */
+    private JSONObject popupMenu(ViewGroup list) throws Exception {
+        int[] at = new int[2], origin = new int[2];
+        list.getLocationOnScreen(at);
+        view.getLocationOnScreen(origin);
+        float density = view.density();
+        JSONArray rows = new JSONArray();
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View row = list.getChildAt(i);
+            View title = row.findViewById(android.R.id.title), divider = row.findViewById(row.getResources().getIdentifier("group_divider", "id", "android"));
+            android.widget.CompoundButton mark = (android.widget.CompoundButton) descendant(row, android.widget.CompoundButton.class);
+            boolean marked = mark != null && mark.getVisibility() == View.VISIBLE;
+            rows.put(new JSONObject()
+                    .put("Label", title instanceof TextView ? ((TextView) title).getText().toString() : "")
+                    .put("Radio", marked && mark instanceof android.widget.RadioButton)
+                    .put("Checkbox", marked && mark instanceof android.widget.CheckBox)
+                    .put("Checked", marked && mark.isChecked())
+                    .put("Divider", divider != null && divider.getVisibility() == View.VISIBLE));
+        }
+        return new JSONObject()
+                .put("X", (at[0] - origin[0]) / density).put("Y", (at[1] - origin[1]) / density)
+                .put("Width", list.getWidth() / density).put("Height", list.getHeight() / density).put("Rows", rows);
     }
 
     /** Returns the edit menu a text field under v has open, or null. */
@@ -1289,9 +1350,11 @@ final class TestAgent {
     /**
      * Composes text in the focused field through its InputConnection, as an
      * input method does, or commits it; composing nothing ends the
-     * composition.
+     * composition. selection is where the input method then puts its
+     * selection in the text, and highlight the part it fills and in which
+     * ARGB color, underlining it all, each null for none.
      */
-    private void compose(String text, boolean commit) {
+    private void compose(String text, boolean commit, JSONArray selection, JSONArray highlight) throws JSONException {
         View f = activity().getCurrentFocus();
         InputConnection ic = f == null ? null : f.onCreateInputConnection(new EditorInfo());
         if (ic == null) throw new IllegalStateException("no field has the keyboard");
@@ -1304,7 +1367,19 @@ final class TestAgent {
                 ic.setComposingText("", 1);
                 ic.finishComposingText();
             } else {
-                ic.setComposingText(text, 1);
+                CharSequence composed = text;
+                if (highlight != null) {
+                    SpannableString styled = new SpannableString(text);
+                    styled.setSpan(new UnderlineSpan(), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    styled.setSpan(new BackgroundColorSpan(highlight.getInt(2)), highlight.getInt(0), highlight.getInt(1), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    composed = styled;
+                }
+                ic.setComposingText(composed, 1);
+                if (selection != null) {
+                    Editable value = ((EditText) f).getText();
+                    int start = BaseInputConnection.getComposingSpanStart(value);
+                    ic.setSelection(start + selection.getInt(0), start + selection.getInt(1));
+                }
             }
             ic.endBatchEdit();
         } finally {

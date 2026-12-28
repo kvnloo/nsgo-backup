@@ -618,6 +618,9 @@ type TextStyle struct {
 	// Align places lines; TextAlignStart is the left, or the right when
 	// RTL.
 	Align TextAlign
+	// LineBreak is where lines may break, 0 for LineBreakAuto. It is the
+	// paragraph's: engines read the text's own Style's, not its spans'.
+	LineBreak LineBreak
 	// RTL makes the paragraphs' base direction right to left, for the
 	// order of mixed-direction runs and where lines start.
 	RTL        bool

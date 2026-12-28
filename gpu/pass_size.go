@@ -29,16 +29,33 @@ func passKeyOf(e *Encoder, colors []driver.GPUColorAttachment, depth *driver.GPU
 	return k
 }
 
+type passSizeEntry struct {
+	key passKey
+	n   int
+}
+
 // passSizes remembers how many commands each render pass recorded last. A frame mostly records what the frame before did, and a command list that grows by appending leaves several times its size behind as garbage, every frame. The lists cannot be used again themselves, as the backend reads them after the frame. The zero value is ready to use.
 type passSizes struct {
-	mu   sync.Mutex
-	last map[passKey]int
+	mu     sync.Mutex
+	inline [4]passSizeEntry
+	nInl   int
+	last   map[passKey]int
 }
 
 // commands returns an empty command list with room for what the pass recorded last and a few more, and nil for a pass that is new or was empty.
 func (s *passSizes) commands(k passKey) []driver.GPUCommand {
 	s.mu.Lock()
-	n := s.last[k]
+	var n int
+	if s.last == nil {
+		for i := range s.nInl {
+			if s.inline[i].key == k {
+				n = s.inline[i].n
+				break
+			}
+		}
+	} else {
+		n = s.last[k]
+	}
 	s.mu.Unlock()
 	if n == 0 {
 		return nil
@@ -48,9 +65,28 @@ func (s *passSizes) commands(k passKey) []driver.GPUCommand {
 
 func (s *passSizes) note(k passKey, n int) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, known := s.last[k]; s.last == nil || !known && len(s.last) >= maxPassSizes {
-		s.last = map[passKey]int{}
+	if s.last == nil {
+		for i := range s.nInl {
+			if s.inline[i].key == k {
+				s.inline[i].n = n
+				s.mu.Unlock()
+				return
+			}
+		}
+		if s.nInl < len(s.inline) {
+			s.inline[s.nInl] = passSizeEntry{key: k, n: n}
+			s.nInl++
+			s.mu.Unlock()
+			return
+		}
+		s.last = make(map[passKey]int, len(s.inline)+4)
+		for i := range s.nInl {
+			s.last[s.inline[i].key] = s.inline[i].n
+		}
+		s.nInl = 0
+	} else if _, known := s.last[k]; !known && len(s.last) >= maxPassSizes {
+		s.last = make(map[passKey]int, 8)
 	}
 	s.last[k] = n
+	s.mu.Unlock()
 }

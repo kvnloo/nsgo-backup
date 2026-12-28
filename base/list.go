@@ -27,6 +27,10 @@ type List struct {
 	// Key returns row i's identity, a comparable value such as an ID,
 	// which the selection holds; without it, the selection holds indexes.
 	Key func(i int) any
+	// RowType returns row i's reusable cell kind, a comparable value such as
+	// a string or enum, as core.List.RowType does: spare cells are pooled by
+	// kind so lists with mixed row shapes recycle each kind without Dynamic.
+	RowType func(i int) any
 	// Row builds a row's content: a cell is built once and shows other
 	// rows as it scrolls, so read row's index as a signal.
 	Row       func(cx *core.Scope, row core.ListRow) core.Node
@@ -442,7 +446,7 @@ func (l List) Render(cx *core.Scope) core.Node {
 		}
 		return v
 	}
-	list := core.List{Count: count, Key: l.Key, Row: cell, EstimatedSize: cmp.Or(l.EstimatedSize, 20), NumColumns: columns, Gap: l.Gap, ColumnGap: l.Gap,
+	list := core.List{Count: count, Key: l.Key, RowType: l.RowType, Row: cell, EstimatedSize: cmp.Or(l.EstimatedSize, 20), NumColumns: columns, Gap: l.Gap, ColumnGap: l.Gap,
 		Header: l.Header, Footer: l.Footer, Empty: l.Empty, OnLoadMore: l.OnLoadMore, OnRefresh: l.OnRefresh, Refreshing: l.Refreshing, Ref: ref,
 		ViewabilityConfig: core.ViewabilityConfig{ItemVisiblePercentThreshold: 100},
 		OnViewableItemsChange: func(v core.ViewableItems) {

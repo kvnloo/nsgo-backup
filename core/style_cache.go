@@ -306,7 +306,7 @@ func sameStyle(a, b *Style) bool {
 		a.FontSize != b.FontSize || a.FontWeight != b.FontWeight || a.FontStyle != b.FontStyle ||
 		a.FontVariant != b.FontVariant || a.LineHeight != b.LineHeight || a.LineHeightMultiple != b.LineHeightMultiple ||
 		a.LineHeightEm != b.LineHeightEm || a.LetterSpacing != b.LetterSpacing || a.LetterSpacingEm != b.LetterSpacingEm ||
-		a.TextAlign != b.TextAlign || a.TextIndent != b.TextIndent || a.TextDecoration != b.TextDecoration || a.TextDecorationStyle != b.TextDecorationStyle ||
+		a.TextAlign != b.TextAlign || a.TextIndent != b.TextIndent || a.LineBreak != b.LineBreak || a.TextDecoration != b.TextDecoration || a.TextDecorationStyle != b.TextDecorationStyle ||
 		a.TextDecorationColor != b.TextDecorationColor || a.TextDecorationThickness != b.TextDecorationThickness ||
 		a.TextUnderlineOffset != b.TextUnderlineOffset || a.TextTransform != b.TextTransform || a.FontSmoothing != b.FontSmoothing ||
 		a.TextShadowColor != b.TextShadowColor || a.TextShadowOffset != b.TextShadowOffset || a.TextShadowRadius != b.TextShadowRadius ||
@@ -504,6 +504,7 @@ func writeStyleHash(h *maphash.Hash, s *Style) {
 	maphash.WriteComparable(h, s.LetterSpacingEm)
 	maphash.WriteComparable(h, s.TextAlign)
 	maphash.WriteComparable(h, s.TextIndent)
+	maphash.WriteComparable(h, s.LineBreak)
 	maphash.WriteComparable(h, s.TextDecoration)
 	maphash.WriteComparable(h, s.TextDecorationStyle)
 	maphash.WriteComparable(h, s.TextDecorationColor)

@@ -33,7 +33,7 @@ import (
 // and images inside them name them and are no elements of their own. A
 // canvas's named parts are its children.
 //
-// While an alert shows, which the window draws rather than a view, the root holds only the alert: a dialog with its message and its buttons (uiaalert.go).
+// While an alert or the camera's card shows, which the window draws rather than a view, the root holds only that: a dialog with its message and its buttons (uiadialog.go).
 //
 // Each element has a control type, its TestID as the automation id, its Hint as help text, its KeyShortcuts as the accelerator key, which Narrator and NVDA read and which is for shortcuts where the access key is for a label's Alt mnemonic, and the patterns its role and state call for: Invoke (presses), Toggle (Checked, except a radio's, which SelectionItem reports), ExpandCollapse, SelectionItem, RangeValue (a range Value) and Value (fields). An element clients were given raises a property-changed event when its name, description, shortcuts, toggle state, range value, expanded state, selection or field text changes, so a screen reader hears the change on the element it is on. Live regions raise LiveRegionChanged; Announce is a notification.
 
@@ -199,7 +199,7 @@ type uiaIface struct {
 }
 
 // uiaElement is one provider: the window and the view, or a canvas's
-// part of it (part 1 is the first), an alert or a part of it, or the root (no view and no alert).
+// part of it (part 1 is the first), a dialog the window draws or a part of it, or the root (no view and no dialog).
 type uiaElement struct {
 	simple, fragment, root, invoke, toggle, rangeValue, expand, selection, selectionProvider, value, text uiaIface
 
@@ -207,12 +207,12 @@ type uiaElement struct {
 	disconnected atomic.Bool
 	w            *window
 	id           driver.NodeID
-	alert        *shownAlert
+	dialog       drawnDialog
 	part         int
 }
 
 // isRoot reports whether e is the window's root.
-func (e *uiaElement) isRoot() bool { return e.id == 0 && e.alert == nil }
+func (e *uiaElement) isRoot() bool { return e.id == 0 && e.dialog == nil }
 
 var (
 	uiaElementsMu sync.Mutex
@@ -290,14 +290,14 @@ func (w *window) getObject(wParam, lParam uintptr) (uintptr, bool) {
 	return r, true
 }
 
-// alive returns the element's view, nil for the root and an alert's, and whether the
+// alive returns the element's view, nil for the root and a drawn dialog's, and whether the
 // element still stands for something.
 func (e *uiaElement) alive() (*view, bool) {
 	if e.disconnected.Load() || e.w == nil {
 		return nil, false
 	}
-	if e.alert != nil {
-		return nil, e.w.alert == e.alert
+	if e.dialog != nil {
+		return nil, e.w.drawnDialog() == e.dialog
 	}
 	if e.id == 0 {
 		return nil, e.w.hwnd != 0
@@ -356,7 +356,7 @@ func uiaRelease(i *uiaIface) uintptr { return uintptr(i.el.release()) }
 // pattern returns the interface of pattern iid when the element has it.
 func (e *uiaElement) pattern(iid guid) *uiaIface {
 	v, ok := e.alive()
-	if ok && e.alert != nil && iid == iidInvokeProvider && e.alertButton() >= 0 {
+	if ok && e.dialog != nil && iid == iidInvokeProvider && e.dialogButton() >= 0 {
 		return &e.invoke
 	}
 	if !ok || v == nil {
@@ -498,10 +498,10 @@ func hidesSubtree(v *view) bool {
 	return v.viewProps().ElementsHidden || v.viewStyle().Hidden || v.deleted
 }
 
-// spec returns what element e of view v, nil for an alert's, exposes.
+// spec returns what element e of view v, nil for a drawn dialog's, exposes.
 func (e *uiaElement) spec(v *view) uiaSpec {
-	if e.alert != nil {
-		return e.alertSpec()
+	if e.dialog != nil {
+		return e.dialogSpec()
 	}
 	if e.part > 0 {
 		n := v.canvasNodes()[e.part-1]
@@ -685,15 +685,15 @@ func (e *uiaElement) navigationChildren() uiaChildList {
 // children returns the elements inside element e: its view's, flattened, and a canvas's parts.
 func (e *uiaElement) children() []*uiaElement {
 	v, ok := e.alive()
-	if ok && e.alert != nil {
-		return e.alertChildren()
+	if ok && e.dialog != nil {
+		return e.dialogChildren()
 	}
 	if !ok || e.part > 0 {
 		return nil
 	}
 	w := e.w
-	if v == nil && w.alert != nil {
-		return []*uiaElement{w.alertElement(0)}
+	if d := w.drawnDialog(); v == nil && d != nil {
+		return []*uiaElement{w.dialogElement(d, 0)}
 	}
 	var out []*uiaElement
 	if v == nil {
@@ -729,9 +729,9 @@ func (e *uiaElement) children() []*uiaElement {
 	return out
 }
 
-// modalCovers returns the outermost views the newest modal shown covers, whose subtrees are no elements while it shows, or nil without a modal. An alert covers them all.
+// modalCovers returns the outermost views the newest modal shown covers, whose subtrees are no elements while it shows, or nil without a modal. A dialog the window draws covers them all.
 func (w *window) modalCovers() map[*view]bool {
-	if w.alert != nil {
+	if w.drawnDialog() != nil {
 		return map[*view]bool{w.view(w.root): true}
 	}
 	modal := w.focusScope()
@@ -746,10 +746,10 @@ func (w *window) modalCovers() map[*view]bool {
 // parent returns the element around e.
 func (e *uiaElement) parent() *uiaElement {
 	v, ok := e.alive()
-	if ok && e.alert != nil && e.part > 0 {
-		return e.w.alertElement(0)
+	if ok && e.dialog != nil && e.part > 0 {
+		return e.w.dialogElement(e.dialog, 0)
 	}
-	if ok && e.alert != nil {
+	if ok && e.dialog != nil {
 		return e.w.element(0, 0)
 	}
 	if !ok || v == nil {
@@ -780,8 +780,8 @@ func (e *uiaElement) screenBounds() uiaRect {
 	var b driver.Bounds
 	if v, ok := e.alive(); ok && v != nil {
 		b, _ = v.placed(e.viewBounds(v))
-	} else if ok && e.alert != nil {
-		b = e.alertBounds()
+	} else if ok && e.dialog != nil {
+		b = e.dialogBounds()
 	} else {
 		var r rect
 		getClientRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
@@ -928,7 +928,7 @@ func uiaGetPropertyValue(i *uiaIface, id uintptr, out *variant) uintptr {
 		}
 	case propIsOffscreen:
 		if v == nil {
-			b := e.alertBounds()
+			b := e.dialogBounds()
 			out.setBool(b.Size.Width <= 0 || b.Size.Height <= 0)
 			break
 		}
@@ -1003,9 +1003,10 @@ func uiaRuntimeID(i *uiaIface, out *uintptr) uintptr {
 		return sOK // the host provider's
 	}
 	ids := []int32{uiaAppendRuntimeID, int32(e.id), int32(e.part)}
-	if e.alert != nil {
-		// No view has ID 0, and the engine numbers the alerts.
-		ids = append(ids, int32(e.alert.config.ID))
+	if e.dialog != nil {
+		// No view has ID 0, and the engine numbers what opens the dialogs.
+		id := e.dialog.accessID()
+		ids = append(ids, id[:]...)
 	}
 	arr, _, _ := safeArrayCreateVector.Call(vtI4, 0, uintptr(len(ids)))
 	if arr == 0 {
@@ -1044,11 +1045,13 @@ func uiaSetFocus(i *uiaIface) uintptr {
 	if !ok {
 		return uiaElementGone
 	}
-	if i.el.alert != nil {
-		i.el.w.focusAlertButton(i.el.alertButton())
+	if d := i.el.dialog; d != nil {
+		if b := i.el.dialogButton(); b >= 0 {
+			d.focusButton(i.el.w, b)
+		}
 		return sOK
 	}
-	if v != nil && i.el.w.alert == nil {
+	if v != nil && i.el.w.drawnDialog() == nil {
 		if i.el.part > 0 {
 			nodes := v.canvasNodes()
 			if i.el.part > len(nodes) {
@@ -1081,8 +1084,8 @@ func (w *window) fromPoint(x, y float64) *uiaElement {
 	origin := point{}
 	clientToScreen.Call(w.hwnd, uintptr(unsafe.Pointer(&origin)))
 	p := w.point(int32(x)-origin.X, int32(y)-origin.Y)
-	if w.alert != nil {
-		return w.alertFromPoint(p)
+	if d := w.drawnDialog(); d != nil {
+		return w.dialogFromPoint(d, p)
 	}
 	root := w.view(w.root)
 	if root == nil {
@@ -1123,8 +1126,8 @@ func uiaElementFromPoint(i *uiaIface, x, y float64, out *unsafe.Pointer) uintptr
 func uiaGetFocus(i *uiaIface, out *unsafe.Pointer) uintptr {
 	*out = nil
 	w := i.el.w
-	if s := w.alert; s != nil {
-		e := w.alertElement(alertButtonPart + s.focus)
+	if d := w.drawnDialog(); d != nil {
+		e := w.dialogElement(d, dialogButtonPart+d.accessParts().focus)
 		e.addRef()
 		*out = unsafe.Pointer(&e.fragment)
 		return sOK
@@ -1152,8 +1155,8 @@ func uiaGetFocus(i *uiaIface, out *unsafe.Pointer) uintptr {
 // a press.
 func (e *uiaElement) activate() uintptr {
 	v, ok := e.alive()
-	if ok && e.alert != nil {
-		e.pressAlertButton()
+	if ok && e.dialog != nil {
+		e.pressDialogButton()
 		return sOK
 	}
 	if !ok || v == nil {
@@ -1668,7 +1671,7 @@ func (w *window) focusCanvasNode(v *view, nodeID string) {
 		return
 	}
 	w.axFocusView, w.axFocusPart, w.axFocusNodeID = v.id, idx+1, nodes[idx].NodeID()
-	if w.alert == nil && uiaListening() {
+	if w.drawnDialog() == nil && uiaListening() {
 		e := w.element(v.id, idx+1)
 		uiaRaiseAutomationEvent.Call(uintptr(unsafe.Pointer(&e.simple)), eventFocusChanged)
 	}
@@ -1701,9 +1704,9 @@ func (v *view) HidesAccess() bool {
 	return hidesSubtree(v) || v.window != nil && v.window.modalCovers()[v]
 }
 
-// uiaFocusChanged tells clients field v took the keyboard focus. Under an alert, whose buttons have the keys, they hear of it as the alert closes (alertFocusReturned).
+// uiaFocusChanged tells clients field v took the keyboard focus. Under a dialog the window draws, whose buttons have the keys, they hear of it as the dialog closes (dialogFocusReturned).
 func (w *window) uiaFocusChanged(v *view) {
-	if v == nil || w.alert != nil || !uiaListening() {
+	if v == nil || w.drawnDialog() != nil || !uiaListening() {
 		return
 	}
 	e := w.element(v.id, 0)
@@ -1794,8 +1797,11 @@ func (w *window) forgetParts(id driver.NodeID, from, to int) {
 // references remain pinned in uiaElements until uiaRelease drops their count to 0.
 func (w *window) forgetUIA() {
 	w.uiaChildren = nil
+	if w.scanner != nil {
+		forgetDialogElements(w.scanner)
+	}
 	if w.alert != nil {
-		w.alert.forgetElements()
+		forgetDialogElements(w.alert)
 	}
 	if len(w.uia) == 0 {
 		return

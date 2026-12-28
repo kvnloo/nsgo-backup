@@ -53,7 +53,7 @@ type shownAlert struct {
 	hover, pressed, focus int // a button's index, -1 for none
 	cancel                int // the cancel action's index, -1 for none
 	cancelable            bool
-	uia                   []*uiaElement // the parts' UI Automation providers, made on demand (uiaalert.go)
+	uia                   []*uiaElement // the parts' UI Automation providers, made on demand (uiadialog.go)
 }
 
 // showAlert shows the first queued alert unless one is showing.
@@ -102,7 +102,7 @@ func (w *window) showAlert() {
 		w.showAlertWindow(s)
 	}
 	w.redrawAll()
-	w.alertAccessShown()
+	w.dialogAccessShown(s)
 }
 
 // showAlertWindow shows a hidden root window as the window of an alert the app asked from its own scope, which has no window to show it over, as macOS runs such an alert app-modal: sized to the alert's card and in front.
@@ -127,7 +127,7 @@ func (w *window) answerAlert(index int) {
 		releaseAll(&s.buttonLayouts[i])
 	}
 	w.alert, w.alerting = nil, false
-	w.alertAccessClosed(s)
+	w.dialogAccessClosed(s)
 	w.dispatchModalEvent(driver.Event{Kind: driver.EventAlert, Count: s.config.ID, Index: index})
 	if !w.modalAlive() {
 		w.alertRestore = nil
@@ -139,7 +139,7 @@ func (w *window) answerAlert(index int) {
 	if in != nil && !in.v.deleted && in != w.focusedField() {
 		w.setFocus(in)
 	} else if w.alert == nil {
-		w.alertFocusReturned()
+		w.dialogFocusReturned()
 	}
 	w.redrawAll()
 	if len(w.alerts) > 0 {
@@ -330,16 +330,21 @@ func (p *painter) drawAlert(size driver.Size) {
 		}
 		p.fillRounded(r, 4, fill)
 		if i == s.focus {
-			focus := driver.RGB(0x000000)
-			if dark {
-				focus = driver.RGB(0xffffff)
-			}
-			p.strokeRounded(rectF{r.left - 3, r.top - 3, r.right + 3, r.bottom + 3}, 7, 2, focus)
+			p.drawDialogFocus(r)
 		}
 		if l := s.buttonLayouts[i]; l != nil {
 			p.dc.callPoint(rtDrawTextLayout, r.left, r.top, l.ptr(), p.solid(label).ptr(), d2dDrawTextEnableColorFont)
 		}
 	}
+}
+
+// drawDialogFocus draws the ring around the button at r of a dialog the window draws, which has the keys.
+func (p *painter) drawDialogFocus(r rectF) {
+	focus := driver.RGB(0x000000)
+	if p.w.env.Dark {
+		focus = driver.RGB(0xffffff)
+	}
+	p.strokeRounded(rectF{r.left - 3, r.top - 3, r.right + 3, r.bottom + 3}, 7, 2, focus)
 }
 
 // strokeRounded strokes r's rounded outline width wide.
@@ -390,7 +395,6 @@ func (w *window) alertKey(vk uintptr) bool {
 	if s == nil {
 		return false
 	}
-	n, was := len(s.labels), s.focus
 	switch vk {
 	case vkEscape:
 		if s.cancelable {
@@ -400,32 +404,24 @@ func (w *window) alertKey(vk uintptr) bool {
 	case vkReturn, vkSpace:
 		w.answerAlert(s.focus)
 		return true
-	case vkTab:
-		if keyDown(vkShift) {
-			s.focus = (s.focus + n - 1) % n
-		} else {
-			s.focus = (s.focus + 1) % n
-		}
-	case vkUp:
-		s.focus = max(s.focus-1, 0)
-	case vkDown:
-		s.focus = min(s.focus+1, n-1)
-	case vkLeft:
-		if w.rtl && !(s.config.Sheet && n > 1) {
-			s.focus = min(s.focus+1, n-1)
-		} else {
-			s.focus = max(s.focus-1, 0)
-		}
-	case vkRight:
-		if w.rtl && !(s.config.Sheet && n > 1) {
-			s.focus = max(s.focus-1, 0)
-		} else {
-			s.focus = min(s.focus+1, n-1)
-		}
 	}
-	if s.focus != was {
-		w.alertFocusChanged()
-	}
+	n := len(s.labels)
+	s.focusButton(w, dialogFocusMoved(vk, s.focus, n, w.rtl && !(s.config.Sheet && n > 1)))
 	w.redrawAll()
 	return true
+}
+
+// dialogFocusMoved returns which of a drawn dialog's n buttons has the focus after key vk, from the one at index focus: Tab and Shift+Tab go around, and the arrows stop at the ends. mirrored is whether the buttons run from right to left.
+func dialogFocusMoved(vk uintptr, focus, n int, mirrored bool) int {
+	switch {
+	case vk == vkTab && keyDown(vkShift):
+		return (focus + n - 1) % n
+	case vk == vkTab:
+		return (focus + 1) % n
+	case vk == vkUp, vk == vkLeft && !mirrored, vk == vkRight && mirrored:
+		return max(focus-1, 0)
+	case vk == vkDown, vk == vkRight && !mirrored, vk == vkLeft && mirrored:
+		return min(focus+1, n-1)
+	}
+	return focus
 }

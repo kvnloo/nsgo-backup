@@ -133,12 +133,12 @@ func MandatoryBreak(r rune) bool {
 	return false
 }
 
-// LineBreak is what ends a visual line.
-type LineBreak uint8
+// LineEnding is what ends a visual line.
+type LineEnding uint8
 
 const (
 	// LineSoft is a wrap: the next line goes on at the same offset.
-	LineSoft LineBreak = iota
+	LineSoft LineEnding = iota
 	// LineHard is a mandatory separator.
 	LineHard
 	// LineEnd is the text's end, with no separator.
@@ -152,7 +152,7 @@ type LineBoundary struct {
 	// trailing spaces kept: Upstream, unless the line is empty and End is
 	// Start.
 	Start, End Caret
-	Break      LineBreak
+	Break      LineEnding
 	// Separator is a hard break's length in UTF-16 units, two for CRLF.
 	Separator int
 }

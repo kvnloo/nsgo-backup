@@ -2,8 +2,13 @@ package dev.oneo.nsgo;
 
 import android.content.Context;
 import android.text.InputFilter;
+import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.method.KeyListener;
+import android.text.style.BackgroundColorSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.SuggestionSpan;
+import android.text.style.UnderlineSpan;
 import android.view.KeyEvent;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -30,6 +35,7 @@ public final class InputFieldCheck {
         final InputConnection ic;
         boolean trackSelection;
         boolean trackKeys;
+        boolean detail;
         boolean appMenu;
         boolean ancestorHearsKeys;
         boolean consumePassedKeys;
@@ -57,6 +63,12 @@ public final class InputFieldCheck {
                     } else if (kind == Protocol.EVENT_KEY_PRESS && trackKeys) {
                         events.add("key:" + text);
                     }
+                }
+
+                @Override public boolean composesInDetail() { return detail; }
+
+                @Override public void composition(String text, String said, boolean finished) {
+                    events.add(finished ? "comp:end" : "comp:" + text + (said.isEmpty() ? "" : "[" + said + "]"));
                 }
 
                 @Override public void blur() {
@@ -153,6 +165,49 @@ public final class InputFieldCheck {
             f.field.flushPosted();
             expect("blur-notify=" + notify, f.events, "focus", "comp:ni", "change:ni", "comp:end", "blur");
             expectText("blur-notify=" + notify, f.field, "ni");
+        }
+
+        // 1b. The selection and the clauses of a composition come with it for an engine that reads them, and again as
+        // either changes alone; the framework's own line under the whole text is no clause, nor is a caret outside.
+        {
+            Fixture f = new Fixture(false);
+            f.detail = true;
+            f.field.setValue("x", 0);
+            f.field.setSelection(1);
+            f.events.clear();
+            SpannableString text = new SpannableString("nihon");
+            text.setSpan(new UnderlineSpan(), 0, 5, 0);
+            f.ic.setComposingText(text, 1);
+            f.events.clear();
+            f.field.setSelection(6);
+            f.field.setSelection(3);
+            f.field.setSelection(2, 4);
+            f.field.setSelection(0);
+            expect("detail-selection", f.events, "comp:nihon[5 5]", "comp:nihon[2 2]", "comp:nihon[1 3]", "comp:nihon[-1 -1]");
+            f.field.setSelection(3);
+            f.events.clear();
+            text = new SpannableString("nihon");
+            text.setSpan(new UnderlineSpan(), 0, 5, 0);
+            text.setSpan(new BackgroundColorSpan(0xffc8c8f0), 0, 2, 0);
+            text.setSpan(new ForegroundColorSpan(0xff112233), 0, 2, 0);
+            text.setSpan(new SuggestionSpan(SuggestionSpan.FLAG_AUTO_CORRECTION), 4, 5, 0);
+            text.setSpan(new SuggestionSpan(0), 0, 5, 0);
+            f.ic.setComposingText(text, 1);
+            expect("detail-clauses", f.events, "comp:nihon[2 2 0 2 1 " + 0xff112233 + " " + 0xffc8c8f0 + " 0 2 4 1 0 0 0 4 5 1 0 0 " + 0xff33b5e5 + "]");
+            f.events.clear();
+            text = new SpannableString("nihon");
+            text.setSpan(new BackgroundColorSpan(0xffc8c8f0), 2, 5, 0);
+            f.ic.setComposingText(text, 1);
+            expect("detail-no-line", f.events, "comp:nihon[2 2 0 2 0 0 0 0 2 5 0 0 " + 0xffc8c8f0 + " 0]");
+            f.events.clear();
+            f.ic.finishComposingText();
+            expect("detail-end", f.events, "comp:end");
+
+            // An older engine hears of the text alone.
+            f = new Fixture(false);
+            f.ic.setComposingText("ni", 1);
+            f.field.setSelection(1);
+            expect("no-detail", f.events, "focus", "comp:ni", "change:ni");
         }
 
         // 2. Unreported text edit present at blur reports change before composition end and blur.

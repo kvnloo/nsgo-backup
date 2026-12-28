@@ -537,11 +537,13 @@ type webOp struct {
 	} `json:"path,omitempty"`
 	Scales []float32 `json:"scales,omitempty"`
 	Text   string    `json:"text,omitempty"`
-	Key    string    `json:"key,omitempty"`
-	Button string    `json:"button,omitempty"`
-	Width  float64   `json:"width,omitempty"`
-	Height float64   `json:"height,omitempty"`
-	Code   int       `json:"code,omitempty"`
+	// Selection is the input method's selection in the Text of a compose, in UTF-16 units; the end without one.
+	Selection []int   `json:"selection,omitempty"`
+	Key       string  `json:"key,omitempty"`
+	Button    string  `json:"button,omitempty"`
+	Width     float64 `json:"width,omitempty"`
+	Height    float64 `json:"height,omitempty"`
+	Code      int     `json:"code,omitempty"`
 	// Position is the physical position keyCodeDown and keyCodeUp press, as KeyboardEvent.code names it; Key is then the US layout's key there.
 	Position string `json:"position,omitempty"`
 }
@@ -1060,7 +1062,11 @@ func (p *webPage) do(op webOp, data *any) error {
 		// Chrome's input method path: the page hears the composition
 		// events an IME's marked text makes.
 		n := len(utf16.Encode([]rune(op.Text)))
-		_, err := p.call("Input.imeSetComposition", map[string]any{"text": op.Text, "selectionStart": n, "selectionEnd": n})
+		start, end := n, n
+		if len(op.Selection) == 2 {
+			start, end = op.Selection[0], op.Selection[1]
+		}
+		_, err := p.call("Input.imeSetComposition", map[string]any{"text": op.Text, "selectionStart": start, "selectionEnd": end})
 		return err
 	case "commit":
 		_, err := p.call("Input.insertText", map[string]any{"text": op.Text})
@@ -1095,8 +1101,36 @@ func (p *webPage) do(op webOp, data *any) error {
 		n, err := p.liveNodes()
 		*data = n
 		return err
+	case "spoken":
+		s, err := p.spokenText()
+		*data = s
+		return err
 	}
 	return fmt.Errorf("unknown op %q", op.Op)
+}
+
+// spokenText returns the names of the page's accessibility nodes that hold text, in order, as a screen reader hears them; a line break of the page's own is one named "\n".
+func (p *webPage) spokenText() ([]string, error) {
+	raw, err := p.call("Accessibility.getFullAXTree", nil)
+	if err != nil {
+		return nil, err
+	}
+	var tree struct {
+		Nodes []struct {
+			Ignored    bool
+			Role, Name struct{ Value any }
+		}
+	}
+	if err := json.Unmarshal(raw, &tree); err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, n := range tree.Nodes {
+		if name, ok := n.Name.Value.(string); ok && !n.Ignored && (n.Role.Value == "StaticText" || n.Role.Value == "LineBreak") {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 // liveNodes collects the page's garbage and returns how many DOM nodes are left, those outside the document included.

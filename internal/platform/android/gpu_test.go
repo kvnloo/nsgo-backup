@@ -185,7 +185,7 @@ func TestGPUFrameBinaryEncodingRoundTrip(t *testing.T) {
 					BytesPerRow:  16,
 					RowsPerImage: 2,
 				},
-				Data: bytes.Repeat([]byte{0xab}, 40),
+				Data: append(make([]byte, 8), bytes.Repeat([]byte{0xab}, 32)...),
 			},
 			{
 				Kind: driver.GPUOpCreateSampler,
@@ -359,8 +359,8 @@ func TestGPUFrameBinaryEncodingRoundTrip(t *testing.T) {
 	if k, id, dim, tw, th, layers, mips, samples, fmtVal, usage := r.byte(), r.u64(), r.byte(), r.u32(), r.u32(), r.u32(), r.u32(), r.u32(), r.byte(), r.u32(); k != byte(driver.GPUOpCreateTexture) || id != 20 || dim != byte(driver.GPUDim2D) || tw != 128 || th != 64 || layers != 1 || mips != 4 || samples != 1 || fmtVal != byte(driver.GPUFormatRGBA8Unorm) || usage != uint32(driver.GPUTextureSampled|driver.GPUTextureCopyDst|driver.GPUTextureRenderAttachment) {
 		t.Fatalf("op 2 mismatch")
 	}
-	// Op 3: WriteTexture
-	if k, id, mip, layer, ox, oy, off, bpr, rpi, data := r.byte(), r.u64(), r.u32(), r.u32(), r.u32(), r.u32(), r.u64(), r.u32(), r.u32(), r.bytes(); k != byte(driver.GPUOpWriteTexture) || id != 20 || mip != 1 || layer != 0 || ox != 2 || oy != 3 || off != 8 || bpr != 16 || rpi != 2 || len(data) != 40 {
+	// Op 3: WriteTexture, without the bytes before its offset (#7054)
+	if k, id, mip, layer, ox, oy, off, bpr, rpi, data := r.byte(), r.u64(), r.u32(), r.u32(), r.u32(), r.u32(), r.u64(), r.u32(), r.u32(), r.bytes(); k != byte(driver.GPUOpWriteTexture) || id != 20 || mip != 1 || layer != 0 || ox != 2 || oy != 3 || off != 0 || bpr != 16 || rpi != 2 || !bytes.Equal(data, bytes.Repeat([]byte{0xab}, 32)) {
 		t.Fatalf("op 3 mismatch")
 	}
 	// Op 4: CreateSampler

@@ -155,9 +155,21 @@ func computeInFlowRootLayout(root Node, available Size[AvailableSpace], rootIsCa
 		axis:                       requestBoth,
 		runMode:                    performLayout,
 	}
-	*rootIsCached = root.LayoutState().cache.hasFinalFor(&in)
+	st := root.LayoutState()
+	cacheMode := cacheModeOf(&in)
+	key := newCacheKey(&in)
+	*rootIsCached = st.cache.mode == cacheMode && st.cache.matchesFinal(key)
 
-	output := computeChildLayout(root, in)
+	var output layoutOutput
+	if *rootIsCached && (st.extra == nil || st.extra.beginWork == nil) {
+		if stats := root.LayoutStats(); stats != nil {
+			stats.Lookups++
+		}
+		output = st.cache.final.clone()
+		st.lastIn, st.hasLast = in, true
+	} else {
+		output = computeChildLayout(root, in)
+	}
 
 	padding := rectResolveOrZero(style.padding(), availableWidth)
 	border := rectResolveOrZero(style.border(), availableWidth)

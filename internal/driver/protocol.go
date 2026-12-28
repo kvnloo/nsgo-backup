@@ -881,9 +881,9 @@ func NewDockMenuItem(entries []MenuEntry) MountItem {
 	return it
 }
 
-// NewPopupMenuItem builds an ItemPopupMenu mount item.
-func NewPopupMenuItem(count uint32, at Point, entries []MenuEntry) MountItem {
-	return MountItem{Kind: ItemPopupMenu, Count: count, Point: at, Payload: entries}
+// NewPopupMenuItem builds an ItemPopupMenu mount item that opens from the bottom left corner of from, a point when it is empty.
+func NewPopupMenuItem(count uint32, from Bounds, entries []MenuEntry) MountItem {
+	return MountItem{Kind: ItemPopupMenu, Count: count, Point: Point{X: from.Origin.X, Y: from.Origin.Y + from.Size.Height}, Frame: from, Payload: entries}
 }
 
 // NewViewMenuItem builds an ItemViewMenu mount item for view id's primary-tap menu (On == false): entries, or none to take its menu away.

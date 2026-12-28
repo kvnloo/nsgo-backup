@@ -64,32 +64,49 @@ func UnknownClassesWithColors(s string, extraColors map[string]bool) []string {
 // CheckToken reports whether token is a known Tailwind class under NSGo's
 // grammar and default theme (plus any extraColors).
 func CheckToken(token string, extraColors map[string]bool) bool {
-	var utility string
-	var variants []string
+	if strings.IndexByte(token, ':') >= 0 {
+		return checkTokenWithVariants(token, extraColors)
+	}
+	utility := token
+	if len(utility) > 0 {
+		if utility[0] == '!' {
+			utility = utility[1:]
+		} else if utility[len(utility)-1] == '!' {
+			utility = utility[:len(utility)-1]
+		}
+	}
+	if utility == "" {
+		return false
+	}
+	switch utility[0] {
+	case 'p':
+		if utility == "peer" || (strings.HasPrefix(utility, "peer/") && len(utility) > 5) {
+			return true
+		}
+	case 'g':
+		if utility == "group" || (strings.HasPrefix(utility, "group/") && len(utility) > 6) {
+			return true
+		}
+	case '@':
+		if utility == "@container" || (strings.HasPrefix(utility, "@container/") && len(utility) > 11) {
+			return true
+		}
+	}
+	if keywordSet[utility] || ignoredUtility(utility) {
+		return true
+	}
+	return checkUtilityBody(utility, extraColors)
+}
+
+func checkTokenWithVariants(token string, extraColors map[string]bool) bool {
 	var varBuf [8]string
-	if strings.IndexByte(token, ':') < 0 {
-		utility = token
-	} else {
-		parts := splitVariantsInto(token, varBuf[:0])
-		utility, variants = parts[len(parts)-1], parts[:len(parts)-1]
-	}
-	if u, ok := strings.CutPrefix(utility, "!"); ok {
-		utility = u
-	} else if u, ok := strings.CutSuffix(utility, "!"); ok {
-		utility = u
-	}
-	if len(variants) == 0 {
-		if utility == "peer" || utility == "group" || utility == "@container" {
-			return true
-		}
-		if name, ok := strings.CutPrefix(utility, "peer/"); ok && name != "" {
-			return true
-		}
-		if name, ok := strings.CutPrefix(utility, "group/"); ok && name != "" {
-			return true
-		}
-		if name, ok := strings.CutPrefix(utility, "@container/"); ok && name != "" {
-			return true
+	parts := splitVariantsInto(token, varBuf[:0])
+	utility, variants := parts[len(parts)-1], parts[:len(parts)-1]
+	if len(utility) > 0 {
+		if utility[0] == '!' {
+			utility = utility[1:]
+		} else if utility[len(utility)-1] == '!' {
+			utility = utility[:len(utility)-1]
 		}
 	}
 	var st variantState
@@ -99,9 +116,10 @@ func CheckToken(token string, extraColors map[string]bool) bool {
 				return false
 			}
 			if !strings.Contains(selector, "&") {
-				selector = "&:is(" + selector + ")"
-			}
-			if !validArbitraryVariantSelector(selector) {
+				if !validWrappedArbitraryVariantSelector(selector) {
+					return false
+				}
+			} else if !validArbitraryVariantSelector(selector) {
 				return false
 			}
 			st = variantState{}
@@ -121,6 +139,50 @@ func CheckToken(token string, extraColors map[string]bool) bool {
 		return false
 	}
 	return true
+}
+
+func validWrappedArbitraryVariantSelector(selector string) bool {
+	if len(selector)+6 > 2048 {
+		return false
+	}
+	// Check whether &:is(<selector>) is a single balanced part without
+	// allocating a concatenated string.
+	brackets, parens := 0, 0
+	var quote byte
+	for i := range len(selector) {
+		c := selector[i]
+		if c == '\\' {
+			return false
+		}
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '[':
+			brackets++
+		case ']':
+			brackets--
+			if brackets < 0 {
+				return false
+			}
+		case '(':
+			parens++
+		case ')':
+			parens--
+			if parens < 0 {
+				return validArbitraryVariantSelector("&:is(" + selector + ")")
+			}
+		}
+	}
+	if quote != 0 || brackets != 0 || parens != 0 {
+		return false
+	}
+	return validSelector(strings.TrimSpace(selector), false, 1)
 }
 
 func splitVariantsInto(token string, parts []string) []string {
@@ -295,13 +357,34 @@ func colorOnly(u string, placeholder bool) bool {
 }
 
 func ignoredUtility(u string) bool {
-	switch u {
-	case "isolation-auto", "appearance-none", "appearance-auto",
-		"will-change-auto", "will-change-scroll", "will-change-contents", "will-change-transform", "box-border":
-		return true
+	if len(u) < 10 {
+		return false
 	}
-	_, ok := arbitrary(strings.TrimPrefix(u, "will-change-"))
-	return ok && strings.HasPrefix(u, "will-change-")
+	switch u[0] {
+	case 'a':
+		return u == "appearance-none" || u == "appearance-auto"
+	case 'b':
+		return u == "box-border"
+	case 'i':
+		return u == "isolation-auto"
+	case 'w':
+		if rest, ok := strings.CutPrefix(u, "will-change-"); ok {
+			switch rest {
+			case "auto", "scroll", "contents", "transform":
+				return true
+			}
+			_, ok := arbitraryRaw(rest)
+			return ok
+		}
+	}
+	return false
+}
+
+func arbitraryRaw(s string) (string, bool) {
+	if len(s) >= 3 && s[0] == '[' && s[len(s)-1] == ']' {
+		return s[1 : len(s)-1], true
+	}
+	return "", false
 }
 
 func arbitrary(s string) (string, bool) {
@@ -339,12 +422,14 @@ func validSelectorWithAnchorCheck(s string, relative bool, depth int, requireSin
 		if text == "" {
 			return false
 		}
-		if relative {
-			text = "& " + text
-		}
 		steps := 0
 		anchors := 0
 		var relation byte
+		if relative {
+			steps = 1
+			anchors = 1
+			relation = ' '
+		}
 		for len(text) > 0 {
 			trimmed := strings.TrimLeft(text, " \t\r\n")
 			if len(trimmed) != len(text) && steps > 0 && relation == 0 {
@@ -690,8 +775,8 @@ func init() {
 		"sidebar": true, "sidebar-foreground": true, "sidebar-primary": true, "sidebar-primary-foreground": true,
 		"sidebar-accent": true, "sidebar-accent-foreground": true, "sidebar-border": true, "sidebar-ring": true,
 		// DefaultTheme ui roles
-		"inset": true, "raised": true, "field": true, "fieldBorder": true, "line": true,
-		"faint": true, "accentFill": true, "light": true, "onLight": true, "track": true,
+		"inset": true, "raised": true, "field": true, "fieldBorder": true, "field-border": true, "line": true,
+		"faint": true, "accentFill": true, "accent-fill": true, "light": true, "onLight": true, "on-light": true, "track": true,
 		"knob": true, "code": true, "info": true, "down": true,
 	}
 	cssNamedColorSet = make(map[string]bool, 150)
@@ -704,6 +789,10 @@ func checkUtility(u string, extraColors map[string]bool) bool {
 	if keywordSet[u] {
 		return true
 	}
+	return checkUtilityBody(u, extraColors)
+}
+
+func checkUtilityBody(u string, extraColors map[string]bool) bool {
 	if u == "" {
 		return false
 	}
@@ -928,7 +1017,7 @@ func checkUtility(u string, extraColors map[string]bool) bool {
 				case "2xs", "xs", "sm":
 					return true
 				}
-				if a, ok := arbitrary(rest); ok && validCSSShadowList(a, true) {
+				if a, ok := arbitraryRaw(rest); ok && validCSSShadowListArb(a, true) {
 					return true
 				}
 				return validColor(rest, extraColors)
@@ -1226,7 +1315,7 @@ func isGradientDirection(d string) bool {
 }
 
 func checkEdgeSpacing(prefix, v string, signed, neg bool) bool {
-	if a, ok := arbitrary(v); ok && strings.Contains(a, "env(") {
+	if a, ok := arbitraryRaw(v); ok && strings.Contains(a, "env(") {
 		if neg || (prefix[0] != 'p' && prefix[0] != 'm') || strings.ContainsAny(prefix[1:2], "se") {
 			return false
 		}
@@ -1410,6 +1499,9 @@ func parseInteger(v string) (int, bool) {
 }
 
 func validPercent(v string) bool {
+	if len(v) <= 6 && digits(v) {
+		return true
+	}
 	if a, ok := arbitrary(v); ok {
 		if p, ok := strings.CutSuffix(strings.TrimSpace(a), "%"); ok {
 			f, err := strconv.ParseFloat(strings.TrimSpace(p), 32)
@@ -1423,7 +1515,10 @@ func validPercent(v string) bool {
 }
 
 func validFraction(v string) bool {
-	if _, ok := arbitrary(v); ok {
+	if len(v) <= 6 && digits(v) {
+		return true
+	}
+	if _, ok := arbitraryRaw(v); ok {
 		return validPercent(v)
 	}
 	f, ok := parseNumber(v)
@@ -1547,23 +1642,56 @@ func validTracks(v string) bool {
 		return true
 	}
 	if digits(v) {
+		if len(v) <= 9 {
+			n := 0
+			for i := range len(v) {
+				n = n*10 + int(v[i]-'0')
+			}
+			return n > 0
+		}
 		n, err := strconv.Atoi(v)
 		return err == nil && n > 0
 	}
-	a, ok := arbitrary(v)
+	a, ok := arbitraryRaw(v)
 	if !ok {
 		return false
 	}
-	return validGridTemplate(typeHint(a))
+	return validGridTemplateArb(typeHint(a))
 }
 
-func validGridTemplate(s string) bool {
-	s = strings.TrimSpace(s)
+func trimSpaceAndUnderscore(s string) string {
+	start := 0
+	for start < len(s) {
+		c := s[start]
+		if c == ' ' || c == '_' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' {
+			start++
+			continue
+		}
+		break
+	}
+	end := len(s)
+	for end > start {
+		c := s[end-1]
+		if c == ' ' || c == '_' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' {
+			end--
+			continue
+		}
+		break
+	}
+	s = s[start:end]
+	if len(s) > 0 && (s[0] >= 0x80 || s[len(s)-1] >= 0x80) {
+		s = strings.TrimSpace(s)
+	}
+	return s
+}
+
+func validGridTemplateArb(s string) bool {
+	s = trimSpaceAndUnderscore(s)
 	if s == "" || s == "none" {
 		return true
 	}
 	var tokBuf [8]string
-	tokens := splitGridTokensInto(s, tokBuf[:0])
+	tokens := splitGridTokensArbInto(s, tokBuf[:0])
 	if len(tokens) == 0 {
 		return false
 	}
@@ -1578,20 +1706,20 @@ func validGridTemplate(s string) bool {
 			if !ok {
 				return false
 			}
-			countStr = strings.TrimSpace(countStr)
+			countStr = trimSpaceAndUnderscore(countStr)
 			if countStr != "auto-fill" && countStr != "auto-fit" {
 				n, err := strconv.Atoi(countStr)
 				if err != nil || n <= 0 {
 					return false
 				}
 			}
-			if !validGridTemplate(trackStr) {
+			if !validGridTemplateArb(trackStr) {
 				return false
 			}
 			tracks++
 			continue
 		}
-		if !validTrackSize(tok) {
+		if !validTrackSizeArb(tok) {
 			return false
 		}
 		tracks++
@@ -1599,7 +1727,7 @@ func validGridTemplate(s string) bool {
 	return tracks > 0
 }
 
-func splitGridTokensInto(s string, out []string) []string {
+func splitGridTokensArbInto(s string, out []string) []string {
 	depth, start := 0, -1
 	for i := range len(s) {
 		c := s[i]
@@ -1614,7 +1742,7 @@ func splitGridTokensInto(s string, out []string) []string {
 			if depth < 0 {
 				return nil
 			}
-		case (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' || (c >= 0x80 && unicode.IsSpace(rune(c)))) && depth == 0:
+		case (c == '_' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' || (c >= 0x80 && unicode.IsSpace(rune(c)))) && depth == 0:
 			if start >= 0 {
 				out = append(out, s[start:i])
 				start = -1
@@ -1634,28 +1762,28 @@ func splitGridTokensInto(s string, out []string) []string {
 	return out
 }
 
-func validTrackSize(tok string) bool {
+func validTrackSizeArb(tok string) bool {
 	switch tok {
 	case "auto", "min-content", "max-content":
 		return true
 	}
 	if strings.HasPrefix(tok, "minmax(") && strings.HasSuffix(tok, ")") {
 		a, b, ok := strings.Cut(tok[len("minmax("):len(tok)-1], ",")
-		return ok && validTrackBreadth(strings.TrimSpace(a)) && validTrackBreadth(strings.TrimSpace(b))
+		return ok && validTrackBreadthArb(trimSpaceAndUnderscore(a)) && validTrackBreadthArb(trimSpaceAndUnderscore(b))
 	}
 	if strings.HasPrefix(tok, "fit-content(") && strings.HasSuffix(tok, ")") {
-		return validNonNegCSSLengthOrPercent(tok[len("fit-content(") : len(tok)-1])
+		return validNonNegCSSLengthOrPercent(trimSpaceAndUnderscore(tok[len("fit-content(") : len(tok)-1]))
 	}
-	return validTrackBreadth(tok)
+	return validTrackBreadthArb(tok)
 }
 
-func validTrackBreadth(tok string) bool {
+func validTrackBreadthArb(tok string) bool {
 	switch tok {
 	case "auto", "min-content", "max-content":
 		return true
 	}
 	if n, ok := strings.CutSuffix(tok, "fr"); ok {
-		f, ok := cssNumber(n)
+		f, ok := cssNumber(trimSpaceAndUnderscore(n))
 		return ok && f >= 0
 	}
 	return validNonNegCSSLengthOrPercent(tok)
@@ -1745,12 +1873,12 @@ func validFont(v string) bool {
 }
 
 func validText(v string, extraColors map[string]bool) bool {
-	name, lead, hasLead := cutModifier(v)
+	name, mod, hasMod := cutModifier(v)
 	if isTextSize(name) {
-		if !hasLead {
+		if !hasMod {
 			return true
 		}
-		return validLeading(lead)
+		return validLeading(mod)
 	}
 	if a, ok := arbitrary(v); ok {
 		if p, ok := parseLength(strings.TrimPrefix(a, "length:")); ok {
@@ -1760,7 +1888,7 @@ func validText(v string, extraColors map[string]bool) bool {
 	if _, ok := tokenVar(v); ok && strings.HasPrefix(v, "(length:") {
 		return true
 	}
-	return validColor(v, extraColors)
+	return validColorSplit(name, mod, hasMod, extraColors)
 }
 
 func isTextSize(name string) bool {
@@ -1909,8 +2037,8 @@ func validShadowLayers(v string, drop bool) bool {
 		known = !drop
 	}
 	if !known {
-		a, ok := arbitrary(name)
-		if !ok || !validCSSShadowList(a, !drop) {
+		a, ok := arbitraryRaw(name)
+		if !ok || !validCSSShadowListArb(a, !drop) {
 			return false
 		}
 	}
@@ -1918,45 +2046,76 @@ func validShadowLayers(v string, drop bool) bool {
 }
 
 func validFilter(v string, backdrop bool, extraColors map[string]bool) bool {
-	if rest, ok := strings.CutPrefix(v, "blur"); ok && (rest == "" || rest[0] == '-') {
-		size := strings.TrimPrefix(rest, "-")
-		switch size {
-		case "", "none", "xs", "sm", "md", "lg", "xl", "2xl", "3xl":
-			return true
-		}
-		a, ok := arbitrary(size)
-		if !ok {
-			return false
-		}
-		r, ok := parseLength(a)
-		return ok && isFinite32(r) && r >= 0
+	if v == "" {
+		return false
 	}
-	for _, p := range []string{"brightness-", "contrast-", "saturate-", "grayscale-", "invert-", "sepia-"} {
-		if n, ok := strings.CutPrefix(v, p); ok {
+	switch v[0] {
+	case 'b':
+		if rest, ok := strings.CutPrefix(v, "blur"); ok && (rest == "" || rest[0] == '-') {
+			size := strings.TrimPrefix(rest, "-")
+			switch size {
+			case "", "none", "xs", "sm", "md", "lg", "xl", "2xl", "3xl":
+				return true
+			}
+			a, ok := arbitrary(size)
+			if !ok {
+				return false
+			}
+			r, ok := parseLength(a)
+			return ok && isFinite32(r) && r >= 0
+		}
+		if n, ok := strings.CutPrefix(v, "brightness-"); ok {
 			return validNonNegPercent(n)
 		}
-	}
-	if backdrop {
-		if n, ok := strings.CutPrefix(v, "opacity-"); ok {
-			return validNonNegFraction(n)
+	case 'c':
+		if n, ok := strings.CutPrefix(v, "contrast-"); ok {
+			return validNonNegPercent(n)
 		}
-		switch v {
-		case "grayscale", "invert", "sepia":
+	case 'd':
+		if size, ok := strings.CutPrefix(v, "drop-shadow"); ok && !backdrop {
+			if size != "" && size[0] != '-' {
+				return false
+			}
+			rest := strings.TrimPrefix(size, "-")
+			if rest == "none" {
+				return true
+			}
+			return validShadowLayers(rest, true) || validColor(rest, extraColors)
+		}
+	case 'g':
+		if backdrop && v == "grayscale" {
 			return true
 		}
-	}
-	if n, ok := strings.CutPrefix(v, "hue-rotate-"); ok {
-		return validAngle(n)
-	}
-	if size, ok := strings.CutPrefix(v, "drop-shadow"); ok && !backdrop {
-		if size != "" && size[0] != '-' {
-			return false
+		if n, ok := strings.CutPrefix(v, "grayscale-"); ok {
+			return validNonNegPercent(n)
 		}
-		rest := strings.TrimPrefix(size, "-")
-		if rest == "none" {
+	case 'h':
+		if n, ok := strings.CutPrefix(v, "hue-rotate-"); ok {
+			return validAngle(n)
+		}
+	case 'i':
+		if backdrop && v == "invert" {
 			return true
 		}
-		return validShadowLayers(rest, true) || validColor(rest, extraColors)
+		if n, ok := strings.CutPrefix(v, "invert-"); ok {
+			return validNonNegPercent(n)
+		}
+	case 'o':
+		if backdrop {
+			if n, ok := strings.CutPrefix(v, "opacity-"); ok {
+				return validNonNegFraction(n)
+			}
+		}
+	case 's':
+		if backdrop && v == "sepia" {
+			return true
+		}
+		if n, ok := strings.CutPrefix(v, "saturate-"); ok {
+			return validNonNegPercent(n)
+		}
+		if n, ok := strings.CutPrefix(v, "sepia-"); ok {
+			return validNonNegPercent(n)
+		}
 	}
 	return false
 }
@@ -2164,6 +2323,9 @@ func validObjectPosition(s string) bool {
 }
 
 func cutModifier(v string) (string, string, bool) {
+	if strings.IndexByte(v, '/') < 0 {
+		return v, "", false
+	}
 	depth := 0
 	for i := len(v) - 1; i >= 0; i-- {
 		switch v[i] {
@@ -2182,18 +2344,22 @@ func cutModifier(v string) (string, string, bool) {
 
 func validColor(v string, extraColors map[string]bool) bool {
 	name, mod, hasMod := cutModifier(v)
+	return validColorSplit(name, mod, hasMod, extraColors)
+}
+
+func validColorSplit(name, mod string, hasMod bool, extraColors map[string]bool) bool {
 	if hasMod && !validFraction(mod) {
 		return false
 	}
 	if name == "current" || defaultColors[name] {
 		return true
 	}
-	if a, ok := arbitrary(name); ok {
+	if a, ok := arbitraryRaw(name); ok {
 		a = strings.TrimPrefix(a, "color:")
 		if strings.HasPrefix(a, "length:") || strings.HasPrefix(a, "number:") {
 			return false
 		}
-		return validCSSColor(a)
+		return validCSSColorArb(a)
 	}
 	if inner, ok := strings.CutPrefix(name, "(--"); ok && strings.HasSuffix(inner, ")") {
 		role := strings.TrimPrefix(strings.TrimSuffix(inner, ")"), "color:")
@@ -2245,8 +2411,16 @@ func camel(s string) string {
 	return strings.Join(parts, "")
 }
 
-func validCSSColor(v string) bool {
-	v = strings.TrimSpace(v)
+func validCSSColorArb(v string) bool {
+	return validCSSColorMode(v, true)
+}
+
+func validCSSColorMode(v string, underscoreSpace bool) bool {
+	if underscoreSpace {
+		v = trimSpaceAndUnderscore(v)
+	} else {
+		v = strings.TrimSpace(v)
+	}
 	if v == "" {
 		return false
 	}
@@ -2267,7 +2441,12 @@ func validCSSColor(v string) bool {
 		return false
 	}
 	if open := strings.IndexByte(v, '('); open > 0 && v[len(v)-1] == ')' {
-		fn := strings.TrimSpace(v[:open])
+		var fn string
+		if underscoreSpace {
+			fn = trimSpaceAndUnderscore(v[:open])
+		} else {
+			fn = strings.TrimSpace(v[:open])
+		}
 		inner := v[open+1 : len(v)-1]
 		switch {
 		case strings.EqualFold(fn, "rgb"), strings.EqualFold(fn, "rgba"),
@@ -2277,7 +2456,7 @@ func validCSSColor(v string) bool {
 			inField := false
 			for i := range len(inner) {
 				c := inner[i]
-				if c == ',' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				if c == ',' || c == '/' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || (underscoreSpace && c == '_') {
 					inField = false
 				} else if !inField {
 					inField = true
@@ -2289,8 +2468,17 @@ func validCSSColor(v string) bool {
 			}
 			return count == 3 || count == 4
 		case strings.EqualFold(fn, "color-mix"):
-			trimmed := strings.TrimSpace(inner)
-			return len(trimmed) >= 3 && strings.EqualFold(trimmed[:3], "in ") && strings.IndexByte(inner, ',') >= 0
+			var trimmed string
+			if underscoreSpace {
+				trimmed = trimSpaceAndUnderscore(inner)
+			} else {
+				trimmed = strings.TrimSpace(inner)
+			}
+			if len(trimmed) < 3 {
+				return false
+			}
+			inSep := trimmed[2] == ' ' || (underscoreSpace && trimmed[2] == '_')
+			return inSep && strings.EqualFold(trimmed[:2], "in") && strings.IndexByte(inner, ',') >= 0
 		}
 		return false
 	}
@@ -2328,7 +2516,7 @@ func splitTopInto(s string, sep byte, parts []string) []string {
 	return append(parts, strings.TrimSpace(s[start:]))
 }
 
-func cssWordsInto(s string, out []string) []string {
+func cssWordsArbInto(s string, out []string) []string {
 	depth, start := 0, -1
 	for i, c := range s {
 		switch {
@@ -2339,7 +2527,7 @@ func cssWordsInto(s string, out []string) []string {
 			}
 		case c == ')' || c == ']':
 			depth--
-		case (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' || (c >= 0x80 && unicode.IsSpace(c))) && depth == 0:
+		case (c == '_' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' || (c >= 0x80 && unicode.IsSpace(c))) && depth == 0:
 			if start >= 0 {
 				out = append(out, s[start:i])
 				start = -1
@@ -2356,26 +2544,26 @@ func cssWordsInto(s string, out []string) []string {
 	return out
 }
 
-func validCSSShadowList(s string, allowInsetSpread bool) bool {
-	s = strings.TrimSpace(s)
+func validCSSShadowListArb(s string, allowInsetSpread bool) bool {
+	s = trimSpaceAndUnderscore(s)
 	if s == "" || s == "none" {
 		return true
 	}
 	var buf [4]string
 	for _, part := range splitTopInto(s, ',', buf[:0]) {
-		if !validCSSShadow(part, allowInsetSpread) {
+		if !validCSSShadowArb(part, allowInsetSpread) {
 			return false
 		}
 	}
 	return true
 }
 
-func validCSSShadow(s string, allowInsetSpread bool) bool {
+func validCSSShadowArb(s string, allowInsetSpread bool) bool {
 	var lengths [4]float32
 	nLen := 0
 	insetSeen, colorSeen := false, false
 	var wordBuf [8]string
-	for _, w := range cssWordsInto(s, wordBuf[:0]) {
+	for _, w := range cssWordsArbInto(s, wordBuf[:0]) {
 		if w == "inset" {
 			if !allowInsetSpread || insetSeen {
 				return false
@@ -2387,7 +2575,7 @@ func validCSSShadow(s string, allowInsetSpread bool) bool {
 			}
 			lengths[nLen] = l
 			nLen++
-		} else if validCSSColor(w) && !colorSeen {
+		} else if validCSSColorArb(w) && !colorSeen {
 			colorSeen = true
 		} else {
 			return false
@@ -2431,27 +2619,29 @@ func validCSSGradients(s string) bool {
 }
 
 func validEnvLength(s string) bool {
-	inner := strings.TrimSpace(s)
+	inner := trimSpaceAndUnderscore(s)
+	isCalc := false
 	if c, ok := strings.CutPrefix(inner, "calc("); ok {
 		if !strings.HasSuffix(c, ")") {
 			return false
 		}
 		inner = strings.TrimSuffix(c, ")")
-		inner = strings.ReplaceAll(strings.ReplaceAll(inner, "+", " + "), ")-", ") - ")
+		isCalc = true
 	}
 	hasEnv := false
 	sign := 1
-	var wordBuf [8]string
-	for _, w := range cssWordsInto(inner, wordBuf[:0]) {
+	checkWord := func(w string) bool {
 		switch {
 		case w == "+":
 			sign = 1
+			return true
 		case w == "-":
 			sign = -1
+			return true
 		case strings.HasPrefix(w, "env(") && strings.HasSuffix(w, ")"):
-			name := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(w, "env("), ")"))
+			name := trimSpaceAndUnderscore(w[4 : len(w)-1])
 			if i := strings.IndexByte(name, ','); i >= 0 {
-				name = strings.TrimSpace(name[:i])
+				name = trimSpaceAndUnderscore(name[:i])
 			}
 			if hasEnv || sign < 0 {
 				return false
@@ -2459,13 +2649,87 @@ func validEnvLength(s string) bool {
 			switch name {
 			case "safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left", "keyboard-inset-height":
 				hasEnv = true
+				return true
 			default:
 				return false
 			}
 		default:
-			if _, ok := cssLength(w); !ok {
+			_, ok := cssLength(w)
+			return ok
+		}
+	}
+
+	if !isCalc {
+		var wordBuf [8]string
+		for _, w := range cssWordsArbInto(inner, wordBuf[:0]) {
+			if !checkWord(w) {
 				return false
 			}
+		}
+		return hasEnv
+	}
+
+	// Scan calc(...) tokens directly without ReplaceAll allocations:
+	// '+' and ')-' split into separate operator tokens just like ReplaceAll("+", " + ") and ReplaceAll(")-", ") - ").
+	depth := 0
+	start := -1
+	n := len(inner)
+	for i := 0; i < n; i++ {
+		c := inner[i]
+		if c == '(' || c == '[' {
+			depth++
+			if start < 0 {
+				start = i
+			}
+			continue
+		}
+		if c == ')' || c == ']' {
+			depth--
+			if depth == 0 && c == ')' && i+1 < n && inner[i+1] == '-' {
+				if start < 0 {
+					start = i
+				}
+				if !checkWord(inner[start : i+1]) {
+					return false
+				}
+				if !checkWord("-") {
+					return false
+				}
+				start = -1
+				i++
+			}
+			continue
+		}
+		if depth == 0 {
+			if c == '+' {
+				if start >= 0 {
+					if !checkWord(inner[start:i]) {
+						return false
+					}
+					start = -1
+				}
+				if !checkWord("+") {
+					return false
+				}
+				continue
+			}
+			if c == '_' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' {
+				if start >= 0 {
+					if !checkWord(inner[start:i]) {
+						return false
+					}
+					start = -1
+				}
+				continue
+			}
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		if !checkWord(inner[start:]) {
+			return false
 		}
 	}
 	return hasEnv

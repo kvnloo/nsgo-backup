@@ -743,15 +743,20 @@ func (t *testSurface) keyAt(name string, keyval, identity, state uint32, press, 
 	return nil
 }
 
-// Back is Escape, with the field the test focused left first, so that no key goes to it afterwards.
-func (t *testSurface) Back() error {
-	var editing bool
-	t.onLoop(func() { editing = t.focused() != nil })
-	if editing {
-		t.onLoop(func() { t.w.focusEntry(nil); t.field = nil })
-	}
-	return t.Key("escape")
+// LeaveField implements testhost.LeaveFieldSurface: Back leaves the field the test focused first, so that no key goes to it afterwards.
+func (t *testSurface) LeaveField() bool {
+	left := false
+	t.onLoop(func() {
+		if left = t.focused() != nil; left {
+			t.w.focusEntry(nil)
+			t.field = nil
+		}
+	})
+	return left
 }
+
+// Back is Escape.
+func (t *testSurface) Back() error { return t.Key("escape") }
 
 var gActionGetParameterType func(action uintptr) uintptr
 

@@ -777,9 +777,10 @@ func TestComposerPlaygroundSetsItsVariant(t *testing.T) {
 	if got := height(); got != 40 || got >= stacked {
 		t.Fatalf("the composer is %v high in one row and %v stacked", got, stacked)
 	}
-	app.Type("id:ui-composer-input", "Hello\nthere")
-	if got := height(); got != 60 {
-		t.Fatalf("two lines are %v high in one row, want 60", got)
+	// Wrapped, as Return sends on a target.
+	app.Type("id:ui-composer-input", strings.Repeat("Hello there ", 40))
+	if got := height(); got != 120 {
+		t.Fatalf("a long draft is %v high in one row, want MaxLines, 120", got)
 	}
 	app.Press("role:button Send")
 	app.Press("role:button Stop")

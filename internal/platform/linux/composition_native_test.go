@@ -113,6 +113,23 @@ func TestIBusCommitsOnceAsTheFocusLeaves(t *testing.T) {
 	}
 }
 
+// IBus's caret and its one underlined clause come with what it composes, in an entry and in a text view.
+func TestIBusReportsTheCaretAndClauses(t *testing.T) {
+	needsIBus(t)
+	for _, multiline := range []bool{false, true} {
+		t.Run(fmt.Sprintf("multiline=%t", multiline), func(t *testing.T) {
+			runTextSteps(t, "nsgo-ibus-detail", func(l *eventLog, _ *core.Scope) []core.Node {
+				in := loggedInput(l, "a", core.Input{Multiline: multiline})
+				in.OnSelectionChange, in.OnKeyPress, in.OnFocus = nil, nil, nil
+				in.OnCompositionChange = func(c core.Composition) { l.add("%q %t %v %v", c.Text, c.HasSelection, c.Selection, c.Clauses) }
+				return []core.Node{in}
+			},
+				textStep{"compose", composesCangjie(true), `"日" true {1 1} [{{0 1} 0 false 0 0 0}]`},
+			)
+		})
+	}
+}
+
 // IBus clears its preedit before it commits: the commit is still reported before the composition's end, and replaces a value the app set meanwhile.
 func TestIBusReportsTheCommitBeforeTheEnd(t *testing.T) {
 	needsIBus(t)

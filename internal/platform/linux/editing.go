@@ -52,6 +52,12 @@ var (
 	gtkEventControllerKeyGetType    func() uintptr
 	gtkEventControllerKeyGetIM      func(uintptr) uintptr
 	gtkIMContextReset               func(uintptr)
+	gtkIMContextGetPreeditString    func(im uintptr, text, attrs *uintptr, cursor *int32)
+	pangoAttrListGetIterator        func(uintptr) uintptr
+	pangoAttrIteratorRange          func(iter uintptr, start, end *int32)
+	pangoAttrIteratorNext           func(uintptr) int32
+	pangoAttrIteratorGet            func(iter uintptr, kind int32) uintptr
+	pangoAttrIteratorDestroy        func(uintptr)
 	gtkTextBufferSetText            func(uintptr, *byte, int32)
 	gtkTextBufferGetText            func(uintptr, *textIter, *textIter, int32) uintptr
 	gtkTextBufferGetBounds          func(uintptr, *textIter, *textIter)
@@ -129,6 +135,7 @@ func bindEditing() {
 		{&gtkEventControllerKeyGetType, "gtk_event_controller_key_get_type"},
 		{&gtkEventControllerKeyGetIM, "gtk_event_controller_key_get_im_context"},
 		{&gtkIMContextReset, "gtk_im_context_reset"},
+		{&gtkIMContextGetPreeditString, "gtk_im_context_get_preedit_string"},
 		{&gtkTextBufferSetText, "gtk_text_buffer_set_text"},
 		{&gtkTextBufferGetText, "gtk_text_buffer_get_text"},
 		{&gtkTextBufferGetBounds, "gtk_text_buffer_get_bounds"},
@@ -183,6 +190,11 @@ func bindEditing() {
 	purego.RegisterLibFunc(&gSignalStopEmissionByName, gobjectLib, "g_signal_stop_emission_by_name")
 	purego.RegisterLibFunc(&gObjectSetStr, gobjectLib, "g_object_set")
 	purego.RegisterLibFunc(&pangoFindBaseDir, pangoLib, "pango_find_base_dir")
+	purego.RegisterLibFunc(&pangoAttrListGetIterator, pangoLib, "pango_attr_list_get_iterator")
+	purego.RegisterLibFunc(&pangoAttrIteratorRange, pangoLib, "pango_attr_iterator_range")
+	purego.RegisterLibFunc(&pangoAttrIteratorNext, pangoLib, "pango_attr_iterator_next")
+	purego.RegisterLibFunc(&pangoAttrIteratorGet, pangoLib, "pango_attr_iterator_get")
+	purego.RegisterLibFunc(&pangoAttrIteratorDestroy, pangoLib, "pango_attr_iterator_destroy")
 }
 
 func init() {
@@ -961,18 +973,25 @@ func (w *window) commitComposition(v *view) {
 	w.updateHint(v)
 }
 
-// resetInputMethod resets the input method context of v's editor (its entry's text, or its text view), which GTK keeps private and hands to the editor's key controller. It is reset whether a key or anything else began the composition, which gtk_text_view_reset_im_context leaves alone.
+// resetInputMethod resets the input method context of v's editor. It is reset whether a key or anything else began the composition, which gtk_text_view_reset_im_context leaves alone.
 func resetInputMethod(v *view) {
 	widget := v.textView
 	if widget == 0 {
 		widget = gtkEditableGetDelegate(v.entry)
 	}
-	if widget == 0 {
-		return
+	if im := inputMethodOf(widget); im != 0 {
+		gtkIMContextReset(im)
 	}
-	controllers := gtkWidgetObserveControllers(widget)
+}
+
+// inputMethodOf returns the input method context of an editor, a GtkText or a GtkTextView, which GTK keeps private and hands to the editor's key controller, or 0 when the controllers have none, as a read-only GtkText's. The editor owns it.
+func inputMethodOf(editor uintptr) uintptr {
+	if editor == 0 {
+		return 0
+	}
+	controllers := gtkWidgetObserveControllers(editor)
 	if controllers == 0 {
-		return
+		return 0
 	}
 	defer gObjectUnref(controllers)
 	key := gtkEventControllerKeyGetType()
@@ -987,10 +1006,10 @@ func resetInputMethod(v *view) {
 		}
 		gObjectUnref(c)
 		if im != 0 {
-			gtkIMContextReset(im)
-			return
+			return im
 		}
 	}
+	return 0
 }
 
 // replaceInBuffer replaces the characters of a text view's buffer from start to end with text as one step of its undo history, with the caret behind it.
@@ -1309,7 +1328,8 @@ func preeditCallback(widget uintptr, preedit uintptr, data uintptr) {
 	focused := w.focus != v || w.editorHasFocus(v, widget)
 	switch v.preedit.Changed(text, focused) {
 	case preeditUpdate:
-		if value, apply := v.fs.Compose(true, text, nil, nil, w.editorText(v)); apply {
+		sel, clauses := preeditDetail(widget, text)
+		if value, apply := v.fs.Compose(true, text, sel, clauses, w.editorText(v)); apply {
 			w.setText(v, value)
 		}
 		w.updateHint(v)

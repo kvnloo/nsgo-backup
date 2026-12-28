@@ -642,11 +642,19 @@ func (a *App) applyAside(b *driver.MountBatch) {
 	aside := *b
 	aside.LayoutAnimation = nil
 	aside.Items = slices.DeleteFunc(slices.Clone(b.Items), func(it driver.MountItem) bool {
-		return surfaceItem(it) && !(it.Kind == driver.ItemMenu && (a.responseTree == a.appTree || a.sharesMenuBar()))
+		return surfaceItem(it) && !(it.Kind == driver.ItemMenu && a.ownsMenuBar())
 	})
 	root := a.rootID
 	a.apply(&aside)
 	a.rootID = root
+}
+
+// ownsMenuBar reports whether the menu in the batch being applied aside is one the main window's steps choose from: the app's own surface's, and on macOS any window's, as it has one menu bar. A target's batches name no tree, and those of the app's own surface come without their menu (target.applyOwn), so elsewhere what is left there is another window's own.
+func (a *App) ownsMenuBar() bool {
+	if a.target != nil {
+		return Target() == "macos"
+	}
+	return a.responseTree == a.appTree || a.sharesMenuBar()
 }
 
 // surfaceItem identifies requests and view changes that belong to the
@@ -3038,6 +3046,15 @@ func (v *View) zoomedFrame() driver.Bounds {
 		b.Size.Height *= z
 	}
 	return b
+}
+
+// showsDrawn reports whether v shows the surface point at where a transform, its own or that of a view around it, draws it. It is false without one, where zoomedFrame says as much.
+func (v *View) showsDrawn(at driver.Point) bool {
+	moved := false
+	for p := v; p != nil && !moved; p = p.Parent {
+		moved = p.pointerMatrix() != driver.Identity3D
+	}
+	return moved && outsideBy(v.localPoint(at), driver.Bounds{Size: v.Frame.Size}) == (driver.Point{})
 }
 
 func (v *View) pageMatrix() driver.Matrix3D {

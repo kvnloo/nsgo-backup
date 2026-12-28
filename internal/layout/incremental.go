@@ -94,7 +94,7 @@ func MeasuresAsBefore(n Node) bool {
 	if st.askedOver {
 		return false
 	}
-	if st.extra == nil || len(st.extra.asked) == 0 {
+	if st.asked == nil || len(st.asked.list) == 0 {
 		return true
 	}
 	past := func(sz Size[float32], r Rect[float32]) Rect[float32] {
@@ -103,9 +103,9 @@ func MeasuresAsBefore(n Node) bool {
 	}
 	style := n.Style()
 	isScroll := style.Overflow.X.isScrollContainer() || style.Overflow.Y.isScrollContainer()
-	for i := range st.extra.asked {
-		a := &st.extra.asked[i]
-		out := computeLeafLayout(a.in, style, n)
+	for i := range st.asked.list {
+		a := &st.asked.list[i]
+		out := computeLeafLayout(a.in.unpack(), style, n)
 		if out.size != a.out.size || out.marginsCanCollapseThrough != a.out.marginsCanCollapseThrough {
 			return false
 		}
@@ -113,7 +113,9 @@ func MeasuresAsBefore(n Node) bool {
 			if out.scrollableOverflow != a.out.scrollableOverflow {
 				return false
 			}
-		} else if past(out.size, out.scrollableOverflow) != past(a.out.size, a.out.scrollableOverflow) {
+			continue
+		}
+		if past(out.size, out.scrollableOverflow) != past(a.out.size, a.out.scrollableOverflow) {
 			return false
 		}
 	}

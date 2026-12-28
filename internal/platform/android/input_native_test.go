@@ -4,6 +4,7 @@ package android
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -263,6 +264,65 @@ func TestCompositionEndsBeforeBlur(t *testing.T) {
 	blurIdx := slices.Index(gotEvents, "blur")
 	if gotText != "ni" || endIdx < 0 || blurIdx < 0 || endIdx > blurIdx {
 		t.Fatalf("text=%q events=%v, want text \"ni\" and \"end\" before \"blur\"", gotText, gotEvents)
+	}
+}
+
+// TestIMEReportsTheCompositionsSelectionAndClauses composes through a field's InputConnection as a converting input method does, with the caret inside the text and a clause filled, then moves the selection alone.
+func TestIMEReportsTheCompositionsSelectionAndClauses(t *testing.T) { composesInDetail(t, false) }
+
+func TestIMEReportsAMultilineCompositionsSelectionAndClauses(t *testing.T) { composesInDetail(t, true) }
+
+func composesInDetail(t *testing.T, multiline bool) {
+	t.Helper()
+	var mu sync.Mutex
+	var last core.Composition
+	focused := make(chan struct{}, 1)
+	s, err := testhost.Current().Open(func(cx *core.Scope) core.Node {
+		return core.Input{AutoFocus: true, Multiline: multiline, DefaultValue: "x", Style: core.Style{Width: core.Pt(240), Height: core.Pt(60)},
+			OnFocus: func() {
+				select {
+				case focused <- struct{}{}:
+				default:
+				}
+			},
+			OnCompositionChange: func(c core.Composition) {
+				mu.Lock()
+				last = c
+				mu.Unlock()
+			}}
+	}, testhost.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := s.(*testSurface)
+	select {
+	case <-focused:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the native input did not take the focus")
+	}
+	const text = "日😀本" // 1, 2 and 1 UTF-16 units
+	for _, step := range []struct {
+		op   map[string]any
+		want core.Composition
+	}{
+		{map[string]any{"text": text}, core.Composition{Composing: true, Text: text, HasSelection: true, Selection: core.TextRange{Start: 4, End: 4}}},
+		{map[string]any{"text": text, "selection": []int{1, 1}, "highlight": []int{1, 3, -3618576}}, core.Composition{Composing: true, Text: text, HasSelection: true, Selection: core.TextRange{Start: 1, End: 1},
+			Clauses: []core.CompositionClause{{Range: core.TextRange{Start: 0, End: 1}}, {Range: core.TextRange{Start: 1, End: 3}, Background: 0xc8c8f0ff}, {Range: core.TextRange{Start: 3, End: 4}}}}},
+		{map[string]any{"text": text, "selection": []int{1, 3}}, core.Composition{Composing: true, Text: text, HasSelection: true, Selection: core.TextRange{Start: 1, End: 3}}},
+		{map[string]any{"text": "日", "selection": []int{0, 0}}, core.Composition{Composing: true, Text: "日", HasSelection: true}},
+		{map[string]any{"text": ""}, core.Composition{}},
+	} {
+		step.op["op"] = "compose"
+		if err := ts.do(step.op); err != nil {
+			t.Fatal(err)
+		}
+		ts.Sync()
+		mu.Lock()
+		got := last
+		mu.Unlock()
+		if !reflect.DeepEqual(got, step.want) {
+			t.Errorf("%v: %+v, want %+v", step.op, got, step.want)
+		}
 	}
 }
 

@@ -94,10 +94,12 @@ type view struct {
 	// styled says the view was given a style, which the next one
 	// transitions from; trans is the transition running, if any, and drawn
 	// is the mixed style last written while trans runs.
-	styled    bool
-	trans     *driver.StyleTransition
-	drawn     *driver.ViewStyle
-	text      *driver.TextContent
+	styled bool
+	trans  *driver.StyleTransition
+	drawn  *driver.ViewStyle
+	text   *driver.TextContent
+	// spoken says the view's label is its text, whose drawn copy is broken into lines.
+	spoken    bool
 	input     *driver.InputConfig
 	value     string
 	selection driver.TextRange
@@ -667,6 +669,7 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 					a := harmonyAccessOfIn(v.props, m.language)
 					m.o.op("vp", id).str(v.props.TestID).num(float64(v.props.PointerEvents)).
 						str(a.label).str(a.desc).boolean(a.disabled).str(a.level).boolean(a.group)
+					m.speak(id, a.label)
 				}
 			}
 		}
@@ -925,6 +928,7 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 		m.s.bridge.Call("title", it.Value)
 	case driver.ItemAccessibilityLabel:
 		m.o.op("al", it.ID).str(it.Value)
+		m.speak(it.ID, it.Value)
 	case driver.ItemAnnounce:
 		m.s.bridge.Call("announce", it.Value)
 	case driver.ItemViewProps:
@@ -936,6 +940,7 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 			a := harmonyAccessOfIn(it.ViewProps, m.language)
 			m.o.op("vp", it.ID).str(it.ViewProps.TestID).num(float64(it.ViewProps.PointerEvents)).
 				str(a.label).str(a.desc).boolean(a.disabled).str(a.level).boolean(a.group)
+			m.speak(it.ID, a.label)
 		}
 	case driver.ItemImageInfo:
 		if it.Image() != nil {
@@ -1187,8 +1192,39 @@ func (m *mounter) style(id driver.NodeID, s *driver.ViewStyle) {
 	}
 }
 
+// speak gives a view without a label of its own, which was just written, the text of the app where the one drawn is broken into lines.
+func (m *mounter) speak(id driver.NodeID, label string) {
+	v := m.views[id]
+	if v == nil {
+		return
+	}
+	v.spoken = false
+	if v.text == nil || label != "" {
+		return
+	}
+	if l, ok := v.text.Layout.(*layout); ok && len(l.edits) > 0 {
+		m.o.op("al", id).str(drawnText(v.text.Text))
+		v.spoken = true
+	}
+}
+
 // text writes a text view's content, in its style.
 func (m *mounter) text(id driver.NodeID, t *driver.TextContent) {
+	if v := m.views[id]; v != nil {
+		label := ""
+		if v.props != nil {
+			label = v.props.Label
+		}
+		if v.spoken && label == "" {
+			m.o.op("al", id).str("")
+		}
+		m.speak(id, label)
+	}
+	if t != nil {
+		if l, ok := t.Layout.(*layout); ok {
+			t = brokenContent(t, l.edits)
+		}
+	}
 	if t == nil {
 		m.o.op("t", id).null()
 		return

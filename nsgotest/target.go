@@ -1134,7 +1134,7 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 			if p.Scroll.Horizontal && !p.Scroll.Zooms() {
 				out.Y = 0
 			}
-			if out == (driver.Point{}) {
+			if out == (driver.Point{}) || p.showsDrawn(at) {
 				continue
 			}
 			toMid := driver.Point{X: at.X - (b.Origin.X + b.Size.Width/2), Y: at.Y - (b.Origin.Y + b.Size.Height/2)}
@@ -1475,10 +1475,10 @@ func (t *target) rest(d time.Duration) {
 	t.settle()
 }
 
-// stepFrameAt drives the pending display frame at the clock's time and
-// waits for the engine's commit.
+// stepFrameAt drives the pending display frame at the clock's time and waits for the engine's commit. What the test posted runs after the frame, as in App.elapse.
 func (t *target) stepFrameAt() {
 	t.stepFrame()
+	t.runPosts()
 	t.syncSurface()
 	t.drain()
 	t.a.stepAllLayoutMotions()
@@ -1592,6 +1592,10 @@ func (t *target) hover(at driver.Point)      { t.check(t.surface.Hover(at)) }
 func (t *target) back() {
 	t.a.t.Helper()
 	unhandled := t.a.BackUnhandled
+	if s, ok := t.surface.(testhost.LeaveFieldSurface); ok && s.LeaveField() {
+		// The app hears the blur and may move the focus on, and the window takes the shortcuts that follow. A key before then is lost when it is one that only the field had.
+		t.settle()
+	}
 	t.check(t.surface.Back())
 	s, ok := t.surface.(testhost.SplitSurface)
 	if !ok {

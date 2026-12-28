@@ -637,7 +637,7 @@ func TestTypedConstructors(t *testing.T) {
 		NewMenuItem([]MenuEntry{{Label: "File"}}),
 		NewDockMenuItem(nil),
 		NewDockMenuItem([]MenuEntry{{Label: "New"}}),
-		NewPopupMenuItem(1, Point{}, []MenuEntry{{Label: "Copy"}}),
+		NewPopupMenuItem(1, Bounds{}, []MenuEntry{{Label: "Copy"}}),
 		NewTrayItem(&TrayConfig{ID: 1}),
 		NewTrayMenuItem(1, &TrayMenu{Tray: &TrayConfig{ID: 1}}),
 		NewOpenSurfaceItem(&SurfaceConfig{ID: 2}),

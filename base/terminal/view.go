@@ -190,8 +190,9 @@ func (p View) Render(cx *core.Scope) core.Node {
 	v := &view{p: p, t: p.Terminal, cx: cx,
 		rev: core.NewSignal(cx, 0), selRev: core.NewSignal(cx, 0), selCanvasRev: core.NewSignal(cx, 0),
 		sink: core.NewSignal(cx, ""), composing: core.NewSignal(cx, ""),
-		clauses: core.NewSignalFunc(cx, []core.CompositionClause(nil), slices.Equal),
-		focused: core.NewSignal(cx, false), content: core.NewSignal(cx, core.Points(0)),
+		clauses:   core.NewSignalFunc(cx, []core.CompositionClause(nil), slices.Equal),
+		composeAt: core.NewSignal(cx, core.TextRange{}),
+		focused:   core.NewSignal(cx, false), content: core.NewSignal(cx, core.Points(0)),
 		caret: core.NewSignal(cx, core.Bounds{Size: core.Size{Width: 8, Height: 16}}), sinkRef: &core.Ref{}, scrollRef: &core.Ref{},
 		selected: core.NewSignal(cx, false), ctrlOn: core.NewSignal(cx, false), altOn: core.NewSignal(cx, false),
 		linkOn:   core.NewSignal(cx, false),
@@ -320,6 +321,7 @@ type view struct {
 	// composes in it, and sent the sink's text the program has.
 	sink, composing *core.Signal[string]
 	clauses         *core.Signal[[]core.CompositionClause] // the parts of composing its input method styles
+	composeAt       *core.Signal[core.TextRange]           // the caret or selection in composing
 	sent            string
 	focused         *core.Signal[bool]
 	cursor          *core.Signal[vt.Cursor]
@@ -395,6 +397,7 @@ type view struct {
 	lastFocused       bool
 	lastComposing     string
 	lastClauses       []core.CompositionClause
+	lastComposeAt     core.TextRange
 	lastContentGen    uint64
 	lastScrollbar     vt.Scrollbar
 	hasLastFrame      bool
@@ -505,7 +508,7 @@ func (v *view) draw(d *core.Drawing, size core.Size) {
 	v.ratio = max(cx.Env().PixelRatio(), 1)
 	th := v.theme(dark)
 	focused := v.focused.Get()
-	composing, clauses := v.composing.Get(), v.clauses.Get()
+	composing, clauses, composeAt := v.composing.Get(), v.clauses.Get(), v.composeAt.Get()
 	metrics := v.layout(d, size)
 	resized := size != v.lastSize
 	v.lastSize = size
@@ -583,7 +586,7 @@ func (v *view) draw(d *core.Drawing, size core.Size) {
 	hadOverlaySel := v.selMode != selInline && len(v.selRects) > 0
 	fr := frame{
 		v: v, d: d, rs: t.rs, th: th, metrics: metrics,
-		focused: focused, composing: composing, clauses: clauses, altScreen: altScreen,
+		focused: focused, composing: composing, clauses: clauses, composeAt: composeAt, altScreen: altScreen,
 		contentGen: contentGen, sb: sb, updated: updated,
 	}
 	fr.paint(size)
@@ -834,6 +837,7 @@ type frame struct {
 	// composing is what an input method composes.
 	composing string
 	clauses   []core.CompositionClause // its parts its input method styles, nil for none
+	composeAt core.TextRange           // the caret or selection in it
 	contrast  map[[2]core.Color]core.Color
 }
 
@@ -1023,7 +1027,7 @@ func (f *frame) paint(size core.Size) {
 		// The row past the viewport draws its own cursor (drawNext).
 		here := cur.Y < rows
 		f.caret, f.cursorNext = v.paintCursorAndComposition(
-			d, cur, &cursorRun, f.colors, f.th, m, f.fonts, f.focused, f.composing, f.clauses, here, here,
+			d, cur, &cursorRun, f.colors, f.th, m, f.fonts, f.focused, f.composing, f.clauses, f.composeAt, here, here,
 		)
 		f.hasCaret = true
 	}
@@ -1038,6 +1042,7 @@ func (f *frame) paint(size core.Size) {
 	v.lastFocused = f.focused
 	v.lastComposing = f.composing
 	v.lastClauses = slices.Clone(f.clauses)
+	v.lastComposeAt = f.composeAt
 	if f.updated {
 		v.lastContentGen = f.contentGen
 		v.lastScrollbar = f.sb
@@ -1268,10 +1273,12 @@ func (v *view) sinkView() core.Node {
 		OnCompositionChange: func(c core.Composition) {
 			if c.Composing {
 				v.clauses.Set(c.Clauses)
+				v.composeAt.Set(composeCaret(c))
 				v.composing.Set(c.Text)
 				return
 			}
 			v.clauses.Set(nil)
+			v.composeAt.Set(core.TextRange{})
 			v.composing.Set("")
 			v.flushSink()
 		},

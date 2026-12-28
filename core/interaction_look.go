@@ -189,7 +189,7 @@ func isVisualOnlyStyle(s *Style) bool {
 		s.FontSize != 0 || s.FontWeight != 0 || s.FontStyle != 0 || s.FontVariant != 0 ||
 		s.LineHeight != 0 || s.LineHeightMultiple != 0 || s.LineHeightEm != 0 ||
 		s.LetterSpacing != 0 || s.LetterSpacingEm != 0 ||
-		s.TextAlign != 0 || s.TextIndent != 0 || s.TextDecoration != 0 || s.TextDecorationStyle != 0 ||
+		s.TextAlign != 0 || s.TextIndent != 0 || s.LineBreak != 0 || s.TextDecoration != 0 || s.TextDecorationStyle != 0 ||
 		s.TextDecorationColor != 0 || s.TextDecorationThickness != (Length{}) || s.TextUnderlineOffset != (Length{}) ||
 		s.TextTransform != 0 || s.FontSmoothing != 0 ||
 		s.TextShadowColor != 0 || s.TextShadowOffset != (Point{}) || s.TextShadowRadius != 0 ||

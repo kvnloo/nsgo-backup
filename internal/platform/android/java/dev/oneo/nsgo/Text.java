@@ -770,6 +770,14 @@ final class Text {
             return at;
         }
 
+        /** How far apart the stops are. */
+        static float every(Style style, TextPaint paint) {
+            // Letter spacing apart, which Android 15 trims from a run's ends.
+            TextPaint space = new TextPaint(paint);
+            space.setLetterSpacing(0);
+            return 8 * (space.measureText(" ") + style.letterSpacing);
+        }
+
         /** Gives text, in style and with its other spans set, the stops its longest line can reach. */
         static void set(Spannable text, Style style, TextPaint paint) {
             int tabs = 0, most = 0;
@@ -779,10 +787,7 @@ final class Text {
                 else if (c == '\n') tabs = 0;
             }
             if (most == 0) return;
-            // Letter spacing apart, which Android 15 trims from a run's ends.
-            TextPaint space = new TextPaint(paint);
-            space.setLetterSpacing(0);
-            float every = 8 * (space.measureText(" ") + style.letterSpacing);
+            float every = every(style, paint);
             if (every < 1) return;
             int stops = Math.min((int) (Layout.getDesiredWidth(text, paint) / every) + most + 1, MOST);
             for (int i = 1; i <= stops; i++) {
@@ -804,14 +809,23 @@ final class Text {
         private final int[] linkRanges;
         /** The first line of each paragraph's indent in pixels, 0 for none. */
         private final int indent;
+        /** Where lines break when not where StaticLayout breaks them, LINE_BREAK_SPACES or LINE_BREAK_ANYWHERE, or 0. */
+        private final int lineBreak;
+        /** Whether any of the text has letter spacing. */
+        private final boolean spaced;
+        /** How far apart the tab stops are, in a text whose lines this breaks. */
+        private final float tab;
 
         Prepared(String text, Style style, int maxLines, int ellipsize, Shadow shadow, List<Span> spans,
-                List<Attachment> attachments, float indent) {
+                List<Attachment> attachments, float indent, int lineBreak) {
             this.paint = style.paint();
             boolean decorated = spans.isEmpty() && style.drawsDecoration();
             this.indent = indent > 0 ? Math.round(indent) : 0;
+            // One line breaks nowhere, but a clipped text is laid out whole.
+            this.lineBreak = maxLines == 1 && ellipsize != Protocol.ELLIPSIZE_CLIP || text.isEmpty() ? 0 : lineBreak;
+            this.tab = this.lineBreak != 0 && text.indexOf('\t') >= 0 ? TabStop.every(style, paint) : 0;
             if (style.lineHeight > 0 || !spans.isEmpty() || !attachments.isEmpty() || decorated || this.indent > 0
-                    || text.indexOf('\t') >= 0) {
+                    || this.lineBreak != 0 || text.indexOf('\t') >= 0) {
                 SpannableString spanned = new SpannableString(text);
                 if (this.indent > 0) {
                     // StaticLayout indents the first line of every paragraph the span covers, on its leading side.
@@ -879,6 +893,9 @@ final class Text {
             this.justify = style.align == Protocol.ALIGN_JUSTIFY;
             this.keepAll = style.keepAll;
             this.direction = style.rtl ? TextDirectionHeuristics.RTL : TextDirectionHeuristics.LTR;
+            boolean spaced = style.letterSpacing != 0;
+            for (Span span : spans) spaced |= span.style.letterSpacing != 0;
+            this.spaced = spaced;
             this.maxLines = maxLines;
             this.ellipsize = ellipsize;
             this.attached = !attachments.isEmpty();
@@ -962,13 +979,43 @@ final class Text {
             return Math.max(px, 1);
         }
 
+        /** How wide each character of the text is on one line, for LineWrap. */
+        private float[] advances;
+        /** How much less a line is wide than its characters: Android 15 trims letter spacing from its ends. */
+        private float trimmed;
+
+        private float[] advances() {
+            if (advances == null) {
+                advances = BrokenText.advances(text, paint, direction);
+                if (spaced) trimmed = BrokenText.trimmed(text, advances, paint);
+            }
+            return advances;
+        }
+
         private StaticLayout buildPx(int px, TextPaint paint) {
+            if (lineBreak != 0) {
+                float[] advances = advances();
+                // Sums of advances are off by their rounding.
+                float limit = px + trimmed + 0.01f;
+                List<LineWrap.Line> lines = LineWrap.wrap(text.toString(), lineBreak == Protocol.LINE_BREAK_ANYWHERE,
+                        advances, limit, indent, tab);
+                // An ellipsis cuts the last line it leaves, which goes on with the text.
+                int forced = lines.size() - 1;
+                if (maxLines > 0 && ellipsize != Protocol.ELLIPSIZE_CLIP) forced = Math.min(forced, maxLines - 1);
+                if (forced > 0) {
+                    return BrokenText.layout((Spanned) text, lines, forced, px, indent, paint, t -> builder(t, px, paint));
+                }
+            }
+            return builder(text, px, paint).build();
+        }
+
+        private StaticLayout.Builder builder(CharSequence text, int px, TextPaint paint) {
             StaticLayout.Builder b = StaticLayout.Builder.obtain(text, 0, text.length(), paint, px)
                     .setAlignment(align)
                     .setTextDirection(direction)
                     .setIncludePad(false);
             if (justify) b.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD);
-            if (keepAll && Build.VERSION.SDK_INT >= 33) {
+            if (keepAll && lineBreak == 0 && Build.VERSION.SDK_INT >= 33) {
                 b.setLineBreakConfig(new LineBreakConfig.Builder()
                         .setLineBreakWordStyle(LineBreakConfig.LINE_BREAK_WORD_STYLE_PHRASE)
                         .build());
@@ -982,7 +1029,7 @@ final class Text {
                     default: b.setEllipsize(TextUtils.TruncateAt.END);
                 }
             }
-            return b.build();
+            return b;
         }
     }
 

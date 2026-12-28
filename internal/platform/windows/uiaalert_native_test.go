@@ -128,12 +128,13 @@ type treeClient struct {
 	condition *comObject
 	focus     focusHandler
 	structure structureHandler
+	enabled   propertyHandler // IsEnabled's changes
 }
 
-// startTreeClient starts a client on hwnd that listens to focus and structure changes until the test ends.
+// startTreeClient starts a client on hwnd that listens to focus, structure and IsEnabled changes until the test ends.
 func startTreeClient(t *testing.T, hwnd uintptr) *treeClient {
 	t.Helper()
-	c := &treeClient{t: t, calls: make(chan func()), focus: focusHandler{vtbl: &focusHandlerVtbl}, structure: structureHandler{vtbl: &structureHandlerVtbl}}
+	c := &treeClient{t: t, calls: make(chan func()), focus: focusHandler{vtbl: &focusHandlerVtbl}, structure: structureHandler{vtbl: &structureHandlerVtbl}, enabled: propertyHandler{vtbl: &propertyHandlerVtbl}}
 	ready, stopped := make(chan error, 1), make(chan struct{})
 	go func() {
 		defer close(stopped)
@@ -162,6 +163,12 @@ func startTreeClient(t *testing.T, hwnd uintptr) *treeClient {
 		}
 		if hr := automation.call(uiaAddStructureChangedEventHandler, c.window.ptr(), treeScopeSubtree, 0, uintptr(unsafe.Pointer(&c.structure))); failed(hr) {
 			ready <- hresultError("AddStructureChangedEventHandler", hr)
+			return
+		}
+		property := int32(propIsEnabled)
+		if hr := automation.call(uiaAddPropertyChangedEventHandlerNativeArr, c.window.ptr(), treeScopeSubtree, 0,
+			uintptr(unsafe.Pointer(&c.enabled)), uintptr(unsafe.Pointer(&property)), 1); failed(hr) {
+			ready <- hresultError("AddPropertyChangedEventHandlerNativeArray", hr)
 			return
 		}
 		ready <- nil
@@ -237,6 +244,9 @@ func (c *treeClient) read() (out []clientElement) {
 				if set, _ := clientProperty(e, f.property); set == true {
 					text += " " + f.name
 				}
+			}
+			if enabled, _ := clientProperty(e, propIsEnabled); enabled == false {
+				text += " disabled"
 			}
 			out = append(out, clientElement{text, e})
 		}
