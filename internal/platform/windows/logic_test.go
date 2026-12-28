@@ -1611,6 +1611,23 @@ func TestFrameTransitionMovesOnlyItsView(t *testing.T) {
 	if bar.moving == nil || bar.moving.motion.Transition() != *update {
 		t.Fatalf("the batch's Update did not win: %+v", bar.moving)
 	}
+	// A frame that continues a motion turns it, places a view at rest, and one that says nothing ends it.
+	goesOn := func(id driver.NodeID, width driver.Points) driver.MountItem {
+		it := frame(id, width, nil)
+		it.Payload = driver.LayoutContinue{}
+		return it
+	}
+	w.apply(&driver.MountBatch{Root: 1, Items: []driver.MountItem{goesOn(2, 150), goesOn(3, 150)}})
+	switch {
+	case bar.moving == nil || bar.moving.motion.Transition() != *update || bar.moving.motion.Target().Size.Width != 150 || frameOf(bar).Size.Width == 150:
+		t.Fatalf("the bar does not go on to its new frame: %+v", bar.moving)
+	case other.moving != nil || frameOf(other).Size.Width != 150:
+		t.Fatal("a view at rest was not placed")
+	}
+	w.apply(&driver.MountBatch{Root: 1, Items: []driver.MountItem{frame(2, 160, nil)}})
+	if bar.moving != nil || frameOf(bar).Size.Width != 160 {
+		t.Fatal("a plain frame did not end the motion")
+	}
 }
 
 func TestTextLayoutsHitTestTheirCharacters(t *testing.T) {

@@ -141,6 +141,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		}
 	}
 	t.endTransits()
+	t.resized = false
 	// Commands and late culling/reclaim may have queued parent overflow updates.
 	t.flushOverflow()
 	t.emitKeyEdgeScrolls()
@@ -255,6 +256,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		for _, e := range t.layoutAnimEnds {
 			t.scheduleLayoutEnd(e, t.layoutAnim.End())
 		}
+		t.noteLayoutMotion(t.layoutAnim.Update)
 	}
 	var b *driver.MountBatch
 	if shared {
@@ -347,6 +349,37 @@ func (t *Tree) scheduleLayoutEnd(e layoutAnimEnd, d time.Duration) {
 			stop()
 		})
 	})
+}
+
+// layoutMotionSlack is how much later than its own time a layout animation may be over, as the platform starts it when its batch arrives and again after a stalled first frame.
+const layoutMotionSlack = 250 * time.Millisecond
+
+// noteLayoutMotion records that views may move on tr from this commit on.
+func (t *Tree) noteLayoutMotion(tr *LayoutTransition) {
+	if tr == nil {
+		return
+	}
+	end := tr.End()
+	if tr.Curve == LayoutSpring {
+		// End is for a move of one point: a long one, or one that begins fast, takes up to about twice as long to settle.
+		end *= 2
+	}
+	if until := t.commitStart.Add(end + layoutMotionSlack); until.After(t.layoutUntil) {
+		t.layoutUntil = until
+	}
+}
+
+// continuesMotion reports whether n's new frame, which nothing in this commit animates, goes on with the layout animation that may be moving n (driver.LayoutContinue) rather than ending it, so what moves together stays together. The surface's own resize and a list's cell showing another row land at once, as does everything under reduced motion.
+func (t *Tree) continuesMotion(n *node) bool {
+	if !t.commitStart.Before(t.layoutUntil) || t.resized || t.layoutAnim != nil && t.layoutAnim.Update != nil || t.root.Env().reduce.GetUntracked() {
+		return false
+	}
+	for p := n; p != nil; p = p.parent {
+		if p.nodeExtra != &zeroExtra && p.reusedIn == t.commits {
+			return false
+		}
+	}
+	return true
 }
 
 // timeTransitionEnds runs each restyled node's OnTransitionEnd once its
@@ -1844,6 +1877,11 @@ func (t *Tree) emit(n *node) bool {
 			if f.moved != nil && !first && !t.root.Env().reduce.GetUntracked() {
 				it.Payload = f.moved
 			}
+		}
+		if tr := it.Transition(); tr != nil {
+			t.noteLayoutMotion(tr)
+		} else if !first && t.continuesMotion(n) {
+			it.Payload = driver.LayoutContinue{}
 		}
 		t.items = append(t.items, it)
 		t.topBgDirty = true

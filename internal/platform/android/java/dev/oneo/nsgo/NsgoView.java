@@ -7139,12 +7139,13 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      */
     /**
      * Moves n to frame f, animating from where it shows with the batch's
-     * Update, else with the item's own transition when it has one.
+     * Update, else with the item's own transition when it has one, else on
+     * the motion it is in when the item continues it.
      */
     private void setFrame(Node n, float[] f, LayoutTransition own) {
         float[] target = n.motion != null ? n.motion.target : n.frame;
         if (target != null && Arrays.equals(target, f)) return;
-        LayoutTransition motion = own;
+        LayoutTransition motion = own == LayoutTransition.CONTINUES ? null : own;
         long start = System.nanoTime();
         if (layoutUpdate != null && !created.contains(n.id)) {
             motion = layoutUpdate;
@@ -7163,6 +7164,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
             moving.add(n);
             startTicking();
+            return;
+        }
+        if (own == LayoutTransition.CONTINUES && n.motion != null) {
+            n.motion.redirect(f);
             return;
         }
         n.motion = null;

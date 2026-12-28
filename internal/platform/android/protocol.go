@@ -126,6 +126,9 @@ func writeLayoutAnimation(w *writer, a *driver.LayoutAnimation) {
 	}
 }
 
+// frameContinues stands for a frame's transition when the frame goes on with the motion its view is in (driver.LayoutContinue).
+const frameContinues = 2
+
 // writeLayoutTransition writes a layout animation's phase or a frame's
 // transition: whether there is one, then what LayoutTransition.read reads.
 func writeLayoutTransition(w *writer, tr *driver.LayoutTransition) {
@@ -665,6 +668,8 @@ type writer struct {
 	audioMicros bool
 	// popupAnchor is set for a runtime that negotiated featPopupAnchor (ItemPopupMenu).
 	popupAnchor bool
+	// layoutContinue is set for a runtime that negotiated featLayoutContinue (ItemFrame).
+	layoutContinue bool
 }
 
 func (w *writer) byte(b byte)            { w.buf = append(w.buf, b) }

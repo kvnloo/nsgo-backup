@@ -120,7 +120,8 @@ func animatesLayout(v *view) bool { return v.kind != driver.KindModal }
 
 // framed applies the item's frame to v, from the frame it shows now to
 // it with lb's Update when it existed before the commit, or with the
-// item's own transition, else at once.
+// item's own transition, else on the motion it is in when the item
+// continues it, else at once.
 func (w *window) framed(v *view, it *driver.MountItem, lb *layoutBatch) {
 	old := v.shownFrame()
 	target := v.frame
@@ -135,6 +136,10 @@ func (w *window) framed(v *view, it *driver.MountItem, lb *layoutBatch) {
 	tr, start := it.Transition(), time.Now()
 	if lb != nil && lb.anim.Update != nil && !lb.created[v.id] {
 		tr, start = lb.anim.Update, lb.at
+	}
+	if tr == nil && it.Continues() && animatesLayout(v) && v.layout != nil && v.layout.move != nil {
+		v.layout.move.Redirect(frame)
+		return
 	}
 	if tr == nil || !animatesLayout(v) {
 		if v.layout != nil && v.layout.move != nil {

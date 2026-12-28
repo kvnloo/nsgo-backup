@@ -703,7 +703,9 @@ func (ln *listNode) takeFree(rt any) *listCell {
 
 // reuse makes spare cell c show row i, running what waited in it with i in one batch.
 func (ln *listNode) reuse(c *listCell, i int) {
-	c.node.ownExtra().cellRecycle++
+	x := c.node.ownExtra()
+	x.cellRecycle++
+	x.reusedIn = c.scope.tree().commits
 	c.scope.Batch(func() {
 		c.scope.rt.unpark(c.scope.park)
 		c.scope.park.spare.Set(false)

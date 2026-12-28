@@ -917,6 +917,9 @@ func (a *App) apply(b *driver.MountBatch) {
 						v.motion = nil
 					}
 				}
+			case v.motion != nil && it.Continues() && !reduceMotion:
+				v.motion.Redirect(it.Frame)
+				v.ShownFrame = v.motion.Shown()
 			default:
 				v.motion = nil
 				v.ShownFrame = it.Frame

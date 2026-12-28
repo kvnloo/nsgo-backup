@@ -16,6 +16,7 @@ public final class MotionCheck {
             sticky(in, out);
             transitions(in, out);
             retargets(in, out);
+            redirects(in, out);
         }
     }
 
@@ -75,6 +76,21 @@ public final class MotionCheck {
                 boolean done = motion.step(in.readLong());
                 for (int k = 0; k < 4; k++) out.writeDouble(motion.shown[k]);
                 for (int k = 0; k < 4; k++) out.writeDouble(motion.vel[k]);
+                out.writeDouble(done ? 1 : 0);
+            }
+        }
+    }
+
+    private static void redirects(DataInputStream in, DataOutputStream out) throws IOException {
+        int cases = in.readInt(), steps = in.readInt();
+        for (int i = 0; i < cases; i++) {
+            float[] from = frame(in), to = frame(in);
+            LayoutTransition.Motion motion = LayoutTransition.Motion.start(from, to, LayoutTransition.read(in), 0);
+            motion.step(in.readLong());
+            motion.redirect(frame(in));
+            for (int j = 0; j < steps; j++) {
+                boolean done = motion.step(in.readLong());
+                for (int k = 0; k < 4; k++) out.writeDouble(motion.shown[k]);
                 out.writeDouble(done ? 1 : 0);
             }
         }

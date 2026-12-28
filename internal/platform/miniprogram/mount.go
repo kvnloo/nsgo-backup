@@ -156,8 +156,9 @@ type view struct {
 	sentFocus  bool
 	// batch is the one that created it (mounter.batch).
 	batch uint64
-	// transition is set while a layout transition moves the frame.
-	transition bool
+	// transition is what the page last heard moves the frame, and transitionEnd when that is over; nil when the frame moves at once.
+	transition    *driver.LayoutTransition
+	transitionEnd time.Time
 	// style, props and scroll are the batch's, shared rather than copied;
 	// nil stands for the zero value (viewStyle, viewProps, scrollConfig),
 	// and ownProps copies them before a change in place.
@@ -584,10 +585,18 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 			}
 			switch {
 			case tr.End() > 0 && !m.reduce:
-				v.transition = true
+				v.transition, v.transitionEnd = tr, m.wallNow().Add(tr.End())
 				m.o.op("tr", v.id).str(layoutTransitionCSS(tr))
-			case v.transition:
-				v.transition = false
+			case v.transition != nil && it.Continues() && !m.reduce && m.wallNow().Before(v.transitionEnd):
+				// CSS starts a transition over from where the view shows, so it gets the time that is left: on time, though on an easing begun anew.
+				rest := driver.LayoutTransition{Curve: v.transition.Curve, Bezier: v.transition.Bezier, Duration: v.transitionEnd.Sub(m.wallNow())}
+				if rest.Curve == driver.LayoutSpring {
+					// A spring's time comes from its parameters, not Duration; an ease-out has the same curve here (layoutTransitionCSS).
+					rest.Curve = driver.LayoutEaseOut
+				}
+				m.o.op("tr", v.id).str(layoutTransitionCSS(&rest))
+			case v.transition != nil:
+				v.transition = nil
 				m.o.op("tr", v.id).str("")
 			}
 		}

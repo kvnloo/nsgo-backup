@@ -474,8 +474,10 @@ func validatePayload(m *MountItem, pk payloadKind) error {
 		}
 	case payloadLayoutTransitionOptional:
 		if p != nil {
-			if _, ok := p.(*LayoutTransition); !ok {
-				return payloadMismatch(m.Kind, "nil or *driver.LayoutTransition", p)
+			switch p.(type) {
+			case *LayoutTransition, LayoutContinue:
+			default:
+				return payloadMismatch(m.Kind, "nil, *driver.LayoutTransition or driver.LayoutContinue", p)
 			}
 		}
 	case payloadInputConfig:

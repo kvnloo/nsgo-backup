@@ -530,6 +530,17 @@ func (t *watchTree) setNodeStyle(n *watchNode, st *driver.ViewStyle, now time.Ti
 	t.motions[n] = true
 }
 
+// redirectNode turns n, when it is moving, toward frame on the transition it moves on, and reports whether it was.
+func (t *watchTree) redirectNode(n *watchNode, frame driver.Bounds) bool {
+	if n.moving == nil || n.moving.move == nil {
+		return false
+	}
+	n.frame = frame
+	t.touchedNode(n)
+	n.moving.move.Redirect(frame)
+	return true
+}
+
 // setNodeFrame applies frame to n, moving to it with the batch's Update, or else the frame's own transition, when n existed before the batch.
 func (t *watchTree) setNodeFrame(n *watchNode, frame driver.Bounds, own *driver.LayoutTransition, lb *layoutBatch, now time.Time) {
 	old := n.shownFrame()

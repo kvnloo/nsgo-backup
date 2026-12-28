@@ -95,7 +95,7 @@ const (
 	// ItemDelete detaches and destroys ID; its ID may be created again
 	// later in the same batch.
 	ItemDelete
-	// ItemFrame moves and sizes ID relative to its parent (Frame).
+	// ItemFrame moves and sizes ID relative to its parent (Frame), on the *LayoutTransition or as the LayoutContinue it may carry (Payload).
 	ItemFrame
 	// ItemViewStyle sets what any view draws (ViewStyle).
 	ItemViewStyle
@@ -732,6 +732,12 @@ type MountItem struct {
 	On               bool          // ItemDock, ItemSetLaunchAtLogin, ItemCheckForUpdates, ItemOpenDirectory, ItemReleaseDirectory
 	Primary          bool          // ItemSetClipboard, ItemReadClipboard
 }
+
+// LayoutContinue is the Payload of an ItemFrame whose view may still be moving on an earlier layout animation: a view that moves goes on to the new frame on the transition it has (LayoutMotion.Redirect), and one at rest is placed. An ItemFrame without a Payload places the view at once and ends what moves it.
+type LayoutContinue struct{}
+
+// Continues reports whether an ItemFrame carries LayoutContinue.
+func (m MountItem) Continues() bool { _, ok := m.Payload.(LayoutContinue); return ok }
 
 func (m MountItem) Head() *PageHead               { v, _ := m.Payload.(*PageHead); return v }
 func (m MountItem) Address() *PageAddress         { v, _ := m.Payload.(*PageAddress); return v }

@@ -408,6 +408,11 @@ func (tr *LayoutTransition) At(elapsed time.Duration) (float64, bool) {
 	return x, false
 }
 
+// Overshoots reports whether a timed transition goes past its end before it comes back to it.
+func (tr *LayoutTransition) Overshoots() bool {
+	return tr.Curve == LayoutBezier && max(tr.Bezier.Y1, tr.Bezier.Y2) > 1
+}
+
 // End is when the transition is done: Delay + Duration for timed curves, or Delay plus the unit-step settling time for LayoutSpring.
 func (tr *LayoutTransition) End() time.Duration {
 	if tr == nil {

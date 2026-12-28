@@ -58,8 +58,22 @@ func TestLayoutHostStartsOnlyInsertedSubtreeRootsAndRetargetsCurrentFrames(t *te
 	if m.Frame.From().Origin.X != 54 || m.Frame.Target() != far {
 		t.Fatalf("a retargeted motion starts at %v toward %v, want from 54", m.Frame.From(), m.Frame.Target())
 	}
+	// A frame that continues the motion turns it without restarting it: it ends when it would have.
+	near := far
+	near.Origin.Y = 40
+	host.SetFrame(1, &driver.MountItem{Frame: near, Payload: driver.LayoutContinue{}}, nil)
+	if m.Frame == nil || m.Frame.Target() != near || m.Frame.Shown().Origin.X != 54 || placements != 0 {
+		t.Fatalf("a continued motion shows %v toward %v", m.Frame.Shown(), m.Frame.Target())
+	}
+	if shown, done := m.Frame.Step(105 * time.Millisecond); shown.Origin.X != 104 || shown.Origin.Y != 20 || done {
+		t.Fatalf("a continued motion shows %v halfway", shown)
+	}
 	host.SetFrame(1, &driver.MountItem{Frame: frame}, nil)
 	if m.Frame != nil || m.Appear != create || placements != 1 {
 		t.Fatal("immediate placement did not cancel only the frame motion")
+	}
+	host.SetFrame(1, &driver.MountItem{Frame: near, Payload: driver.LayoutContinue{}}, nil)
+	if m.Frame != nil || placements != 2 || frame != near {
+		t.Fatal("a frame that continues nothing was not placed at once")
 	}
 }

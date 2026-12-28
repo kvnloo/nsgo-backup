@@ -43,7 +43,7 @@ func (host LayoutHost[V]) motion(v V) *LayoutMotion {
 	return m
 }
 
-// SetFrame animates a changed frame from where it shows when the batch or the item asks for it, retargeting a running motion with its velocity.
+// SetFrame animates a changed frame from where it shows when the batch or the item asks for it, retargeting a running motion with its velocity, and turns a running motion toward a frame that continues it.
 func (host LayoutHost[V]) SetFrame(v V, item *driver.MountItem, batch *LayoutBatch) {
 	frame, m := host.Frame(v), host.Motions[v]
 	target := frame
@@ -66,6 +66,10 @@ func (host LayoutHost[V]) SetFrame(v V, item *driver.MountItem, batch *LayoutBat
 			m.Frame = &motion
 		}
 		host.Tick()
+		return
+	}
+	if m != nil && m.Frame != nil && item.Continues() {
+		m.Frame.Redirect(item.Frame)
 		return
 	}
 	if m != nil {

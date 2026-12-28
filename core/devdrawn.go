@@ -46,17 +46,10 @@ type drawnView struct {
 	style  driver.ViewStyle
 	styled bool
 
-	moving        *drawnMove
+	moving        *driver.LayoutMotion
 	fading        *drawnFade
 	transition    *drawnTransition
 	keyframeStart time.Time
-}
-
-type drawnMove struct {
-	from, to Bounds
-	start    time.Time
-	tr       driver.LayoutTransition
-	shown    Bounds
 }
 
 type drawnFade struct {
@@ -76,7 +69,7 @@ type drawnTransition struct {
 
 func (v *drawnView) shownLaid() Bounds {
 	if v.moving != nil {
-		return v.moving.shown
+		return v.moving.Shown()
 	}
 	return v.laid
 }
@@ -240,10 +233,16 @@ func (t *Tree) syncDevDrawn(now time.Time) {
 			if la != nil && la.Update != nil && !d.batchCreated[it.ID] && v.kind != driver.KindModal {
 				tr = la.Update
 			}
-			if reduce || tr == nil || old == (Bounds{}) || old == it.Frame {
+			if tr == nil && v.moving != nil && it.Continues() && !reduce {
+				v.moving.Redirect(it.Frame)
+				if !t.isDevNode(it.ID) {
+					moved = true
+				}
+			} else if reduce || tr == nil || old == (Bounds{}) || old == it.Frame {
 				v.moving = nil
 			} else {
-				v.moving = &drawnMove{from: old, to: it.Frame, start: now, tr: *tr, shown: old}
+				m := driver.StartLayoutMotion(old, it.Frame, *tr, d.elapsed(now))
+				v.moving = &m
 				if !t.isDevNode(it.ID) {
 					moved = true
 				}
@@ -261,7 +260,8 @@ func (t *Tree) syncDevDrawn(now time.Time) {
 					}
 					d.batchMatched[it.ID] = true
 					v.fading = nil
-					v.moving = &drawnMove{from: from, to: v.laid, start: now, tr: *la.Update, shown: from}
+					m := driver.StartLayoutMotion(from, v.laid, *la.Update, d.elapsed(now))
+					v.moving = &m
 					if !t.isDevNode(it.ID) {
 						moved = true
 					}
@@ -413,17 +413,13 @@ func (d *devDrawn) step(t *Tree, now time.Time) bool {
 	reduce := t.root.Env().reduce.GetUntracked()
 	for _, v := range d.views {
 		if m := v.moving; m != nil {
-			p, done := m.tr.At(now.Sub(m.start))
-			next := lerpBounds(m.from, m.to, p)
-			if next != m.shown {
-				m.shown = next
+			was := m.Shown()
+			next, done := m.Step(d.elapsed(now))
+			if next != was {
 				changed = true
 			}
 			if done {
 				v.moving = nil
-				if next != m.to {
-					changed = true
-				}
 			}
 		}
 		if f := v.fading; f != nil {
@@ -565,20 +561,6 @@ func (t *Tree) devDrawnScrollEnd(n *node) {
 	}
 }
 
-func lerpBounds(a, b Bounds, p float64) Bounds {
-	f := Points(p)
-	return Bounds{
-		Origin: Point{
-			X: a.Origin.X + (b.Origin.X-a.Origin.X)*f,
-			Y: a.Origin.Y + (b.Origin.Y-a.Origin.Y)*f,
-		},
-		Size: Size{
-			Width:  max(a.Size.Width+(b.Size.Width-a.Size.Width)*f, 0),
-			Height: max(a.Size.Height+(b.Size.Height-a.Size.Height)*f, 0),
-		},
-	}
-}
-
 // stickyShift returns the main-axis sticky translation applied to n by its
 // enclosing scroll view, or zero when n is not sticky.
 func (t *Tree) stickyShift(n *node) Point {
@@ -614,7 +596,7 @@ func (t *Tree) drawnFrame(n *node) Bounds {
 	f := n.frame
 	if d := t.devDrawn; d != nil {
 		if v := d.views[n.id]; v != nil && v.moving != nil {
-			f = v.moving.shown
+			f = v.moving.Shown()
 		}
 	}
 	if shift := t.stickyShift(n); shift != (Point{}) {

@@ -387,6 +387,16 @@ func (s *surface) moveFrame(v *view, it *driver.MountItem, lb *layoutBatch) bool
 	if lb != nil && lb.anim.Update != nil && !lb.created[v.id] {
 		tr = lb.anim.Update
 	}
+	if tr == nil && it.Continues() {
+		if m := v.layoutMotion; m != nil {
+			m.Redirect(it.Frame)
+			v.place(m.Shown())
+			return true
+		}
+		if v.layoutAnim.Truthy() && s.redirectAnimation(v, it.Frame) {
+			return false // the frame is where it ends
+		}
+	}
 	if tr == nil || !v.framed {
 		if v.layoutMotion != nil {
 			delete(s.layoutMotions, v)
@@ -443,8 +453,48 @@ func (s *surface) moveFrame(v *view, it *driver.MountItem, lb *layoutBatch) bool
 		v.layoutAnim.Call("cancel")
 	}
 	to := map[string]any{"left": webstyle.Px(f.Origin.X), "top": webstyle.Px(f.Origin.Y), "width": webstyle.Px(f.Size.Width), "height": webstyle.Px(f.Size.Height)}
-	v.layoutAnim = v.el.Call("animate", []any{from, to}, timing(tr))
+	v.layoutAnim, v.layoutOvershoots = v.el.Call("animate", []any{from, to}, timing(tr)), tr.Overshoots()
 	return false
+}
+
+// redirectAnimation turns the Web Animation moving v's frame toward f on its own clock, as driver.LayoutMotion.Redirect does a motion, and reports whether it is still running.
+func (s *surface) redirectAnimation(v *view, f driver.Bounds) bool {
+	effect := v.layoutAnim.Get("effect")
+	progress := effect.Call("getComputedTiming").Get("progress")
+	if progress.IsNull() {
+		return false
+	}
+	p := progress.Float()
+	box := func(b driver.Bounds, offset float64) map[string]any {
+		return map[string]any{"offset": offset, "left": webstyle.Px(b.Origin.X), "top": webstyle.Px(b.Origin.Y), "width": webstyle.Px(b.Size.Width), "height": webstyle.Px(b.Size.Height)}
+	}
+	if p < 1-driver.RedirectRest && !v.layoutOvershoots {
+		// Keyframes are placed in the progress its easing gives, so the rest of the curve runs from here to f.
+		shown := s.computedBounds(v)
+		effect.Call("setKeyframes", []any{box(shown, 0), box(shown, max(p, 0)), box(f, 1)})
+		return true
+	}
+	// The change lands at once and the rest of the motion goes on.
+	was := effect.Call("getKeyframes")
+	n := was.Length()
+	number := func(k js.Value, prop string) driver.Points {
+		return driver.Points(js.Global().Call("parseFloat", k.Get(prop)).Float())
+	}
+	bounds := func(k js.Value) driver.Bounds {
+		return driver.Bounds{Origin: driver.Point{X: number(k, "left"), Y: number(k, "top")}, Size: driver.Size{Width: number(k, "width"), Height: number(k, "height")}}
+	}
+	end := bounds(was.Index(n - 1))
+	moved := make([]any, n)
+	for i := range n {
+		b := bounds(was.Index(i))
+		b.Origin.X += f.Origin.X - end.Origin.X
+		b.Origin.Y += f.Origin.Y - end.Origin.Y
+		b.Size.Width = max(b.Size.Width+f.Size.Width-end.Size.Width, 0)
+		b.Size.Height = max(b.Size.Height+f.Size.Height-end.Size.Height, 0)
+		moved[i] = box(b, was.Index(i).Get("computedOffset").Float())
+	}
+	effect.Call("setKeyframes", moved)
+	return true
 }
 
 // appear animates a view the batch created into view.
@@ -505,7 +555,7 @@ func (s *surface) match(v, old *view, lb *layoutBatch) {
 		}
 		return
 	}
-	v.layoutAnim = v.el.Call("animate", []any{from, to}, timing(lb.anim.Update))
+	v.layoutAnim, v.layoutOvershoots = v.el.Call("animate", []any{from, to}, timing(lb.anim.Update)), lb.anim.Update.Overshoots()
 }
 
 // vanish keeps a deleted view's element where it is while it fades or

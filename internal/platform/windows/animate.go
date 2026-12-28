@@ -98,7 +98,7 @@ func frameOf(v *view) driver.Bounds {
 
 // setFrame gives v the item's frame, which a batch's Update or the
 // item's own transition animates to from the one v shows when v existed
-// before the batch.
+// before the batch, and an item that continues a motion turns it toward.
 func (w *window) setFrame(v *view, it *driver.MountItem, lb *layoutBatch) {
 	old := frameOf(v)
 	target := v.frame
@@ -121,6 +121,10 @@ func (w *window) setFrame(v *view, it *driver.MountItem, lb *layoutBatch) {
 	tr, start := it.Transition(), time.Now()
 	if lb != nil && lb.anim.Update != nil && !lb.created[v] {
 		tr, start = lb.anim.Update, lb.now
+	}
+	if tr == nil && it.Continues() && v.moving != nil {
+		v.moving.motion.Redirect(f)
+		return
 	}
 	if tr == nil || old == (driver.Bounds{}) {
 		v.moving = nil

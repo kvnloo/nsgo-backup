@@ -75,3 +75,32 @@ func TestModalResizedWhileEntering(t *testing.T) {
 		t.Errorf("OnShown ran %d times, want 1", n)
 	}
 }
+
+// TestFrameContinuesLayoutAnimation checks that a frame that continues a view's motion turns it toward the frame, and one that says nothing places the view.
+func TestFrameContinuesLayoutAnimation(t *testing.T) {
+	const title = "nsgo-frame-continues"
+	w := startTestWindow(t, func(cx *core.Scope) core.Node {
+		cx.SetTitle(title + "|ready")
+		return core.View{Style: core.Style{Width: core.Pt(320), Height: core.Pt(200)}}
+	}, Options{Title: title, Width: 320, Height: 200})
+	waitForTitle(t, w, title+"|ready")
+	w.onLoop(t, func() {
+		id := driver.NodeID(len(w.views))
+		frame := func(x driver.Points, payload any) driver.MountItem {
+			return driver.MountItem{Kind: driver.ItemFrame, ID: id, Payload: payload, Frame: driver.Bounds{Origin: driver.Point{X: x}, Size: driver.Size{Width: 50, Height: 50}}}
+		}
+		w.apply(&driver.MountBatch{Root: w.root, Items: []driver.MountItem{
+			{Kind: driver.ItemCreate, ID: id, View: driver.KindView}, frame(0, nil), {Kind: driver.ItemInsert, ID: id, Parent: w.root},
+		}})
+		v := w.view(id)
+		w.apply(&driver.MountBatch{Root: w.root, LayoutAnimation: &driver.LayoutAnimation{Update: &driver.LayoutTransition{Duration: 10 * time.Second}}, Items: []driver.MountItem{frame(100, nil)}})
+		w.apply(&driver.MountBatch{Root: w.root, Items: []driver.MountItem{frame(200, driver.LayoutContinue{})}})
+		if v.layout == nil || v.layout.move == nil || v.layout.move.Target().Origin.X != 200 || v.shownFrame().Origin.X > 50 {
+			t.Errorf("the view shows at %v rather than going on to 200", v.shownFrame())
+		}
+		w.apply(&driver.MountBatch{Root: w.root, Items: []driver.MountItem{frame(300, nil)}})
+		if x := v.shownFrame().Origin.X; x != 300 {
+			t.Errorf("the view shows at %v after a plain frame to 300", x)
+		}
+	})
+}

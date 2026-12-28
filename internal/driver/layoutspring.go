@@ -131,6 +131,7 @@ func (tr *LayoutTransition) springSettleDuration() time.Duration {
 type LayoutMotion struct {
 	tr         LayoutTransition
 	start      time.Duration
+	at         time.Duration // when shown was evaluated
 	firstFrame bool
 	from       [4]float64
 	vel0       [4]float64
@@ -148,6 +149,7 @@ func StartLayoutMotion(from, to Bounds, tr LayoutTransition, now time.Duration) 
 	m := LayoutMotion{
 		tr:         tr,
 		start:      now,
+		at:         now,
 		firstFrame: !done && tr.Curve != LayoutKeyboard,
 		from:       fv,
 		to:         tv,
@@ -172,7 +174,7 @@ func (m *LayoutMotion) Retarget(to Bounds, tr LayoutTransition, now time.Duratio
 	}
 	m.to = boundsToVec(to)
 	m.tr = tr
-	m.start = now
+	m.start, m.at = now, now
 	m.shown = vecToBounds(m.from)
 	m.done = false
 	m.firstFrame = tr.Curve != LayoutKeyboard
@@ -197,6 +199,43 @@ func (m *LayoutMotion) Retarget(to Bounds, tr LayoutTransition, now time.Duratio
 		m.shown = to
 		m.done = true
 		m.firstFrame = false
+	}
+}
+
+// RedirectRest is the least of a timed curve that has to be left for Redirect to spread a change of target over it.
+const RedirectRest = 1e-3
+
+// Redirect gives m a new target frame without restarting it: it goes on from the frame it shows, on its own transition. A spring keeps its velocity and settles at to; a timed curve keeps its clock and ends when it would have. What stood flush against m and moves on the same transition stays flush, whether or not it was redirected too, as every view shows the same share of its change.
+func (m *LayoutMotion) Redirect(to Bounds) {
+	next := boundsToVec(to)
+	was := m.to
+	m.to = next
+	if m.done {
+		m.from, m.pos, m.shown = next, next, to
+		return
+	}
+	elapsed := m.at - m.start
+	if m.tr.Curve == LayoutSpring {
+		if elapsed > m.tr.Delay {
+			// The equation of motion has no clock, so a new start from the state it is in goes on as it would have.
+			m.from, m.vel0 = m.pos, m.vel
+			m.start = m.at - m.tr.Delay
+		}
+		return
+	}
+	p, _ := m.tr.At(elapsed)
+	rest := 1 - p
+	if rest < RedirectRest || m.tr.Overshoots() {
+		// Too little of the curve is left, or it goes past its end, which would throw the change far past too: the change lands at once and the rest of the motion goes on.
+		for i := range 4 {
+			m.from[i] += next[i] - was[i]
+			m.pos[i] += next[i] - was[i]
+		}
+		m.shown = vecToBounds(m.pos)
+		return
+	}
+	for i := range 4 {
+		m.from[i] = (m.pos[i] - next[i]*p) / rest
 	}
 }
 
@@ -225,6 +264,7 @@ func (m *LayoutMotion) Step(now time.Duration) (Bounds, bool) {
 	if now > m.start {
 		m.firstFrame = false
 	}
+	m.at = now
 	elapsed := now - m.start
 	if m.tr.Curve == LayoutSpring {
 		if elapsed <= m.tr.Delay {

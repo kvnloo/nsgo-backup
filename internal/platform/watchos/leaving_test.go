@@ -899,3 +899,22 @@ func TestFrameTransitionMovesView(t *testing.T) {
 		})
 	}
 }
+
+// TestRedirectNodeKeepsMoving checks that a moving node turns toward a new frame on its transition, and that one at rest is left to be placed.
+func TestRedirectNodeKeepsMoving(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	tr := watchTree{epoch: t0}
+	n := tr.createNode(driver.KindView, 1)
+	tr.setNodeFrame(n, rectBounds(0, 0, 100, 40), nil, nil, t0)
+	if tr.redirectNode(n, rectBounds(0, 50, 100, 40)) {
+		t.Fatal("a node at rest was redirected")
+	}
+	lb := tr.newLayoutBatch(&driver.LayoutAnimation{Update: &driver.LayoutTransition{Curve: driver.LayoutLinear, Duration: 400 * time.Millisecond}}, t0, false)
+	tr.setNodeFrame(n, rectBounds(100, 0, 100, 40), nil, lb, t0)
+	if !tr.redirectNode(n, rectBounds(200, 0, 100, 40)) || n.frame != rectBounds(200, 0, 100, 40) {
+		t.Fatal("a moving node was not redirected")
+	}
+	if shown, _ := n.moving.move.Step(200 * time.Millisecond); shown != rectBounds(100, 0, 100, 40) {
+		t.Errorf("halfway it shows at %v", shown)
+	}
+}

@@ -151,6 +151,7 @@ func TestItemSpecsExhaustive(t *testing.T) {
 		"Head":             {NewPageHeadItem(&PageHead{Title: "t"}), func(m MountItem) bool { return m.Head() != nil && m.Head().Title == "t" }},
 		"Address":          {NewHistoryItem(1, false, &PageAddress{URL: "/a"}), func(m MountItem) bool { return m.Address() != nil && m.Address().URL == "/a" }},
 		"Transition":       {NewFrameItem(1, Bounds{}, &LayoutTransition{Curve: LayoutLinear}), func(m MountItem) bool { return m.Transition() != nil }},
+		"Continues":        {MountItem{Kind: ItemFrame, ID: 1, Payload: LayoutContinue{}}, func(m MountItem) bool { return m.Continues() }},
 		"Input":            {NewInputItem(1, &InputConfig{Placeholder: "p"}), func(m MountItem) bool { return m.Input() != nil && m.Input().Placeholder == "p" }},
 		"Scroll":           {NewScrollConfigItem(1, &ScrollConfig{Horizontal: true}), func(m MountItem) bool { return m.Scroll() != nil && m.Scroll().Horizontal }},
 		"Image":            {NewImageItem(1, &ImageConfig{Source: ImageSource{URI: "a"}}), func(m MountItem) bool { return m.Image() != nil }},

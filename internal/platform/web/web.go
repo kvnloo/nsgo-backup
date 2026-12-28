@@ -451,6 +451,8 @@ type view struct {
 	layoutAnim      js.Value
 	layoutMotion    *driver.LayoutMotion
 	appearAnim      js.Value
+	// layoutOvershoots says layoutAnim's curve goes past its end.
+	layoutOvershoots bool
 
 	component      driver.NativeComponent // a native view's
 	componentTried bool

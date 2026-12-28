@@ -161,6 +161,9 @@ type Tree struct {
 	layoutEnds        map[uint64]func() bool
 	layoutEndSeq      uint64
 	fontScale         float32
+	// layoutUntil is when the last layout animation is over at the latest, and resized says the surface got another size since the last commit (continuesMotion).
+	layoutUntil time.Time
+	resized     bool
 	// ratio is the device pixels per point layout rounds to.
 	ratio  float32
 	alerts map[uint32]alertWait
@@ -514,6 +517,8 @@ type nodeExtra struct {
 	// cellRecycle counts how many times a core.List cell wrapper has been spared or recycled,
 	// so active-descendant references never linger onto a cell reused for another row.
 	cellRecycle uint64
+	// reusedIn is the commit that last gave a core.List cell another row.
+	reusedIn int
 	// bound are the animated values its gestures and scrolling set, as
 	// an element last bound them (rebind).
 	bound        *boundValues
@@ -1809,7 +1814,7 @@ func (t *Tree) Resize(size Size, g Geometry) {
 		g = divide(size, g)
 	}
 	if size != t.size {
-		t.size = size
+		t.size, t.resized = size, true
 		t.markLayout(t.view)
 		t.changed = true
 	}
