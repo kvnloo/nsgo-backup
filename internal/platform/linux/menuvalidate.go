@@ -203,21 +203,11 @@ func (w *window) editState() *menutext.EditState {
 	case v.kind == driver.KindWeb:
 		st.WebFocused = true
 	default:
-		st.FieldFocused, st.FieldActions = true, w.inputEdits(v)
+		st.FieldFocused, st.FieldActions = true, w.menuEdits(v)
 		c := v.inputConfig()
 		editable := !c.Readonly && !c.Disabled
 		start, end := w.selection(v)
 		st.FieldCanDelete = editable && start != end
-		if editable && v.buffer == 0 {
-			// inputEdits offers a one-line entry's Undo and Redo whatever its history holds.
-			undo, redo := w.entryHistory(v)
-			if !undo {
-				st.FieldActions &^= driver.EditUndo
-			}
-			if !redo {
-				st.FieldActions &^= driver.EditRedo
-			}
-		}
 	}
 	return st
 }
