@@ -22,7 +22,7 @@ func (s *textSource) addLineBreaks(l, attrs uintptr, width driver.Points) {
 	if s.advances == nil {
 		s.advances, s.tab = lineAdvances(l, s), fromPango(tabStop(l, s))
 	}
-	for _, line := range driver.WrapText(s.style.LineBreak, s.text, s.advances, fromPango(limit), fromPango(s.indentUnits()), s.tab) {
+	for _, line := range driver.WrapText(s.style.LineBreak, s.text, s.advances, fromPango(limit), fromPango(s.indentUnits()), s.tab, 0) {
 		if line.Start < line.Content {
 			attr := pangoAttrAllowBreaksNew(0)
 			setAttributeRange(attr, uint32(line.Start), uint32(line.End))

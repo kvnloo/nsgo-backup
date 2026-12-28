@@ -81,7 +81,7 @@ func TestLineWrapMatchesGo(t *testing.T) {
 			}
 		}
 		cases = append(cases, c)
-		for _, l := range driver.WrapText(c.b, text, spread, c.limit, c.ind, 24) {
+		for _, l := range driver.WrapText(c.b, text, spread, c.limit, c.ind, 24, 0) {
 			cases[len(cases)-1].want = append(cases[len(cases)-1].want, line{units[l.Start], units[l.Content], units[l.End], !l.Hard && l.End < len(text)})
 		}
 	}

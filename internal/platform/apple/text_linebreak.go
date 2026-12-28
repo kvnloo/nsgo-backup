@@ -99,7 +99,7 @@ func (p *prepared) ownLines(width float64) *setLines {
 		p.measureCharacters()
 	}
 	flush := flushOf(p.style)
-	broken := driver.WrapText(p.style.LineBreak, p.text, p.advances, driver.Points(width), p.style.Indent, p.tab)
+	broken := driver.WrapText(p.style.LineBreak, p.text, p.advances, driver.Points(width), p.style.Indent, p.tab, 0)
 	out := &setLines{own: make([]uintptr, 0, len(broken)), x: make([]float64, 0, len(broken))}
 	for i, b := range broken {
 		r := p.laidRange(b)
@@ -157,7 +157,7 @@ func (p *prepared) measureCharacters() {
 	}
 	p.advances = make([]driver.Points, len(p.text))
 	starts := make([]bool, len(p.text))
-	for _, b := range driver.WrapText(p.style.LineBreak, p.text, nil, driver.Auto, 0, 0) {
+	for _, b := range driver.WrapText(p.style.LineBreak, p.text, nil, driver.Auto, 0, 0, 0) {
 		r := p.laidRange(b)
 		if r.Length == 0 {
 			continue

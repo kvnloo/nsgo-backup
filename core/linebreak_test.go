@@ -11,6 +11,10 @@ func TestApproxTextEngineLineBreaks(t *testing.T) {
 	linebreaktest.Check(t, ApproxTextEngine{}, Font{Size: 10})
 }
 
+func TestApproxTextEngineLineBreaksFillColumns(t *testing.T) {
+	linebreaktest.CheckColumns(t, ApproxTextEngine{}, Font{Size: 10})
+}
+
 // TestLineBreakSetsTheNarrowestWidth sizes texts by their content in no room: the widest word where lines break at white space, the widest character where they break anywhere, 6 points each at size 10.
 func TestLineBreakSetsTheNarrowestWidth(t *testing.T) {
 	const command = "git status --short"

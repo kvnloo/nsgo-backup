@@ -1017,9 +1017,9 @@ type preparedText struct {
 	// line is the canvas font of a text that may be measured on one line
 	// on a canvas, empty for one that is not (measure.go).
 	line lineFont
-	// advances and tab are what lineBreaker measured, and indent the paragraphs' own.
-	advances    []driver.Points
-	tab, indent driver.Points
+	// advances, tab and leastTab are what measureCharacters measured, and indent the paragraphs' own.
+	advances              []driver.Points
+	tab, leastTab, indent driver.Points
 }
 
 // textLayout is what the element that draws text needs; the browser lays
@@ -1306,6 +1306,8 @@ type paragraphStyle struct {
 	style, drawn map[string]string
 	line         lineFont // empty when a canvas cannot measure it
 	css          string   // the drawn text's, once made (paragraphCSS)
+	// tab and leastTab are what measureCharacters measured last: the least follows from the font, as a tab does.
+	tab, leastTab driver.Points
 }
 
 type paragraphKey struct {

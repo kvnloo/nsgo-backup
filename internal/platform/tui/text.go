@@ -380,7 +380,7 @@ func (p *preparedText) brokenLines(whole bool, columns, indent int) []driver.Wra
 	if whole {
 		limit = driver.Auto
 	}
-	return driver.WrapText(p.text.Style.LineBreak, p.text.Text, advances, limit, driver.Points(indent), 4)
+	return driver.WrapText(p.text.Style.LineBreak, p.text.Text, advances, limit, driver.Points(indent), 4, 0)
 }
 
 // dropHung drops from the last line, whose glyphs start at first, the white space it had no room for, so an ellipsis goes after what shows.

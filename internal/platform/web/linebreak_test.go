@@ -20,6 +20,11 @@ func TestLineBreaksKeepWords(t *testing.T) {
 	linebreaktest.CheckWords(t, s, driver.Font{Size: 14, Weight: 400})
 }
 
+func TestLineBreaksFillColumns(t *testing.T) {
+	s, _ := mountTestSurface(t, spill)
+	linebreaktest.CheckColumns(t, s, driver.Font{Size: 14, Weight: 400})
+}
+
 // TestLineBreaksKeepTheText holds the drawn element to the app's text, its lines to those measured, and a press on a line past the first to its byte.
 func TestLineBreaksKeepTheText(t *testing.T) {
 	const text = "git status --short a/b/c"

@@ -61,10 +61,7 @@ final class LineWrap {
             for (int at = from; at < to; ) {
                 int stop = text.indexOf('\t', at);
                 if (stop < 0 || stop >= to) return x + sums[to] - sums[at];
-                x += sums[stop] - sums[at];
-                int n = (int) (x / tab);
-                while (Math.round(n * tab) <= x) n++;
-                x = Math.round(n * tab);
+                x = nextStop(x + sums[stop] - sums[at], tab);
                 at = stop + 1;
             }
             return x;
@@ -82,6 +79,20 @@ final class LineWrap {
             if (breakingSpace(text.charAt(i))) return false;
             return anywhere ? ends[i] : breakingSpace(text.charAt(i - 1));
         }
+    }
+
+    /** The first tab stop past x: they are on whole pixels, tab apart. */
+    private static double nextStop(double x, float tab) {
+        int n = (int) (x / tab);
+        while (Math.round(n * tab) <= x) n++;
+        return Math.round(n * tab);
+    }
+
+    /** Where text[start:to) ends on the line that starts with it. */
+    static float reach(String text, float[] advances, float tab, int start, int to) {
+        double x = 0;
+        for (int i = start; i < to; i++) x = tab > 0 && text.charAt(i) == '\t' ? nextStop(x, tab) : x + advances[i];
+        return (float) x;
     }
 
     private static boolean glue(char c) {

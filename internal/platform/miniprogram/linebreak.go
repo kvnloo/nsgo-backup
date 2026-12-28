@@ -61,7 +61,7 @@ func (p *prepared) brokenLines(maxWidth driver.Points) []line {
 	}
 	var out []line
 	para := 0
-	for _, w := range driver.WrapText(p.t.Style.LineBreak, text, p.advances[:len(text)], maxWidth, indent, 0) {
+	for _, w := range driver.WrapText(p.t.Style.LineBreak, text, p.advances[:len(text)], maxWidth, indent, 0, 0) {
 		for para+1 < len(p.starts) && p.starts[para+1] <= w.Start {
 			para++
 		}

@@ -17,3 +17,7 @@ func TestLineBreaks(t *testing.T) {
 func TestLineBreaksKeepWords(t *testing.T) {
 	linebreaktest.CheckWords(t, TextEngine{}, driver.Font{Size: 14, Weight: 400})
 }
+
+func TestLineBreaksFillColumns(t *testing.T) {
+	linebreaktest.CheckColumns(t, TextEngine{}, driver.Font{Size: 14, Weight: 400})
+}

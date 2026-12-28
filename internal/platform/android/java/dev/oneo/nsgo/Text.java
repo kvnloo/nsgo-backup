@@ -756,12 +756,12 @@ final class Text {
     }
 
     /** A stop of a text with tabs, every eight spaces of the text's own font, letter spacing included, as CSS does: Android's own are 20 pixels apart. */
-    private static final class TabStop implements TabStopSpan {
+    static final class TabStop implements TabStopSpan {
         /** The most stops of a text, as each is a span: a line reaches past them only when it is some 500 tabs wide. */
         private static final int MOST = 500;
         private final int at;
 
-        private TabStop(int at) {
+        TabStop(int at) {
             this.at = at;
         }
 
@@ -987,7 +987,7 @@ final class Text {
         private float[] advances() {
             if (advances == null) {
                 advances = BrokenText.advances(text, paint, direction);
-                if (spaced) trimmed = BrokenText.trimmed(text, advances, paint);
+                if (spaced) trimmed = BrokenText.trimmed(text, advances, indent, paint);
             }
             return advances;
         }
@@ -1002,8 +1002,10 @@ final class Text {
                 // An ellipsis cuts the last line it leaves, which goes on with the text.
                 int forced = lines.size() - 1;
                 if (maxLines > 0 && ellipsize != Protocol.ELLIPSIZE_CLIP) forced = Math.min(forced, maxLines - 1);
-                if (forced > 0) {
-                    return BrokenText.layout((Spanned) text, lines, forced, px, indent, paint, t -> builder(t, px, paint));
+                LineWrap.Line last = lines.get(lines.size() - 1);
+                // StaticLayout counts the tabs that end a line, which hang.
+                if (forced > 0 || tab > 0 && forced == lines.size() - 1 && text.toString().indexOf('\t', last.content) >= 0) {
+                    return BrokenText.layout((Spanned) text, lines, forced, advances, tab, px, indent, paint, t -> builder(t, px, paint));
                 }
             }
             return builder(text, px, paint).build();

@@ -67,7 +67,7 @@ func (pt *preparedText) breakLines(layout *comObject, width float32) {
 		pt.measureCharacters(layout)
 	}
 	unit := 0
-	for _, line := range driver.WrapText(pt.style.LineBreak, pt.text, pt.advances, driver.Points(width), pt.style.Indent, pt.tab) {
+	for _, line := range driver.WrapText(pt.style.LineBreak, pt.text, pt.advances, driver.Points(width), pt.style.Indent, pt.tab, 0) {
 		for unit < len(pt.units) && pt.offsets[unit] < line.End {
 			unit++
 		}

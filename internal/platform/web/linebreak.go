@@ -3,6 +3,7 @@
 package web
 
 import (
+	"fmt"
 	"slices"
 	"syscall/js"
 	"unicode/utf16"
@@ -73,7 +74,7 @@ func (p *preparedText) breakAt(width driver.Points) {
 			p.measureCharacters()
 		}
 		// The page lays out in 1/64 of a point.
-		lines := driver.WrapText(p.lineBreak, p.text, p.advances, width+1.0/32, p.indent, p.tab)
+		lines := driver.WrapText(p.lineBreak, p.text, p.advances, width+1.0/32, p.indent, p.tab, p.leastTab)
 		for _, l := range lines[:len(lines)-1] {
 			if !l.Hard {
 				hangs = append(hangs, [2]int{l.Content, l.End})
@@ -162,5 +163,23 @@ func (p *preparedText) measureCharacters() {
 	setStyle(tab, map[string]string{"display": "inline-block", "text-indent": "0"})
 	m.Call("appendChild", tab)
 	p.tab = driver.Points(tab.Call("getBoundingClientRect").Get("width").Float())
+	if p.para.tab == p.tab {
+		p.leastTab = p.para.leastTab
+		tab.Call("remove")
+		return
+	}
+	// A tab that would be very narrow goes on to the next stop: narrower than half a zero by CSS, than half a space in Chrome.
+	setStyle(tab, map[string]string{"width": "0.5ch"})
+	zero := driver.Points(tab.Call("getBoundingClientRect").Get("width").Float())
+	setStyle(tab, map[string]string{"width": "auto"})
+	p.leastTab = 0
+	for _, least := range []driver.Points{zero, p.tab / 16} {
+		setStyle(tab, map[string]string{"text-indent": fmt.Sprintf("%gpx", p.tab-least*0.95)})
+		if driver.Points(tab.Call("getBoundingClientRect").Get("width").Float()) > p.tab*1.5 {
+			p.leastTab = least
+			break
+		}
+	}
+	p.para.tab, p.para.leastTab = p.tab, p.leastTab
 	tab.Call("remove")
 }

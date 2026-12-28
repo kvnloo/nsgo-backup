@@ -24,3 +24,7 @@ func (j *joined) Width(font, text string) float64 {
 func TestLineBreaks(t *testing.T) {
 	linebreaktest.Check(t, NewTextEngine(&joined{}), driver.Font{Size: 14})
 }
+
+func TestLineBreaksFillColumns(t *testing.T) {
+	linebreaktest.CheckColumns(t, NewTextEngine(&joined{}), driver.Font{Size: 14})
+}

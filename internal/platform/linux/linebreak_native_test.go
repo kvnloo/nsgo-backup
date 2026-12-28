@@ -20,6 +20,10 @@ func TestLineBreaksKeepWords(t *testing.T) {
 	linebreaktest.CheckWords(t, PlatformTextEngine(), driver.Font{Size: 14})
 }
 
+func TestLineBreaksFillColumns(t *testing.T) {
+	linebreaktest.CheckColumns(t, PlatformTextEngine(), driver.Font{Size: 14})
+}
+
 // TestLineBreaksKeepTheText selects all of a text broken into lines, as a copy takes it, and finds the text by its name on the AT-SPI bus, where a screen reader reads it.
 func TestLineBreaksKeepTheText(t *testing.T) {
 	if os.Getenv("NSGO_TEST_ACCESS_WANT") != "" {

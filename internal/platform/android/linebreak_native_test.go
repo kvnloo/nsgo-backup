@@ -24,6 +24,15 @@ func TestTextRPCLineBreaksKeepWords(t *testing.T) {
 	linebreaktest.CheckWords(t, lineBreakSurface(t), driver.Font{Size: 14, Weight: 400})
 }
 
+// TestTextRPCLineBreaksKeepSmallWords has tab stops nearer than the 20 pixels StaticLayout puts them apart by itself. It counts the tab a line of "tabs" hangs, which reaches past the column at one of these sizes.
+func TestTextRPCLineBreaksKeepSmallWords(t *testing.T) {
+	linebreaktest.CheckWords(t, lineBreakSurface(t), driver.Font{Size: 4, Weight: 400}, "tabs")
+}
+
+func TestTextRPCLineBreaksFillColumns(t *testing.T) {
+	linebreaktest.CheckColumns(t, lineBreakSurface(t), driver.Font{Size: 14, Weight: 400})
+}
+
 // TestTextRPCLineBreaksFillTheirLines ends a text with one narrow character on a line of its own, which must not slip into the line before.
 func TestTextRPCLineBreaksFillTheirLines(t *testing.T) {
 	s := lineBreakSurface(t)

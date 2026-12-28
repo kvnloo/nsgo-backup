@@ -13,11 +13,11 @@ final class BrokenText {
         throw new UnsupportedOperationException();
     }
 
-    static float trimmed(CharSequence text, float[] advances, TextPaint paint) {
+    static float trimmed(CharSequence text, float[] advances, int indent, TextPaint paint) {
         throw new UnsupportedOperationException();
     }
 
-    static StaticLayout layout(Spanned text, List<LineWrap.Line> lines, int forced, int width, int indent, TextPaint paint,
+    static StaticLayout layout(Spanned text, List<LineWrap.Line> lines, int forced, float[] advances, float tab, int width, int indent, TextPaint paint,
             Function<CharSequence, StaticLayout.Builder> builderOf) {
         throw new UnsupportedOperationException();
     }

@@ -219,6 +219,8 @@ func CheckWords(t *testing.T, e driver.TextEngine, font driver.Font, skip ...str
 		"line height":        {Text: words, Style: driver.TextStyle{LineHeight: 31}},
 		"spacing":            {Text: words, Style: driver.TextStyle{LetterSpacing: 1.5}},
 		"tabs":               {Text: "a\tb cc\tdd ee\tff gg\thh"},
+		"tabs at the end":    {Text: "one\n\ta\tb\tc"},
+		"tabs cut":           {Text: "one\none\t\ta b c d e f g", MaxLines: 2},
 		"limited":            {Text: words, MaxLines: 3},
 		"clipped":            {Text: words, MaxLines: 2, Ellipsize: driver.EllipsizeClip},
 		"span":               {Text: words, Spans: []driver.TextSpan{{Start: 8, End: 23, Style: big}}},
@@ -234,7 +236,15 @@ func CheckWords(t *testing.T, e driver.TextEngine, font driver.Font, skip ...str
 			if slices.Contains(skip, name) {
 				t.Skip("the engine shows it otherwise")
 			}
-			for _, scale := range []driver.Points{0.8, 1, 1.25, 2} {
+			widths := []driver.Points{9}
+			if strings.HasPrefix(name, "tabs ") {
+				// The last paragraph is one line, whole or cut.
+				for width := driver.Points(7.5); width < 13; width += 0.25 {
+					widths = append(widths, width)
+				}
+			}
+			for i := range 4 * len(widths) {
+				scale := []driver.Points{0.8, 1, 1.25, 2}[i%4]
 				text := text
 				text.Spans = slices.Clone(text.Spans)
 				text.Style.Font, text.Style.Color = font, 0x000000ff
@@ -242,7 +252,7 @@ func CheckWords(t *testing.T, e driver.TextEngine, font driver.Font, skip ...str
 				for i := range text.Spans {
 					text.Spans[i].Style.Font.Size *= scale
 				}
-				width := font.Size * scale * 9
+				width := font.Size * scale * widths[i/4]
 				lay := func(b driver.LineBreak) (driver.Size, []driver.TextLine, []driver.Bounds) {
 					text := text
 					text.Style.LineBreak = b
@@ -278,6 +288,78 @@ func CheckWords(t *testing.T, e driver.TextEngine, font driver.Font, skip ...str
 				}
 			}
 		})
+	}
+}
+
+// CheckColumns lays texts with tabs, and one with an indent, out in columns of many widths, at several sizes: a tab ends where the line puts it, so every line is held to what its text takes on a line of its own. None is wider than the column, unless it is one word or character, and none ends before the next fits.
+func CheckColumns(t *testing.T, e driver.TextEngine, font driver.Font, skip ...string) {
+	for name, text := range map[string]string{
+		"at the start":           "\taa bb\n\t\tcc dd ee",
+		"in the middle":          "a\tb cc\tdd ee\tff gg\thh",
+		"at a wrap":              "aaaa\tbbbb\tcccc\tdddd",
+		"beside a hanging space": "aaa \tbbb\t ccc \t ddd\t\teee ",
+		"after a line's word":    "\ta\tbb\t\tc dd\te ff\t\t\tg\thhh ii\tj",
+		"indented":               "aaa i bbb ii cccc i dd i eeeee",
+		"digits":                 "00\t000 0\t0000\t00 00\t000",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if slices.Contains(skip, name) {
+				t.Skip("the engine cannot show it")
+			}
+			for _, b := range []driver.LineBreak{driver.LineBreakSpaces, driver.LineBreakAnywhere} {
+				for _, scale := range []driver.Points{0.8, 1, 1.25} {
+					style := driver.TextStyle{Font: font, Color: 0x000000ff, LineBreak: b}
+					style.Font.Size *= scale
+					wide := func(s string) driver.Points {
+						return measure(e, driver.AttributedText{Text: s, Style: style}, driver.Auto).Width
+					}
+					em := wide("0")
+					laid := driver.AttributedText{Text: text, Style: style}
+					if name == "indented" {
+						laid.Style.Indent = 2 * em
+					}
+					for width := 4 * em; width < 26*em; width += em * 0.7 {
+						checkColumn(t, e, laid, width, wide)
+					}
+				}
+			}
+		})
+	}
+}
+
+func checkColumn(t *testing.T, e driver.TextEngine, text driver.AttributedText, width driver.Points, wide func(string) driver.Points) {
+	t.Helper()
+	p := e.Prepare(&text)
+	defer p.Release()
+	l := p.Layout(driver.Size{Width: width, Height: p.Measure(width).Height})
+	defer l.Release()
+	lines := l.(lineLayout).TextLines()
+	units := driver.LineUnits(text.Style.LineBreak, text.Text)
+	for _, line := range lines {
+		start, end := line.Start, min(line.End, len(text.Text))
+		column := width
+		if start == 0 {
+			column -= text.Style.Indent
+		}
+		content := strings.TrimRight(text.Text[start:end], " \t\n")
+		in := 0
+		var next string
+		for _, u := range units {
+			if u[0] < start+len(content) && start < u[1] {
+				in++
+			}
+			if u[0] >= end && next == "" && !strings.Contains(text.Text[start:u[0]], "\n") {
+				next = text.Text[start:u[1]]
+			}
+		}
+		if w := wide(content); in > 1 && w > column+0.6 {
+			t.Errorf("line break %d, %.1f points in %.2f: line %q is %.2f wide", text.Style.LineBreak, text.Style.Font.Size, column, content, w)
+		}
+		if next != "" {
+			if w := wide(next); w < column-0.6 {
+				t.Errorf("line break %d, %.1f points in %.2f: line %q ends before %q, which is %.2f wide", text.Style.LineBreak, text.Style.Font.Size, column, content, next, w)
+			}
+		}
 	}
 }
 

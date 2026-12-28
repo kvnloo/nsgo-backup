@@ -77,27 +77,29 @@ func TestLineUnits(t *testing.T) {
 // TestWrapCountsIndentsAndTabs gives every character a width of 10.
 func TestWrapCountsIndentsAndTabs(t *testing.T) {
 	for _, c := range []struct {
-		text               string
-		limit, indent, tab driver.Points
-		want               []string
+		text                      string
+		limit, indent, tab, least driver.Points
+		want                      []string
 	}{
-		{"aa bb cc", 50, 0, 0, []string{"aa bb", "cc"}},
-		{"aa bb cc", 50, 10, 0, []string{"aa", "bb cc"}},
-		{"aa bb cc\naa bb", 50, 10, 0, []string{"aa", "bb cc", "aa", "bb"}},
-		{"a\tb", 40, 0, 40, []string{"a", "b"}},
-		{"a\tb", 50, 0, 40, []string{"a\tb"}},
-		{"aaa a\tb", 50, 0, 40, []string{"aaa a", "b"}},
-		{"aaaaa a\tb", 50, 0, 40, []string{"aaaaa", "a\tb"}},
-		{"aa bb", driver.Auto, 0, 0, []string{"aa bb"}},
-		{"", 10, 0, 0, []string{""}},
-		{"aa\r\nb\n", 90, 0, 0, []string{"aa", "b", ""}},
+		{"aa bb cc", 50, 0, 0, 0, []string{"aa bb", "cc"}},
+		{"aa bb cc", 50, 10, 0, 0, []string{"aa", "bb cc"}},
+		{"aa bb cc\naa bb", 50, 10, 0, 0, []string{"aa", "bb cc", "aa", "bb"}},
+		{"a\tb", 40, 0, 40, 0, []string{"a", "b"}},
+		{"a\tb", 50, 0, 40, 0, []string{"a\tb"}},
+		{"aaa a\tb", 50, 0, 40, 0, []string{"aaa a", "b"}},
+		{"aaaaa a\tb", 50, 0, 40, 0, []string{"aaaaa", "a\tb"}},
+		{"aaa\tb", 50, 0, 40, 10, []string{"aaa\tb"}},
+		{"aaa\tb", 50, 0, 40, 11, []string{"aaa", "b"}},
+		{"aa bb", driver.Auto, 0, 0, 0, []string{"aa bb"}},
+		{"", 10, 0, 0, 0, []string{""}},
+		{"aa\r\nb\n", 90, 0, 0, 0, []string{"aa", "b", ""}},
 	} {
 		widths := make([]driver.Points, len(c.text))
 		for i := range widths {
 			widths[i] = 10
 		}
 		var got []string
-		for _, l := range driver.WrapText(driver.LineBreakSpaces, c.text, widths, c.limit, c.indent, c.tab) {
+		for _, l := range driver.WrapText(driver.LineBreakSpaces, c.text, widths, c.limit, c.indent, c.tab, c.least) {
 			got = append(got, c.text[l.Start:l.Content])
 		}
 		if !slices.Equal(got, c.want) {

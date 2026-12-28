@@ -258,8 +258,8 @@ func mostThatFit(stops []int, guess int, fits func(int) bool) int {
 	return lo + sort.Search(hi-lo-1, func(i int) bool { return !fits(stops[lo+i]) })
 }
 
-// WrapText is WrapLines by width: advances holds, at the byte each character starts at, how wide it is with the text on one line, 0 at other bytes. Lines are no wider than limit, a paragraph's first with indent before it. tab, when more than 0, is how far apart the text's tab stops are: a tab is as wide as where it falls makes it, not as advances say.
-func WrapText(b LineBreak, text string, advances []Points, limit, indent, tab Points) []WrappedLine {
+// WrapText is WrapLines by width: advances holds, at the byte each character starts at, how wide it is with the text on one line, 0 at other bytes. Lines are no wider than limit, a paragraph's first with indent before it. tab, when more than 0, is how far apart the text's tab stops are: a tab is as wide as where it falls makes it, not as advances say, and goes on to the next stop where it would be narrower than leastTab.
+func WrapText(b LineBreak, text string, advances []Points, limit, indent, tab, leastTab Points) []WrappedLine {
 	if limit.IsAuto() {
 		return WrapLines(b, text, func(int, int, bool) bool { return true })
 	}
@@ -290,7 +290,11 @@ func WrapText(b LineBreak, text string, advances []Points, limit, indent, tab Po
 				break
 			}
 			x += sums[at+n] - sums[at]
-			x = (math.Floor(x/float64(tab)) + 1) * float64(tab)
+			stop := (math.Floor(x/float64(tab)) + 1) * float64(tab)
+			if stop-x < float64(leastTab) {
+				stop += float64(tab)
+			}
+			x = stop
 			at += n + 1
 		}
 		return x <= float64(limit)

@@ -88,6 +88,11 @@ func TestLineBreaks(t *testing.T) {
 	linebreaktest.Check(t, brokenEngine{new(int)}, driver.Font{Size: 14}, "attachment", "padding before a span", "padding after a span")
 }
 
+func TestLineBreaksFillColumns(t *testing.T) {
+	// ArkUI breaks indented texts itself (#6949).
+	linebreaktest.CheckColumns(t, brokenEngine{new(int)}, driver.Font{Size: 14}, "indented")
+}
+
 // TestLineBreaksAskTheHostSeldom keeps a long text from asking the host for each piece of it.
 func TestLineBreaksAskTheHostSeldom(t *testing.T) {
 	asked := 0
