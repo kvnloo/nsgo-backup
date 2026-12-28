@@ -69,6 +69,9 @@ type navStack struct {
 	// the color the holder shows around the sliding screens.
 	arriving *view
 	behind   driver.Color
+	// contentPop is nav's iOS 26+ interactiveContentPopGestureRecognizer, and
+	// contentPopDeleg the delegate UIKit gave it before navDelegate wrapped it.
+	contentPop, contentPopDeleg objc.ID
 }
 
 // navRequest is a transition the engine waits for (EventAnimation).
@@ -112,9 +115,11 @@ func registerNavStack() {
 		if st == nil || st.syncing {
 			return nil
 		}
-		if r := self.Send(selPopGesture); r != 0 {
-			if state := objc.Send[int](r, selState); state == began || state == changed {
-				return nil
+		for _, r := range []objc.ID{self.Send(selPopGesture), st.contentPop} {
+			if r != 0 {
+				if state := objc.Send[int](r, selState); state == began || state == changed {
+					return nil
+				}
 			}
 		}
 		return st
@@ -214,9 +219,43 @@ func registerNavStack() {
 					st.willShow(controller, animated)
 				}
 			}},
-			{Cmd: sel("gestureRecognizerShouldBegin:"), Fn: func(_ objc.ID, _ objc.SEL, r objc.ID) bool {
-				st := navStacks[r.Send(selView).Send(sel("nextResponder"))]
-				return st != nil && st.canSwipe()
+			{Cmd: selShouldBegin, Fn: func(_ objc.ID, _ objc.SEL, r objc.ID) bool {
+				st := navStackForGesture(r)
+				if st == nil {
+					return false
+				}
+				if r == st.contentPop {
+					return contentPopShouldBegin(r, st.contentPopDeleg, st.canSwipe(), st.s)
+				}
+				return st.canSwipe()
+			}},
+			{Cmd: selShouldReceive, Fn: func(_ objc.ID, _ objc.SEL, r, touch objc.ID) bool {
+				st := navStackForGesture(r)
+				if st != nil && r == st.contentPop {
+					return contentPopShouldReceiveTouch(r, touch, st.contentPopDeleg)
+				}
+				return true
+			}},
+			{Cmd: selShouldRequireFail, Fn: func(_ objc.ID, _ objc.SEL, r, other objc.ID) bool {
+				st := navStackForGesture(r)
+				if st != nil && r == st.contentPop {
+					return contentPopShouldRequireFailure(r, other, st.contentPopDeleg)
+				}
+				return false
+			}},
+			{Cmd: selShouldBeRequired, Fn: func(_ objc.ID, _ objc.SEL, r, other objc.ID) bool {
+				st := navStackForGesture(r)
+				if st != nil && r == st.contentPop {
+					return contentPopForwardPair(st.contentPopDeleg, selShouldBeRequired, r, other)
+				}
+				return false
+			}},
+			{Cmd: selShouldSimul, Fn: func(_ objc.ID, _ objc.SEL, r, other objc.ID) bool {
+				st := navStackForGesture(r)
+				if st != nil && r == st.contentPop {
+					return contentPopForwardPair(st.contentPopDeleg, selShouldSimul, r, other)
+				}
+				return false
 			}},
 		})
 	navDelegate = objc.ID(classNavDelegate).Send(selNew)
@@ -225,7 +264,123 @@ func registerNavStack() {
 // fadeSeconds is how long a screen that fades in or out takes.
 const fadeSeconds = 0.35
 
-var selPopGesture = sel("interactivePopGestureRecognizer")
+var (
+	selPopGesture        = sel("interactivePopGestureRecognizer")
+	selContentPopGesture = sel("interactiveContentPopGestureRecognizer")
+	selDelegate          = sel("delegate")
+	selRespondsTo        = sel("respondsToSelector:")
+	selShouldBegin       = sel("gestureRecognizerShouldBegin:")
+	selShouldReceive     = sel("gestureRecognizer:shouldReceiveTouch:")
+	selShouldRequireFail = sel("gestureRecognizer:shouldRequireFailureOfGestureRecognizer:")
+	selShouldBeRequired  = sel("gestureRecognizer:shouldBeRequiredToFailByGestureRecognizer:")
+	selShouldSimul       = sel("gestureRecognizer:shouldRecognizeSimultaneouslyWithGestureRecognizer:")
+)
+
+func navStackForGesture(r objc.ID) *navStack {
+	if st := navStacks[r]; st != nil {
+		return st
+	}
+	if v := r.Send(selView); v != 0 {
+		return navStacks[v.Send(sel("nextResponder"))]
+	}
+	return nil
+}
+
+// isContentPopGesture reports whether r is a navigation controller's iOS 26+
+// full-width interactiveContentPopGestureRecognizer (which subclasses
+// UIScreenEdgePanGestureRecognizer on iOS 26+).
+func isContentPopGesture(r objc.ID) bool {
+	if r == 0 {
+		return false
+	}
+	if st := navStacks[r]; st != nil && st.contentPop == r {
+		return true
+	}
+	if sp := splitsOf[r]; sp != nil && sp.compactContentPop == r {
+		return true
+	}
+	return false
+}
+
+// contentPopGesture returns nav's iOS 26+ full-width interactive content pop
+// gesture recognizer, or 0 on earlier iOS versions and tvOS.
+func contentPopGesture(nav objc.ID) objc.ID {
+	if onTV() || nav == 0 || !objc.Send[bool](nav, selRespondsTo, selContentPopGesture) {
+		return 0
+	}
+	return nav.Send(selContentPopGesture)
+}
+
+// isNativeHorizontalDragView reports whether native is a UIKit control or
+// framework view that owns horizontal drags (sliders, web views, maps).
+func isNativeHorizontalDragView(native objc.ID) bool {
+	for _, name := range []string{"UISlider", "WKWebView", "MKMapView"} {
+		if cls := apple.Class(name); cls != 0 && objc.Send[bool](native, selIsKindOf, cls) {
+			return true
+		}
+	}
+	return false
+}
+
+// contentPopShouldReceiveTouch keeps the iOS 26+ content swipe-back from
+// claiming touches that belong to selection handles, touch responders
+// (including sliders), active OnTouch views, web views, maps, or native
+// sliders, then defers to UIKit's own delegate for everything else.
+func contentPopShouldReceiveTouch(r, touch, origDeleg objc.ID) bool {
+	stop := r.Send(selView)
+	for n := touch.Send(selView); n != 0 && n != stop; n = n.Send(selSuperview) {
+		if onHandle(n) || isNativeHorizontalDragView(n) {
+			return false
+		}
+		if v := views[n]; v != nil && v.native == n {
+			p := v.viewProps()
+			if p.TouchResponder || (v.events.Has(driver.EventTouch) && !p.TouchPassive) || v.kind == driver.KindWeb {
+				return false
+			}
+		}
+	}
+	if origDeleg != 0 && objc.Send[bool](origDeleg, selRespondsTo, selShouldReceive) {
+		return objc.Send[bool](origDeleg, selShouldReceive, r, touch)
+	}
+	return true
+}
+
+// contentPopShouldBegin gates the iOS 26+ content swipe-back on canSwipe and
+// active touch responders, then defers to UIKit's own delegate (which also
+// enforces direction and layout direction).
+func contentPopShouldBegin(r, origDeleg objc.ID, canSwipe bool, s *surface) bool {
+	if !canSwipe || (s != nil && s.fingers.blockView != nil) {
+		return false
+	}
+	if origDeleg != 0 && objc.Send[bool](origDeleg, selRespondsTo, selShouldBegin) {
+		return objc.Send[bool](origDeleg, selShouldBegin, r)
+	}
+	return true
+}
+
+// contentPopShouldRequireFailure makes the iOS 26+ content swipe-back wait for
+// NsgoPanGate recognizers (pan handlers, swipe actions, carousels) and
+// selection handle drags inside the navigation stack before falling back to
+// UIKit's own delegate.
+func contentPopShouldRequireFailure(r, other, origDeleg objc.ID) bool {
+	navView, otherView := r.Send(selView), other.Send(selView)
+	if navView != 0 && otherView != 0 && (otherView == navView || objc.Send[bool](otherView, selIsDescendant, navView)) {
+		if classPanGate != 0 && objc.Send[bool](other, selIsKindOf, classPanGate) {
+			return true
+		}
+		if onHandle(otherView) {
+			return true
+		}
+	}
+	return contentPopForwardPair(origDeleg, selShouldRequireFail, r, other)
+}
+
+func contentPopForwardPair(origDeleg objc.ID, cmd objc.SEL, r, other objc.ID) bool {
+	if origDeleg != 0 && objc.Send[bool](origDeleg, selRespondsTo, cmd) {
+		return objc.Send[bool](origDeleg, cmd, r, other)
+	}
+	return false
+}
 
 // fade crossfades the stack, its bar too, from what it shows to what the
 // change under way makes of it. purego has no callback returning the
@@ -298,12 +453,16 @@ func (s *surface) newNavStack(v *view, next objc.ID) *navStack {
 	if !onTV() {
 		st.bar.Send(sel("setPrefersLargeTitles:"), true)
 		if r := st.nav.Send(selPopGesture); r != 0 {
+			navStacks[r] = st
 			r.Send(selSetDeleg, navDelegate)
 		}
-		// From iOS 26 a swipe anywhere on a page goes back too, which would
-		// take it from the pages' own drags and carousels.
-		if content := sel("interactiveContentPopGestureRecognizer"); objc.Send[bool](st.nav, sel("respondsToSelector:"), content) {
-			st.nav.Send(content).Send(sel("setEnabled:"), false)
+		if r := contentPopGesture(st.nav); r != 0 {
+			st.contentPop = r
+			if d := r.Send(selDelegate); d != 0 && d != navDelegate {
+				st.contentPopDeleg = d.Send(sel("retain"))
+			}
+			navStacks[r] = st
+			r.Send(selSetDeleg, navDelegate)
 		}
 	}
 	bounds := objc.Send[apple.CGRect](v.children(), selBounds)
@@ -940,7 +1099,17 @@ func (st *navStack) close() {
 	st.leaveParent()
 	st.nav.Send(selSetDeleg, objc.ID(0))
 	if r := st.nav.Send(selPopGesture); r != 0 {
+		delete(navStacks, r)
 		r.Send(selSetDeleg, objc.ID(0))
+	}
+	if r := st.contentPop; r != 0 {
+		delete(navStacks, r)
+		r.Send(selSetDeleg, st.contentPopDeleg)
+		st.contentPop = 0
+	}
+	if st.contentPopDeleg != 0 {
+		st.contentPopDeleg.Send(selRelease)
+		st.contentPopDeleg = 0
 	}
 	const retainNonatomic = 1
 	setAssociated(st.holder, uintptr(classNavHolder), st.nav, retainNonatomic)
