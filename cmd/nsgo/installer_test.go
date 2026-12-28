@@ -458,7 +458,7 @@ func TestInstallScripts(t *testing.T) {
 			}
 		}
 	}
-	if err := p.writeInstallScripts(t.Context(), []string{"web", "linux_x64"}); err != nil {
+	if err := p.writeInstallScripts(t.Context(), []string{"web", "linux_x64", "windows_x64"}); err != nil {
 		t.Fatal(err)
 	}
 	sh, _ := os.ReadFile(filepath.Join(p.releaseDir(), "install.sh"))
