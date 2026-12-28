@@ -121,6 +121,8 @@ type compiledMessage struct {
 	text   string
 	nodes  []rtNode
 	estLen int
+	// eval is evalNodes, set only where Merge compiles a message: a call of it from Format would link the date formats and their tables of every locale into apps that merge no translations.
+	eval func(b *strings.Builder, nodes []rtNode, lang, hc string, args []any, pound *float64)
 }
 
 // Text returns the runtime override for zero-argument key in lang, if one
@@ -147,12 +149,12 @@ func (o *Overlay) Format(lang, hc, key string, args ...any) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	if len(m.nodes) > 0 {
+	if m.eval != nil {
 		var b strings.Builder
 		if m.estLen > 0 {
 			b.Grow(m.estLen)
 		}
-		evalNodes(&b, m.nodes, lang, hc, args, nil)
+		m.eval(&b, m.nodes, lang, hc, args, nil)
 		return b.String(), true
 	}
 	return m.text, true
@@ -479,6 +481,7 @@ func compileRuntimeMessage(key, raw string, params []Param) (compiledMessage, er
 		raw:    raw,
 		nodes:  nodes,
 		estLen: estimateNodesLen(nodes),
+		eval:   evalNodes,
 	}, nil
 }
 
