@@ -200,7 +200,7 @@ func (p View) Render(cx *core.Scope) core.Node {
 		gridSize: core.NewSignal(cx, [2]int{clampGridDim(p.Cols), clampGridDim(p.Rows)}),
 		bounds:   core.NewSignal(cx, core.Bounds{}), rootRef: &core.Ref{},
 		layer:    newScrollLayer(cx),
-		viewport: core.NewSignal(cx, Viewport{}), gone: core.NewSignal(cx, false)}
+		viewport: core.NewSignal(cx, Viewport{}), colors: core.NewSignal(cx, Colors{}), gone: core.NewSignal(cx, false)}
 	v.selOffscreen = cx.NewOffscreenImage(core.Size{}, 0, func(d *core.Drawing) {
 		v.paintSelectedScreen(d, v.lastSize, 0, len(v.rowCache)-1)
 	})
@@ -365,8 +365,14 @@ type view struct {
 	viewport         *core.Signal[Viewport]
 	viewportReported Viewport
 	viewportPosted   bool
-	// gone tells what read the viewport that the view is unmounted: another
-	// theme builds it again, with a viewport of its own.
+	// colors is what Ref.Colors returns, colorsRead what it was made of, last
+	// compared at colorsGen under colorsTheme.
+	colors      *core.Signal[Colors]
+	colorsRead  vt.Colors
+	colorsGen   uint64
+	colorsTheme *Theme
+	// gone tells what read either that the view is unmounted: another theme
+	// builds it again, with its own.
 	gone     *core.Signal[bool]
 	ratio    float32
 	lastSize core.Size
@@ -637,6 +643,9 @@ func (v *view) draw(d *core.Drawing, size core.Size) {
 		if fr.hasCaret && fr.caret != v.caret.GetUntracked() {
 			v.caret.Set(fr.caret)
 		}
+		if fr.recolored {
+			v.colors.Set(colorsOf(&fr.colors))
+		}
 		if sel := fr.anySel; sel != v.selected.GetUntracked() {
 			v.selected.Set(sel)
 		}
@@ -654,6 +663,8 @@ func (v *view) drawBlank(d *core.Drawing, th *Theme, size core.Size) {
 	v.cx.Untrack(func() {
 		v.layer.back.Set(th.Background)
 		v.setViewport(Viewport{})
+		v.colorsRead, v.colorsTheme = vt.Colors{}, nil
+		v.colors.Set(Colors{})
 	})
 }
 
@@ -832,6 +843,8 @@ type frame struct {
 	contentGen uint64
 	sb         vt.Scrollbar
 	updated    bool
+	// recolored reports colors other than Ref.Colors has.
+	recolored bool
 	// edges reports that the colors around the rows may have changed.
 	edges    bool
 	cursor   vt.Cursor
@@ -1035,6 +1048,16 @@ func (f *frame) paint(size core.Size) {
 			d, cur, &cursorRun, f.colors, f.th, m, f.fonts, f.focused, f.composing, f.clauses, f.composeAt, here, here,
 		)
 		f.hasCaret = true
+	}
+
+	// Only output and another theme change the colors. A frame that did not
+	// read the terminal may still draw others, which a Mirror read.
+	if !f.updated || f.contentGen != v.colorsGen || f.th != v.colorsTheme {
+		f.recolored = f.colors != v.colorsRead
+		v.colorsRead = f.colors
+		if f.updated {
+			v.colorsGen, v.colorsTheme = f.contentGen, f.th
+		}
 	}
 
 	// Snapshot main-frame state for decoupled selection overlay redraws.

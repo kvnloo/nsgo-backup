@@ -33,6 +33,7 @@ return terminal.View{
 ## Look and grid size
 
 - `Font`, `Theme` and `DarkTheme` set the font and colors. `GhosttyTheme` and `GhosttyThemes` resolve user Ghostty themes ahead of NSGo's embedded catalog, `BundledTheme` and `BundledThemes` read only the embedded catalog, and `ParseGhosttyTheme` parses theme files from app-owned directories.
+- `Ref.Colors` returns the colors the view draws with: the theme's, with what programs changed (OSC 4, 10, 11 and 12), and all 256 of the palette. Use it for content of the app's own that should match the terminal, such as a header of `Terminal.CommandRows`. It is a signal, so that content follows a new theme or a program's change, as long as it comes after the `View` in the tree: what is mounted before the view finds none to follow. For a header above the terminal, put it second in a `core.ColumnReverse`.
 - `MinimumContrast: 4.5` keeps text readable on any background.
 - `Padding` and `PaddingColor` set the space around the grid.
 - `Options.Cursor` and `CursorBlink` set the initial cursor; `Terminal.SetCursor` and `Terminal.SetCursorBlink` update them on a running terminal.

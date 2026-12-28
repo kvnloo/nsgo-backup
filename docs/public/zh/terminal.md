@@ -31,6 +31,7 @@ return terminal.View{
 ## 外观与网格尺寸
 
 - `Font`、`Theme` 和 `DarkTheme` 设置字体和颜色。
+- `Ref.Colors` 返回视图绘制所用的颜色：主题的颜色加上程序所做的修改（OSC 4、10、11 和 12），包含调色板的全部 256 色。应用自己的内容需要与终端一致时使用它，例如用 `Terminal.CommandRows` 制作的标题栏。它是信号，因此这些内容会随新主题或程序的修改更新，前提是它们在树中位于 `View` 之后：先于视图挂载的内容没有可跟随的视图。要在终端上方放标题栏，可将它作为 `core.ColumnReverse` 的第二个子节点。
 - `MinimumContrast: 4.5` 让文字在任何背景上都清晰。
 - `Padding` 和 `PaddingColor` 设置网格周围的空白。
 - `Options.Cursor` 和 `CursorBlink` 设置初始光标；`Terminal.SetCursor` 和 `Terminal.SetCursorBlink` 可在运行中的终端上实时更新。
