@@ -518,7 +518,7 @@ func TestTouchHandleFollowsTheFingerAsThePageScrolls(t *testing.T) {
 	app := nsgotest.Start(t, inPage(sized(s, "rich", core.Style{})), phone(core.OSAndroid))
 	app.Settle()
 	app.LongPressAt("id:rich-editor-content", core.Point{X: 5, Y: 10})
-	caret, _ := s.PageCoordsAtPos(s.State().Selection.To(), 1)
+	caret, _ := richeditor.PageCoordsIn(app, s, s.State().Selection.To(), 1)
 	handle := pageBox(app, "id:rich-editor-selection-handle-end")
 	down := core.Point{X: handle.Size.Width / 2, Y: handle.Size.Height / 2}
 	finger := app.Touch("id:rich-editor-selection-handle-end", down)
@@ -534,7 +534,7 @@ func TestTouchHandleFollowsTheFingerAsThePageScrolls(t *testing.T) {
 	if scrolled < 40 {
 		t.Fatalf("the page followed the handle to %v only", scrolled)
 	}
-	want, _ := s.PosAtPageCoords(caret.X, 70)
+	want, _ := richeditor.PagePosIn(app, s, caret.X, 70)
 	finger.Move(to(70))
 	if got := s.State().Selection.To(); got != want {
 		t.Fatalf("the selection ends at %d, want %d under the finger, the page at %v", got, want, scrolled)

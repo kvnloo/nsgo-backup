@@ -125,12 +125,12 @@ func TestEveryCopyWritesHTMLBesideText(t *testing.T) {
 		"copy key": {mac, false, func(app *nsgotest.App, _ *Session) { app.Key("mod+c") }},
 		"cut key":  {mac, true, func(app *nsgotest.App, _ *Session) { app.Key("mod+x") }},
 		"right-click menu's copy": {mac, false, func(app *nsgotest.App, s *Session) {
-			r, _ := s.CoordsAtPos(4, 1)
+			r, _ := CoordsIn(app, s, 4, 1)
 			app.RightClickAt("id:rich-editor-content", core.Point{X: core.Points(r.X), Y: core.Points(r.Y + r.Height/2)})
 			app.ChoosePopup("Copy")
 		}},
 		"right-click menu's cut": {mac, true, func(app *nsgotest.App, s *Session) {
-			r, _ := s.CoordsAtPos(4, 1)
+			r, _ := CoordsIn(app, s, 4, 1)
 			app.RightClickAt("id:rich-editor-content", core.Point{X: core.Points(r.X), Y: core.Points(r.Y + r.Height/2)})
 			app.ChoosePopup("Cut")
 		}},
