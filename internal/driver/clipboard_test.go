@@ -44,6 +44,23 @@ func TestTraceHidesSecretClipboardText(t *testing.T) {
 	}
 }
 
+func TestTraceHidesMaskedInputText(t *testing.T) {
+	for _, kind := range []ItemKind{ItemInputValue, ItemInsertText} {
+		short, long := MountItem{Kind: kind, Value: "hunter2", On: true}, MountItem{Kind: kind, Value: "a much longer secret", On: true}
+		if line := short.TraceLine(); strings.Contains(line, "hunter2") || !strings.Contains(line, "•") || line != long.TraceLine() {
+			t.Errorf("trace shows the text or its length: %s", line)
+		}
+		empty := MountItem{Kind: kind, On: true}
+		if line := empty.TraceLine(); !strings.HasSuffix(line, ` ""`) {
+			t.Errorf("trace of an empty value: %s", line)
+		}
+		plain := MountItem{Kind: kind, Value: "hello"}
+		if line := plain.TraceLine(); !strings.Contains(line, `"hello"`) {
+			t.Errorf("trace of a plain value %q lacks its text", line)
+		}
+	}
+}
+
 func TestMemoryClipboardPrimarySelection(t *testing.T) {
 	var c MemoryClipboard
 	c.Take(&MountItem{Kind: ItemSetClipboard, Value: "regular"})

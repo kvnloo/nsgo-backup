@@ -109,7 +109,7 @@ func (r *Ref) InsertText(text string) {
 	if r == nil || r.n == nil || r.n.deleted || r.n.input == nil {
 		return
 	}
-	r.t.commands = append(r.t.commands, driver.MountItem{Kind: driver.ItemInsertText, ID: r.n.id, Value: text})
+	r.t.commands = append(r.t.commands, driver.MountItem{Kind: driver.ItemInsertText, ID: r.n.id, Value: text, On: r.n.input.config.Masked})
 	r.t.changed = true
 }
 
