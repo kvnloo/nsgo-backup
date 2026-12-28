@@ -1004,6 +1004,7 @@ func Run(app engine.App, opts Options) {
 	own = nil
 	stopDockShortcuts()
 	engine.SyncStorage()
+	apple.AwaitWebStorage()
 	replyToForcedQuits()
 	nsApp.Send(sel("setDelegate:"), objc.ID(0))
 }

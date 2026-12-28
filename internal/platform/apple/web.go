@@ -671,6 +671,11 @@ func (w *Web) Configure(c *driver.WebConfig) {
 	}
 }
 
+// ephemeral reports whether the view keeps its website data in memory: an incognito one, and one of the default store with a proxy, which a store shares among its views.
+func (w *Web) ephemeral() bool {
+	return w.config.Incognito || (w.config.DataStore == "" && w.config.Proxy.URL != "")
+}
+
 func (w *Web) make() {
 	loadWebKit()
 	config := objc.ID(Class("WKWebViewConfiguration")).Send(sel("new"))
@@ -686,7 +691,7 @@ func (w *Web) make() {
 		name := GoString(config.Send(sel("applicationNameForUserAgent")))
 		config.Send(sel("setApplicationNameForUserAgent:"), NSString(driver.WebUserAgent(name, suffix)))
 	}
-	ephemeral := w.config.Incognito || (w.config.DataStore == "" && w.config.Proxy.URL != "")
+	ephemeral := w.ephemeral()
 	var store objc.ID
 	if ephemeral {
 		store = objc.ID(Class("WKWebsiteDataStore")).Send(sel("nonPersistentDataStore"))
@@ -1140,6 +1145,28 @@ func (w *Web) evaluate(script string) {
 	w.web.Send(sel("evaluateJavaScript:completionHandler:"), NSString(script), objc.ID(0))
 }
 
+// webClosed is when the last web view that keeps its website data closed.
+var webClosed time.Time
+
+// webStorageDelay is how long WebKit may take to write what a page put in localStorage: its network process commits half a second after the first change, and nothing public tells or asks it to sooner.
+const webStorageDelay = 600 * time.Millisecond
+
+// AwaitWebStorage keeps an app that ends, its web views closed, until WebKit has written what their pages last stored: launchd kills the app's network process as the app exits, and what it had not written is lost. Call it on the main thread.
+func AwaitWebStorage() {
+	if webClosed.IsZero() {
+		return
+	}
+	left := webStorageDelay - time.Since(webClosed)
+	if left <= 0 {
+		return
+	}
+	// The run loop lets go of the views, which WebKit does over several turns.
+	pool := objc.ID(Class("NSAutoreleasePool")).Send(sel("new"))
+	defer pool.Send(sel("drain"))
+	until := objc.ID(Class("NSDate")).Send(sel("dateWithTimeIntervalSinceNow:"), left.Seconds())
+	objc.ID(Class("NSRunLoop")).Send(sel("currentRunLoop")).Send(sel("runUntilDate:"), until)
+}
+
 // Close stops the page and lets the WKWebView go.
 func (w *Web) Close() {
 	if w.web != 0 {
@@ -1187,6 +1214,9 @@ func (w *Web) close() {
 	w.web.Send(sel("removeFromSuperview"))
 	w.web.Send(sel("release"))
 	w.cancelDownloads()
+	if !w.ephemeral() {
+		webClosed = time.Now()
+	}
 	if w.handler != 0 {
 		w.handler.Send(sel("release"))
 	}
