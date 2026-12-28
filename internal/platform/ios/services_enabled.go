@@ -78,6 +78,7 @@ var (
 	bgTimeReleaseAll    driver.Service[func(*surface)]
 	nowPlayings         driver.Service[func(*surface, uint32, *driver.NowPlayingUpdate)]
 	nowPlayingClears    driver.Service[func(*surface)]
+	menuBitmaps         driver.Service[func(driver.MenuIcon, float64, int) objc.ID]
 	iosCacheDir         string
 )
 
@@ -91,6 +92,9 @@ func (*surface) EnableImages() {
 		return iv
 	})
 }
+
+// EnableViewMenuIcons implements driver.ViewMenuIconEnabler.
+func (*surface) EnableViewMenuIcons() { menuBitmaps.Enable(menuBitmap) }
 
 // EnableImageSizes implements driver.ImageSizeEnabler.
 func (*surface) EnableImageSizes() {

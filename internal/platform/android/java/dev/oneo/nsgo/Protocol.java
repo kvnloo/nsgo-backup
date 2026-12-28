@@ -421,6 +421,8 @@ final class Protocol {
     static final long FEAT_LAYOUT_CONTINUE = 1L << 36;
     /** Reads the transition at the end of ITEM_INSERT, ITEM_DELETE and ITEM_MATCH (NsgoView.motion; featItemMotion in handshake.go). */
     static final long FEAT_ITEM_MOTION = 1L << 37;
+    /** Reads each entry's icon after its flags in ITEM_POPUP_MENU (NsgoView.readMenu; featMenuIcons in handshake.go). */
+    static final long FEAT_MENU_ICONS = 1L << 38;
     /** Go reads what each text of a selection area has selected in EVENT_SELECTION_CHANGE's data (Selection.Report.detail; featSelectionDetail in handshake.go). */
     static final long FEAT_SELECTION_DETAIL = 1L << 39;
     /** Reads a selection area's own actions at the end of the view props and offers them in its toolbar (Selection.showToolbar; featSelectionActions in handshake.go). */
@@ -435,7 +437,7 @@ final class Protocol {
             | FEAT_MASK_IMAGE | FEAT_MODAL_BACK_PREVIEW | FEAT_STYLE_SHADOW | FEAT_KEYFRAME_FILL | FEAT_SOUND_REGION
             | FEAT_GPU_FRAME_DONE | FEAT_CLIP_PATH | FEAT_GPU_BIND_GROUP_SUBRESOURCE | FEAT_SYSTEM_PROXY
             | FEAT_AUDIO_MICROS | FEAT_TEXT_LOUPE | FEAT_COMPOSITION_DETAIL | FEAT_POPUP_ANCHOR
-            | FEAT_LINE_BREAK | FEAT_LAYOUT_CONTINUE | FEAT_ITEM_MOTION | FEAT_SELECTION_DETAIL
+            | FEAT_LINE_BREAK | FEAT_LAYOUT_CONTINUE | FEAT_ITEM_MOTION | FEAT_MENU_ICONS | FEAT_SELECTION_DETAIL
             | FEAT_SELECTION_ACTIONS | FEAT_REMOVABLE_STORAGE;
 
     /** Decoded Go reply to ENGINE_HANDSHAKE (EXT_ENGINE_HANDSHAKE payload after the sub-kind byte). */

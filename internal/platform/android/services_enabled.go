@@ -4,6 +4,7 @@ package android
 
 import (
 	"bytes"
+	"math"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
 	"github.com/nsgo-dev/nsgo/internal/exif"
@@ -44,6 +45,7 @@ var (
 	andPickFolders       driver.Service[func(*surface, uint64)]
 	andFolderReply       driver.Service[func(*surface, *reader)]
 	andNotificationImage driver.Service[func(*surface, uint32, uint32, driver.Notification)]
+	andMenuIcons         driver.Service[func(driver.MenuIcon, float32) []byte]
 )
 
 func enableImageCacheOps() {
@@ -196,7 +198,24 @@ func (s *surface) EnableNotifications() {
 	andNotificationImage.Enable((*surface).showNotificationWithImage)
 }
 
+// EnableMenuIcons implements driver.MenuIconEnabler.
+func (s *surface) EnableMenuIcons() {
+	if s != nil {
+		s.enableImageLoad()
+	}
+	andMenuIcons.Enable(encodeMenuIcon)
+}
+
+// menuIcon returns icon as the runtime decodes it, or nil without one or before an app has given a menu entry any (EnableMenuIcons).
+func (s *surface) menuIcon(icon driver.MenuIcon) []byte {
+	if encode, ok := andMenuIcons.Get(); ok && !icon.Empty() {
+		return encode(icon, math.Float32frombits(s.ratio.Load()))
+	}
+	return nil
+}
+
 func (o *overlay) EnableImages()        { o.s.EnableImages() }
+func (o *overlay) EnableMenuIcons()     { o.s.EnableMenuIcons() }
 func (o *overlay) EnableCanvasImages()  { o.s.EnableCanvasImages() }
 func (o *overlay) EnableImageSizes()    { o.s.EnableImageSizes() }
 func (*overlay) EnableCamera()          { (*surface)(nil).EnableCamera() }

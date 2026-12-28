@@ -634,9 +634,9 @@ type MenuItem struct {
 	// in the system's secondary text on iOS and macOS 14.4+; ignored on
 	// submenus, separators and other targets.
 	Subtitle string
-	// Icon is an optional icon shown beside the item in native menus on macOS, Windows and Linux.
+	// Icon is an optional icon shown beside the item in native menus on macOS, Windows, Linux, iOS and Android 10 and later.
 	Icon MenuIcon
-	// Symbol is an optional SF Symbol name shown beside the item in macOS menus and iOS view menus; ignored elsewhere. Takes the place of Icon when both are set; an unknown name falls back to Icon on macOS.
+	// Symbol is an optional SF Symbol name shown beside the item in macOS menus and iOS view menus; ignored elsewhere. Takes the place of Icon when both are set; an unknown name falls back to Icon.
 	Symbol string
 	// Shortcut is in OnKey's form, such as "mod+n".
 	Shortcut  string
@@ -1075,7 +1075,7 @@ func sameSpanMenusExact(a, b []driver.TextSpan) bool {
 	return true
 }
 
-// viewMenuEntries is menuEntries for a view's menu, which shows no icons or shortcuts: leaving them out keeps the desktops' menu icons out of apps that never show a menu.
+// viewMenuEntries is menuEntries for a view's menu, which shows no shortcuts. Its icons have an enabler of their own, which keeps the desktops' menu icons out of apps that never show a menu.
 func (t *Tree) viewMenuEntries(items []MenuItem, owner *Scope, actions map[uint32]menuAction) []driver.MenuEntry {
 	out := make([]driver.MenuEntry, 0, len(items))
 	for _, it := range items {
@@ -1083,6 +1083,10 @@ func (t *Tree) viewMenuEntries(items []MenuItem, owner *Scope, actions map[uint3
 			Checkable: it.Checkable || it.Checked || it.Radio, Checked: it.Checked, Radio: it.Radio, Separator: it.Separator}
 		if !it.Separator {
 			e.Symbol = it.Symbol
+			if !it.Icon.Empty() {
+				enableService(t, driver.ViewMenuIconEnabler.EnableViewMenuIcons)
+				e.Icon = t.menuIcon(it.Icon, owner)
+			}
 		}
 		if len(it.Items) == 0 && !it.Separator && !it.Role.HoldsMenu() {
 			e.Subtitle = it.Subtitle
@@ -1103,18 +1107,23 @@ func (t *Tree) viewMenuEntries(items []MenuItem, owner *Scope, actions map[uint3
 	return out
 }
 
+// menuIcon is icon as an entry of owner's menu carries it: a copy, with the density variant the screen takes and what owner may load.
+func (t *Tree) menuIcon(icon MenuIcon, owner *Scope) MenuIcon {
+	icon = icon.Clone()
+	if !icon.Source.Empty() {
+		icon.Source = t.pickScale(icon.Source)
+		t.refuseImageOwner(owner, &icon.Source)
+	}
+	return icon
+}
+
 func (t *Tree) menuEntries(items []MenuItem, owner *Scope, actions map[uint32]menuAction) []driver.MenuEntry {
 	out := make([]driver.MenuEntry, 0, len(items))
 	for _, it := range items {
-		icon := it.Icon.Clone()
-		if !icon.Empty() {
+		if !it.Icon.Empty() {
 			enableService(t, driver.MenuIconEnabler.EnableMenuIcons)
 		}
-		if !icon.Source.Empty() {
-			icon.Source = t.pickScale(icon.Source)
-			t.refuseImageOwner(owner, &icon.Source)
-		}
-		e := driver.MenuEntry{Label: it.Label, Icon: icon, Shortcut: it.Shortcut, Role: it.Role, Disabled: it.Disabled,
+		e := driver.MenuEntry{Label: it.Label, Icon: t.menuIcon(it.Icon, owner), Shortcut: it.Shortcut, Role: it.Role, Disabled: it.Disabled,
 			Checkable: it.Checkable || it.Checked || it.Radio, Checked: it.Checked, Radio: it.Radio, Separator: it.Separator}
 		if !it.Separator {
 			e.Symbol = it.Symbol

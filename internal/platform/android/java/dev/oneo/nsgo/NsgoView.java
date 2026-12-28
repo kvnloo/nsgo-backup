@@ -9066,6 +9066,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         int id;
         String label;
         boolean disabled, checkable, checked, radio, separator;
+        /** Its icon, null for none, which the menu's text color tints when template. */
+        Bitmap icon;
+        boolean template;
         MenuEntry[] items;
         /** The group of the menu it goes in, which a divider parts from the next, as fillMenu numbers them. */
         int group;
@@ -9083,6 +9086,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             e.checked = Protocol.flag(flags, 2);
             e.radio = Protocol.flag(flags, 3);
             e.separator = Protocol.flag(flags, 4);
+            // FEAT_MENU_ICONS.
+            e.template = in.readUnsignedByte() != 0;
+            e.icon = Notifications.decodeBitmap(Protocol.readBytes(in), 256);
             e.items = readMenu(in);
             e.radio &= e.items.length == 0;
             out[i] = e;
@@ -9113,7 +9119,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         android.content.Context themed = new android.view.ContextThemeWrapper(getContext(), dark()
                 ? android.R.style.Theme_DeviceDefault : android.R.style.Theme_DeviceDefault_Light);
         android.widget.PopupMenu menu = new android.widget.PopupMenu(themed, anchor, Gravity.NO_GRAVITY);
-        fillMenu(menu.getMenu(), entries, false);
+        fillMenu(themed, menu.getMenu(), entries, false);
+        // Submenus show theirs without it.
+        if (Build.VERSION.SDK_INT >= 29) menu.setForceShowIcon(true);
         if (Build.VERSION.SDK_INT >= 28) menu.getMenu().setGroupDividerEnabled(true);
         menu.setOnMenuItemClickListener(item -> {
             if (!item.hasSubMenu() && item.getItemId() != 0) {
@@ -9148,16 +9156,19 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     }
 
     /** Adds entries to menu: a separator starts a group with a divider, an entry with entries a submenu, which Android nests only once, so a deeper one's entries join its submenu as a group. */
-    private static void fillMenu(android.view.Menu menu, MenuEntry[] entries, boolean sub) {
+    private static void fillMenu(android.content.Context themed, android.view.Menu menu, MenuEntry[] entries, boolean sub) {
         ArrayList<MenuEntry> list = new ArrayList<>();
         int groups = groupMenu(entries, sub, 0, list) + 1;
+        boolean icons = false;
+        // Before API 29 no public call shows a popup menu's icons and only submenus would, so none does.
+        for (MenuEntry e : list) icons |= Build.VERSION.SDK_INT >= 29 && e.icon != null;
         // Android draws a radio button only for the items a group has when it turns exclusive, and a divider between any two groups. So the radio items go in first, each at its place in the menu's order, and the rest join their groups after.
         for (int i = 0; i < list.size(); i++) {
-            if (list.get(i).radio) addEntry(menu, list.get(i), i);
+            if (list.get(i).radio) addEntry(themed, menu, list.get(i), i, icons);
         }
         for (int group = 0; group < groups; group++) menu.setGroupCheckable(group, true, true);
         for (int i = 0; i < list.size(); i++) {
-            if (!list.get(i).radio) addEntry(menu, list.get(i), i);
+            if (!list.get(i).radio) addEntry(themed, menu, list.get(i), i, icons);
         }
     }
 
@@ -9176,17 +9187,40 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return group;
     }
 
-    private static void addEntry(android.view.Menu menu, MenuEntry e, int order) {
+    private static void addEntry(android.content.Context themed, android.view.Menu menu, MenuEntry e, int order, boolean icons) {
         if (e.items.length > 0) {
             android.view.SubMenu s = menu.addSubMenu(e.group, 0, order, e.label);
-            s.getItem().setEnabled(!e.disabled);
-            fillMenu(s, e.items, true);
+            s.getItem().setEnabled(!e.disabled).setIcon(icons ? menuIcon(themed, e, !e.disabled) : null);
+            fillMenu(themed, s, e.items, true);
             return;
         }
         android.view.MenuItem item = menu.add(e.group, e.id, order, e.label);
-        item.setEnabled(!e.disabled && e.id != 0);
+        item.setEnabled(!e.disabled && e.id != 0).setIcon(icons ? menuIcon(themed, e, !e.disabled && e.id != 0) : null);
         // Before its group turns exclusive, when checking one would uncheck the rest.
         if (e.checkable) item.setCheckable(true).setChecked(e.checked);
+    }
+
+    /** The side of the square a menu entry's icon is fitted in, in dp (menuIconPoints in menuicon.go). */
+    private static final int MENU_ICON = 24;
+
+    /** e's icon as its menu shows it: a template in the text's color, any other in its own, faded when disabled, and a blank one for none, which keeps its label in line with the others. */
+    private static Drawable menuIcon(android.content.Context themed, MenuEntry e, boolean enabled) {
+        android.content.res.Resources res = themed.getResources();
+        int side = Math.round(MENU_ICON * res.getDisplayMetrics().density);
+        Bitmap fitted = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        fitted.setDensity(res.getDisplayMetrics().densityDpi);
+        android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(res, fitted);
+        if (e.icon == null) return d;
+        float scale = Math.min((float) side / e.icon.getWidth(), (float) side / e.icon.getHeight());
+        float w = e.icon.getWidth() * scale, h = e.icon.getHeight() * scale;
+        new Canvas(fitted).drawBitmap(e.icon, null, new RectF((side - w) / 2, (side - h) / 2, (side + w) / 2, (side + h) / 2), new Paint(Paint.FILTER_BITMAP_FLAG));
+        android.content.res.TypedArray a = themed.obtainStyledAttributes(new int[] {android.R.attr.textColorPrimary, android.R.attr.disabledAlpha});
+        android.content.res.ColorStateList text = a.getColorStateList(0);
+        float faded = a.getFloat(1, 0.38f);
+        a.recycle();
+        if (e.template && text != null) d.setTint(text.getColorForState(enabled ? new int[] {android.R.attr.state_enabled} : new int[0], text.getDefaultColor()));
+        else if (!enabled) d.setAlpha(Math.round(255 * faded));
+        return d;
     }
 
     /** Shows an alert without waiting for it and answers with the index of the action chosen, or, when dismissed, of the cancel action or -1. */

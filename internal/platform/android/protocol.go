@@ -681,13 +681,18 @@ func withoutAlertInputs(b *driver.MountBatch) *driver.MountBatch {
 	return out
 }
 
-// writeMenuEntries writes a menu as NsgoView.readMenu reads it: the count, then each entry's ID, label, flags (disabled, checkable, checked, radio, separator) and its own entries.
+// writeMenuEntries writes a menu as NsgoView.readMenu reads it: the count, then each entry's ID, label, flags (disabled, checkable, checked, radio, separator), for a runtime with featMenuIcons its icon, whether the menu's text color tints it and its encoded image, empty for none, and its own entries.
 func writeMenuEntries(w *writer, entries []driver.MenuEntry) {
 	w.u32(uint32(len(entries)))
 	for _, e := range entries {
 		w.u32(e.ID)
 		w.str(e.Label)
 		w.flags(e.Disabled, e.Checkable, e.Checked, e.Radio, e.Separator)
+		if w.menuIcon != nil {
+			icon := w.menuIcon(e.Icon)
+			w.flags(e.Icon.IsTemplate())
+			w.str(string(icon))
+		}
 		writeMenuEntries(w, e.Items)
 	}
 }
@@ -714,6 +719,8 @@ type writer struct {
 	itemMotion bool
 	// selectionActions is set for a runtime that negotiated featSelectionActions (ViewProps).
 	selectionActions bool
+	// menuIcon encodes a menu entry's icon for a runtime that negotiated featMenuIcons, else nil (writeMenuEntries).
+	menuIcon func(driver.MenuIcon) []byte
 }
 
 func (w *writer) byte(b byte)            { w.buf = append(w.buf, b) }

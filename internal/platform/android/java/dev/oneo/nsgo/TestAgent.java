@@ -536,6 +536,8 @@ final class TestAgent {
                 return;
             }
             case "popup-menu": {
+                android.widget.PopupMenu shown = op.optBoolean("close") ? (android.widget.PopupMenu) field(view, "popup") : null;
+                if (shown != null) shown.dismiss();
                 View list = popupList();
                 view.testReply(id, "", list == null ? "" : popupMenu((ViewGroup) list).toString());
                 return;
@@ -806,12 +808,16 @@ final class TestAgent {
         view.getLocationOnScreen(origin);
         float density = view.density();
         JSONArray rows = new JSONArray();
+        int[] label = new int[2];
+        if (list.getChildCount() > 0 && list.getChildAt(0).findViewById(android.R.id.title) != null) list.getChildAt(0).findViewById(android.R.id.title).getLocationOnScreen(label);
         for (int i = 0; i < list.getChildCount(); i++) {
             View row = list.getChildAt(i);
             View title = row.findViewById(android.R.id.title), divider = row.findViewById(row.getResources().getIdentifier("group_divider", "id", "android"));
             android.widget.CompoundButton mark = (android.widget.CompoundButton) descendant(row, android.widget.CompoundButton.class);
             boolean marked = mark != null && mark.getVisibility() == View.VISIBLE;
+            android.widget.ImageView icon = row.findViewById(android.R.id.icon);
             rows.put(new JSONObject()
+                    .put("Icon", icon == null || icon.getVisibility() != View.VISIBLE || icon.getDrawable() == null ? "" : iconLook(icon.getDrawable(), density))
                     .put("Label", title instanceof TextView ? ((TextView) title).getText().toString() : "")
                     .put("Radio", marked && mark instanceof android.widget.RadioButton)
                     .put("Checkbox", marked && mark instanceof android.widget.CheckBox)
@@ -820,7 +826,19 @@ final class TestAgent {
         }
         return new JSONObject()
                 .put("X", (at[0] - origin[0]) / density).put("Y", (at[1] - origin[1]) / density)
-                .put("Width", list.getWidth() / density).put("Height", list.getHeight() / density).put("Rows", rows);
+                .put("Width", list.getWidth() / density).put("Height", list.getHeight() / density)
+                .put("LabelX", (label[0] - at[0]) / density).put("Rows", rows);
+    }
+
+    /** A menu icon's side in points and the color and opacity of its middle, such as "24 #ff0000 100%". */
+    private static String iconLook(android.graphics.drawable.Drawable icon, float density) {
+        android.graphics.Rect bounds = icon.copyBounds();
+        android.graphics.Bitmap drawn = android.graphics.Bitmap.createBitmap(icon.getIntrinsicWidth(), icon.getIntrinsicHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        icon.setBounds(0, 0, drawn.getWidth(), drawn.getHeight());
+        icon.draw(new android.graphics.Canvas(drawn));
+        icon.setBounds(bounds);
+        int c = drawn.getPixel(drawn.getWidth() / 2, drawn.getHeight() / 2);
+        return String.format(java.util.Locale.ROOT, "%d #%06x %d%%", Math.round(drawn.getWidth() / density), c & 0xffffff, Math.round(android.graphics.Color.alpha(c) / 2.55f));
     }
 
     /** Returns the edit menu a text field under v has open, or null. */
