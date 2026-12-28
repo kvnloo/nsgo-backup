@@ -105,7 +105,7 @@ func wholeMesh(p *canvasPlayer, op *driver.DrawOp) {
 	var slot imageSlot
 	slot.showPixels(driver.ImageSource{Pixels: canvasmesh.Raster(p.drawing, op, canvasmesh.RGBA(src.Pixels, src.Size), max(math.Hypot(m.xx, m.yx), math.Hypot(m.xy, m.yy)))})
 	defer slot.reset(driver.ImageSource{})
-	p.drawImage(op, slot.surfaceOf(0), slot.pic.width, driver.Size{Width: driver.Points(op.W), Height: driver.Points(op.H)})
+	p.drawImage(op, slot.surfaceOf(0), slot.pic.width, slot.pic.height, driver.Size{Width: driver.Points(op.W), Height: driver.Points(op.H)})
 }
 
 // TestCutMeshesMatchWholeOnes compares meshes cut to what shows with whole ones.
