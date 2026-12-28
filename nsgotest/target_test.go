@@ -312,6 +312,18 @@ func TestTargetPostsRunOnTheEngineAndSettleWhatTheyPost(t *testing.T) {
 	}
 }
 
+func TestTargetAdvanceRunsPostsInItsFirstFrame(t *testing.T) {
+	tg, _, _ := engineFixture(t)
+	tg.a.Clock = core.NewManualClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	var posted, seen atomic.Bool
+	tg.a.Clock.AfterFunc(time.Second, func() { seen.Store(posted.Load()) })
+	tg.a.Post(func() { posted.Store(true) })
+	tg.advance(2*time.Second, true)
+	if !seen.Load() {
+		t.Fatal("a timer a second later ran before the post")
+	}
+}
+
 func currentGoroutineForTest() uint64 {
 	var buf [64]byte
 	fields := strings.Fields(string(buf[:runtime.Stack(buf[:], false)]))

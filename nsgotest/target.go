@@ -1475,10 +1475,10 @@ func (t *target) rest(d time.Duration) {
 	t.settle()
 }
 
-// stepFrameAt drives the pending display frame at the clock's time and
-// waits for the engine's commit.
+// stepFrameAt drives the pending display frame at the clock's time and waits for the engine's commit. What the test posted runs after the frame, as in App.elapse.
 func (t *target) stepFrameAt() {
 	t.stepFrame()
+	t.runPosts()
 	t.syncSurface()
 	t.drain()
 	t.a.stepAllLayoutMotions()
