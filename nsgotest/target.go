@@ -1174,11 +1174,12 @@ func (t *target) revealPoint(v *View, point func() driver.Point) driver.Point {
 		if effort.stuck == 0 {
 			d = reach
 		}
-		mid := driver.Point{X: box.Origin.X + box.Size.Width/2, Y: box.Origin.Y + box.Size.Height/2}
+		step := driver.Point{X: limit(d.X, box.Size.Width), Y: limit(d.Y, box.Size.Height)}
+		start := t.a.scrollStart(hider, box, step, effort.tried)
 		before := hider.Offset
-		t.check(t.surface.Scroll(mid, driver.Point{X: limit(d.X, box.Size.Width), Y: limit(d.Y, box.Size.Height)}))
+		t.check(t.surface.Scroll(start, step))
 		t.settle()
-		effort.made(before, hider.Offset)
+		effort.made(start, before, hider.Offset)
 	}
 }
 
@@ -1202,7 +1203,10 @@ const (
 )
 
 // scrollEffort counts the gestures a step makes on one scroll view to bring a view into it.
-type scrollEffort struct{ gestures, limit, stuck int }
+type scrollEffort struct {
+	gestures, limit, stuck int
+	tried                  []driver.Point // where the gestures in a row that moved nothing started
+}
 
 // spent reports whether to give up with distance left in a viewport of size: when the scroll view stopped moving, or moves without getting there. The limit follows from the distance, four times the gestures it takes, as a touch loses its slop from each, and 30 more.
 func (e *scrollEffort) spent(distance driver.Point, size driver.Size) bool {
@@ -1211,14 +1215,15 @@ func (e *scrollEffort) spent(distance driver.Point, size driver.Size) bool {
 	return e.stuck >= stuckGestures || e.gestures >= e.limit
 }
 
-// made counts a gesture that took the scroll view from one offset to another, and reports whether it moved it.
-func (e *scrollEffort) made(from, to driver.Point) bool {
+// made counts a gesture that started at start and took the scroll view from one offset to another, and reports whether it moved it.
+func (e *scrollEffort) made(start, from, to driver.Point) bool {
 	e.gestures++
 	if math.Abs(float64(to.X-from.X)) < 0.25 && math.Abs(float64(to.Y-from.Y)) < 0.25 {
 		e.stuck++
+		e.tried = append(e.tried, start)
 		return false
 	}
-	e.stuck = 0
+	e.stuck, e.tried = 0, nil
 	return true
 }
 
@@ -1959,15 +1964,15 @@ func (t *target) scrollIntoView(match, scroll *View) {
 			}
 			t.failScroll(match, scroll, delta, effort)
 		}
-		mid := driver.Point{X: box.Origin.X + box.Size.Width/2, Y: box.Origin.Y + box.Size.Height/2}
 		step := driver.Point{
 			X: targetScrollStep(delta.X, box.Size.Width, slopX),
 			Y: targetScrollStep(delta.Y, box.Size.Height, slopY),
 		}
+		start := t.a.scrollStart(scroll, box, step, effort.tried)
 		before := scroll.Offset
-		t.check(t.surface.Scroll(mid, step))
+		t.check(t.surface.Scroll(start, step))
 		t.settle()
-		if effort.made(before, scroll.Offset) {
+		if effort.made(start, before, scroll.Offset) {
 			slopX = updateScrollSlop(step.X, scroll.Offset.X-before.X, slopX, maxSlop)
 			slopY = updateScrollSlop(step.Y, scroll.Offset.Y-before.Y, slopY, maxSlop)
 			continue
