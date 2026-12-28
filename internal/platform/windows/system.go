@@ -2002,6 +2002,7 @@ func (w *window) keyMenu(wParam, char uintptr) (result uintptr, ok bool) {
 	c.revealed = true
 	w.showMenuBar()
 	result, _, _ = defWindowProcW.Call(w.hwnd, wmSysCommand, wParam, char)
+	// The loop may have closed the window, whose menu Windows ends first (WM_EXITMENULOOP), or set the menu or its mode, so the bar may be hidden or meant to show by now, which this leaves.
 	w.hideMenuBar()
 	return result, true
 }

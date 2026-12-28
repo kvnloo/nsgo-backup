@@ -4,6 +4,7 @@ package windows
 
 import (
 	"runtime"
+	"slices"
 	"unicode"
 	"unsafe"
 
@@ -198,8 +199,10 @@ type chrome struct {
 	menu    []driver.MenuEntry // nil: no menu bar, Windows' default
 	bar     uintptr
 	tree    []winMenuItem      // the items in bar, which own its HBITMAPs, for updating it in place
-	entries []menuRef          // the commands of the bar shown last; a command's id is its index + 1
+	entries []menuRef          // the commands of the bar shown last; a command's id is commandBase + its index + 1
 	keys    map[string]menuRef // the menu's shortcuts
+	// commandBase moves as entries change, so that the WM_COMMAND of an item since replaced, still queued, chooses nothing rather than what took its place (setEntries).
+	commandBase uint32
 	// menuBar says when the bar shows; with MenuBarAutoHide, revealed is
 	// set while Alt alone or a key that opens a menu shows it, altAlone
 	// while Alt is down with no other key, and f10 while the last system
@@ -1301,9 +1304,9 @@ func (w *window) showMenuBar() {
 	}
 	var refs []menuRef
 	next := buildWinMenuTreeValidated(c.menu, w.language, w.menuTypeFlags(), speakAvailable(), w.menuIconLook(), &refs, w.validateEditingMenuRole)
+	c.setEntries(refs, next)
 	ops := win32MenuOps{w}
 	if c.bar != 0 {
-		c.entries = refs
 		changed := syncWinMenu(ops, c.bar, c.tree, next)
 		c.tree = next
 		if changed {
@@ -1313,13 +1316,31 @@ func (w *window) showMenuBar() {
 	}
 	bar, _, _ := createMenu.Call()
 	if bar == 0 {
-		c.entries = nil
 		return
 	}
 	syncWinMenu(ops, bar, nil, next)
-	c.bar, c.tree, c.entries = bar, next, refs
+	c.bar, c.tree = bar, next
 	setMenu.Call(w.hwnd, bar)
 	drawMenuBar.Call(w.hwnd)
+}
+
+// maxMenuCommand bounds a command's id, which WM_COMMAND carries in 16 bits.
+const maxMenuCommand = 0xffff
+
+// setEntries makes refs the bar's commands and numbers tree's items, which buildWinMenuTree numbered from 1, after commandBase. Changed commands take ids past those before them, starting over once they run out, long after a message with a first id has been read.
+func (c *chrome) setEntries(refs []menuRef, tree []winMenuItem) {
+	if !slices.Equal(refs, c.entries) {
+		c.commandBase += uint32(len(c.entries))
+		if c.commandBase+uint32(len(refs)) > maxMenuCommand {
+			c.commandBase = 0
+		}
+		c.entries = refs
+	}
+	var items []*winMenuItem
+	trayMenuCommands(tree, &items)
+	for _, it := range items {
+		it.commandID += c.commandBase
+	}
 }
 
 // fitMenuBar keeps the content the size the app asked for as the menu bar attaches, changes height or goes: the window grows by the bar's height and shrinks back without it, its top left staying put. A bar Alt reveals with MenuBarAutoHide shows over the content instead, as it soon hides again. A maximized, minimized or full-screen window keeps its size, and so does the extra it already has.
@@ -1515,7 +1536,7 @@ func appendWinMenuBitmaps(bitmaps []uintptr, items []winMenuItem) []uintptr {
 
 // menuCommand handles a WM_COMMAND from the menu bar.
 func (w *window) menuCommand(command uint16) {
-	if i := int(command) - 1; i >= 0 && i < len(w.chrome.entries) {
+	if i := int(command) - int(w.chrome.commandBase) - 1; i >= 0 && i < len(w.chrome.entries) {
 		w.chooseMenu(w.chrome.entries[i])
 	}
 }
