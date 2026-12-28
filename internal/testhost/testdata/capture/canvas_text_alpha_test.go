@@ -19,12 +19,13 @@ func TestCanvasTextAlphaFadesEmoji(t *testing.T) {
 	if nsgotest.Target() == "" {
 		t.Skip("run with nsgo test -target")
 	}
-	const w, rowH = 120, 40
+	// The margin keeps the canvas off a macOS window's round corners, which are transparent and read as black.
+	const w, rowH, margin = 120, 40, 32
 	font := core.Font{Size: 28}
 	var scale, emojiX float32
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		scale = cx.Env().PixelRatio()
-		return core.View{Style: core.Style{Background: core.RGB(0xffffff), Width: core.Pct(100), Height: core.Pct(100)},
+		return core.View{Style: core.Style{Background: core.RGB(0xffffff), Width: core.Pct(100), Height: core.Pct(100), Padding: core.All(margin)},
 			Children: []core.Node{core.Canvas{
 				TestID: "text",
 				Style:  core.Style{Width: core.Pt(w), Height: core.Pt(2 * rowH)},
@@ -35,7 +36,7 @@ func TestCanvasTextAlphaFadesEmoji(t *testing.T) {
 					d.SetAlpha(0.5).FillText("Go \U0001F600", 8, 30+rowH, font)
 				},
 			}}}
-	}, nsgotest.Size(w, 2*rowH))
+	}, nsgotest.Size(w+2*margin, 2*rowH+2*margin))
 	app.Settle()
 	origin := app.Find("id:text").Bounds().Origin
 	var failed []string
