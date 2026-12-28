@@ -87,6 +87,7 @@ func (in *input) reportMenu(event objc.ID) bool {
 	ev := v.pointer(driver.EventContextMenu, event)
 	ev.Bounds = in.selectionBounds(v)
 	ev.Count = uint32(in.edits())
+	v.surface.askedForMenu()
 	v.report(ev)
 	return true
 }

@@ -375,6 +375,8 @@ type surface struct {
 	// overlayArea is the area the root view's overlays past the window were last given, while overlayAreaSent (overlaypanel.go).
 	overlayArea     driver.Bounds
 	overlayAreaSent bool
+	// menuPress is the secondary click whose menu may show past the window while the app is inactive, 0 for none, and menuPresses counts them (askedForMenu).
+	menuPress, menuPresses uint
 	// mouse is finger 0 of the views' touches; touched is the last NSEvent reported, which AppKit passes up the views.
 	mouse finger.Fingers
 	// device is the pen or mouse behind the mouse button event being reported (pen.go).
@@ -2072,6 +2074,7 @@ func (s *surface) refresh() {
 		}
 		s.engine.SetEnvironment(env)
 		if lifecycleChanged && env.Lifecycle == driver.LifecycleActive && s.tracksAppActivation() {
+			s.menuPress = 0
 			// Overlays shown in the background waited for their panels.
 			s.syncOverlayPanels()
 		}
@@ -3139,6 +3142,9 @@ func windowEditing(w objc.ID) bool {
 // pressOutside reports a mouse down to each view listening for presses
 // outside it that neither holds the view hit nor the point.
 func (s *surface) pressOutside(event objc.ID) {
+	if event.Send(selWindow) == s.window {
+		s.menuPress = 0
+	}
 	s.pressOutsideAt(eventLocation(event))
 }
 
@@ -4984,6 +4990,7 @@ func rightMouseDown(self objc.ID, cmd objc.SEL, event objc.ID) {
 	if target.kind == driver.KindText {
 		ev.Index = idx
 	}
+	target.surface.askedForMenu()
 	target.report(ev)
 }
 
