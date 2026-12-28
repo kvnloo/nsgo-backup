@@ -1053,7 +1053,12 @@ func paintPicture(cr uintptr, s *imageSlot, surf uintptr, dst rect, sampling dri
 
 // setPictureSource makes surf the source with its sampling filter.
 func setPictureSource(cr, surf uintptr, sampling driver.ImageSampling) {
-	cairoSetSourceSurface(cr, surf, 0, 0)
+	setPictureSourceAt(cr, surf, sampling, 0, 0)
+}
+
+// setPictureSourceAt is setPictureSource with surf's corner at x, y.
+func setPictureSourceAt(cr, surf uintptr, sampling driver.ImageSampling, x, y float64) {
+	cairoSetSourceSurface(cr, surf, x, y)
 	if sampling == driver.ImageSamplingNearest {
 		const cairoFilterNearest = 3
 		cairoPatternSetFilter(cairoGetSource(cr), cairoFilterNearest)

@@ -141,3 +141,32 @@ func TestVisibleKeepsItsScaleOverTheCap(t *testing.T) {
 		t.Errorf("Visible past the cap = %dx%d, aligned %v", got.Width, got.Height, aligned)
 	}
 }
+
+// TestPartHoldsWhatShows holds a part of a whole raster to the view, whose pixels a context resamples from, and a mesh beside the view to nothing.
+func TestPartHoldsWhatShows(t *testing.T) {
+	pixels := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	tex := RGBA(pixels, driver.Size{})
+	d := driver.NewDrawing(nil).DrawVertices(driver.ImageSource{Pixels: pixels}, quad(-100, -100, 1500, 900, 1, 0))
+	op := &d.Ops[0]
+	m := [6]float64{1.5, 0, 0, 1.5, .3, .7}
+	whole := Fit(d, op, tex, m, Rect{100, 50, 300, 200})
+	if want := Bounds(d, op, tex, 1.5); whole.Width != want.Width || whole.Height != want.Height || whole.ScaleX != want.ScaleX || !whole.Capped() {
+		t.Fatalf("Fit = %+v, want the bounds %+v", whole, want)
+	}
+	part := whole.Part(whole.Pixels(m), Rect{100, 50, 300, 200})
+	if part.Width < 200 || part.Width > 212 || part.Height < 150 || part.Height > 162 || part.Left < 240 || part.Left > 250 || part.Top < 190 || part.Top > 200 {
+		t.Errorf("the part of 200x150 pixels that shows is %+v", part)
+	}
+	// A view past the end keeps the last pixels, which a context may stretch.
+	if got := whole.Part(whole.Pixels(m), Rect{9000, 9000, 9100, 9100}); got.Left != whole.Width-1 || got.Top != whole.Height-1 || got.Width != 1 || got.Height != 1 {
+		t.Errorf("the part beside the raster is %+v", got)
+	}
+	if got := Fit(d, op, tex, m, Rect{9000, 9000, 9100, 9100}); got.Width != 0 {
+		t.Errorf("Fit = %+v for a mesh beside the view", got)
+	}
+	// Few pixels, but too many in a row for a native bitmap.
+	d = driver.NewDrawing(nil).DrawVertices(driver.ImageSource{Pixels: pixels}, quad(0, 0, 20000, 40, 1, 0))
+	if got := Fit(d, &d.Ops[0], tex, [6]float64{2, 0, 0, 2, 0, 0}, Rect{0, 0, 80, 80}); got.Width != 40000 || got.Capped() {
+		t.Errorf("Fit = %+v, capped %v, want 40000 pixels a row, not capped", got, got.Capped())
+	}
+}

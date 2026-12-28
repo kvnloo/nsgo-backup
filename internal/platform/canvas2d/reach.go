@@ -131,8 +131,7 @@ func (p *Player) view() canvasmesh.Rect {
 		return canvasmesh.Everywhere()
 	}
 	// The blur's standard deviation is half of shadowBlur, and nothing is left of it four of them away.
-	from := canvasmesh.Rect{X0: view.X0 - x, Y0: view.Y0 - y, X1: view.X1 - x, Y1: view.Y1 - y}.Grow(2 * blur)
-	return canvasmesh.Rect{X0: min(view.X0, from.X0), Y0: min(view.Y0, from.Y0), X1: max(view.X1, from.X1), Y1: max(view.Y1, from.Y1)}
+	return view.Casting(x, y, 2*blur)
 }
 
 // clearsAround reports whether drawing an image clears the canvas around it, so that one that shows nothing still changes the canvas.
