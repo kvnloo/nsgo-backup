@@ -2988,6 +2988,7 @@ func (w *window) windowCommand(c *driver.WindowCommand) {
 		w.endFloatingDrag()
 		w.visible = false
 		gtkWidgetSetVisible(w.win, 0)
+		w.releaseServerDecorations()
 		// GTK may leave the hidden window's is-active set, so its focus loss is not notified: read every window's focus again now.
 		activityCallback(0, 0, 0)
 	case driver.WindowSetFrame:
