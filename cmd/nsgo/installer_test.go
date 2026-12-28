@@ -519,7 +519,7 @@ func TestNotarization(t *testing.T) {
 		t.Fatal("notarizing without credentials")
 	}
 	p.Sign.Notarize = "nsgo"
-	if err := p.checkNotarizing(); err == nil {
+	if err := p.checkNotarizing([]string{"macos_arm64"}); err == nil {
 		t.Error("notarizing without a Developer ID identity")
 	}
 	p.Sign.Identity = "Developer ID Application: Jane (ABCDE12345)"
