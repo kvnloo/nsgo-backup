@@ -44,7 +44,8 @@ type TextView struct {
 	// 160 ms behind its arrival, so a reply arriving in bursts shows
 	// smoothly; under reduced motion, each burst together over at most
 	// 200 ms. Images, formulas and other attachments show at once. 0
-	// shows them at once.
+	// shows them at once. A hidden view shows new characters at once, and
+	// a fade in flight ends when the view hides.
 	FadeIn time.Duration
 
 	// Styles style the parts; StyleOf's result for a part goes under
@@ -235,9 +236,6 @@ func (tv TextView) Render(cx *core.Scope) core.Node {
 	if tv.StreamingCaret != nil {
 		r.caret = &pinnedNode{tv.StreamingCaret}
 	}
-	if tv.FadeIn > 0 {
-		r.fade = newFader(cx, tv.FadeIn)
-	}
 	search := tv.Search
 	if search == nil {
 		search = searchKey.Use(cx)
@@ -246,6 +244,12 @@ func (tv TextView) Render(cx *core.Scope) core.Node {
 	if search != nil {
 		r.search = search.join(cx, root)
 		root = r.search.root
+	}
+	if tv.FadeIn > 0 {
+		if root == nil {
+			root = new(core.Ref)
+		}
+		r.fade = newFader(cx, tv.FadeIn, root)
 	}
 	// What the sources read may change more often than they do.
 	if tv.MarkdownFunc != nil {

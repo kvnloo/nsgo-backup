@@ -46,7 +46,7 @@ Host elements (`View`, `Text`, `Scroll`, `List`, `Image`, `Canvas`, `Overlay`, .
 - `PartStates` styles a view in states it does not report, as a control's part, NSH's `project_checked`.
 - Props only one platform has sit in a field named after it, as NSH's `ios`, `android` and `desktop` objects: `View.IOS.BackdropMaterial`, `View.Android.Ripple`, `View.Desktop.WindowDrag`.
 - What two platforms have stays top-level, so `InputAccessoryViewID` and `LiveRegion`, iOS's and Android's in NSH, are top-level because NSGo implements them on more.
-- A `Ref`, usable at its zero value, names a mounted element for anchoring, focus, scrolling and its bounds.
+- A `Ref`, usable at its zero value, names a mounted element for anchoring, focus, scrolling and its bounds; `Ref.Displayed` reports whether it and the views around it are shown after the last commit.
 
 A component is any type whose `Render(cx) Node` returns its nodes, like `http.Handler`. Its fields are its props. `Render` runs once under a scope of its own, so `Key.Provide` and cleanups stay inside it. `Func` turns a function into a component.
 
