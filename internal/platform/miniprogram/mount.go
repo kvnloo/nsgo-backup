@@ -40,6 +40,7 @@ const (
 //	sh id handles            a selection area's start and end handles (null: none)
 //	e  id bits               the touches it reports (touch* constants)
 //	hs id css                where its hit slop takes presses, around its padding box (null: none)
+//	cl id css                its content's clip when that moves off it to spare its hit slop (null: none)
 //	sc id config             a scroll view's: {h, hide, rf, rt}
 //	ss id w h                a scroll view's content size
 //	so id x y animated       scroll to an offset
@@ -150,9 +151,10 @@ type view struct {
 	children []*view
 	frame    driver.Bounds
 	framed   bool
-	// wasCovered is covered as its subtree's styles were last sent, slop its hit slop as sent, and sentFocus whether the render layer was last told to focus it.
+	// wasCovered is covered as its subtree's styles were last sent, slop its hit slop as sent, clip its clip wrapper as sent, and sentFocus whether the render layer was last told to focus it.
 	wasCovered bool
 	slop       string
+	clip       string
 	sentFocus  bool
 	// transition is set while a layout transition moves the frame.
 	transition bool
@@ -1100,6 +1102,7 @@ func (m *mounter) sendStyle(v *view) {
 		m.o.op("s", v.id).str(c)
 	}
 	m.sendHitSlop(v)
+	m.sendClip(v)
 }
 
 // sendPointerEvents sends the styles in v's subtree that follow from the pointer events around them.
@@ -1117,14 +1120,7 @@ func (m *mounter) sendHitSlop(v *view) {
 	if !m.emitOps {
 		return
 	}
-	c := ""
-	p := v.viewProps()
-	if p.HitSlop != (driver.Edges{}) && v.events.Pressable() && v.kind != driver.KindScroll && v.kind != driver.KindInput &&
-		p.PointerEvents != driver.PointerEventsNone && p.PointerEvents != driver.PointerEventsBoxNone {
-		b, s := v.border(), p.HitSlop
-		c = "top:" + webstyle.Px(-s.Top-b.Top) + ";right:" + webstyle.Px(-s.Right-b.Right) +
-			";bottom:" + webstyle.Px(-s.Bottom-b.Bottom) + ";left:" + webstyle.Px(-s.Left-b.Left) + ";"
-	}
+	c := hitSlopCSS(v)
 	if c == v.slop {
 		return
 	}
@@ -1133,6 +1129,23 @@ func (m *mounter) sendHitSlop(v *view) {
 		m.o.op("hs", v.id).null()
 	} else {
 		m.o.op("hs", v.id).str(c)
+	}
+}
+
+// sendClip sends the style of the element that clips v's children in its place, when v's own clip would cut its hit slop.
+func (m *mounter) sendClip(v *view) {
+	if !m.emitOps {
+		return
+	}
+	c := clipWrapperCSS(v)
+	if c == v.clip {
+		return
+	}
+	v.clip = c
+	if c == "" {
+		m.o.op("cl", v.id).null()
+	} else {
+		m.o.op("cl", v.id).str(c)
 	}
 }
 
@@ -1285,7 +1298,7 @@ func (m *mounter) sendEvents(v *view) {
 		bits |= touchFollow
 	}
 	m.o.op("e", v.id).num(float64(bits))
-	m.sendHitSlop(v)
+	m.sendStyle(v)
 }
 
 // sendText sends a text's runs, in its view's padding box.
