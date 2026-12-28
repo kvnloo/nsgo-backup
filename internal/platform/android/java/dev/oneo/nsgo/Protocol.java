@@ -405,6 +405,8 @@ final class Protocol {
     static final long FEAT_AUDIO_MICROS = 1L << 31;
     /** Reads ITEM_TEXT_LOUPE in mount batches (NsgoView.magnify; featTextLoupe in handshake.go). */
     static final long FEAT_TEXT_LOUPE = 1L << 32;
+    /** Reads bit 2 of an alert field's flags, secure, and hides its text (NsgoView.alert; featSecureAlertInput in handshake.go). */
+    static final long FEAT_SECURE_ALERT_INPUT = 1L << 37;
     static final long SUPPORTED_FEATURES = FEAT_EXTENDED_MESSAGES | FEAT_BULK_TRANSFER | FEAT_MULTI_SURFACE
             | FEAT_GENERATION_FENCING | FEAT_PROCESS_CHANNEL | FEAT_NATIVE_CHECKPOINT | FEAT_TEXT_BATCH | FEAT_CLIPBOARD
             | FEAT_APP_SHORTCUTS | FEAT_VIDEO_FRAMES | FEAT_INSERT_TEXT | FEAT_EDIT_COMMAND | FEAT_ASSET_PACKS
@@ -412,7 +414,7 @@ final class Protocol {
             | FEAT_WORD_BREAK | FEAT_IMAGE_DECODE | FEAT_DECODERS | FEAT_CLEAR_TEXT_SELECTION | FEAT_WHEEL_ACTIVATION
             | FEAT_MASK_IMAGE | FEAT_MODAL_BACK_PREVIEW | FEAT_STYLE_SHADOW | FEAT_KEYFRAME_FILL | FEAT_SOUND_REGION
             | FEAT_GPU_FRAME_DONE | FEAT_CLIP_PATH | FEAT_GPU_BIND_GROUP_SUBRESOURCE | FEAT_SYSTEM_PROXY
-            | FEAT_AUDIO_MICROS | FEAT_TEXT_LOUPE;
+            | FEAT_AUDIO_MICROS | FEAT_TEXT_LOUPE | FEAT_SECURE_ALERT_INPUT;
 
     /** Decoded Go reply to ENGINE_HANDSHAKE (EXT_ENGINE_HANDSHAKE payload after the sub-kind byte). */
     static final class HandshakeReply {
@@ -551,7 +553,7 @@ final class Protocol {
     static final int CAP_ACTIVE_DESCENDANT = 8;
     /** The environment's seventh capability byte's bit for a runtime that reads a local file's path or an APK asset's name in place of an image's bytes, marked by IMAGE_FROM_FILE or IMAGE_FROM_ASSET on IMAGE's part byte and CANVAS_IMAGE's flags, and decodes it itself (capImageFile in protocol.go). */
     static final int CAP_IMAGE_FILE = 16;
-    /** The environment's seventh capability byte's bit for a runtime that reads bit 1 of ITEM_ALERT's last flags byte and the text field that follows: its value, its placeholder and a flags byte (bit 0 select all, bit 1 required); its EVENT_ALERT carries the field's text (capAlertInput in protocol.go). */
+    /** The environment's seventh capability byte's bit for a runtime that reads bit 1 of ITEM_ALERT's last flags byte and the text field that follows: its value, its placeholder and a flags byte (bit 0 select all, bit 1 required, bit 2 secure with FEAT_SECURE_ALERT_INPUT); its EVENT_ALERT carries the field's text (capAlertInput in protocol.go). */
     static final int CAP_ALERT_INPUT = 32;
     /** The environment's seventh capability byte's bit for a runtime that reads a custom editor's document after ViewProps.Controls: 0 for none, else 1, its text, its selection's start and end, and its runs, five ints each (capAccessibilityDocument and writeDocument in protocol.go). */
     static final int CAP_ACCESSIBILITY_DOCUMENT = 64;

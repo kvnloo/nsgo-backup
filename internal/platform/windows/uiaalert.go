@@ -45,7 +45,7 @@ func (e *uiaElement) alertSpec() uiaSpec {
 		spec.invoke, spec.focusable, spec.focused = true, spec.enabled, i == s.focus
 	case e.part == alertFieldPart:
 		spec.control, spec.name = ctEdit, s.alertFieldName()
-		spec.focusable, spec.focused = true, s.focus < 0
+		spec.focusable, spec.focused, spec.password = true, s.focus < 0, s.config.Input.Secure
 	case e.part == alertMessagePart:
 		spec.control, spec.name = ctText, s.config.Message
 	default:
