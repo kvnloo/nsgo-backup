@@ -78,6 +78,7 @@ const (
 	eglContextMinorVersion     = 0x30FB
 	eglContextOpenGLProfile    = 0x30FD
 	eglContextOpenGLCoreBit    = 0x0001
+	eglExtensions              = 0x3055
 )
 
 var (
@@ -129,6 +130,10 @@ func loadEGLHeadless() bool {
 				purego.RegisterFunc(out, *(*uintptr)(cPointer(addr)))
 			}
 			pointer(&eglGetPlatformDisplayEXT, "eglGetPlatformDisplayEXT", false)
+			// libepoxy's pointer is its resolver, never nil, and aborts the process when no EGL provider has the extension; check the client extensions first (#6217).
+			if !eglPlatformDisplayAvailable(eglGetPlatformDisplayEXT != nil, eglClientExtensions()) {
+				eglGetPlatformDisplayEXT = nil
+			}
 			pointer(&eglGetDisplay, "eglGetDisplay", true)
 			pointer(&eglInitialize, "eglInitialize", true)
 			pointer(&eglBindAPI, "eglBindAPI", true)
@@ -144,6 +149,25 @@ func loadEGLHeadless() bool {
 		}()
 	})
 	return loadEGLHeadlessVal
+}
+
+// eglClientExtensions returns libEGL's client extension string, or "" when libEGL or eglQueryString is unavailable.
+func eglClientExtensions() string {
+	egl, err := purego.Dlopen("libEGL.so.1", purego.RTLD_NOW)
+	if err != nil {
+		return ""
+	}
+	addr, err := purego.Dlsym(egl, "eglQueryString")
+	if err != nil {
+		return ""
+	}
+	var queryString func(dpy uintptr, name int32) uintptr
+	purego.RegisterFunc(&queryString, addr)
+	p := queryString(0, eglExtensions)
+	if p == 0 {
+		return ""
+	}
+	return goString(p)
 }
 
 // eglLibraryLoads and glLibrariesLoad report whether open loads libEGL, and libGL or libOpenGL for OpenGL and libGLESv2 for OpenGL ES. libepoxy opens them itself only on the first EGL or GL call and aborts the process when the one it needs is missing, so code that calls through it without a context GTK made checks first and falls back instead (#3659).
