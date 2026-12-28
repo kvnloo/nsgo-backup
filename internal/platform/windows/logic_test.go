@@ -3610,6 +3610,25 @@ func TestAccessibilityOrientation(t *testing.T) {
 	}
 }
 
+// TestCanvasNodeOrientation reports a canvas node's orientation as a view's.
+func TestCanvasNodeOrientation(t *testing.T) {
+	canvas := &view{id: 1, kind: driver.KindCanvas, drawing: &driver.Drawing{Nodes: []driver.CanvasNode{
+		{ID: "gain", Role: driver.RoleAdjustable, Orientation: driver.AccessibilityVertical},
+		{ID: "pan", Role: driver.RoleAdjustable, Orientation: driver.AccessibilityHorizontal},
+		{ID: "speed", Role: driver.RoleAdjustable},
+	}}}
+	w := &window{views: []*view{nil, canvas}}
+	for i, want := range []int32{2, 1, 0} {
+		var out variant
+		if code := uiaGetPropertyValue(&w.element(1, i+1).simple, propOrientation, &out); code != sOK {
+			t.Fatalf("part %d: %x", i+1, code)
+		}
+		if out.vt != vtI4 || int32(out.val) != want {
+			t.Errorf("part %d Orientation = %+v, want %d", i+1, out, want)
+		}
+	}
+}
+
 func TestApplyCoalescesInvalidateRect(t *testing.T) {
 	origInvalidate := invalidateRectFn
 	t.Cleanup(func() { invalidateRectFn = origInvalidate })

@@ -135,6 +135,7 @@ func applyCanvasNode(el objc.ID, v *view, n driver.CanvasNode) {
 	el.Send(selSetAccessibilityEnabled, !n.Disabled)
 	el.Send(selSetAccessibilitySelected, n.Selected)
 	el.Send(selSetAccessibilityExpanded, n.Expanded == driver.ExpandedTrue)
+	el.Send(sel("setAccessibilityOrientation:"), axOrientations[n.Orientation])
 	switch {
 	case n.HasRange() || n.Role == driver.RoleAdjustable || n.Role == driver.RoleProgressBar:
 		el.Send(sel("setAccessibilityMinValue:"), nsNumber(float64(n.Min)))

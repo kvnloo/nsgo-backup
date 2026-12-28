@@ -1144,6 +1144,9 @@ func (v *view) shownChildren() []*view {
 	return out
 }
 
+// axOrientations are the NSAccessibilityOrientation of each orientation, unknown without one.
+var axOrientations = [...]uintptr{driver.AccessibilityHorizontal: 2, driver.AccessibilityVertical: 1}
+
 // updateAccessibility sets v's attributes from its props, events and text,
 // sending AppKit only those that changed since the last call (axSet).
 func (v *view) updateAccessibility() {
@@ -1203,9 +1206,7 @@ func (v *view) updateAccessibility() {
 		v.axExpandedSet, v.axExpanded = true, p.Expanded
 	}
 	if !v.axSet || p.Orientation != v.axOrientation {
-		// NSAccessibilityOrientation: unknown 0, vertical 1, horizontal 2.
-		orientation := [...]uintptr{driver.AccessibilityHorizontal: 2, driver.AccessibilityVertical: 1}[p.Orientation]
-		apple.Msg(native, sel("setAccessibilityOrientation:"), orientation)
+		apple.Msg(native, sel("setAccessibilityOrientation:"), axOrientations[p.Orientation])
 		v.axOrientation = p.Orientation
 	}
 	val := p.Value

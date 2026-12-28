@@ -498,6 +498,9 @@ func hidesSubtree(v *view) bool {
 	return v.viewProps().ElementsHidden || v.viewStyle().Hidden || v.deleted
 }
 
+// uiaOrientations are UI Automation's OrientationType of each orientation, OrientationType_None without one.
+var uiaOrientations = [...]int32{driver.AccessibilityHorizontal: 1, driver.AccessibilityVertical: 2}
+
 // spec returns what element e of view v, nil for a drawn dialog's, exposes.
 func (e *uiaElement) spec(v *view) uiaSpec {
 	if e.dialog != nil {
@@ -519,6 +522,7 @@ func (e *uiaElement) spec(v *view) uiaSpec {
 			enabled:      !n.Disabled,
 			busy:         n.Busy,
 			live:         n.Live,
+			orientation:  uiaOrientations[n.Orientation],
 			toggle:       -1,
 			expandable:   n.Expanded != driver.ExpandedUnset,
 			expanded:     n.Expanded == driver.ExpandedTrue,
@@ -550,7 +554,7 @@ func (e *uiaElement) spec(v *view) uiaSpec {
 	}
 	p := v.viewProps()
 	s := uiaSpec{name: p.Label, help: p.Hint, description: p.Description, accelerator: driver.SpellKeyShortcuts(p.KeyShortcuts, uiaKeyNames), current: p.Current, invalid: p.Invalid, automationID: p.TestID, enabled: !p.Disabled, toggle: -1, live: p.LiveRegion,
-		orientation: [...]int32{driver.AccessibilityHorizontal: 1, driver.AccessibilityVertical: 2}[p.Orientation]}
+		orientation: uiaOrientations[p.Orientation]}
 	if p.Role == driver.RoleSearchField {
 		// UIA has no search control type: an edit says what it is, as browsers name ARIA's searchbox, in the language the app shows. A status bar's own type is the system's, in its language.
 		s.localizedType = locales.In(e.language()).RoleSearchBox()

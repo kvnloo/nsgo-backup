@@ -1061,6 +1061,7 @@ func applyCanvasNodeAttrs(el js.Value, v *view, n *driver.CanvasNode, index int)
 	setAttr(el, "aria-valuenow", now)
 	setAttr(el, "aria-valuetext", n.ValueText)
 	setAttr(el, "aria-live", liveRegions[n.Live])
+	setAttr(el, "aria-orientation", orientations[n.Orientation])
 	text := n.Label
 	if n.Live != driver.LiveRegionNone {
 		text = n.LiveText()
