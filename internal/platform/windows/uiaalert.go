@@ -9,11 +9,12 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/driver"
 )
 
-// The alert showing in the UI Automation tree. No view draws it, so its providers stand for the alert and a part of it: part 0 is the dialog, the root's only child while it shows, and its message and buttons are inside. They go with the alert: a client that holds one hears that it is gone, not what the next alert says.
+// The alert showing in the UI Automation tree. No view draws it, so its providers stand for the alert and a part of it: part 0 is the dialog, the root's only child while it shows, and its message, text field and buttons are inside. They go with the alert: a client that holds one hears that it is gone, not what the next alert says.
 
 const (
 	alertMessagePart = 1
-	alertButtonPart  = 2 // the first button's, the others' after it
+	alertFieldPart   = 2
+	alertButtonPart  = 3 // the first button's, the others' after it
 )
 
 // alertElement returns the provider of the alert showing's part, made once.
@@ -40,7 +41,11 @@ func (e *uiaElement) alertSpec() uiaSpec {
 	switch i := e.alertButton(); {
 	case i >= 0:
 		spec.control, spec.name = ctButton, s.labels[i]
-		spec.invoke, spec.focusable, spec.focused = true, true, i == s.focus
+		spec.enabled = !s.disabled(i)
+		spec.invoke, spec.focusable, spec.focused = true, spec.enabled, i == s.focus
+	case e.part == alertFieldPart:
+		spec.control, spec.name = ctEdit, s.alertFieldName()
+		spec.focusable, spec.focused = true, s.focus < 0
 	case e.part == alertMessagePart:
 		spec.control, spec.name = ctText, s.config.Message
 	default:
@@ -53,7 +58,7 @@ func (e *uiaElement) alertSpec() uiaSpec {
 	return spec
 }
 
-// alertChildren returns the elements inside element e of an alert, as they are read: the dialog's message, then its buttons.
+// alertChildren returns the elements inside element e of an alert, as they are read: the dialog's message, its field, then its buttons.
 func (e *uiaElement) alertChildren() []*uiaElement {
 	if e.part != 0 {
 		return nil
@@ -61,6 +66,9 @@ func (e *uiaElement) alertChildren() []*uiaElement {
 	var out []*uiaElement
 	if e.alert.config.Message != "" {
 		out = append(out, e.w.alertElement(alertMessagePart))
+	}
+	if e.alert.field != nil {
+		out = append(out, e.w.alertElement(alertFieldPart))
 	}
 	for i := range e.alert.labels {
 		out = append(out, e.w.alertElement(alertButtonPart+i))
@@ -71,13 +79,12 @@ func (e *uiaElement) alertChildren() []*uiaElement {
 // alertBounds returns the box of element e of an alert in the surface, laid out for its size now, which no frame may have drawn yet.
 func (e *uiaElement) alertBounds() driver.Bounds {
 	s, w := e.alert, e.w
-	var client rect
-	getClientRect.Call(w.hwnd, uintptr(unsafe.Pointer(&client)))
-	size := w.point(client.Right, client.Bottom)
-	s.layout(driver.Size{Width: size.X, Height: size.Y}, w.rtl)
+	s.layout(w.clientSize(), w.rtl)
 	r := s.card
 	if i := e.alertButton(); i >= 0 {
 		r = s.buttons[i]
+	} else if e.part == alertFieldPart {
+		r = s.fieldBox
 	} else if e.part == alertMessagePart {
 		top := s.messageTop()
 		r = rectF{s.card.left + alertPad, top, s.card.right - alertPad, top + s.messageShown}
@@ -101,30 +108,41 @@ func (w *window) alertFromPoint(p driver.Point) *uiaElement {
 func (e *uiaElement) pressAlertButton() {
 	w, s, i := e.w, e.alert, e.alertButton()
 	w.post(func() {
-		if w.alert == s && i >= 0 {
-			w.answerAlert(i)
+		if w.alert == s {
+			w.chooseAlert(i)
 		}
 	})
 }
 
-// focusAlertButton gives the alert's button at index i the keys, none for -1.
-func (w *window) focusAlertButton(i int) {
-	if s := w.alert; i >= 0 && i != s.focus {
-		s.focus = i
-		w.alertFocusChanged()
-		w.redrawAll()
+// alertButtonEnabled tells clients the alert's button at index i went on or off with its field's text.
+func (w *window) alertButtonEnabled(i int, on bool) {
+	if w.alert.uia != nil && uiaListening() {
+		if e := w.alert.uia[alertButtonPart+i]; e != nil {
+			var was, now variant
+			was.setBool(!on)
+			now.setBool(on)
+			e.raise(propIsEnabled, &was, &now)
+		}
 	}
 }
 
-// alertFocusChanged tells clients the focus is on the alert's focused button.
+// alertFocusChanged tells clients the focus is on the alert's focused button, or its field.
 func (w *window) alertFocusChanged() {
 	if uiaListening() {
-		e := w.alertElement(alertButtonPart + w.alert.focus)
+		e := w.alertElement(w.alert.focusPart())
 		uiaRaiseAutomationEvent.Call(uintptr(unsafe.Pointer(&e.simple)), eventFocusChanged)
 	}
 }
 
-// alertAccessShown puts the alert that shows in the tree instead of the views, with the focus on its button.
+// focusPart is the part with the keys: a button, or the field.
+func (s *shownAlert) focusPart() int {
+	if s.focus < 0 {
+		return alertFieldPart
+	}
+	return alertButtonPart + s.focus
+}
+
+// alertAccessShown puts the alert that shows in the tree instead of the views, with the focus on its field or button.
 func (w *window) alertAccessShown() {
 	w.uiaChildren = nil
 	w.structureChanged()

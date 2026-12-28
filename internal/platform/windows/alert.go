@@ -20,7 +20,8 @@ import (
 // dialog, so they stay with an embedded surface and never run a message
 // loop of their own. While one shows, the pointer and the keys are its:
 // Tab and the arrows move between the buttons, Return and Space press
-// the focused one, and Escape cancels when the alert can be cancelled.
+// the focused one, and Escape cancels when the alert can be cancelled. An
+// alert's text field is in alertfield.go.
 
 var (
 	mbGetString    = user32.NewProc("MB_GetString")
@@ -50,8 +51,11 @@ type shownAlert struct {
 	buttonLayouts         []*comObject
 	card, band            rectF
 	buttons               []rectF
-	hover, pressed, focus int // a button's index, -1 for none
-	cancel                int // the cancel action's index, -1 for none
+	hover, pressed, focus int        // a button's index, -1 for none, or for the field with the focus
+	field                 *textInput // the text field, nil without one (alertfield.go)
+	fieldBox              rectF
+	waiting               bool // the field is required and empty
+	cancel                int  // the cancel action's index, -1 for none
 	cancelable            bool
 	uia                   []*uiaElement // the parts' UI Automation providers, made on demand (uiaalert.go)
 }
@@ -98,6 +102,7 @@ func (w *window) showAlert() {
 		w.alertRestore = in
 		w.blurAll()
 	}
+	w.addAlertField()
 	if w.primary && w.opts.Hidden {
 		w.showAlertWindow(s)
 	}
@@ -109,6 +114,7 @@ func (w *window) showAlert() {
 func (w *window) showAlertWindow(s *shownAlert) {
 	s.layout(driver.Size{Width: alertMaxW + 2*alertMargin}, w.rtl)
 	w.placeNew(alertMaxW+2*alertMargin, driver.Points(s.card.bottom-s.card.top)+2*alertMargin, true)
+	w.rescaleEditors() // the window may have moved to a monitor of another scale
 	w.alertWindow = true
 	w.orderFront()
 }
@@ -122,13 +128,17 @@ func (w *window) answerAlert(index int) {
 	if len(s.config.Actions) == 0 {
 		index = -1
 	}
-	releaseAll(&s.title, &s.message)
-	for i := range s.buttonLayouts {
-		releaseAll(&s.buttonLayouts[i])
+	ev := driver.Event{Kind: driver.EventAlert, Count: s.config.ID, Index: index}
+	if s.field != nil {
+		ev.Text, ev.Finished = w.closeField(s), true
+		if w.alert != s {
+			return
+		}
 	}
+	s.resetLayouts()
 	w.alert, w.alerting = nil, false
 	w.alertAccessClosed(s)
-	w.dispatchModalEvent(driver.Event{Kind: driver.EventAlert, Count: s.config.ID, Index: index})
+	w.dispatchModalEvent(ev)
 	if !w.modalAlive() {
 		w.alertRestore = nil
 		w.alerts = nil
@@ -205,6 +215,10 @@ func (s *shownAlert) layout(size driver.Size, rtl bool) {
 			s.buttonLayouts = append(s.buttonLayouts, b)
 		}
 	}
+	fieldH := float32(0) // with the gap over it
+	if s.field != nil {
+		fieldH = alertFieldH*max(s.config.FontScale, 1) + alertGap
+	}
 	n := len(s.labels)
 	stacked := s.config.Sheet && n > 1
 	band := 2*alertPad + buttonH
@@ -219,16 +233,21 @@ func (s *shownAlert) layout(size driver.Size, rtl bool) {
 		}
 		s.messageShown = s.messageH
 		if size.Height > 0 {
-			room := float32(size.Height) - 2*alertMargin - body - alertPad - band
+			room := float32(size.Height) - 2*alertMargin - body - alertPad - band - fieldH
 			s.messageShown = min(s.messageH, max(room, 0))
 		}
 		body += s.messageShown
 	}
-	body += alertPad
+	fieldTop := body + alertGap
+	body += fieldH + alertPad
 	left := (float32(size.Width) - width) / 2
 	top := max((float32(size.Height)-body-band)/2, 0)
 	s.card = rectF{left, top, left + width, top + body + band}
 	s.band = rectF{left, top + body, left + width, top + body + band}
+	if s.field != nil {
+		s.fieldBox = rectF{left + alertPad, top + fieldTop, left + width - alertPad, top + body - alertPad}
+		s.configureField(rtl)
+	}
 	s.buttons = s.buttons[:0]
 	for i := range n {
 		if stacked {
@@ -306,6 +325,9 @@ func (p *painter) drawAlert(size driver.Size) {
 			p.pop()
 		}
 	}
+	if s.field != nil {
+		p.drawAlertField(button, border)
+	}
 	accent := accentColor()
 	for i, r := range s.buttons {
 		fill, label := button, text
@@ -324,6 +346,9 @@ func (p *painter) drawAlert(size driver.Size) {
 			fill = fill&^0xff | fill&0xff*8/10
 		case i == s.hover:
 			fill = fill&^0xff | fill&0xff*9/10
+		}
+		if s.disabled(i) {
+			fill, label, primary = band, text.Faded(0.4), false
 		}
 		if !primary {
 			p.fillRounded(rectF{r.left - 1, r.top - 1, r.right + 1, r.bottom + 1}, 5, border)
@@ -356,23 +381,44 @@ func (s *shownAlert) buttonAt(p driver.Point) int {
 }
 
 // alertMouse takes the pointer while an alert shows; it reports whether
-// one does.
-func (w *window) alertMouse(message uint32, at driver.Point) bool {
+// one does. A press in its field is the field's until it is let go.
+func (w *window) alertMouse(message uint32, wParam, lParam uintptr) bool {
 	s := w.alert
 	if s == nil {
 		return false
 	}
+	x, y := int32(int16(lParam&0xffff)), int32(int16(lParam>>16&0xffff))
+	at := w.point(x, y)
 	hover := s.buttonAt(at)
+	if hover >= 0 && s.disabled(hover) {
+		hover = -1
+	}
 	switch message {
 	case wmLButtonDown:
+		if w.fieldDown(at, w.countClicks(lParam), wParam&mkShift != 0) {
+			return true
+		}
 		s.pressed = hover
 		setCapture.Call(w.hwnd)
+	case wmMouseMove:
+		if w.selecting != nil {
+			w.fieldMove(at)
+			return true
+		}
+	case wmRButtonUp:
+		if in := w.fieldAt(at); in != nil {
+			w.fieldMenu(in, x, y)
+		}
+		return true
 	case wmLButtonUp:
+		if w.fieldUp(at) {
+			return true
+		}
 		pressed := s.pressed
 		s.pressed = -1
 		releaseCapture.Call()
 		if pressed >= 0 && pressed == hover {
-			w.answerAlert(pressed)
+			w.chooseAlert(pressed)
 			return true
 		}
 	}
@@ -385,12 +431,15 @@ func (w *window) alertMouse(message uint32, at driver.Point) bool {
 
 // alertKey takes the keys while an alert shows; it reports whether one
 // does.
-func (w *window) alertKey(vk uintptr) bool {
+func (w *window) alertKey(vk uintptr, ctrl, shift, alt bool) bool {
 	s := w.alert
 	if s == nil {
 		return false
 	}
-	n, was := len(s.labels), s.focus
+	if w.alertFieldKey(vk, ctrl, shift, alt) {
+		return true
+	}
+	mirrored := w.rtl && !(s.config.Sheet && len(s.labels) > 1)
 	switch vk {
 	case vkEscape:
 		if s.cancelable {
@@ -398,33 +447,22 @@ func (w *window) alertKey(vk uintptr) bool {
 			return true
 		}
 	case vkReturn, vkSpace:
-		w.answerAlert(s.focus)
+		// A space's character comes after the key, for a field that has the focus again by then.
+		w.skipChar = vk == vkSpace
+		w.chooseAlert(s.focus)
 		return true
 	case vkTab:
-		if keyDown(vkShift) {
-			s.focus = (s.focus + n - 1) % n
-		} else {
-			s.focus = (s.focus + 1) % n
-		}
+		w.alertTab(shift)
 	case vkUp:
-		s.focus = max(s.focus-1, 0)
+		w.alertArrow(-1)
 	case vkDown:
-		s.focus = min(s.focus+1, n-1)
-	case vkLeft:
-		if w.rtl && !(s.config.Sheet && n > 1) {
-			s.focus = min(s.focus+1, n-1)
-		} else {
-			s.focus = max(s.focus-1, 0)
+		w.alertArrow(1)
+	case vkLeft, vkRight:
+		d := 1
+		if (vk == vkLeft) != mirrored {
+			d = -1
 		}
-	case vkRight:
-		if w.rtl && !(s.config.Sheet && n > 1) {
-			s.focus = max(s.focus-1, 0)
-		} else {
-			s.focus = min(s.focus+1, n-1)
-		}
-	}
-	if s.focus != was {
-		w.alertFocusChanged()
+		w.alertArrow(d)
 	}
 	w.redrawAll()
 	return true

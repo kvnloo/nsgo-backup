@@ -649,6 +649,9 @@ func (w *window) rescaleEditors() {
 			v.field.re.resize(v.field.width, v.field.height)
 		}
 	}
+	if in := w.alertField(); in != nil && in.re != nil {
+		in.re.resize(in.width, in.height)
+	}
 }
 
 // syncZoom has RichEdit, which lays out at the scale the process started with, lay out at the window's, and reports whether that changed. Left to itself it takes its zoom from TxGetClientRect over TxGetExtent, which are whole pixels and hundredths of a millimeter, so the size of its text, and where its lines break, would vary a little with the field's height.
