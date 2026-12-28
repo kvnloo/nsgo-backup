@@ -67,19 +67,24 @@ type Terminal struct {
 	// Reusable FFI out-parameter scratch fields to avoid per-call heap
 	// escapes through go:uintptrescapes. Terminal is not safe for concurrent use.
 	scratch struct {
-		args       [6]uintptr
-		u8         uint8
-		u16        uint16
-		u64        uint64
-		i32        int32
-		usize      uintptr
-		b          bool
-		mode       modeConfig
-		scrollbar  Scrollbar
-		cstr       cString
-		colors     TermColors
-		gridRef    GridRef
-		graphics   uintptr
+		args      [6]uintptr
+		u8        uint8
+		u16       uint16
+		u64       uint64
+		i32       int32
+		usize     uintptr
+		b         bool
+		mode      modeConfig
+		scrollbar Scrollbar
+		cstr      cString
+		colors    TermColors
+		gridRef   GridRef
+		graphics  uintptr
+		tracked   uintptr
+		trackedAt struct {
+			x, _ uint16
+			y    uint32
+		}
 		mokEncoder *KeyEncoder
 		mokVersion uint64
 		mokCached  bool
@@ -156,6 +161,9 @@ type Effects struct {
 	Progress func(state, progress int)
 	// SemanticPrompt reports OSC 133 prompt and command boundaries.
 	SemanticPrompt func(SemanticPrompt)
+	// MoveRows runs move, which handles a sequence that inserts or deletes
+	// lines or scrolls down, and so moves rows without their TrackedRefs.
+	MoveRows func(move func())
 }
 
 // SemanticPromptKind identifies an OSC 133 shell integration boundary

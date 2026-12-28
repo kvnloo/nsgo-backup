@@ -97,6 +97,7 @@ const (
 	scanOSC22
 	scanPicture  // a Sixel or iTerm2 picture is complete
 	scanGraphics // XTSMGRAPHICS
+	scanMoveRows // the final byte of IL, DL, SD or RI
 )
 
 func (t *Terminal) resetScan() {
@@ -107,7 +108,7 @@ func (t *Terminal) resetScan() {
 }
 
 // writeVT feeds p to libghostty-vt while observing Kitty graphics a=q probes,
-// mouse tracking mode transitions, RIS resets, OSC 22 pointer shapes, and the
+// sequences that move rows of the screen, mouse tracking mode transitions, RIS resets, OSC 22 pointer shapes, and the
 // pictures the library does not know (see pictures.go).
 // When a handled probe ends (at the ESC or 8-bit ST byte that triggers
 // Ghostty's apc_end), bytes before it are fed with activeProbe nil, then that
@@ -168,6 +169,14 @@ func (t *Terminal) writeVT(p []byte) {
 			t.vtWrite(p[flushed : i+1])
 			flushed = i + 1
 			t.answerGraphics(t.csiParams[0])
+		case scanMoveRows:
+			if t.effects.MoveRows != nil {
+				if i > flushed {
+					t.vtWrite(p[flushed:i])
+				}
+				flushed = i + 1
+				t.effects.MoveRows(func() { t.vtWrite(p[i : i+1]) })
+			}
 		case scanOSC22:
 			before := t.rawMouseShape()
 			t.vtWrite(p[flushed : i+1])
@@ -210,6 +219,10 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 			t.scan = scanGround
 			return scanReset, probeDecision{}
 		}
+		if b == 'M' {
+			t.scan = scanGround
+			return scanMoveRows, probeDecision{}
+		}
 		t.enterEsc(b)
 	case scanEscIntermediate:
 		switch {
@@ -249,6 +262,9 @@ func (t *Terminal) observe(b byte) (scanEvent, probeDecision) {
 			if t.csiState == csiPrivate && b == 'S' {
 				t.observeCSIParam()
 				return scanGraphics, probeDecision{}
+			}
+			if b == 'L' || b == 'M' || b == 'T' {
+				return scanMoveRows, probeDecision{}
 			}
 		default:
 			t.observeCSIByte(b)

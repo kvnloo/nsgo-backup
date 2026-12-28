@@ -251,6 +251,7 @@ func New(opts Options) (*Terminal, error) {
 			t.events.notifications = append(t.events.notifications, notification{title: title, body: body})
 		},
 		SemanticPrompt: t.handleSemanticPrompt,
+		MoveRows:       t.moveRows,
 	})
 	if err != nil {
 		return nil, err
@@ -677,7 +678,7 @@ func (t *Terminal) Reset() {
 		t.contentGen++
 		t.held = false
 		t.lastDir = fileURLPath(t.term.Pwd())
-		t.syncMarks()
+		t.marks.clear()
 	}
 	t.mu.Unlock()
 	t.redraw()
@@ -719,6 +720,15 @@ func (t *Terminal) ClearScreen() bool {
 	t.term.SetSelection(nil)
 	t.term.ScrollToBottom()
 	x, y := t.term.Cursor()
+	// The prompt's block goes along with its row, which the library's
+	// references do not follow.
+	var kept *commandBlock
+	if n := len(t.marks.blocks); n > 0 {
+		last := t.marks.blocks[n-1]
+		if at, ok := t.term.TrackedRow(last.ref); ok && at == t.term.ScrollbackRows()+y && t.startsPrompt(at) {
+			kept = last
+		}
+	}
 	seq := "\x1b[3J"
 	if y > 0 {
 		// Delete the rows above the cursor's from the top, then put the
@@ -729,7 +739,11 @@ func (t *Terminal) ClearScreen() bool {
 	// the rows deleted.
 	t.term.Write([]byte(seq))
 	t.contentGen++
-	t.syncMarks()
+	t.marks.clear()
+	if kept != nil {
+		kept.ref = t.term.TrackRow(t.term.ScrollbackRows())
+		t.marks.blocks = append(t.marks.blocks, kept)
+	}
 	t.mu.Unlock()
 	t.redraw()
 	return true
@@ -920,6 +934,7 @@ func (t *Terminal) Close() error {
 				t.keys.Free()
 				t.keys = nil
 			}
+			t.marks.clear()
 			t.rs.Free()
 			t.term.Free()
 			t.term, t.rs = nil, nil
@@ -994,6 +1009,7 @@ func (t *Terminal) resize(s gridSize) {
 		}
 	}
 	t.term.Resize(s.cols, s.rows, s.cellW, s.cellH)
+	t.marks.pastCols = 0 // back to the same columns is a reflow too
 	t.contentGen++
 }
 
