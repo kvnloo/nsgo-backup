@@ -154,8 +154,47 @@ type Effects struct {
 	// 0 to remove it, 1 to set it to progress (0 to 100), 2 for an error,
 	// 3 for indeterminate progress and 4 paused.
 	Progress func(state, progress int)
+	// ProgramStatus reports OSC 7501 program status.
+	ProgramStatus func(ProgramStatus)
+	// Reset tells that the program requested a full reset (RIS). The
+	// library calls it after Progress and ProgramStatus for the reset.
+	Reset func()
 	// SemanticPrompt reports OSC 133 prompt and command boundaries.
 	SemanticPrompt func(SemanticPrompt)
+}
+
+// ProgramStatusState is a GhosttyProgramStatusState.
+type ProgramStatusState int32
+
+const (
+	ProgramStatusIdle ProgramStatusState = iota
+	ProgramStatusWorking
+	ProgramStatusDone
+	ProgramStatusBlocked
+	ProgramStatusError
+	ProgramStatusClear
+)
+
+// ProgramStatusKind is a GhosttyProgramStatusKind.
+type ProgramStatusKind int32
+
+const (
+	ProgramStatusKindNone ProgramStatusKind = iota
+	ProgramStatusKindPermission
+	ProgramStatusKindQuestion
+	ProgramStatusKindAuth
+)
+
+// ProgramStatus is an OSC 7501 program status report. Progress is -1
+// when the report carries none.
+type ProgramStatus struct {
+	State    ProgramStatusState
+	Kind     ProgramStatusKind
+	Progress int
+	ID       string
+	App      string
+	Title    string
+	Message  string
 }
 
 // SemanticPromptKind identifies an OSC 133 shell integration boundary
@@ -235,6 +274,8 @@ const (
 	optResizePullBack            = 41
 	optRenderHold                = 42
 	optSemanticPrompt            = 43
+	optReset                     = 44
+	optProgramStatus             = 47
 
 	dataCols           = 1
 	dataRows           = 2
@@ -294,6 +335,8 @@ func NewTerminal(cols, rows int, effects Effects) (*Terminal, error) {
 	t.setValue(optDeviceAttributes, cbDeviceAttributes)
 	t.setValue(optDesktopNotification, cbDesktopNotification)
 	t.setValue(optProgressReport, cbProgressReport)
+	t.setValue(optProgramStatus, cbProgramStatus)
+	t.setValue(optReset, cbReset)
 	t.setValue(optSemanticPrompt, cbSemanticPrompt)
 	// Images of the Kitty graphics protocol are refused until SetImageLimit
 	// takes them, so that programs fall back to something else.
@@ -958,7 +1001,7 @@ func clamp16(v int) int { return max(1, min(v, 0xFFFF)) }
 // The callbacks of every terminal, made once: purego's are never freed.
 var (
 	cbWritePTY, cbBell, cbTitleChanged, cbPwdChanged, cbRenderHold, cbClipboardWrite, cbClipboardRead, cbSize,
-	cbColorScheme, cbDeviceAttributes, cbDesktopNotification, cbProgressReport, cbSemanticPrompt, cbNoRead uintptr
+	cbColorScheme, cbDeviceAttributes, cbDesktopNotification, cbProgressReport, cbProgramStatus, cbReset, cbSemanticPrompt, cbNoRead uintptr
 )
 
 func makeCallbacks() {
@@ -1158,6 +1201,27 @@ func makeCallbacks() {
 		if t := terminalOf(id); t != nil && t.effects.Progress != nil {
 			p := foreignValue[progressReport](req)
 			t.effects.Progress(int(p.state), int(p.progress))
+		}
+		return 0
+	})
+	cbProgramStatus = newCallback("viii", func(_, id, req uintptr) uintptr {
+		if t := terminalOf(id); t != nil && req != 0 && t.effects.ProgramStatus != nil {
+			p := foreignValue[programStatus](req)
+			t.effects.ProgramStatus(ProgramStatus{
+				State:    ProgramStatusState(p.state),
+				Kind:     ProgramStatusKind(p.kind),
+				Progress: int(p.progress),
+				ID:       goString(p.id.ptr, p.id.len),
+				App:      goString(p.app.ptr, p.app.len),
+				Title:    goString(p.title.ptr, p.title.len),
+				Message:  goString(p.message.ptr, p.message.len),
+			})
+		}
+		return 0
+	})
+	cbReset = newCallback("vii", func(_, id uintptr) uintptr {
+		if t := terminalOf(id); t != nil && t.effects.Reset != nil {
+			t.effects.Reset()
 		}
 		return 0
 	})
