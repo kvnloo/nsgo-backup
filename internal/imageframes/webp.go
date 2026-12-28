@@ -124,9 +124,6 @@ func (a *Animation) parseWebP(maxPixels int64) error {
 			extended = true
 		case (c.ID == "VP8 " || c.ID == "VP8L") && pictureEnd == 12:
 			pictureEnd = next
-		case c.ID == "EXIF":
-			// Some writers keep the prefix EXIF has in a JPEG.
-			a.Orientation = EXIFOrientation(bytes.TrimPrefix(c.Data, []byte("Exif\x00\x00")))
 		case c.ID == "ANIM" && animated && len(c.Data) >= 6:
 			a.Plays = int(binary.LittleEndian.Uint16(c.Data[4:]))
 		case c.ID == "ANMF" && animated:

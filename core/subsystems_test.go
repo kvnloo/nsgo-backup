@@ -96,6 +96,7 @@ var coreSubsystemAllowedImports = map[coreSubsystem][]string{
 		"internal/automation",
 		"internal/devtools",
 		"internal/driver",
+		"internal/exif",
 		"internal/imageframes",
 		"internal/logging",
 		"internal/platform/svgdecode",

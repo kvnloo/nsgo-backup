@@ -3513,8 +3513,10 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
         Bitmap bmp = null;
         try {
             if (assetPath != null && !assetPath.isEmpty()) {
-                try (InputStream is = appCtx.getAssets().open(assetPath)) {
+                try (InputStream is = appCtx.getAssets().open(assetPath);
+                        Exif.Source header = new Exif.Source(() -> appCtx.getAssets().open(assetPath))) {
                     bmp = BitmapFactory.decodeStream(is, null, opts);
+                    bmp = Upright.turn(bmp, Exif.orientation(header));
                 } catch (IOException e) {
                     if (requestId != 0) {
                         emitTextureSource(expectedGen, requestId, texId, 0, 0, 0, ERR_FAILED, "network", e.getMessage());
@@ -3522,7 +3524,7 @@ final class GpuView extends TextureView implements TextureView.SurfaceTextureLis
                     return;
                 }
             } else if (encoded != null && encoded.length > 0) {
-                bmp = BitmapFactory.decodeByteArray(encoded, 0, encoded.length, opts);
+                bmp = Upright.turn(BitmapFactory.decodeByteArray(encoded, 0, encoded.length, opts), encoded);
             }
         } catch (Throwable t) {
             if (requestId != 0) {

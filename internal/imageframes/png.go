@@ -166,8 +166,6 @@ func (a *Animation) parsePNG(maxPixels int64) error {
 			if !seenIDAT && len(shared) < 2 {
 				shared = append(shared, c)
 			}
-		case "eXIf":
-			a.Orientation = EXIFOrientation(c.Data)
 		case "fcTL":
 			if count <= 1 {
 				continue // a still image

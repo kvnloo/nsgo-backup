@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"unsafe"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/exif"
 	"github.com/nsgo-dev/nsgo/internal/platform/imagedecode"
 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
 )
@@ -533,7 +535,7 @@ func decodeImage(ctx context.Context, data []byte, r decodeRequest) (*picture, e
 
 func decodeImageData(data []byte, r decodeRequest) (*picture, error) {
 	format := imagedecode.Sniff(data)
-	if glycinReads(format) {
+	if glycinReads(format) && !exif.PrefixedWebP(bytes.NewReader(data)) {
 		pic, err := glycinDecode(data, r)
 		if err == nil {
 			if pic.frames != nil {
@@ -587,7 +589,7 @@ func decodeImageFile(ctx context.Context, lf imageload.LocalFile, r decodeReques
 		return nil, imagedecode.ErrFormat
 	}
 	format := imagedecode.Sniff(head)
-	if glycinReads(format) {
+	if glycinReads(format) && !lf.PrefixedWebP(head) {
 		var pic *picture
 		var err error
 		if imageload.OnNetworkVolume(lf.Path) {

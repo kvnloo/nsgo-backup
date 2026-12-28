@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/nsgo/internal/driver"
+	"github.com/nsgo-dev/nsgo/internal/exif"
 )
 
 var (
@@ -49,7 +50,7 @@ type frame struct {
 
 // Parse reads the structure of a PNG, GIF or WebP, checking it to its end. A canvas of more than maxPixels fails with driver.ErrImageTooLarge.
 func Parse(data []byte, maxPixels int64) (*Animation, error) {
-	a := &Animation{Orientation: 1, data: data}
+	a := &Animation{Orientation: exif.Orientation(bytes.NewReader(data)), data: data}
 	var err error
 	switch {
 	case bytes.HasPrefix(data, pngSignature):

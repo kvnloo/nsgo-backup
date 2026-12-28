@@ -103,7 +103,7 @@ Windows checks the registry first because the shell asks the user for an app for
 | Linux | `GtkFileDialog` | `internal/platform/picked` |
 | Web | `<input type=file>`, which needs the press's user activation | The browser's codecs, through `createImageBitmap` and a canvas (`web/picked.go`) |
 
-`picked` decodes in Go, which reads no HEIC, so those pickers offer only the formats it reads unless `PickCurrent`. It turns JPEGs upright by their EXIF orientation and scales with Catmull-Rom. The web does the same with the browser's codecs, so pages link no Go image codec.
+`picked` decodes in Go, which reads no HEIC, so those pickers offer only the formats it reads unless `PickCurrent`. It turns images upright by their EXIF orientation (`internal/exif`) and scales with Catmull-Rom. The web does the same with the browser's codecs, so pages link no Go image codec.
 
 ## Taking a photo
 
