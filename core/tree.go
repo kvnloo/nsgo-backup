@@ -4966,7 +4966,8 @@ func (t *Tree) wheel(n *node, ev driver.Event) bool {
 }
 
 // dispatchContextMenu delivers EventContextMenu ev to n (checking any hit span
-// first) and, whenever a handler calls ContextMenuEvent.Decline, continues out
+// first), or a key's to the nearest view around it that listens, and, whenever a
+// handler calls ContextMenuEvent.Decline, continues out
 // through enabled enclosing views with OnContextMenu up to any hoist boundary.
 func (t *Tree) dispatchContextMenu(n *node, ev driver.Event) {
 	var anchor Bounds
@@ -4977,10 +4978,21 @@ func (t *Tree) dispatchContextMenu(n *node, ev driver.Event) {
 	if n.disabledInTree() {
 		return
 	}
+	if ev.Keyboard {
+		// The menu's focus shows, whatever gave n its own.
+		t.inputModality(driver.ModalityKeyboard)
+		if n.input == nil {
+			n, ev.Page, anchor = t.keyContextMenu(n)
+			ev.Point, ev.Index = n.surfacePoint(ev.Page), -1
+			if n.disabledInTree() {
+				return
+			}
+		}
+	}
 	declined := false
 	if tn := n.text; tn != nil && len(tn.spans) > 0 {
 		if sp := tn.spanAt(ev.Index); sp != nil && sp.contextMenu != nil && sp.style.Visibility != VisibilityHidden {
-			e := ContextMenuEvent{Position: ev.Point, PagePosition: ev.Page, Modifiers: ev.Modifiers, declined: &declined}
+			e := contextMenuOf(ev, ev.Point, Bounds{}, &declined)
 			t.within(n.owner, func() { sp.contextMenu(e) })
 			if !declined {
 				return
@@ -4992,12 +5004,12 @@ func (t *Tree) dispatchContextMenu(n *node, ev driver.Event) {
 	}
 	if fn := n.h.contextMenu; fn != nil {
 		declined = false
-		e := ContextMenuEvent{Position: ev.Point, PagePosition: ev.Page, Modifiers: ev.Modifiers, Anchor: anchor, declined: &declined}
+		e := contextMenuOf(ev, ev.Point, anchor, &declined)
 		t.within(n.owner, func() { fn(e) })
 		if !declined {
 			return
 		}
-	} else if !declined {
+	} else if !declined && !ev.Keyboard {
 		return
 	}
 	if n.hoist != nil {
@@ -5009,7 +5021,7 @@ func (t *Tree) dispatchContextMenu(n *node, ev driver.Event) {
 		}
 		if !p.disabledInTree() && p.h.contextMenu != nil {
 			declined = false
-			e := ContextMenuEvent{Position: p.surfacePoint(ev.Page), PagePosition: ev.Page, Modifiers: ev.Modifiers, Anchor: anchor, declined: &declined}
+			e := contextMenuOf(ev, p.surfacePoint(ev.Page), anchor, &declined)
 			fn := p.h.contextMenu
 			t.within(p.owner, func() { fn(e) })
 			if !declined {

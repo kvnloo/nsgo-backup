@@ -84,7 +84,7 @@ func TestInputContextMenuGoesToTheApp(t *testing.T) {
 		v := field("line")
 		w.focusEntry(v)
 		w.selectRange(v, driver.TextRange{Start: 6, End: 11})
-		if w.inputMenuKey(gdkMenuKey, 0) == false {
+		if !w.contextMenuKey(gdkMenuKey, 0, false) {
 			t.Error("the menu key went to GTK's menu")
 		}
 	})

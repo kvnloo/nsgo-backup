@@ -487,7 +487,7 @@ func (t *testSurface) Commit(text string) error {
 var keyvals = map[string]uint32{
 	"enter": 0xff0d, "return": 0xff0d, "escape": 0xff1b, "backspace": 0xff08, "tab": 0xff09, "space": 0x20,
 	"left": 0xff51, "up": 0xff52, "right": 0xff53, "down": 0xff54, "home": 0xff50, "end": 0xff57,
-	"pageup": 0xff55, "pagedown": 0xff56, "delete": 0xffff, "insert": gdkInsert, "printscreen": gdkPrint,
+	"pageup": 0xff55, "pagedown": 0xff56, "delete": 0xffff, "insert": gdkInsert, "printscreen": gdkPrint, "contextmenu": gdkMenuKey,
 	"shift": 0xffe1, "ctrl": 0xffe3, "control": 0xffe3, "mod": 0xffe3, "alt": 0xffe9, "option": 0xffe9,
 	"meta": 0xffeb, "super": 0xffeb, "cmd": 0xffeb,
 	"+": gdkKPAdd,

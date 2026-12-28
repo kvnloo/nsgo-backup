@@ -567,6 +567,7 @@ func TestKeyLabelsFollowThePlatform(t *testing.T) {
 		{"+", OSLinux, false, "+"},
 		{"mod++ shift++", OSMacOS, true, "⌘+ ⇧+"},
 		{"ctrl+print", OSWindows, false, "Ctrl+PrtSc"},
+		{"shift+contextmenu", OSWindows, false, "Shift+Menu"},
 		{"ctrl+shift+prtsc", OSLinux, false, "Ctrl+Shift+PrtSc"},
 		{"ctrl+shift+printscreen", OSMacOS, true, "⌃⇧PrtSc"},
 	} {

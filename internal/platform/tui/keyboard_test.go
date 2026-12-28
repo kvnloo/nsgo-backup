@@ -53,3 +53,17 @@ func TestHeldEscapeGoesBackOnce(t *testing.T) {
 	hold(driver.EventAlert)
 	hold(driver.EventBack)
 }
+
+// Shift+F10 asks for the focused view's context menu, once per press (#5752).
+func TestShiftF10AsksForAContextMenu(t *testing.T) {
+	tr, events := fixture()
+	tr.setFocus(tr.views[3])
+	*events = nil
+	shift := driver.Modifiers{Shift: true}
+	tr.key("f10", "", shift, false)
+	tr.key("f10", "", shift, true)
+	tr.key("f10", "", driver.Modifiers{}, false)
+	if len(*events) != 1 || (*events)[0].Kind != driver.EventContextMenu || (*events)[0].ID != 3 || !(*events)[0].Keyboard {
+		t.Fatalf("Shift+F10 held, then F10, reported %+v", *events)
+	}
+}

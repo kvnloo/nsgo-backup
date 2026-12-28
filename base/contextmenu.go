@@ -107,8 +107,10 @@ func (h *touchHold) handle(cx *core.Scope, e core.TouchEvent, open func(core.Poi
 // or as a sheet as Presentation says: a secondary click opens it, and on
 // touch screens a finger resting 400 ms on the trigger, cancelling any
 // in-progress press on the trigger while shorter taps and scroll views
-// around it go on. Text inputs in the trigger open it in place of the
-// platform's menu, as their OnContextMenu would (core.ProvideInputContextMenu).
+// around it go on. The platform's context menu key (core.View.OnContextMenu)
+// opens it beside the view with the keyboard focus in the trigger and focuses
+// its first item. Text inputs in the trigger open it in place of the platform's
+// menu, as their OnContextMenu would (core.ProvideInputContextMenu).
 type ContextMenu struct {
 	Open         func() bool
 	OnOpenChange func(open bool, reason Reason)
@@ -195,7 +197,8 @@ func (m ContextMenu) Render(cx *core.Scope) core.Node {
 		}
 	})
 	cx.Cleanup(func() { releaseActiveContextMenu(env, token) })
-	open := func(at core.Bounds, r Reason) {
+	// open asks for the menu at a place, byKey when a key did, whose menu focuses its first item.
+	open := func(at core.Bounds, r Reason, byKey bool) {
 		if m.Disabled {
 			return
 		}
@@ -205,16 +208,28 @@ func (m ContextMenu) Render(cx *core.Scope) core.Node {
 		}
 		wasOpen := core.Untracked(cx, st.open)
 		fromTrigger = true
+		level.focusFirst = byKey // a request the app refuses leaves nothing to the next
 		anchorBounds.Set(at)
 		if wasOpen {
 			reset.Set(reset.GetUntracked() + 1)
 		}
 		st.set(true, r)
 	}
+	// ask opens it where the platform's request says: beside a field's text or what a key asked for, else at the pointer.
+	ask := func(e core.ContextMenuEvent) {
+		if m.Disabled {
+			return
+		}
+		at := e.Anchor
+		if at.Size.Width == 0 && at.Size.Height == 0 {
+			at = core.Bounds{Origin: e.PagePosition}
+		}
+		open(at, ReasonContextMenu, e.Keyboard)
+	}
 	var hold touchHold
 	return core.Group{
 		core.View{Ref: triggerRef, Class: m.Class, Style: m.Style, StyleFunc: m.StyleFunc, TestID: m.TestID, OnLayout: m.OnLayout, OnFocusIn: m.OnFocusIn, OnFocusOut: m.OnFocusOut, Tooltip: m.Tooltip,
-			OnContextMenu: func(e core.ContextMenuEvent) { open(core.Bounds{Origin: e.PagePosition}, ReasonContextMenu) },
+			OnContextMenu: ask,
 			// Observed, never claimed: shorter taps and scroll views go on,
 			// while a hold that opens the menu cancels the trigger's press.
 			TouchPassive: true,
@@ -222,18 +237,12 @@ func (m ContextMenu) Render(cx *core.Scope) core.Node {
 				if m.NoLongPress || core.Untracked(cx, env.Desktop) {
 					return
 				}
-				hold.handle(cx, e, func(at core.Point) { open(core.Bounds{Origin: at}, ReasonLongPress) })
+				hold.handle(cx, e, func(at core.Point) { open(core.Bounds{Origin: at}, ReasonLongPress, false) })
 			},
 			Children: []core.Node{core.Func(func(cx *core.Scope) core.Node {
 				// The inputs in the trigger open this menu in place of the platform's.
 				if !m.Disabled {
-					core.ProvideInputContextMenu(cx, func(e core.ContextMenuEvent) {
-						at := e.Anchor
-						if at.Size.Width == 0 && at.Size.Height == 0 {
-							at = core.Bounds{Origin: e.PagePosition}
-						}
-						open(at, ReasonContextMenu)
-					})
+					core.ProvideInputContextMenu(cx, ask)
 				}
 				return m.Trigger
 			})}},

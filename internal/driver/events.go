@@ -62,7 +62,10 @@ const (
 	// opens; Count is then the EditAction bits the field can run as it
 	// reports it (Cut and Copy with a selection, Paste with text on the
 	// clipboard, Undo and Redo as its history has them, Select All with
-	// text).
+	// text). With Keyboard, the platform's menu key or shortcut asked for
+	// it on the focused view ID, whatever its mask, once nothing took the
+	// key: a field gives Point and Page at its caret, and the engine finds
+	// the place, and the view around it that listens, for any other.
 	EventContextMenu
 	// EventPan follows an active pan: its phase (Phase), translation
 	// (Point), velocity (Velocity) and initiating device (PointerKind).
@@ -623,6 +626,8 @@ type Event struct {
 
 	// Repeat is whether EventKeyDown's key is a held key's auto-repeat.
 	Repeat bool
+	// Keyboard is whether a key asked for EventContextMenu.
+	Keyboard bool
 	// Composing is whether an input method is actively composing during an EventKeyDown or EventKeyUp.
 	Composing bool
 	// KeyCode is the physical position of an EventKeyDown or EventKeyUp, named as KeyboardEvent.code. It is empty when the position is unknown.

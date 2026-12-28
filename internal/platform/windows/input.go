@@ -2946,8 +2946,12 @@ func (w *window) fieldContextMenu(at *driver.Point) bool {
 		if w.focusedField() != in {
 			w.setFocus(in)
 		}
-		w.engine.Dispatch(driver.Event{Kind: driver.EventContextMenu, ID: v.id, Point: v.surfacePoint(page), Page: page,
-			Bounds: w.inputSelectionBounds(in), Modifiers: modifiers(), Count: uint32(w.fieldEdits(in))})
+		ev := driver.Event{Kind: driver.EventContextMenu, ID: v.id, Point: v.surfacePoint(page), Page: page,
+			Bounds: w.inputSelectionBounds(in), Modifiers: modifiers(), Count: uint32(w.fieldEdits(in)), Keyboard: at == nil}
+		if at != nil {
+			ev.Pointer = mousePointerKind()
+		}
+		w.engine.Dispatch(ev)
 		return true
 	}
 	w.fieldMenu(in, x, y)

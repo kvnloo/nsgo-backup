@@ -1571,3 +1571,28 @@ func TestDataTableResizableTitleAlignsWithCells(t *testing.T) {
 		t.Errorf("RTL with 1pt of padding the title ends %v after the header's trailing edge, want at least the handle band (3)", gap)
 	}
 }
+
+// The key that opens context menus opens the selected row's or cell's, at it (#5752).
+func TestContextMenuKeyNamesTheSelection(t *testing.T) {
+	for _, cells := range []bool{false, true} {
+		var menus []datatable.ContextMenu
+		app := nsgotest.Start(t, func(*core.Scope) core.Node {
+			return datatable.DataTable{TestID: "table", Style: core.Style{Height: core.Pt(200)}, CellSelect: func() bool { return cells },
+				Columns:       func() []datatable.Column { return []datatable.Column{{Key: "a", Title: "A"}, {Key: "b", Title: "B"}} },
+				RowCount:      func() int { return 5 },
+				Text:          func(row, col int) string { return fmt.Sprintf("%c%d", 'a'+col, row) },
+				OnContextMenu: func(m datatable.ContextMenu) { menus = append(menus, m) },
+			}
+		}, nsgotest.Size(400, 300), nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop}))
+		app.Press("text:b2")
+		app.Key("shift+f10")
+		want := -1
+		if cells {
+			want = 1
+		}
+		cell := app.Find("text:b2").Bounds()
+		if len(menus) != 1 || menus[0].Row != 2 || menus[0].Column != want || menus[0].At.Y < cell.Origin.Y {
+			t.Errorf("cells %v: the key asked %+v, want row 2 and column %d", cells, menus, want)
+		}
+	}
+}

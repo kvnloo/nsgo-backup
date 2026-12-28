@@ -3220,7 +3220,9 @@ func touchesBegan(self objc.ID, cmd objc.SEL, touches, event objc.ID) {
 			if sl := v.surface.selecting; sl != nil {
 				sl.hideMenu()
 			}
-			v.report(v.pointer(driver.EventContextMenu, touch, event))
+			ev := v.pointer(driver.EventContextMenu, touch, event)
+			ev.Pointer = touchPointerKind(objc.Send[int](touch, selType))
+			v.report(ev)
 			return
 		}
 		if menuTakesClick(v, touch) {

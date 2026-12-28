@@ -1149,6 +1149,8 @@ func keyWord(name, lang string) string {
 		fallback = "Space"
 	case "printscreen":
 		fallback = "PrtSc"
+	case "contextmenu":
+		fallback = "Menu"
 	default:
 		return ""
 	}
