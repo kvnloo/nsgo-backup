@@ -46,12 +46,13 @@ The setup and the uninstaller ask a running app to quit, as a logout does, so it
 windows:
   before_uninstall: [--restore]  # the uninstaller runs <name>.exe --restore before it removes the app
   remove_on_uninstall: [cache/pages, session.json]
+  remove_cache_on_uninstall: [games, WebView2]
 ```
 
 - The command runs after the app has quit, also when it was not running and with `/S`. Handle the argument in `main` before `nsgo.Run`, then exit.
 - The uninstall goes on when the command fails, or ends it after 10 seconds.
 - Uninstalling removes the login entry `desktop.SetLaunchAtLogin` made; installing a new version keeps it.
-- Uninstalling keeps app data by default. To delete specific files or whole directories, list paths relative to `%APPDATA%\<id>` in `windows.remove_on_uninstall`. Use forward slashes, without wildcards, drive letters or `..`. The registered uninstaller removes these entries after `before_uninstall`, even with `/S`. Upgrades and uninstallers left in a previous install folder leave them alone.
+- Uninstalling keeps app data under `%APPDATA%\<id>` and the cache directory under `%LOCALAPPDATA%\<id>`, including the WebView2 folder web views use, by default. To delete specific files or whole directories, list paths relative to `%APPDATA%\<id>` in `windows.remove_on_uninstall` and paths relative to `%LOCALAPPDATA%\<id>` in `windows.remove_cache_on_uninstall`. Use forward slashes, without wildcards, drive letters or `..`. The registered uninstaller removes these entries after `before_uninstall`, even with `/S`, waiting briefly for WebView2's processes to exit before removing its folder. Upgrades and uninstallers left in a previous install folder leave them alone.
 
 Windows builds and `nsgo dev` embed a manifest for Common Controls 6 and PerMonitorV2 DPI awareness. If your app provides a Windows resource table in a `.syso`, include the manifest in that table yourself.
 

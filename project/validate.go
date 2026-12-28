@@ -902,13 +902,21 @@ func (c *Config) validateWindowsUninstall() error {
 			return fmt.Errorf("windows.before_uninstall entry %d is blank; list the arguments the uninstaller runs the app with, such as [--restore]", i+1)
 		}
 	}
-	for i, name := range c.Windows.RemoveOnUninstall {
-		if !fs.ValidPath(name) || strings.ContainsAny(name, "\\:*?\"<>|\x00\r\n") {
-			return fmt.Errorf("windows.remove_on_uninstall entry %d must be a relative path under the app's data directory, such as cache/pages", i+1)
-		}
-		for part := range strings.SplitSeq(name, "/") {
-			if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") || isWindowsReservedDeviceName(part) {
-				return fmt.Errorf("windows.remove_on_uninstall entry %d contains an invalid Windows name %q", i+1, part)
+	for _, list := range []struct {
+		key, requirement string
+		paths            []string
+	}{
+		{"windows.remove_on_uninstall", "data directory, such as cache/pages", c.Windows.RemoveOnUninstall},
+		{"windows.remove_cache_on_uninstall", "cache directory, such as WebView2", c.Windows.RemoveCacheOnUninstall},
+	} {
+		for i, name := range list.paths {
+			if !fs.ValidPath(name) || strings.ContainsAny(name, "\\:*?\"<>|\x00\r\n") {
+				return fmt.Errorf("%s entry %d must be a relative path under the app's %s", list.key, i+1, list.requirement)
+			}
+			for part := range strings.SplitSeq(name, "/") {
+				if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") || isWindowsReservedDeviceName(part) {
+					return fmt.Errorf("%s entry %d contains an invalid Windows name %q", list.key, i+1, part)
+				}
 			}
 		}
 	}

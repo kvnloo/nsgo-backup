@@ -907,6 +907,8 @@ type WindowsConfig struct {
 	BeforeUninstall []string `yaml:"before_uninstall"`
 	// RemoveOnUninstall lists files and directories to remove under %APPDATA%\<id>, relative to that directory and separated by slashes.
 	RemoveOnUninstall []string `yaml:"remove_on_uninstall"`
+	// RemoveCacheOnUninstall lists files and directories to remove under %LOCALAPPDATA%\<id>, relative to that directory and separated by slashes.
+	RemoveCacheOnUninstall []string `yaml:"remove_cache_on_uninstall"`
 	// Portable has a direct build also release the app's executable alone, which a copy run where the user put it updates itself from (windows.portable).
 	Portable           bool               `yaml:"portable"`
 	DeviceCapabilities []string           `yaml:"device_capabilities"`

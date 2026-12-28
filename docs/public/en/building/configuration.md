@@ -199,6 +199,7 @@ build:
 # windows: { publisher: Example Ltd }  # the company the Windows executable's details, its installer and the uninstall entry name; else windows.store.publisher_name
 # windows: { before_uninstall: [--restore] }  # the uninstaller runs <name>.exe --restore before it removes the app
 # windows: { remove_on_uninstall: [cache/pages] }  # delete this subtree under %APPDATA%\<id> on uninstall
+# windows: { remove_cache_on_uninstall: [games, WebView2] }  # delete these subtrees under %LOCALAPPDATA%\<id> on uninstall
 # windows: { portable: true }  # also release the executable alone, which updates itself where the user put it; the package must hold nothing else
 # linux: { maintainer: "Jane Doe <jane@example.com>" }  # the Linux packages' maintainer, else the app's name
 # linux: { categories: [Office, Dictionary] }  # the freedesktop menu categories of the app's desktop entry, at least one a main category such as Office, Utility or Game, else menus file it under Other; your own start with X-
