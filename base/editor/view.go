@@ -99,6 +99,7 @@ func (p Editor) Render(cx *core.Scope) core.Node {
 		StyleFunc: styleFunc,
 		TestID:    p.TestID, OnLayout: p.OnLayout, Tooltip: p.Tooltip,
 		Children: []core.Node{
+			e.sinkView(), // under the text, whose selection handles take the touches on it
 			core.Scroll{
 				Ref: e.vs, TestID: "editor-scroll",
 				Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Top: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0)},
@@ -121,7 +122,6 @@ func (p Editor) Render(cx *core.Scope) core.Node {
 				}},
 			},
 			e.overviewRuler(),
-			e.sinkView(),
 			e.completionList(),
 			core.Show{When: func() bool { return e.focused.Get() && e.composing.Get() == "" }, Then: func(cx *core.Scope) core.Node {
 				e.keys(cx)
