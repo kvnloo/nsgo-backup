@@ -268,3 +268,86 @@ func TestPreviewStaysAboveOverlaysTheDragOpens(t *testing.T) {
 		t.Fatalf("drop on opened menu target: dropped=%d preview=%v", dropped, app.Exists("preview"))
 	}
 }
+
+// TestLongPressAllowsAFingerToTremble moves during the hold: a finger within 8 points still holds the source and past them does not, while a pen gives up at Threshold.
+func TestLongPressAllowsAFingerToTremble(t *testing.T) {
+	starts := 0
+	app := start(t, func(*core.Scope) core.Node {
+		return dragdrop.Area{Children: []core.Node{dragdrop.Source{Activation: dragdrop.AfterLongPress, Data: func() any { return 1 }, OnStart: func(any) { starts++ },
+			View: core.View{TestID: "source", Style: core.Style{Width: core.Pt(80), Height: core.Pt(80)}}}}}
+	})
+	pen := core.PointerState{Pointer: core.PointerPen, Pressure: 0.5}
+	for _, c := range []struct {
+		name  string
+		moves core.Points
+		pen   bool
+		want  int
+	}{{"finger 5", 5, false, 1}, {"finger 8", 8, false, 1}, {"finger 9", 9, false, 0}, {"pen 3", 3, true, 1}, {"pen 5", 5, true, 0}} {
+		starts = 0
+		at := core.Point{X: 20, Y: 20}
+		var finger *nsgotest.Finger
+		if c.pen {
+			finger = app.TouchWith("source", at, pen)
+		} else {
+			finger = app.Touch("source", at)
+		}
+		app.Advance(100 * time.Millisecond)
+		finger.Move(core.Point{X: 20 + c.moves, Y: 20})
+		app.Advance(600 * time.Millisecond)
+		finger.Move(core.Point{X: 70, Y: 20})
+		finger.Lift()
+		if starts != c.want {
+			t.Errorf("%s points during the hold: %d drags, want %d", c.name, starts, c.want)
+		}
+	}
+}
+
+// TestNestedSourcesDragTheInnermostHeld holds a source inside another: the inner one drags, unless only the outer one's shorter hold is over.
+func TestNestedSourcesDragTheInnermostHeld(t *testing.T) {
+	var started []string
+	app := start(t, func(*core.Scope) core.Node {
+		source := func(id string, size core.Points, delay time.Duration, children ...core.Node) core.Node {
+			return dragdrop.Source{Activation: dragdrop.AfterLongPress, Data: func() any { return id }, OnStart: func(any) { started = append(started, id) },
+				View: core.View{TestID: id, DelayLongPress: delay, Style: core.Style{Width: core.Pt(size), Height: core.Pt(size)}, Children: children}}
+		}
+		return dragdrop.Area{Children: []core.Node{source("outer", 160, 300*time.Millisecond, source("inner", 80, 600*time.Millisecond))}}
+	})
+	for _, c := range []struct {
+		id   string
+		at   core.Point
+		hold time.Duration
+		want string
+	}{{"inner", core.Point{X: 20, Y: 20}, 700 * time.Millisecond, "inner"}, {"inner", core.Point{X: 20, Y: 20}, 400 * time.Millisecond, "outer"},
+		{"outer", core.Point{X: 120, Y: 120}, 700 * time.Millisecond, "outer"}} {
+		started = nil
+		finger := app.Touch(c.id, c.at)
+		app.Advance(c.hold)
+		finger.Move(core.Point{X: c.at.X + 30, Y: c.at.Y})
+		finger.Lift()
+		if len(started) != 1 || started[0] != c.want {
+			t.Errorf("%s held %v started %q, want %q alone", c.id, c.hold, started, c.want)
+		}
+	}
+}
+
+// TestOnlyAHeldSourceAsksThePlatformToHold keeps DelayLongPress, which stops the scroll views around at its end, off the sources that wait for no hold.
+func TestOnlyAHeldSourceAsksThePlatformToHold(t *testing.T) {
+	const own = 200 * time.Millisecond
+	data := func() any { return 1 }
+	size := core.Style{Width: core.Pt(20), Height: core.Pt(20)}
+	press := func(core.PressEvent) {}
+	app := start(t, func(*core.Scope) core.Node {
+		return dragdrop.Area{Children: []core.Node{
+			dragdrop.Source{Activation: dragdrop.AfterLongPress, Data: data, View: core.View{Style: size, TestID: "held"}},
+			dragdrop.Source{Activation: dragdrop.AfterLongPress, Data: data, View: core.View{Style: size, TestID: "held own", DelayLongPress: own}},
+			dragdrop.Source{Activation: dragdrop.AfterLongPress, View: core.View{Style: size, TestID: "no data", DelayLongPress: own}},
+			dragdrop.Source{Data: data, View: core.View{Style: size, TestID: "moved", DelayLongPress: own}},
+			dragdrop.Source{Data: data, View: core.View{Style: size, TestID: "moved pressed", DelayLongPress: own, OnLongPress: press}},
+		}}
+	})
+	for id, want := range map[string]time.Duration{"held": 500 * time.Millisecond, "held own": own, "no data": 0, "moved": 0, "moved pressed": own} {
+		if got := app.Find("id:" + id).Props.DelayLongPress; got != want {
+			t.Errorf("%s: DelayLongPress %v, want %v", id, got, want)
+		}
+	}
+}

@@ -198,7 +198,7 @@ func (v *view) beginPress() {
 					// immediately after long-press sweeps smoothly instead of
 					// losing a race to UIScrollViewPanGestureRecognizer.
 					apple.OnMain(func() {
-						if v.pressing.Load() && v.surface != nil && !v.surface.closed && !v.surface.ending && v.native != 0 {
+						if v.pressing.Load() && v.surface != nil && !v.surface.closed && !v.surface.ending && v.surface.views[v.id] == v {
 							v.surface.blockNative(v)
 						}
 					})

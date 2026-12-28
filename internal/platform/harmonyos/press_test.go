@@ -481,3 +481,88 @@ func TestLongPressKeepsTheTouchOfAResponder(t *testing.T) {
 		r.wait(time.Second)
 	}
 }
+
+// TestHoldKeepsTheTouchOfAResponder rests a finger on a button in a view that asks for a hold, which holds a list of its own: the scroll views around leave the touch to it, the list inside does not, and the button keeps its press.
+func TestHoldKeepsTheTouchOfAResponder(t *testing.T) {
+	const delay = 300 * time.Millisecond
+	r := newRig(t, slices.Concat(box(1, 0, driver.KindView, 0, 0, 400, 800, 0), box(2, 1, driver.KindScroll, 0, 0, 400, 800, 0),
+		scrollItems(2, 2000, driver.ScrollConfig{}), box(3, 2, driver.KindView, 0, 0, 400, 400, 1<<driver.EventTouch),
+		[]driver.MountItem{viewProps(3, driver.ViewProps{TouchResponder: true, DelayLongPress: delay})},
+		box(4, 3, driver.KindView, 0, 0, 400, 100, 1<<driver.EventPress), box(5, 3, driver.KindScroll, 0, 200, 400, 100, 0),
+		scrollItems(5, 500, driver.ScrollConfig{}))...)
+	for _, c := range []struct {
+		name          string
+		y, tremble    driver.Points
+		hold          time.Duration
+		pointer       driver.PointerKind
+		scroll        driver.NodeID
+		second, keeps bool
+		glides        bool
+	}{
+		{name: "held", y: 50, hold: delay, scroll: 2, keeps: true},
+		{name: "held, trembling by 8", y: 50, tremble: 8, hold: delay, scroll: 2, keeps: true},
+		{name: "moved by 9", y: 50, tremble: 9, hold: delay, scroll: 2},
+		{name: "not held", y: 50, hold: delay - time.Millisecond, scroll: 2},
+		{name: "a second finger", y: 50, hold: delay, scroll: 2, second: true},
+		{name: "a pen", y: 50, hold: delay, pointer: driver.PointerPen, scroll: 2},
+		{name: "a glide stopped", y: 50, hold: delay, scroll: 2, glides: true},
+		{name: "the list inside", y: 250, hold: delay, scroll: 5},
+	} {
+		r.events = nil
+		r.fingers = append(r.fingers, driver.Touch{Pointer: c.pointer})
+		if c.glides {
+			r.in.glides(2, true)
+		}
+		r.finger(0, driver.GestureBegan, 100, c.y)
+		r.finger(0, driver.GestureChanged, 100, c.y+c.tremble)
+		if c.second {
+			r.finger(1, driver.GestureBegan, 200, c.y)
+		}
+		r.wait(c.hold)
+		r.in.dragged(c.scroll)
+		keeps := !slices.ContainsFunc(r.events, func(ev driver.Event) bool { return ev.Phase == driver.GestureCancelled })
+		if keeps != c.keeps {
+			t.Errorf("%s: kept %v, want %v", c.name, keeps, c.keeps)
+		}
+		if c.second {
+			r.finger(1, driver.GestureEnded, 200, c.y)
+		}
+		r.finger(0, driver.GestureEnded, 100, c.y+c.tremble)
+		if r.in.held != nil || len(r.in.holds) != 0 {
+			t.Errorf("%s: still held after the finger lifted", c.name)
+		}
+		r.wait(time.Second)
+	}
+	r.events = nil
+	// What it holds may go while the finger stays.
+	r.finger(0, driver.GestureBegan, 100, 50)
+	r.wait(delay)
+	r.apply(driver.MountItem{Kind: driver.ItemRemove, ID: 4}, driver.MountItem{Kind: driver.ItemDelete, ID: 4})
+	if !r.in.keeps(2) {
+		t.Error("removing a view inside the held one let the touch go")
+	}
+	r.finger(0, driver.GestureEnded, 100, 50)
+	r.apply(box(4, 3, driver.KindView, 0, 0, 400, 100, 1<<driver.EventPress)...)
+	r.events = nil
+	r.finger(0, driver.GestureBegan, 100, 50)
+	r.wait(delay)
+	r.finger(0, driver.GestureEnded, 100, 50)
+	if got := r.ids(driver.EventPress); !slices.Equal(got, []driver.NodeID{4}) {
+		t.Errorf("the button held and let go pressed %v", got)
+	}
+	for _, removedFirst := range []bool{false, true} {
+		r.finger(0, driver.GestureBegan, 100, 150)
+		if !removedFirst {
+			r.wait(delay)
+		}
+		r.apply(driver.MountItem{Kind: driver.ItemRemove, ID: 3}, driver.MountItem{Kind: driver.ItemDelete, ID: 3})
+		if removedFirst {
+			r.wait(delay)
+		}
+		if r.in.keeps(2) {
+			t.Errorf("a view removed while held keeps the touch from the scroll view, removed first %v", removedFirst)
+		}
+		r.finger(0, driver.GestureEnded, 100, 150)
+		r.apply(append(box(3, 2, driver.KindView, 0, 0, 400, 400, 1<<driver.EventTouch), viewProps(3, driver.ViewProps{TouchResponder: true, DelayLongPress: delay}))...)
+	}
+}

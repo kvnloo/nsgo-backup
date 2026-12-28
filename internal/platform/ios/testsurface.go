@@ -841,7 +841,7 @@ func (t *testSurface) dragDevice(w objc.ID, path []driver.Point) error {
 				t.dispatchSyntheticTouch(touchID, driver.GestureChanged, curSurface)
 			}
 			if panView != nil && int(panView.id) < len(t.s.views) && t.s.views[panView.id] == panView {
-				if bv := t.s.fingers.blockView; bv != nil && bv != panView {
+				if t.s.fingers.keepsFrom(panView) {
 					if panning {
 						d := driver.Point{X: curSurface.X - startSurface.X, Y: curSurface.Y - startSurface.Y}
 						local, page := t.viewPointAndPage(w, panView, pt)

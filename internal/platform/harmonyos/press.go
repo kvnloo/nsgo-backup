@@ -40,6 +40,10 @@ type touchInput struct {
 	pull   *pulling
 	// blocking is the responder that keeps its touches while the views around it scroll (driver.ItemBlockNative), 0 for none.
 	blocking driver.NodeID
+	// held is the innermost view a finger rested on for its HoldDelay: the scroll views around it leave it the touch, those inside do not. holds stop the waits for it, begun at holdFrom.
+	held     *touchNode
+	holds    []func()
+	holdFrom driver.Point
 	// gliding is when each scroll view in a glide last reported, and stopped when each one's last glide ended.
 	gliding map[driver.NodeID]time.Duration
 	stopped map[driver.NodeID]time.Duration
@@ -105,9 +109,11 @@ func (in *touchInput) touch(ev driver.Event) {
 		if len(in.down) != 1 {
 			// A second finger is no press and no pull.
 			in.cancelPress()
+			in.cancelHolds()
 			in.pull = nil
 			return
 		}
+		in.hold(in.down[0])
 		in.begin(in.down[0], ev)
 	case driver.GestureChanged:
 		for _, t := range ev.Touches {
@@ -122,6 +128,37 @@ func (in *touchInput) touch(ev driver.Event) {
 			}
 		}
 	}
+}
+
+// hold waits for f to rest on each view around it that keeps a held touch (driver.ViewProps.HoldDelay). It is no press, so what the finger is on keeps its own.
+func (in *touchInput) hold(f *fingerDown) {
+	in.cancelHolds()
+	in.held, in.holdFrom = nil, f.touch.PagePosition
+	// A finger that stops a glide is the scroll view's.
+	if p := f.touch.Pointer; p == driver.PointerPen || p == driver.PointerMouse || in.stopsGlide(f.leaf) {
+		return
+	}
+	for n := f.leaf; n != nil; n = n.parent {
+		if delay := n.viewProps().HoldDelay(); delay > 0 {
+			in.holds = append(in.holds, in.after(delay, func() {
+				if !n.deleted && !f.taken && (in.held == nil || n.inside(in.held.id)) {
+					in.held = n
+				}
+			}))
+		}
+	}
+}
+
+func (in *touchInput) cancelHolds() {
+	for _, stop := range in.holds {
+		stop()
+	}
+	in.holds = nil
+}
+
+// keeps reports whether scroll view id leaves the touch to the views in it.
+func (in *touchInput) keeps(id driver.NodeID) bool {
+	return in.blocking != 0 || in.held != nil && !in.held.deleted && in.held.inside(id)
 }
 
 func (in *touchInput) finger(id int) *fingerDown {
@@ -219,9 +256,12 @@ func (in *touchInput) stopsGlide(n *touchNode) bool {
 
 // moved follows a finger's move: far enough, it is no long press, and one along a scroll view around it that has room is a scroll rather than a press.
 func (in *touchInput) moved(t driver.Touch) {
+	if math.Hypot(float64(t.PagePosition.X-in.holdFrom.X), float64(t.PagePosition.Y-in.holdFrom.Y)) > driver.HoldSlop {
+		in.cancelHolds()
+	}
 	if u := in.pull; u != nil && u.finger == t.ID {
 		dx, dy := t.PagePosition.X-u.from.X, t.PagePosition.Y-u.from.Y
-		if in.blocking == 0 && !u.view.deleted && !u.view.refreshing && dy >= u.view.refreshAt && dy > max(dx, -dx) {
+		if !in.keeps(u.view.id) && !u.view.deleted && !u.view.refreshing && dy >= u.view.refreshAt && dy > max(dx, -dx) {
 			in.pull = nil
 			in.cancelPress()
 			in.refresh(u.view.id)
@@ -244,9 +284,10 @@ func (in *touchInput) moved(t driver.Touch) {
 func (in *touchInput) end(t driver.Touch, phase driver.GesturePhase) {
 	in.down = slices.DeleteFunc(in.down, func(f *fingerDown) bool { return f.touch.ID == t.ID })
 	in.lifted, in.tapped = in.now(), true
+	in.cancelHolds()
 	if len(in.down) == 0 {
 		// No responder outlives its touches, nor does what a long press kept for one that never claimed.
-		in.blocking = 0
+		in.blocking, in.held = 0, nil
 	}
 	if in.pull != nil && in.pull.finger == t.ID {
 		in.pull = nil
@@ -290,9 +331,10 @@ func (in *touchInput) report(p *pressing, kind driver.EventKind) {
 // dragged hears scroll view id start following a finger: the press on it ends, and the views stop hearing the fingers inside it, as on the other platforms, unless a responder blocks that.
 func (in *touchInput) dragged(id driver.NodeID) {
 	delete(in.gliding, id)
-	if in.blocking != 0 {
+	if in.keeps(id) {
 		return
 	}
+	in.cancelHolds()
 	ev := driver.Event{Kind: driver.EventTouch, Phase: driver.GestureCancelled, Time: in.now()}
 	took := false
 	for _, f := range in.down {

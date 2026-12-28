@@ -1473,6 +1473,17 @@ const (
 // for views whose style pointer is nil.
 var ZeroViewStyle ViewStyle
 
+// HoldSlop is how far a finger moves, in points, before HoldDelay's end for its touch to stay the scroll views'.
+const HoldSlop = 8
+
+// HoldDelay is how long a finger, not a pen or a mouse, rests anywhere in a view that claims touches before the scroll views and pans around it leave it the touch, with no press reported; 0 is never.
+func (p *ViewProps) HoldDelay() time.Duration {
+	if !p.TouchResponder || p.Disabled {
+		return 0
+	}
+	return p.DelayLongPress
+}
+
 // ZeroViewProps is the read-only zero value of ViewProps, shared by backends
 // for views that have received no ItemViewProps.
 var ZeroViewProps ViewProps
@@ -1590,7 +1601,8 @@ type ViewProps struct {
 	// for the platform's views in it; AppearanceSystem follows the window.
 	Appearance Appearance
 	// PointerEvents, HitSlop and DelayLongPress are the view's; a zero
-	// DelayLongPress is the platform's 500 ms.
+	// DelayLongPress is the platform's 500 ms. With TouchResponder it is
+	// also HoldDelay.
 	PointerEvents  PointerEvents
 	HitSlop        Edges
 	DelayLongPress time.Duration

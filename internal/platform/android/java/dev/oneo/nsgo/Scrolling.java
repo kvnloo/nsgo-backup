@@ -78,6 +78,12 @@ final class Scrolling {
         return view instanceof VScroll ? ((VScroll) view).d : view instanceof HScroll ? ((HScroll) view).d : null;
     }
 
+    /** Whether the scroll view glides or eases, so that a finger landing on it now is its own (VScroll.dispatchTouchEvent). */
+    static boolean moving(View view) {
+        Driver d = driver(view);
+        return d != null ? d.moving() : view instanceof ZoomScroll && ((ZoomScroll) view).moving();
+    }
+
     private static boolean canScroll(View view, boolean horizontal, int direction) {
         return horizontal ? view.canScrollHorizontally(direction) : view.canScrollVertically(direction);
     }

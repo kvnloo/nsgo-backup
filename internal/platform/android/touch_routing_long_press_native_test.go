@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/base/dragdrop"
 	"github.com/nsgo-dev/nsgo/base/editor"
 	"github.com/nsgo-dev/nsgo/base/richeditor"
 	"github.com/nsgo-dev/nsgo/core"
@@ -234,4 +235,113 @@ func TestTouchRoutingLongPressSweepsAnInputQuickly(t *testing.T) {
 	p := openLongPressPage(t, core.Input{TestID: "input", Multiline: true, DefaultValue: sweepText, Style: sweepStyle,
 		OnSelectionChange: func(r core.TextRange) { selected <- sweepText[min(r.Start, r.End):max(r.Start, r.End)] }})
 	p.sweepUp("input", selected)
+}
+
+// TestTouchRoutingHeldSourceKeepsAQuickMove moves a finger at once far past the touch slop after it held a drag source, which hears no long press of the platform's: the source drags until the finger lifts, whatever scrolls around it, and what it holds keeps its presses and its own scrolling.
+func TestTouchRoutingHeldSourceKeepsAQuickMove(t *testing.T) {
+	heard := make(chan string, 64)
+	across, within := make(chan core.Points, 1024), make(chan core.Points, 1024)
+	size := func(w, h core.Points) core.Style { return core.Style{Width: core.Pt(w), Height: core.Pt(h)} }
+	source := func(id string, st core.Style, delay time.Duration, children ...core.Node) core.Node {
+		return dragdrop.Source{Activation: dragdrop.AfterLongPress, Data: func() any { return id }, View: core.View{TestID: id, DelayLongPress: delay, Style: st, Children: children},
+			OnStart: func(any) { heard <- "start " + id }, OnEnd: func(dragdrop.Result) { heard <- "end" }}
+	}
+	var sideways, list core.Ref
+	p := openLongPressPage(t, dragdrop.Area{Children: []core.Node{
+		source("card", size(300, 120), shortDelay, core.View{TestID: "button", Style: size(300, 60), OnPress: func(core.PressEvent) { heard <- "press" }}),
+		core.Scroll{Ref: &sideways, Horizontal: true, Style: core.Style{Height: core.Pt(120)}, OnScroll: func(e core.ScrollEvent) { across <- e.Offset.X },
+			Children: []core.Node{source("tile", size(180, 120), shortDelay), source("slow tile", size(1500, 120), 0)}},
+		source("slow card", size(300, 120), 0),
+		source("outer", size(300, 120), shortDelay, source("inner", size(300, 60), shortDelay),
+			core.Scroll{Ref: &list, TestID: "list", Style: size(300, 60), OnScroll: func(e core.ScrollEvent) { within <- e.Offset.Y },
+				Children: []core.Node{core.View{Style: size(300, 600)}}}),
+		source("below", size(300, 2000), 0),
+	}})
+	moved := func(offsets chan core.Points) bool {
+		out := false
+		for len(offsets) > 0 {
+			out = <-offsets > 1 || out
+		}
+		return out
+	}
+	up, left := core.Point{Y: -40}, core.Point{X: -40}
+	drags := func(id string) string { return "start " + id + " lift end" }
+	for _, c := range []struct {
+		name, id string
+		y        core.Points
+		tremble  core.Points
+		hold     time.Duration
+		by       core.Point
+		want     string
+		scrolls  string
+	}{
+		{"held then up", "card", 110, 0, shortHold, up, drags("card"), ""},
+		{"held by its button then up", "button", 50, 0, shortHold, up, drags("card"), ""},
+		{"its button held and let go", "button", 50, 0, shortHold, core.Point{}, "lift press", ""},
+		{"trembled by 5", "card", 110, 5, shortHold, up, drags("card"), ""},
+		{"trembled by 7", "card", 110, 7, shortHold, up, drags("card"), ""},
+		{"moved by 12", "slow card", 110, 12, shortHold, up, "lift", "page"},
+		{"swiped up", "slow card", 110, 0, 0, up, "lift", "page"},
+		{"in a sideways list, held then up", "tile", 100, 0, shortHold, up, drags("tile"), ""},
+		{"in a sideways list, held then left", "tile", 100, 0, shortHold, left, drags("tile"), ""},
+		{"in a sideways list, swiped up", "slow tile", 100, 0, 0, up, "lift", "page"},
+		{"source in a source, held then up", "inner", 50, 0, shortHold, up, drags("inner"), ""},
+		{"list in a source, held then up", "list", 50, 0, shortHold, up, "", "list"}, // the list inside takes the finger, as without a hold
+		{"in a sideways list, swiped left", "slow tile", 100, 0, 0, left, "lift", "across"},
+	} {
+		at := p.drag(c.id, core.Point{X: 150, Y: c.y}, core.Point{Y: -c.tremble}, c.hold, c.by, c.by)
+		heard <- "lift"
+		p.lift(at)
+		var scrolls []string
+		if p.scrolled() {
+			scrolls = append(scrolls, "page")
+		}
+		if moved(across) {
+			scrolls = append(scrolls, "across")
+		}
+		if moved(within) {
+			scrolls = append(scrolls, "list")
+		}
+		var said []string
+		for len(heard) > 0 {
+			said = append(said, <-heard)
+		}
+		if got, s := strings.Join(said, " "), strings.Join(scrolls, " "); c.want != "" && got != c.want || s != c.scrolls {
+			t.Errorf("%s: heard %q, scrolled %q; want %q, %q", c.name, got, s, c.want, c.scrolls)
+		}
+		if len(scrolls) == 0 {
+			continue
+		}
+		p.top(&sideways, &list)
+		moved(across)
+		moved(within)
+	}
+	// A finger that brakes the page's glide is the page's, however long it rests: nothing drags on while it scrolls.
+	finger := func(y core.Points) core.Point { return core.Point{X: 150, Y: y} }
+	p.motion(actionDown, finger(400), 0)
+	for y := core.Points(360); y >= 200; y -= 40 {
+		p.motion(actionMove, finger(y), 16*time.Millisecond)
+	}
+	p.motion(actionUp, finger(200), 16*time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
+	p.motion(actionDown, finger(300), 0)
+	time.Sleep(longPressHold)
+	p.Advance(longPressHold)
+	p.scrolled()
+	p.motion(actionMove, finger(260), 16*time.Millisecond)
+	p.motion(actionMove, finger(220), 16*time.Millisecond)
+	p.Settle()
+	going := 0
+	for len(heard) > 0 {
+		switch s := <-heard; {
+		case strings.HasPrefix(s, "start"):
+			going++
+		case s == "end":
+			going--
+		}
+	}
+	if scrolled := p.scrolled(); going != 0 || !scrolled {
+		t.Errorf("a finger that braked the page: %d drags go on, page scrolled %v; want none and the page following it", going, scrolled)
+	}
+	p.lift(finger(220))
 }

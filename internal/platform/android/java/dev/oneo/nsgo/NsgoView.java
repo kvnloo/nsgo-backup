@@ -4969,11 +4969,40 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         blockNativeId = n != null ? n.id : 0;
         if (n == null) return;
         gestures.blockBy(n.id);
+        blockAround(n);
+    }
+
+    private void blockAround(Node n) {
         if (n.view.getParent() != null) {
             blockingNative = true;
             n.view.getParent().requestDisallowInterceptTouchEvent(true);
             blockingNative = false;
         }
+    }
+
+    /** How far a finger moves, in points, before it holds nothing (driver.HoldSlop). */
+    private static final float HOLD_SLOP = 8;
+    /** The holds the finger down waits for, of each view around it that asks for one, and where it went down. */
+    private final List<Runnable> holds = new ArrayList<>();
+    private float holdX, holdY;
+
+    /**
+     * Waits for the finger to rest on n, a touch responder with a delay of its own (driver.ViewProps.HoldDelay),
+     * then keeps the scroll views and pans around it from the touch. It is no press, so what the finger is on in
+     * n keeps its own, and a responder that has the touch by then is left alone.
+     */
+    private void hold(Node n) {
+        if (!n.touchResponder || n.disabled || n.delayLongPress <= 0) return;
+        Runnable hold = () -> {
+            if (touching && blockNativeId == 0) blockAround(n);
+        };
+        holds.add(hold);
+        postDelayed(hold, n.delayLongPress);
+    }
+
+    private void cancelHolds() {
+        for (Runnable hold : holds) removeCallbacks(hold);
+        holds.clear();
     }
 
     /**
@@ -4996,7 +5025,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 || Math.hypot(e.getX() - viewDragX, e.getY() - viewDragY) > ViewConfiguration.get(getContext()).getScaledTouchSlop())) {
             cancelViewDragLift();
         }
+        if (action != MotionEvent.ACTION_MOVE || Math.hypot(e.getX() - holdX, e.getY() - holdY) > HOLD_SLOP * density) {
+            cancelHolds();
+        }
         if (action == MotionEvent.ACTION_DOWN) {
+            holdX = e.getX();
+            holdY = e.getY();
             touching = listensTouches();
             touchViews.clear();
         }
@@ -5049,9 +5083,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             for (int i = 0; i < e.getPointerCount(); i++) {
                 if (changed >= 0 && changed != i) continue;
                 Node n = touchHit(this, e.getX(i), e.getY(i));
+                boolean braked = false;
                 targets.append("\nt ").append(e.getPointerId(i)).append(' ').append(n == null ? 0 : n.id);
                 for (; n != null; n = n.up) {
                     if (n.has(Protocol.EVENT_TOUCH)) touchViews.add(n);
+                    if (action == MotionEvent.ACTION_DOWN && e.getToolType(i) != MotionEvent.TOOL_TYPE_STYLUS
+                            && e.getToolType(i) != MotionEvent.TOOL_TYPE_ERASER && e.getToolType(i) != MotionEvent.TOOL_TYPE_MOUSE) {
+                        hold(n);
+                        braked |= n.scroller != null && Scrolling.moving(n.scroller);
+                    }
                     if (action == MotionEvent.ACTION_DOWN && pendingViewDrag == null && n.has(Protocol.EVENT_VIEW_DRAG)) {
                         pendingViewDrag = n;
                         viewDragX = e.getX();
@@ -5059,6 +5099,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         postDelayed(liftViewDrag, ViewConfiguration.getLongPressTimeout());
                     }
                 }
+                // A finger that brakes a glide is the scroll view's, so it holds nothing.
+                if (braked) cancelHolds();
             }
         }
         event(Protocol.EVENT_TOUCH, 0, 0, 0, 0, "", 0, 0, 0, phase, 0, 0, 0, null, e.getEventTime(), 0, false,
@@ -5074,6 +5116,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (heldGlass != null) releaseGlass(true);
         if (!touching || blockingNative) return;
         cancelViewDragLift();
+        cancelHolds();
         touching = false;
         event(Protocol.EVENT_TOUCH, 0, 0, 0, 0, "", 0, 0, 0, 4, 0, 0, 0, null, android.os.SystemClock.uptimeMillis(), 0,
                 false, touchGeometry(fingers.replaceAll("(^|;)(\\S+ \\S+ \\S+) [01]", "$1$2 1"), ""), false);
