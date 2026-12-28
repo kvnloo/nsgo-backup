@@ -1537,8 +1537,8 @@ type scrollNode struct {
 	content    Size
 	scroll.Tracker
 	// start is the ContentOffset it was sent before it first showed.
-	start  Point
-	zoom   float32 // the last reported
+	start Point
+	zoom  float32 // the last reported
 	// dragging tracks an active user drag; animating is true after an animated
 	// programmatic scroll is acknowledged until EventScrollEnd or drag start;
 	// programmatic is reported on ScrollEvent.Programmatic.
@@ -1546,7 +1546,7 @@ type scrollNode struct {
 	animating    bool
 	programmatic bool
 	on           scrollSpec
-	resend bool // EventRefresh came: send the config again
+	resend       bool // EventRefresh came: send the config again
 	// by is the ItemScrollBy the lists ask for in this commit, sent with
 	// the content size; to the ItemScrollTo their parent-viewport lists
 	// ask for.
