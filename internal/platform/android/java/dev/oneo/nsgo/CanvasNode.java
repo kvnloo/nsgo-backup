@@ -26,8 +26,6 @@ import android.graphics.SweepGradient;
 import android.graphics.Typeface;
 import android.icu.lang.UCharacter;
 import android.icu.lang.UProperty;
-import android.icu.text.Bidi;
-import android.icu.text.BidiRun;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.MotionEvent;
@@ -38,6 +36,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityNodeProvider;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.text.Bidi;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1879,12 +1878,19 @@ class CanvasNode extends View {
          */
         private ArrayList<GlyphRun> glyphRuns(String text, int[] emoji, float x) {
             ArrayList<GlyphRun> out = new ArrayList<>();
-            Bidi bidi = new Bidi();
-            bidi.setPara(text, Bidi.LEVEL_DEFAULT_LTR, null);
-            for (int i = 0; i < bidi.countRuns(); i++) {
-                BidiRun part = bidi.getVisualRun(i);
-                int start = part.getStart(), limit = part.getLimit();
-                boolean rtl = part.isOddRun();
+            // android.icu's Bidi is public only from Android 10: an app that uses it crashes on 9.
+            Bidi bidi = new Bidi(text, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT);
+            byte[] levels = new byte[bidi.getRunCount()];
+            Integer[] order = new Integer[levels.length];
+            for (int i = 0; i < levels.length; i++) {
+                levels[i] = (byte) bidi.getRunLevel(i);
+                order[i] = i;
+            }
+            Bidi.reorderVisually(levels, 0, order, 0, order.length);
+            float left = x;
+            for (int i : order) {
+                int start = bidi.getRunStart(i), limit = bidi.getRunLimit(i);
+                boolean rtl = (levels[i] & 1) != 0;
                 float width = advance(text, start, limit, rtl, limit);
                 for (int e = 0; e < emoji.length; e += 2) {
                     int from = Math.max(emoji[e], start), to = Math.min(emoji[e + 1], limit);
@@ -1892,11 +1898,29 @@ class CanvasNode extends View {
                     // From the side the direction starts at.
                     float before = advance(text, start, limit, rtl, from);
                     float after = advance(text, start, limit, rtl, to);
-                    out.add(new GlyphRun(from, to, rtl, x + (rtl ? width - after : before), after - before));
+                    float slip = 0;
+                    if (Build.VERSION.SDK_INT < 29) {
+                        // Android 9 draws each word from the whole unit below where it starts.
+                        int word = rtl ? to : from;
+                        while (word > start && word < limit && !startsWord(text, word)) word += rtl ? 1 : -1;
+                        float at = advance(text, start, limit, rtl, word);
+                        slip = (x - left + (rtl ? width - at : at)) % 1;
+                    }
+                    out.add(new GlyphRun(from, to, rtl, x + (rtl ? width - after : before) - slip, after - before));
                 }
                 x += width;
             }
             return out;
+        }
+
+        /** Whether Android 9 lays text out in a word of its own from i, as it does around spaces and before Han. */
+        private static boolean startsWord(String text, int i) {
+            char c = text.charAt(i);
+            return spaces(c) || spaces(text.charAt(i - 1)) || c >= 0x3400 && c <= 0x9FFF;
+        }
+
+        private static boolean spaces(char c) {
+            return c == ' ' || c >= 0x2000 && c <= 0x200A || c == 0x3000;
         }
 
         private float advance(String text, int start, int end, boolean rtl, int to) {
