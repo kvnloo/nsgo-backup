@@ -95,6 +95,23 @@ func TestImageFileDecodesInJava(t *testing.T) {
 	if n := imageload.CacheSize(); n != 0 {
 		t.Fatalf("imageload cached %d bytes of a file Java decodes", n)
 	}
+	// The reply's pixels follow its header in one array, which ended the app on Android 9 (#7054).
+	for name, decode := range map[string]func() (core.DecodedImage, error){
+		"file": func() (core.DecodedImage, error) {
+			return core.DecodeImageFile(t.Context(), path, core.DecodeImageOptions{})
+		},
+		"bytes": func() (core.DecodedImage, error) {
+			return core.DecodeImage(t.Context(), encoded.Bytes(), core.DecodeImageOptions{})
+		},
+	} {
+		got, err := decode()
+		if err != nil {
+			t.Fatalf("decoding the %s: %v", name, err)
+		}
+		if got.Width != w || got.Height != h || !bytes.Equal(got.Image.Pix, blue.Pix) {
+			t.Errorf("the decoded %s is %dx%d and does not hold the image's pixels", name, got.Width, got.Height)
+		}
+	}
 }
 
 // assetOpensFromTheAPK checks that the app's process reads ranges of a bundled file in its own APK, and that they are what AssetManager reads.
