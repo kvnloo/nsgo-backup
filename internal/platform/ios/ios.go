@@ -2693,7 +2693,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			v.updateOwnSelection()
 		case driver.ItemEvents:
 			v.events = it.Events
-			v.setViewDrag(it.Events.Has(driver.EventViewDrag))
+			v.setViewDrag(it.Events.Has(driver.EventViewDrag) || it.Events.Has(driver.EventDragFilesEnd))
 			if it.Events.Has(driver.EventFileDrop) {
 				s.ensureDropInteraction()
 			} else if s.fileDropTarget == v {

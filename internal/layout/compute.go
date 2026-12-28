@@ -144,6 +144,15 @@ func computeInFlowRootLayout(root Node, available Size[AvailableSpace], rootIsCa
 		availableBased := Size[Opt]{Width: rootAvailable.Width.intoOption()}
 
 		known = optsMaxF(optsOr(optsOr(optsOr(known, minMaxDefinite), clampedStyleSize), availableBased), paddingBorder)
+	} else if style.Size.Width.isSizingKeyword() {
+		// As a flex item, the root takes the width its keyword asks for first and is laid out at it, so its children's percentages are of that width.
+		known.Width = Some(computeChildLayout(root, layoutInput{
+			parentSize:     parentSize,
+			availableSpace: rootAvailable,
+			sizingMode:     inherentSize,
+			axis:           requestHorizontal,
+			runMode:        computeSize,
+		}).size.Width)
 	}
 
 	in := layoutInput{

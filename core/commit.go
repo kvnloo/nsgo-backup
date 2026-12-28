@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"hash/maphash"
 	"maps"
 	"slices"
 	"strings"
@@ -78,6 +79,9 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		clear(t.attachFitted)
 	}
 	firstFull := t.commits == 0 && t.full
+	if firstFull && cap(t.items) == 0 && len(t.nodes) > 16 {
+		t.items = make([]driver.MountItem, 0, len(t.nodes)*3)
+	}
 	prevNodes := len(t.nodes)
 	t.layoutRuns = 0
 	t.commits++
@@ -1931,7 +1935,7 @@ func (t *Tree) emitParts(n *node) bool {
 	} else {
 		var vs driver.ViewStyle
 		if !t.checking && n.style.CursorImage == nil && (n.nodeExtra == &zeroExtra || n.canvas == nil && n.cursorPixels == nil) {
-			n.fillSimpleViewStyle(&vs)
+			n.fillSimpleViewStyleWithCache(&vs, &t.effectsCache)
 		} else {
 			vs = n.viewStyle()
 		}
@@ -1943,13 +1947,12 @@ func (t *Tree) emitParts(n *node) bool {
 				n.flags &^= flagSentVSOwned
 				sent = &defaultViewStyle
 			case n.hasFlag(flagSentVSOwned), n.dyn != nil && !first:
-				cp := vs
-				n.sent.viewStyle = &cp
+				sent = t.cacheDynamicViewStyle(vs)
+				n.sent.viewStyle = sent
 				n.flags &^= flagSentVSOwned
-				sent = &cp
 			default:
-				n.sent.viewStyle = t.rt.internViewStyle(vs)
-				sent = n.sent.viewStyle
+				sent = t.internTreeViewStyle(vs)
+				n.sent.viewStyle = sent
 			}
 			t.items = append(t.items, driver.MountItem{Kind: driver.ItemViewStyle, ID: n.id, ViewStyle: sent})
 			styled = true
@@ -2479,10 +2482,58 @@ func (n *node) isDefaultViewStyle() bool {
 		(n.hoist == nil || !n.hidden) && (n.attach == nil || !n.attach.cut)
 }
 
+const treeVSCacheSize = 128
+
+type vsCache struct {
+	seed  maphash.Seed
+	slots [treeVSCacheSize]*driver.ViewStyle
+}
+
+func (c *vsCache) intern(vs driver.ViewStyle) *driver.ViewStyle {
+	if c.seed == (maphash.Seed{}) {
+		c.seed = maphash.MakeSeed()
+	}
+	idx := maphash.Comparable(c.seed, vs) & (treeVSCacheSize - 1)
+	if existing := c.slots[idx]; existing != nil && *existing == vs {
+		return existing
+	}
+	cp := vs
+	ptr := &cp
+	c.slots[idx] = ptr
+	return ptr
+}
+
+func (t *Tree) internTreeViewStyle(vs driver.ViewStyle) *driver.ViewStyle {
+	if vs == defaultViewStyle {
+		return &defaultViewStyle
+	}
+	if vs.CursorImage != nil {
+		cp := vs
+		return &cp
+	}
+	if vs.Effects == nil && t.rt != nil {
+		return t.rt.internViewStyle(vs)
+	}
+	return t.vsCache.intern(vs)
+}
+
+func (t *Tree) cacheDynamicViewStyle(vs driver.ViewStyle) *driver.ViewStyle {
+	if vs.CursorImage != nil {
+		cp := vs
+		return &cp
+	}
+	return t.vsCache.intern(vs)
+}
+
 // fillSimpleViewStyle populates a zero-initialized vs for nodes without custom
 // cursor images, cursor pixel frames, or canvas background overrides.
 func (n *node) fillSimpleViewStyle(vs *driver.ViewStyle) {
-	n.style.fillViewStyleWithPalette(vs, n.frame.Size, n.color, n.rtl, n.palette())
+	n.fillSimpleViewStyleWithCache(vs, nil)
+}
+
+func (n *node) fillSimpleViewStyleWithCache(vs *driver.ViewStyle, cache *effectsCache) {
+	skipGradients := n.style.Animated != nil && n.style.Animated.Background != nil
+	n.style.fillViewStyleWithPaletteReuse(vs, n.frame.Size, n.color, n.rtl, n.palette(), skipGradients, n.sent.viewStyle.Effects, cache, false)
 	vs.Clip = vs.Clip || n.confines
 	vs.Hidden = vs.Hidden || n.style.Display == DisplayNone
 	if n.nodeExtra != &zeroExtra {
@@ -2492,7 +2543,7 @@ func (n *node) fillSimpleViewStyle(vs *driver.ViewStyle) {
 		vs.Elevation = n.elevation
 		vs.Hidden = vs.Hidden || (n.hoist != nil && n.hidden) || (n.attach != nil && n.attach.cut)
 	}
-	if vs.Effects != nil && vs.Effects.Equal(n.sent.viewStyle.Effects) {
+	if vs.Effects != nil && vs.Effects != n.sent.viewStyle.Effects && vs.Effects.Equal(n.sent.viewStyle.Effects) {
 		vs.Effects = n.sent.viewStyle.Effects
 	}
 	if vs.Animation != n.sent.viewStyle.Animation && vs.Animation.Equal(n.sent.viewStyle.Animation) {
@@ -2507,8 +2558,15 @@ func (n *node) viewStyle() driver.ViewStyle {
 	if n.style == &zeroStyle && n.nodeExtra == &zeroExtra && !n.confines {
 		return defaultViewStyle
 	}
+	var cache *effectsCache
+	if n.owner != nil {
+		if t := n.owner.tree(); t != nil {
+			cache = &t.effectsCache
+		}
+	}
+	skipGradients := n.style.Animated != nil && n.style.Animated.Background != nil
 	var vs driver.ViewStyle
-	n.style.fillViewStyleWithPalette(&vs, n.frame.Size, n.color, n.rtl, n.palette())
+	n.style.fillViewStyleWithPaletteReuse(&vs, n.frame.Size, n.color, n.rtl, n.palette(), skipGradients, n.sent.viewStyle.Effects, cache, false)
 	// A confined owner's frame clips what it shows (Scope.Confine).
 	vs.Clip = vs.Clip || n.confines
 	vs.Hidden = vs.Hidden || n.style.Display == DisplayNone

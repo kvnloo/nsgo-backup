@@ -203,6 +203,58 @@ func TestEditorDrawsACompositionInALongText(t *testing.T) {
 	})
 }
 
+// TestScrolledEditorDrawsUnderItsPadding checks that a multiline input shows over its top and bottom padding the lines that scrolling a little brings into its content box, and that drawing them moves nothing and asks for no redraw (#7157).
+func TestScrolledEditorDrawsUnderItsPadding(t *testing.T) {
+	const height, pad = 120, 6 // drawnField pads by 6
+	drawnField(t, "nsgo-draws-under-padding", strings.Repeat("The quick brown fox, 中文 gjpqy\n", 60), height, func(w *window, in *textInput) {
+		s := w.scale
+		if s != math.Trunc(s) {
+			t.Skip("compares whole pixels")
+		}
+		// at returns the rows from from to to of the input drawn scrolled to y, without its scroll bar.
+		at := func(y float32, from, to int) []byte {
+			t.Helper()
+			in.setScroll(y, false)
+			fieldPicture(t, w, in, identity, rectF{0, 0, 320, 240}, false)
+			before, caret := in.scroll, in.re.caret
+			if in.v.queued = false; before != y {
+				t.Fatalf("scrolled to %v, want %v", before, y)
+			}
+			pix, _ := fieldPicture(t, w, in, identity, rectF{0, 0, 320, 240}, false)
+			if pos, _, _ := in.re.vScrollMetrics(); pos != before || in.scroll != before || in.re.caret != caret {
+				t.Errorf("drawing at %v moved the scroll offset to %v, %v or the caret from %+v to %+v", before, pos, in.scroll, caret, in.re.caret)
+			}
+			if in.v.queued {
+				t.Errorf("drawing at %v asked for a redraw", before)
+			}
+			row := 4 * int(320*s)
+			var rows []byte
+			for line := int(float64(from) * s); line < int(float64(to)*s); line++ {
+				rows = append(rows, pix[line*row:line*row+4*int(250*s)]...)
+			}
+			return rows
+		}
+		inked := 0
+		for y := float32(40); y < 60; y += 3 {
+			for _, strip := range []struct {
+				name     string
+				from, by int
+			}{{"top", 0, pad}, {"bottom", height - pad, -pad}} {
+				got := at(y, strip.from, strip.from+pad)
+				if want := at(y-float32(strip.by), strip.from+strip.by, strip.from+strip.by+pad); !bytes.Equal(got, want) {
+					t.Errorf("scrolled to %v, the %s padding differs from its lines in the content box", y, strip.name)
+				}
+				if slices.ContainsFunc(got, func(b byte) bool { return b < 128 }) {
+					inked++
+				}
+			}
+		}
+		if inked == 0 {
+			t.Error("no text shows over the padding")
+		}
+	})
+}
+
 // TestLongEditorDrawsAsFastAsAShortOne checks that drawing a multiline input takes time with what shows of it, not with its text: 100 kB took a tenth of a second for each frame (#6856).
 func TestLongEditorDrawsAsFastAsAShortOne(t *testing.T) {
 	drawnField(t, "nsgo-draws-long", strings.Repeat("The quick brown fox jumps over the lazy dog and runs along.\n", 1700), 0, func(w *window, in *textInput) {

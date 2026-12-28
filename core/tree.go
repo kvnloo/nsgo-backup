@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"hash/maphash"
 	"reflect"
@@ -412,6 +413,11 @@ type Tree struct {
 	sscratch            Style
 	cnormal, cimportant Style
 	cnprops, ciprops    classProps
+	// effectsCache shares immutable resolved *driver.Effects across sibling views
+	// in this tree, and vsCache deduplicates repeated ViewStyle snapshots
+	// (including those with Effects or dynamic StyleFuncs) without map-key allocs.
+	effectsCache effectsCache
+	vsCache      vsCache
 	// lastItems is how many items the last commit sent, lastShared
 	// whether its batch was these items (CommitShared), and sharedBatch
 	// the MountBatch header reused by CommitShared.
@@ -2562,9 +2568,9 @@ func (t *Tree) bindStyle(cx *Scope, n *node, base Style, fn func() Style) {
 
 func (t *Tree) bindStylePtr(cx *Scope, n *node, base *Style, fn func() Style) {
 	n.setBase(t, base)
-	t.restyle(n)
-	t.syncPosition(n)
 	if fn == nil {
+		t.restyle(n)
+		t.syncPosition(n)
 		if safe, _, keyboard := n.base.envUses(); safe || keyboard {
 			cx.renderEffect(func() {
 				t.readEnv(cx, n, n.base)
@@ -2575,8 +2581,23 @@ func (t *Tree) bindStylePtr(cx *Scope, n *node, base *Style, fn func() Style) {
 		}
 		return
 	}
+	ran := false
 	cx.renderEffect(func() {
+		firstRun := !ran
+		ran = true
 		t.sscratch = fn()
+		if n.dyn == nil && isZeroStyle(&t.sscratch) {
+			if !firstRun && n.created && !n.deleted && n.env == nil {
+				return
+			}
+			t.readEnv(cx, n, n.base)
+			changed := t.restyle(n)
+			t.syncPosition(n)
+			if changed {
+				t.markLayout(n)
+			}
+			return
+		}
 		if n.dyn != nil && n.created && !n.deleted {
 			if sameStyle(&t.sscratch, n.dyn) {
 				if n.env == nil {
@@ -2632,6 +2653,10 @@ func (t *Tree) bindStylePtr(cx *Scope, n *node, base *Style, fn func() Style) {
 			t.markLayout(n)
 		}
 	})
+	if !ran {
+		t.restyle(n)
+		t.syncPosition(n)
+	}
 }
 
 // restyle merges n's style from its parts and states, which the next
@@ -3461,11 +3486,15 @@ func (t *Tree) setViewParts(n *node, v *View) {
 		types := slices.Clone(v.Desktop.DropValueTypes)
 		dropValueTypes = &types
 	}
+	var loadDragFile *func(context.Context, string) error
+	if load := v.IOS.LoadDragFile; load != nil {
+		loadDragFile = &load
+	}
 	n.setProps(driver.ViewProps{Role: v.Role, Label: v.Label, Hint: v.Hint, Description: v.AccessibilityDescription,
 		LiveRegion: liveRegion(v.Role, v.LiveRegion), Orientation: v.AccessibilityOrientation, TestID: v.TestID, MultiSelectable: v.MultiSelectable, WindowDrag: v.Desktop.WindowDrag, TouchResponder: v.Responder != nil && len(v.Responder.Claims) > 0, SelectionArea: v.Selectable, PointerEvents: v.PointerEvents, HitSlop: v.HitSlop,
 		DelayLongPress: v.DelayLongPress, NoFocus: v.NoFocus, FocusScope: v.FocusScope, Ripple: v.Android.Ripple,
 		PanActivation: v.PanActivation, PanScrollHandoff: v.PanScrollHandoff, WheelActivation: v.WheelActivation, TouchPassive: v.TouchPassive, DragFilesMove: v.Desktop.DragFilesMove,
-		AcceptsValueDrop: v.Desktop.OnValueDrop != nil, DropValueActions: driver.DragActions(v.Desktop.DropValueActions), DropValueTypes: dropValueTypes})
+		AcceptsValueDrop: v.Desktop.OnValueDrop != nil, DropValueActions: driver.DragActions(v.Desktop.DropValueActions), DropValueTypes: dropValueTypes, LoadDragFile: loadDragFile})
 	if v.IOS.BackdropMaterial != 0 || v.Android.Elevation != 0 || n.nodeExtra != &zeroExtra {
 		ex := n.ownExtra()
 		ex.material, ex.elevation = v.IOS.BackdropMaterial, v.Android.Elevation

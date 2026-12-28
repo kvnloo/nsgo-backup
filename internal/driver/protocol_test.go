@@ -459,6 +459,7 @@ func TestValidateItemAllDeclaredKinds(t *testing.T) {
 		{Kind: ItemWebCommand, ID: 1, WebCommand: WebInjectJavaScript, Value: "1+1"},
 		NewWebSendInputItem(1, &WebInput{Kind: WebInputClick}),
 		NewWebSnapshotItem(1, 7, &WebSnapshot{FullPage: true}),
+		{Kind: ItemWebCommand, ID: 1, WebCommand: WebTrustCertificate, Payload: &WebTrust{Host: "localhost", Certificate: []byte{1}}},
 	}
 	for i, it := range optionalValid {
 		if err := ValidateItem(it); err != nil {
@@ -546,6 +547,7 @@ func TestValidateItemRejectsInvalid(t *testing.T) {
 		{"web snapshot missing payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebSnapshotPage}},
 		{"web snapshot typed-nil payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebSnapshotPage, Payload: nilWebSnap}},
 		{"web decide download missing payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebDecideDownload}},
+		{"web trust certificate missing payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebTrustCertificate}},
 		{"web decide download typed-nil payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebDecideDownload, Payload: nilWebDec}},
 	}
 	if err := ValidateItem(NewWebDownloadDecisionItem(1, &WebDownloadDecision{ID: "dl-1", Path: "/tmp/out.pdf"})); err != nil {

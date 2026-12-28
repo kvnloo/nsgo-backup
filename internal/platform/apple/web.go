@@ -56,6 +56,7 @@ type Web struct {
 	htmlAnchor    objc.ID           // retained first native entry after that HTML
 	htmlShown     bool              // initial HTML is shown in place of its anchor
 	made          bool
+	trusted       driver.WebTrusted // the certificates the app accepted
 	// ruling is set while WebKit compiles the content rules of WebConfig.Subresources, and deferred the source a load asked for meanwhile, which waits for them.
 	ruling   bool
 	deferred *driver.WebSource
@@ -134,7 +135,7 @@ func loadWebKit() {
 				url = GoString(info.Send(sel("objectForKey:"), NSString("NSErrorFailingURLKey")).Send(sel("absoluteString")))
 			}
 			w.Dispatch(driver.Event{Kind: driver.EventError, Text: GoString(err.Send(sel("localizedDescription"))),
-				Data: &driver.WebFailure{Domain: domain, Code: code}, Navigation: &driver.WebNavigation{URL: url}})
+				Data: &driver.WebFailure{Domain: domain, Code: code, Certificate: refusedCertificate(domain, code, info)}, Navigation: &driver.WebNavigation{URL: url}})
 		}
 	}
 	var protocols []*objc.Protocol
@@ -181,6 +182,7 @@ func loadWebKit() {
 			}},
 			{Cmd: sel("webView:didFailNavigation:withError:"), Fn: failed},
 			{Cmd: sel("webView:didFailProvisionalNavigation:withError:"), Fn: failed},
+			{Cmd: sel("webView:didReceiveAuthenticationChallenge:completionHandler:"), Fn: webChallenge},
 			{Cmd: sel("observeValueForKeyPath:ofObject:change:context:"), Fn: func(self objc.ID, _ objc.SEL, key objc.ID, web objc.ID, _ objc.ID, _ uintptr) {
 				if w := webHandlers[self]; w != nil && w.web == web {
 					if GoString(key) == webFullScreenState {
@@ -1046,7 +1048,38 @@ func (w *Web) Command(c driver.WebCommand, value string, data any) {
 		if dec, ok := data.(*driver.WebDownloadDecision); ok && dec != nil {
 			w.decideDownload(*dec)
 		}
+	case driver.WebTrustCertificate:
+		if trust, ok := data.(*driver.WebTrust); ok && trust != nil {
+			w.trusted.Add(*trust)
+		}
 	}
+}
+
+// webChallenge answers a page's request for credentials. A server certificate the app accepted is taken as it is, any other is the system's to judge, and every other request is refused, as WebKit does for a delegate without this method.
+func webChallenge(self objc.ID, _ objc.SEL, _, challenge, completion objc.ID) {
+	const useCredential, defaultHandling, rejectProtectionSpace = 0, 1, 3
+	space := challenge.Send(sel("protectionSpace"))
+	if GoString(space.Send(sel("authenticationMethod"))) != "NSURLAuthenticationMethodServerTrust" {
+		CallBlock(completion, rejectProtectionSpace, 0)
+		return
+	}
+	if w := webHandlers[self]; w != nil && len(w.trusted) > 0 {
+		trust := space.Send(sel("serverTrust"))
+		if w.trusted.Accepts(GoString(space.Send(sel("host"))), trustCertificate(trust)) {
+			CallBlock(completion, useCredential, uintptr(objc.ID(Class("NSURLCredential")).Send(sel("credentialForTrust:"), trust)))
+			return
+		}
+	}
+	CallBlock(completion, defaultHandling, 0)
+}
+
+// refusedCertificate returns the certificate behind a failure to trust the server, from the SecTrust in the NSError's info.
+func refusedCertificate(domain string, code int, info objc.ID) []byte {
+	// NSURLErrorSecureConnectionFailed, then ServerCertificateHasBadDate, Untrusted, HasUnknownRoot and NotYetValid.
+	if domain != "NSURLErrorDomain" || code > -1200 || code < -1204 {
+		return nil
+	}
+	return trustCertificate(info.Send(sel("objectForKey:"), NSString("NSURLErrorFailingURLPeerTrustErrorKey")))
 }
 
 // reload loads the current page again, replaying HTML bytes or falling back to

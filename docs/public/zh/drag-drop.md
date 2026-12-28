@@ -63,7 +63,8 @@ core.View{
 
 - 对方应用复制文件；`DragFilesMove` 允许它移动文件。
 - `OnDragFilesEnd` 报告 `core.DragCopied`、`DragMoved`、`DragLinked` 或 `DragCancelled`。
-- 手机和 Web 忽略它。
+- 在 iOS 上，按住视图再移动时开始拖动，对方应用总是复制；`IOS.LoadDragFile` 在对方索取文件时才写入它。
+- Android 和 Web 忽略它。
 
 用 `app.DragFilesOut("id:recording", core.DragCopied)` 测试。
 

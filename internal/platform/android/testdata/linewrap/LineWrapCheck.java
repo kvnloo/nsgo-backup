@@ -2,6 +2,7 @@ package dev.oneo.nsgo;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
+import java.text.BreakIterator;
 import java.util.List;
 
 /** Wraps the texts linewrap_test.go sends and answers their lines. */
@@ -9,6 +10,10 @@ public final class LineWrapCheck {
     public static void main(String[] args) throws Exception {
         DataInputStream in = new DataInputStream(System.in);
         DataOutputStream out = new DataOutputStream(System.out);
+        BreakIterator chars = BreakIterator.getCharacterInstance();
+        String joined = "\uD83D\uDC68\u200D\uD83D\uDC69";
+        chars.setText(joined);
+        out.writeBoolean(chars.next() == joined.length());
         for (int n = in.readInt(); n > 0; n--) {
             String text = Protocol.readString(in);
             boolean anywhere = in.readBoolean();

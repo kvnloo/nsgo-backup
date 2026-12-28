@@ -278,3 +278,47 @@ func BenchmarkCommitCheckCommit300(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkCommitGradientEffectsTree200 benchmarks steady-state updates on a
+// 200-card tree where cards share Oklab gradients, box shadows, and conditional
+// StyleFuncs.
+func BenchmarkCommitGradientEffectsTree200(b *testing.B) {
+	var selected *Signal[int]
+	var pulse *Signal[int]
+	cardGrad := LinearGradient(135, ColorAccent.WithAlpha(0.14), Transparent)
+	cardShadow := []BoxShadow{{Offset: Point{Y: 2}, Blur: 8, Color: RGBA(0, 0.12)}}
+	tree := benchTreeChecked(b, Size{Width: 800, Height: 1200}, false, func(cx *Scope) Node {
+		selected = NewSignal(cx, 0)
+		pulse = NewSignal(cx, 0)
+		cards := make([]Node, 200)
+		for i := range cards {
+			idx := i
+			cards[i] = View{
+				Style: Style{
+					Height:       Pt(40),
+					CornerRadius: 8,
+					Gradients:    []Gradient{cardGrad},
+					Shadows:      cardShadow,
+					Padding:      All(8),
+				},
+				StyleFunc: func() Style {
+					if selected.Get() == idx {
+						return Style{BorderWidth: 1, BorderColor: ColorAccent}
+					}
+					if idx < 20 && pulse.Get()&1 == 1 {
+						return Style{Opacity: Alpha(0.95)}
+					}
+					return Style{}
+				},
+				Children: []Node{
+					Text{Content: fmt.Sprintf("card %d", idx), Style: Style{FontSize: 13}},
+				},
+			}
+		}
+		return Scroll{Style: Style{FlexGrow: 1}, Children: cards}
+	})
+	commitEach(b, tree, func(i int) {
+		selected.Set(i % 20)
+		pulse.Set(i)
+	})
+}
