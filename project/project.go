@@ -895,9 +895,9 @@ type LinuxConfig struct {
 	Categories []string `yaml:"categories"`
 	// Desktop holds extra freedesktop Desktop Entry keys emitted in the app's
 	// [Desktop Entry] group across staged, deb, Arch, AppImage and Flatpak
-	// packages, excluding keys NSGo manages itself. An AppImage leaves out a
-	// true DBusActivatable, and Implements with it, as no desktop installs a
-	// D-Bus service for one.
+	// packages, excluding keys NSGo manages itself. A package without a
+	// D-Bus service, an AppImage or a Flatpak of an app that ships none,
+	// leaves out a true DBusActivatable, and Implements with it.
 	Desktop map[string]string `yaml:"desktop"`
 	// Packages are the installer formats the Linux package writes: deb,
 	// arch and appimage. Omitted, it writes all of them.

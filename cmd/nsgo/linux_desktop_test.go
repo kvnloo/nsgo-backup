@@ -134,9 +134,10 @@ linux:
 			appDesktopLink = e.link
 		}
 	}
-	// An AppImage has no D-Bus service, so its entry is the staged one without the keys that ask for one.
-	if want := strings.NewReplacer("DBusActivatable=true\n", "", "Implements=org.freedesktop.Terminal1\n", "").Replace(staged); appDesktop != want {
-		t.Errorf("appimage desktop entry:\n%s\nwant:\n%s", appDesktop, want)
+	// An AppImage, and a Flatpak of an app that ships none, has no D-Bus service, so its entry is the staged one without the keys that ask for one.
+	withoutBus := strings.NewReplacer("DBusActivatable=true\n", "", "Implements=org.freedesktop.Terminal1\n", "").Replace(staged)
+	if appDesktop != withoutBus {
+		t.Errorf("appimage desktop entry:\n%s\nwant:\n%s", appDesktop, withoutBus)
 	}
 	if appDesktopLink != "../../../"+p.ID+".desktop" {
 		t.Errorf("appimage desktop symlink = %q, want ../../../%s.desktop", appDesktopLink, p.ID)
@@ -152,7 +153,9 @@ linux:
 		t.Fatal(err)
 	}
 	archiveFiles := tarFiles(t, archiveBytes)
-	checkDesktop("flatpak archive", archiveFiles["termapp/"+p.ID+".desktop"], `Exec="TermApp" %U`)
+	if got := archiveFiles["termapp/"+p.ID+".desktop"]; got != withoutBus {
+		t.Errorf("flatpak archive desktop entry:\n%s\nwant:\n%s", got, withoutBus)
+	}
 
 	bundle, err := buildFlatpakBundle(t.Context(), p, stage, "amd64")
 	if err != nil {
@@ -162,14 +165,8 @@ linux:
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The bundle contains both the unexported staged desktop entry and the exported entry with flatpak run and X-Flatpak.
-	exported := string(flatpakExportedDesktop(stagedBytes, p.ID, flatpakArch["x64"], p.Name))
-	checkDesktop("flatpak exported", exported, `Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 "--command=TermApp" --file-forwarding dev.example.termapp @@u %U @@`)
-	if !strings.Contains(exported, "\nX-Flatpak=dev.example.termapp\n") {
-		t.Errorf("flatpak exported entry missing X-Flatpak:\n%s", exported)
-	}
-	if !strings.Contains(string(bundleBytes), wantExtraBlock) {
-		t.Errorf("flatpak bundle payload missing extra desktop entry keys")
+	if !strings.Contains(string(bundleBytes), withoutBus) || strings.Contains(string(bundleBytes), "DBusActivatable") {
+		t.Errorf("flatpak bundle does not hold the archive's desktop entry")
 	}
 
 	// Validate with desktop-file-validate when installed on the host.
@@ -180,7 +177,7 @@ linux:
 		}{
 			{"staged", staged},
 			{"deb", debDesktop},
-			{"flatpak-exported", exported},
+			{"without-bus-activation", withoutBus},
 		} {
 			path := filepath.Join(t.TempDir(), p.ID+".desktop")
 			if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
@@ -202,7 +199,8 @@ version: 1.0.0
 linux:
   desktop:
     X-TerminalArgExec: "-e"
-    DBusActivatable: true
+shortcuts:
+  - { id: new, title: New, link: "plain://new" }
 `,
 	})
 	p, err := load(dir)
@@ -222,11 +220,11 @@ linux:
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"DBusActivatable=true\n",
 		"X-TerminalArgExec=-e\n",
 		"Categories=Utility;\n",
 	} {
-		if !strings.Contains(string(got), want) {
+		// In the entry's own group, before the shortcut's.
+		if entry, _, _ := strings.Cut(string(got), "\n[Desktop Action "); !strings.Contains(entry, want) {
 			t.Errorf("Flatpak desktop entry missing %q:\n%s", want, got)
 		}
 	}
@@ -310,7 +308,7 @@ func TestAppImageLeavesOutBusActivation(t *testing.T) {
 			if got := appImageDesktop(t, p, dir); got != want {
 				t.Errorf("the AppImage's entry is:\n%s\nwant:\n%s", got, want)
 			}
-			if got := p.appImageLeavesOut(); !slices.Equal(got, tt.leftOut) {
+			if got := p.busActivationKeys(); !slices.Equal(got, tt.leftOut) {
 				t.Errorf("the build names %q as left out, want %q", got, tt.leftOut)
 			}
 

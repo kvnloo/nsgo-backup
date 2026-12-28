@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 )
@@ -61,7 +60,7 @@ func buildAppImage(ctx context.Context, p *project, dir, arch string) (string, s
 		return "", "", fmt.Errorf("AppImage's runtime: %w", err)
 	}
 	stage(ctx, "writing the AppImage")
-	if keys := p.appImageLeavesOut(); len(keys) > 0 {
+	if keys := p.busActivationKeys(); len(keys) > 0 {
 		detailIn(ctx, "the AppImage's desktop entry leaves out linux.desktop's %s: nothing installs a D-Bus service for an AppImage, so menus start it with Exec", strings.Join(keys, " and "))
 	}
 	entries, err := appDirEntries(p, dir)
@@ -99,54 +98,18 @@ func buildAppImage(ctx context.Context, p *project, dir, arch string) (string, s
 	return path, path + ".zsync", nil
 }
 
-// appImageLeavesOut are the keys of linux.desktop the AppImage's desktop
-// entry goes without. DBusActivatable has a desktop start the app through a
-// D-Bus service named after its ID and ignore Exec, but nothing that
-// integrates an AppImage installs a service, whose Exec would have to name
-// wherever the user keeps the file, so the entry would start nothing.
-// Implements names interfaces to call on that same service, as the Desktop
-// Entry Specification has an interface require DBusActivatable; an app that
-// is not activatable means something of its own by it and keeps it.
-func (p *project) appImageLeavesOut() []string {
-	// GLib reads 1 as true too.
-	if v := strings.TrimSpace(p.Linux.Desktop["DBusActivatable"]); v != "true" && v != "1" {
-		return nil
-	}
-	keys := []string{"DBusActivatable"}
-	if _, ok := p.Linux.Desktop["Implements"]; ok {
-		keys = append(keys, "Implements")
-	}
-	return keys
-}
-
-// withoutDesktopKeys is a desktop entry without keys in its main group.
-func withoutDesktopKeys(entry []byte, keys []string) []byte {
-	var out strings.Builder
-	inEntry := true
-	for line := range strings.Lines(string(entry)) {
-		if strings.HasPrefix(line, "[") {
-			inEntry = line == "[Desktop Entry]\n"
-		}
-		if key, _, ok := strings.Cut(line, "="); inEntry && ok && slices.Contains(keys, key) {
-			continue
-		}
-		out.WriteString(line)
-	}
-	return []byte(out.String())
-}
-
 // appDirEntries are the AppImage's files: the Linux package in dir, with
 // AppRun starting the app, .DirIcon its icon, and usr/share holding the
 // desktop entry, linked to the one at the top, the AppStream metadata,
 // whose launchable names it there, and linux.share's files, as the Linux
 // packages' /usr/share does. The desktop entry asks for no D-Bus activation
-// (appImageLeavesOut).
+// (busActivationKeys).
 func appDirEntries(p *project, dir string) ([]linuxPackageEntry, error) {
 	entries, err := linuxDirEntries(p, dir)
 	if err != nil {
 		return nil, err
 	}
-	if keys := p.appImageLeavesOut(); len(keys) > 0 {
+	if keys := p.busActivationKeys(); len(keys) > 0 {
 		for i, e := range entries {
 			if e.name == p.ID+".desktop" {
 				entries[i].data = withoutDesktopKeys(e.data, keys)
