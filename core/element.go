@@ -865,6 +865,20 @@ func (r *Ref) Bounds() (Bounds, bool) {
 	return r.t.surfaceBounds(r.n), true
 }
 
+// Displayed reports whether the element is in the tree and neither it nor a view around it is hidden after the last commit, by DisplayNone or by a page that covers its own. A view scrolled out of sight or under a sheet counts as displayed. Work that only shows, such as a fade stepped with RequestAnimationFrame, can rest while it is false.
+func (r *Ref) Displayed() bool {
+	if !r.placed() || r.n.hidden {
+		return false
+	}
+	// A covered page keeps its layout, so its views do not count as hidden.
+	for n := r.n; n != nil; n = n.parent {
+		if n.covered {
+			return false
+		}
+	}
+	return true
+}
+
 // Measure calls done with the element's frame in its parent and in the
 // surface once the changes made so far are laid out, after the next
 // commit; ok is false while it is not mounted.

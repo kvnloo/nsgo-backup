@@ -26,7 +26,9 @@ const (
 // each text's place, so a text made again as its block's frame changes
 // keeps the fades of the one before.
 type fader struct {
-	cx       *core.Scope
+	cx *core.Scope
+	// shown tells whether anyone can see the fades.
+	shown    func() bool
 	duration time.Duration
 	step     time.Duration
 	// settled is set once the view's first texts are made: characters
@@ -86,8 +88,8 @@ func (c *fadeCursor) alpha(unit int) float32 {
 	return c.f.alphaInRun(c.runs[c.runIdx], c.runFrom, unit, c.now)
 }
 
-func newFader(cx *core.Scope, d time.Duration) *fader {
-	f := &fader{cx: cx, duration: d, step: fadeStep, texts: map[string]*fadeText{}, now: core.NewSignal(cx, cx.Now())}
+func newFader(cx *core.Scope, shown func() bool, d time.Duration) *fader {
+	f := &fader{cx: cx, shown: shown, duration: d, step: fadeStep, texts: map[string]*fadeText{}, now: core.NewSignal(cx, cx.Now())}
 	if core.Untracked(cx, cx.Env().ReduceMotion) {
 		f.duration, f.step = min(d, fadeReduced), 0
 	}
@@ -129,8 +131,8 @@ func (f *fader) grow(t *fadeText, n int) {
 	}
 	added := n - t.units
 	t.units = n
-	if !f.settled {
-		t.done = n
+	if !f.settled || !f.running && !f.shown() {
+		t.done, t.runs = n, nil
 		return
 	}
 	now := f.cx.Now()
@@ -161,6 +163,10 @@ func (f *fader) run() {
 	f.running = true
 	var frame func(at time.Time)
 	frame = func(at time.Time) {
+		if !f.shown() && at.Before(f.until) {
+			// Hidden since: nobody sees the rest of the fades.
+			at = f.until
+		}
 		f.now.Set(at)
 		if at.Before(f.until) {
 			f.cx.RequestAnimationFrame(frame)
