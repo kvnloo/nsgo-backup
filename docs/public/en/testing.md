@@ -175,6 +175,26 @@ Targets include `macos`, `windows`, `linux`, `tui`, `web`, `ios`, `ios_simulator
 
 Put NSGo's flags before the directory: `nsgo test -target web ./app`.
 
+### A server beside web tests
+
+A test in a browser cannot listen on a port, and its page gets a free one in each run. When your tests need a server that checks the page's origin, let `nsgo test` start it:
+
+```sh
+nsgo test -target web -server 'go run ./cmd/testserver' ./app
+```
+
+The command runs in the current directory, before any test loads, and stops after the last. It finds these variables in its environment, and the tests read the same ones with `os.Getenv`:
+
+- `NSGO_TEST_PAGE_ORIGIN`: the test page's origin, such as `http://127.0.0.1:38343`, which web tests get without `-server` too
+- `NSGO_TEST_SERVER_ADDR`: the address to listen on, such as `127.0.0.1:40165`, free in each run, so parallel runs do not clash
+
+```go
+origin := os.Getenv("NSGO_TEST_PAGE_ORIGIN")
+http.ListenAndServe(os.Getenv("NSGO_TEST_SERVER_ADDR"), game.Handler(game.AllowOrigins(origin)))
+```
+
+The tests start once the server accepts connections. The run fails when the command exits first or does not listen within two minutes.
+
 ## Drawings without a window
 
 `View.Drawing` is a read-only snapshot of a canvas's recorded drawing. `View.Ops` has the operations with animated arguments applied. Save either field (or `Drawing.Ops`) before a step to compare it with the latest frame afterward; saved values stay valid after redraws or when the canvas unmounts.

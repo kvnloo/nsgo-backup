@@ -46,6 +46,8 @@ type targetRunner struct {
 	fetch func(file string) ([]byte, error)
 	// parallel, when at least 1, reports that run isolates each test in a context of its own, such as a headless browser's BrowserContext, so tests may run concurrently, and is how many run at once unless -parallel says otherwise; 0 runs tests one at a time.
 	parallel int
+	// origin is that of the page a browser's tests run in, known before any loads.
+	origin string
 }
 
 // targetTestWorkers returns how many tests runTargetTests runs concurrently: an explicit -parallel, or else the runner's default, on a runner that isolates each test; -failfast, -fps and -trace always run serially.
@@ -142,6 +144,17 @@ func runTargetTests(ctx context.Context, p *project, opts testOptions) error {
 	repeated := hosted && (flags.count > 1 || len(flags.cpus) > 1)
 	// A package that links no platform, as a library's, runs headless in the target's runtime, the web's engine say, but for the targets needsTestHost names, which refused it above.
 	env := targetTestEnv(opts, hosted)
+	if runner.origin != "" {
+		env = append(env, testPageOriginEnv+"="+runner.origin)
+	}
+	if opts.server != "" {
+		server, err := startTestServer(ctx, opts.server, env)
+		if err != nil {
+			return err
+		}
+		defer server.stop()
+		env = append(env, testServerAddrEnv+"="+server.addr)
+	}
 	var events *targetJSON
 	if opts.jsonOutput {
 		events = newTargetJSON(testPackageName(p), os.Stdout)

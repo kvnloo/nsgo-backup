@@ -156,6 +156,26 @@ macOS 默认显示测试窗口。用 `nsgo test -target macos -offscreen` 可以
 
 NSGo 的参数要放在目录之前：`nsgo test -target web ./app`。
 
+### 与 Web 测试一起运行服务器
+
+浏览器中的测试无法监听端口，测试页面每次运行也使用不同的空闲端口。如果测试需要一个会检查页面来源（origin）的服务器，让 `nsgo test` 来启动它：
+
+```sh
+nsgo test -target web -server 'go run ./cmd/testserver' ./app
+```
+
+命令在当前目录中运行，在加载任何测试之前启动，在最后一个测试结束后停止。命令从环境变量中读取以下两项，测试也可以用 `os.Getenv` 读取：
+
+- `NSGO_TEST_PAGE_ORIGIN`：测试页面的来源，如 `http://127.0.0.1:38343`；不用 `-server` 时，Web 测试也能读取
+- `NSGO_TEST_SERVER_ADDR`：要监听的地址，如 `127.0.0.1:40165`，每次运行都是空闲的，因此并行运行不会冲突
+
+```go
+origin := os.Getenv("NSGO_TEST_PAGE_ORIGIN")
+http.ListenAndServe(os.Getenv("NSGO_TEST_SERVER_ADDR"), game.Handler(game.AllowOrigins(origin)))
+```
+
+服务器接受连接后，测试才会开始。如果命令提前退出，或两分钟内没有开始监听，运行就会失败。
+
 ## 无窗口绘制
 
 `nsgotest.Render` 不需要窗口就把画布记录的绘制转成图像，用于比较像素：
