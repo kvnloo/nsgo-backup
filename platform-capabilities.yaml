@@ -364,16 +364,16 @@ domains:
         fallback: Unsupported text-service items are safe no-ops gated by Env.CanLookUp.
       android:
         status: supported
-        notes: Full native text layout, EditText/InputConnection IME composition, selection with the system's Magnifier over dragged handles and custom controls' carets (ItemTextLoupe), and floating ActionMode edit menu; dictionary lookup and input source switching are unavailable.
+        notes: Full native text layout, EditText/InputConnection IME composition with its inner selection and clauses, selection with the system's Magnifier over dragged handles and custom controls' carets (ItemTextLoupe), and floating ActionMode edit menu; dictionary lookup and input source switching are unavailable.
       windows:
         status: supported
-        notes: Full DirectWrite text layout, IMM32/TSF IME composition, selection, and controlled editing; macOS dictionary lookup and mobile touch edit menu are unavailable and gated off.
+        notes: Full DirectWrite text layout, IMM32/TSF IME composition with its inner selection and clauses, selection, and controlled editing; macOS dictionary lookup and mobile touch edit menu are unavailable and gated off.
       linux:
         status: supported
-        notes: Full Pango/Cairo text layout, GTK IMContext IME composition, and selection; macOS dictionary lookup and mobile touch edit menu are unavailable and gated off.
+        notes: Full Pango/Cairo text layout, GTK IMContext IME composition with its inner caret and clauses, and selection; macOS dictionary lookup and mobile touch edit menu are unavailable and gated off.
       web:
         status: supported
-        notes: Full DOM/Canvas text measurement, browser IME composition, and selection; OS input source switching and dictionary lookup are unavailable and gated off.
+        notes: Full DOM/Canvas text measurement, browser IME composition with its inner selection, and selection; browsers tell fields no composition clauses, and OS input source switching and dictionary lookup are unavailable and gated off.
       tui:
         status: partial
         notes: Supports fixed-width cell text, wide East Asian glyphs, single/multiline editing, and bracketed paste; proportional fonts, bidirectional shaping, IME preedit overlays, and dictionary lookup are unavailable.

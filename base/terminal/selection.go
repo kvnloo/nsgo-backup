@@ -325,7 +325,7 @@ func (v *view) drawSelection(d *core.Drawing, size core.Size) {
 		cursorOverlaps, imeOverlaps := v.selectionOverlapsCursor(cur.Y, cursorCol, cursorCols, v.lastComposing != "")
 		if cursorOverlaps || imeOverlaps {
 			v.paintCursorAndComposition(d, cur, &v.lastCursorRun, v.lastColors, th, v.lastMetrics, v.lastFonts,
-				v.lastFocused, v.lastComposing, v.lastClauses, cursorOverlaps, imeOverlaps)
+				v.lastFocused, v.lastComposing, v.lastClauses, v.lastComposeAt, cursorOverlaps, imeOverlaps)
 		}
 	}
 }

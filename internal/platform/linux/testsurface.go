@@ -743,15 +743,22 @@ func (t *testSurface) keyAt(name string, keyval, identity, state uint32, press, 
 	return nil
 }
 
-// Back is Escape, with the field the test focused left first, so that no key goes to it afterwards.
-func (t *testSurface) Back() error {
-	var editing bool
-	t.onLoop(func() { editing = t.focused() != nil })
-	if editing {
-		t.onLoop(func() { t.w.focusEntry(nil); t.field = nil })
-	}
-	return t.Key("escape")
+// LeaveField implements testhost.LeaveFieldSurface: Back leaves the field the test focused first, so that no key goes to it afterwards.
+func (t *testSurface) LeaveField() bool {
+	left := false
+	t.onLoop(func() {
+		if left = t.focused() != nil; left {
+			t.w.focusEntry(nil)
+			t.field = nil
+		}
+	})
+	return left
 }
+
+// Back is Escape.
+func (t *testSurface) Back() error { return t.Key("escape") }
+
+var gActionGetParameterType func(action uintptr) uintptr
 
 var (
 	gtkButtonGetLabel    func(b uintptr) uintptr
@@ -960,13 +967,26 @@ func (t *testSurface) ChooseMenu(id uint32) error {
 		t.w.validateMenuBar()
 		for action, r := range t.w.actionRefs {
 			if r.id == id {
-				gActionActivate(action, 0)
+				activateMenuAction(action)
 				return
 			}
 		}
 		err = fmt.Errorf("the menu bar has no item %d", id)
 	})
 	return err
+}
+
+// activateMenuAction activates a menu item's action as GTK's menus do: a radio's with the item's target, since GTK refuses to activate an action that takes a parameter without one.
+func activateMenuAction(action uintptr) {
+	if gActionGetParameterType == nil {
+		purego.RegisterLibFunc(&gActionGetParameterType, gioLib, "g_action_get_parameter_type")
+	}
+	var target uintptr
+	if gActionGetParameterType(action) != 0 {
+		// The action sinks the floating variant.
+		target = gVariantNewString(cstr(radioTarget))
+	}
+	gActionActivate(action, target)
 }
 
 // ChooseDockMenu implements testhost.Surface through the exported quicklist's selection path.
@@ -1064,7 +1084,7 @@ func (t *testSurface) ChoosePopup(id uint32) error {
 		if id != 0 {
 			for action, r := range w.popupRefs {
 				if r.id == id {
-					gActionActivate(action, 0)
+					activateMenuAction(action)
 				}
 			}
 		}

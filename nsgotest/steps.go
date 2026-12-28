@@ -172,6 +172,24 @@ func (a *App) PressAt(selector string, at driver.Point) {
 	a.PressAtWith(selector, at, driver.Modifiers{})
 }
 
+// pointIn is the surface point of at in v's coordinates. A target first scrolls it into view, as for a step on v's middle, and fails the step at a point off a phone's screen, where the platform's input would land on nothing.
+func (a *App) pointIn(v *View, at driver.Point) driver.Point {
+	a.t.Helper()
+	if a.target == nil {
+		return v.pagePoint(at)
+	}
+	page := a.target.revealPoint(v, func() driver.Point { return v.pagePoint(at) })
+	if _, windows := a.target.root().surface.(testhost.WindowSurfaces); windows {
+		return page // a desktop's popups reach beyond their window
+	}
+	if screen := a.views[a.rootID]; screen != nil {
+		if out := outsideBy(page, screen.Frame); out != (driver.Point{}) {
+			a.failWithDumpf("nsgotest: %s: the point is %s the %.0f by %.0f points of the screen", a.stepName, distanceText(out), screen.Frame.Size.Width, screen.Frame.Size.Height)
+		}
+	}
+	return page
+}
+
 // PressAtWith presses as PressAt does, with the modifier keys held for this press only.
 func (a *App) PressAtWith(selector string, at driver.Point, mods driver.Modifiers) {
 	a.t.Helper()
@@ -181,7 +199,7 @@ func (a *App) PressAtWith(selector string, at driver.Point, mods driver.Modifier
 		a.step("pressAtWith(%s, %v, %v, %s)", selector, at.X, at.Y, modifierNames(mods))
 	}
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
-	page := m.pagePoint(at)
+	page := a.pointIn(m, at)
 	v := a.pressableAtFrom(a.hitRoot(m), page)
 	if v == nil {
 		a.failWithDumpf("nsgotest: nothing pressable at %v in %q", at, selector)
@@ -636,7 +654,7 @@ func (a *App) LongPressAt(selector string, at driver.Point) {
 	a.t.Helper()
 	a.step("longPressAt(%s, %v, %v)", selector, at.X, at.Y)
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
-	page := m.pagePoint(at)
+	page := a.pointIn(m, at)
 	hears := func(v *View) bool {
 		if v.Events.Has(driver.EventLongPress) || pressable(v) || v.Events.Has(driver.EventTouch) || len(v.contextMenu) > 0 {
 			return true
@@ -746,7 +764,7 @@ func (a *App) RightClickAt(selector string, at driver.Point) {
 	a.t.Helper()
 	a.step("rightClickAt(%s, %v, %v)", selector, at.X, at.Y)
 	m := a.pick(selector, "view", func(m *View) (*View, bool) { return m, true })
-	page := m.pagePoint(at)
+	page := a.pointIn(m, at)
 	idx := 0
 	hears := func(v *View) bool {
 		if v.Events.Has(driver.EventContextMenu) {
@@ -1693,7 +1711,7 @@ func (a *App) press(key, code string) {
 	}
 }
 
-// menuShortcut finds the item of the application menu a key that the keymap, the keyboard focus and the focused field left goes to, as macOS's key equivalents and Windows' and Linux's menu shortcuts take it (driver.MenuShortcut): the item, the surface that set its menu, and whether one takes the key. A window on Windows or Linux without an item for the key asks the app's own surface, which opened it. Only macOS, Windows and Linux show the menu.
+// menuShortcut finds the item of the application menu a key that the keymap, the keyboard focus and the focused field left goes to, as macOS's key equivalents and Windows' and Linux's menu shortcuts take it (driver.WindowMenuShortcut): the item, the surface that set its menu, and whether one takes the key. A window on Windows or Linux without an item for the key asks the app's own surface, which opened it. Only macOS, Windows and Linux show the menu.
 func (a *App) menuShortcut(names []string) (driver.MenuEntry, *core.Tree, bool) {
 	if a.env == nil || a.env.OS != driver.OSMacOS && a.env.OS != driver.OSWindows && a.env.OS != driver.OSLinux {
 		return driver.MenuEntry{}, nil, false
@@ -1706,13 +1724,14 @@ func (a *App) menuShortcut(names []string) (driver.MenuEntry, *core.Tree, bool) 
 		}
 	}
 	menu, tree := a.shownMenu()
-	e, ok := driver.MenuShortcut(menu, names, a.env.OS, editing, a.env.Speak)
-	if app := a.app(); !ok && a.env.OS != driver.OSMacOS && app.appTree != nil {
-		// An item that leaves its key to the focused field keeps it from the app's menu too.
-		if _, kept := driver.MenuShortcut(menu, names, a.env.OS, false, a.env.Speak); !kept {
-			tree = app.appTree
-			e, ok = driver.MenuShortcut(app.menus[tree], names, a.env.OS, editing, a.env.Speak)
-		}
+	app := a.app()
+	var opener []driver.MenuEntry
+	if app.appTree != nil {
+		opener = app.menus[app.appTree]
+	}
+	e, openers, ok := driver.WindowMenuShortcut(menu, opener, names, a.env.OS, editing, a.env.Speak)
+	if openers {
+		tree = app.appTree
 	}
 	return e, tree, ok
 }

@@ -252,7 +252,12 @@ type Style struct {
 	// TextIndent starts the first line of every paragraph, the text's
 	// first line and each line after a newline, this far in from its
 	// leading edge, as CSS's text-indent does; 0 or less is none.
-	TextIndent     Points
+	TextIndent Points
+	// LineBreak is where the lines of a text may break, which text
+	// inherits; the zero value inherits, and LineBreakAuto, what a text
+	// under no other does, undoes an inherited one. It is the paragraph's:
+	// a span that sets it changes nothing, and inputs ignore it.
+	LineBreak      LineBreak
 	TextDecoration TextDecoration
 	// TextDecorationStyle draws the decoration's lines solid, double,
 	// dotted, dashed, wavy or zigzag; TextDecorationColor colors them, the
@@ -1123,6 +1128,7 @@ func (s *Style) mergeText(o Style) {
 	}
 	set(&s.TextAlign, o.TextAlign)
 	set(&s.TextIndent, o.TextIndent)
+	set(&s.LineBreak, o.LineBreak)
 	set(&s.TextDecoration, o.TextDecoration)
 	set(&s.TextDecorationStyle, o.TextDecorationStyle)
 	set(&s.TextDecorationColor, o.TextDecorationColor)
@@ -1187,6 +1193,7 @@ type textFields struct {
 	LineHeight, LetterSpacing Points
 	TextAlign                 TextAlign
 	TextIndent                Points
+	LineBreak                 LineBreak
 	TextDecoration            TextDecoration
 	SelectionColor            Color
 	TextDecorationStyle       TextDecorationStyle
@@ -1251,6 +1258,7 @@ func (s *Style) inheritWithPalette(parent textFields, pal driver.ColorLookup) te
 	}
 	set(&t.TextAlign, s.TextAlign)
 	set(&t.TextIndent, s.TextIndent)
+	set(&t.LineBreak, s.LineBreak)
 	set(&t.TextDecoration, s.TextDecoration)
 	set(&t.TextDecorationStyle, s.TextDecorationStyle)
 	set(&t.TextDecorationColor, s.TextDecorationColor)
@@ -1380,6 +1388,9 @@ func (s *textFields) textStyleWithPalette(pal driver.ColorLookup) driver.TextSty
 		Indent:        max(s.TextIndent, 0),
 		Decoration:    s.TextDecoration &^ TextDecorationNone,
 		Antialiased:   s.FontSmoothing == FontSmoothingAntialiased,
+	}
+	if s.LineBreak != LineBreakAuto {
+		t.LineBreak = s.LineBreak
 	}
 	if t.Decoration != 0 {
 		if s.TextDecorationStyle > DecorationSolid {

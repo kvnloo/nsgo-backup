@@ -2417,9 +2417,11 @@ func (e *ed) handles() core.Node {
 					}
 				},
 				Responder: &core.Responder{
-					Claims:      []core.TouchClaim{{}},
-					Keep:        true,
-					OnGrant:     func(ev core.ResponderEvent) { e.beginHandleDrag(start, ev.PagePosition) },
+					Claims: []core.TouchClaim{{}},
+					Keep:   true,
+					OnGrant: func(ev core.ResponderEvent) {
+						e.beginHandleDrag(e.handleUnder(start, ev.PagePosition), ev.PagePosition)
+					},
 					OnMove:      func(ev core.ResponderEvent) { e.handleDragTo(ev.PagePosition) },
 					OnRelease:   func(core.ResponderEvent) { e.endHandleDrag() },
 					OnTerminate: func(core.ResponderEvent) { e.endHandleDrag() },

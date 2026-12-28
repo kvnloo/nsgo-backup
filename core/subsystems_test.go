@@ -270,6 +270,7 @@ var coreFileSubsystem = map[string]coreSubsystem{
 	"appurl.go":             subServices,
 	"assetpacks.go":         subServices,
 	"assets.go":             subServices,
+	"assetfile.go":          subServices,
 	"attest.go":             subServices,
 	"audio.go":              subServices,
 	"audiooutput.go":        subServices,

@@ -810,13 +810,13 @@ func TestReadEventLongPressIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := regexp.MustCompile(`pressed\(n,\s*Protocol\.EVENT_LONG_PRESS,\s*([^;]+)\);`).FindAllStringSubmatch(string(java), -1)
+	calls := regexp.MustCompile(`longPressed\(n,\s*([^;]+)\);`).FindAllStringSubmatch(string(java), -1)
 	if len(calls) < 2 {
-		t.Fatalf("expected at least 2 EVENT_LONG_PRESS emissions in NsgoView.java (system and custom delay), found %d", len(calls))
+		t.Fatalf("expected at least 2 longPressed calls in NsgoView.java (system and custom delay), found %d", len(calls))
 	}
 	for _, m := range calls {
 		if strings.TrimSpace(m[1]) != "pressedIndex(v)" {
-			t.Errorf("NsgoView.java emits EVENT_LONG_PRESS with %q, want pressedIndex(v)", m[1])
+			t.Errorf("NsgoView.java reports a long press with %q, want pressedIndex(v)", m[1])
 		}
 	}
 }

@@ -1345,7 +1345,7 @@ func (s *surface) start(app engine.App, opts Options) {
 	if opts.OnError != nil {
 		host.OnError = opts.OnError
 	}
-	eopts := engine.Options{Updater: updaterStatus(), ReadAsset: imageload.ReadAsset, ReadAssetProgress: imageload.ReadAssetProgress, Size: driver.Size{Width: driver.Points(size.Width), Height: driver.Points(size.Height)},
+	eopts := engine.Options{Updater: updaterStatus(), ReadAsset: imageload.ReadAsset, ReadAssetProgress: imageload.ReadAssetProgress, OpenAsset: imageload.OpenAsset, Size: driver.Size{Width: driver.Points(size.Width), Height: driver.Points(size.Height)},
 		Environment: s.env, NetworkWatcher: apple.NetworkWatcher{}, EnvProbe: macEnvProbe{}, Perf: monitor, Thread: apple.RaiseThread, Appearance: opts.Appearance, Host: host,
 		Secrets: apple.Keychain{}}
 	eopts.SetDirs(engine.AppDirs(opts.ID))

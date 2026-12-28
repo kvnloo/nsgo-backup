@@ -465,11 +465,13 @@ func writeGPUResourceOp(w *writer, op *driver.GPUResourceOp, features uint64) er
 		w.u32(zOrLayer)
 		w.u32(op.TextureDst.OriginX)
 		w.u32(op.TextureDst.OriginY)
-		w.u64(op.DataLayout.Offset)
+		// The bytes before the offset stay here: OpenGL's Java calls on Android 9 end the app when a buffer starts past its array's first byte (#7054).
+		data := op.Data[min(op.DataLayout.Offset, uint64(len(op.Data))):]
+		w.u64(0)
 		w.u32(op.DataLayout.BytesPerRow)
 		w.u32(op.DataLayout.RowsPerImage)
-		w.u32(uint32(len(op.Data)))
-		w.buf = append(w.buf, op.Data...)
+		w.u32(uint32(len(data)))
+		w.buf = append(w.buf, data...)
 	case driver.GPUOpDestroyTexture:
 	case driver.GPUOpCreateSampler:
 		var s driver.GPUSamplerDesc

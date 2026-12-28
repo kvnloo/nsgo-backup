@@ -164,6 +164,15 @@ type View struct {
 	HitSlopFunc func() Edges
 	// DelayLongPress is how long a press is held to be a long press; 0
 	// is 500 ms.
+	//
+	// On a view with a Responder that has claims, setting it does more, with
+	// or without OnLongPress: on Android, iOS and HarmonyOS, once a finger
+	// has rested that long anywhere in the view, its children included, the
+	// scroll views and pans around the view leave that finger to its claims
+	// until it lifts. A finger that moves more than 8 points first, lifts or
+	// is joined by another scrolls as ever. No long press is reported for
+	// it, so what the finger pressed keeps its press. Leave it 0 where the
+	// responder waits for no hold.
 	DelayLongPress time.Duration
 	// OnLayout receives the view's frame after each layout that moves or
 	// sizes it.

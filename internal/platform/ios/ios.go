@@ -1168,6 +1168,7 @@ func (s *surface) startEngine(test *testOpen) {
 	opts := engine.Options{
 		ReadAsset:         imageload.ReadAsset,
 		ReadAssetProgress: imageload.ReadAssetProgress,
+		OpenAsset:         imageload.OpenAsset,
 		Updater:           updateConfig.State(true),
 		Size:              driver.Size{Width: driver.Points(bounds.Size.Width), Height: driver.Points(bounds.Size.Height)},
 		Environment:       s.env,

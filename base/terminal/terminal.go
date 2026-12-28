@@ -200,10 +200,11 @@ var load struct {
 // as when a release-repackaged app carries neither a beside library nor
 // an embedded build but the system package provides one. New calls it;
 // call it earlier to report a missing library before showing a terminal.
+// Its error is errors.ErrUnsupported where no build of the library runs.
 func Load() error {
 	load.once.Do(func() {
 		if !vt.Supported {
-			load.err = fmt.Errorf("terminal: not supported on %s/%s", runtime.GOOS, runtime.GOARCH)
+			load.err = fmt.Errorf("terminal: %s/%s: %w", runtime.GOOS, runtime.GOARCH, errors.ErrUnsupported)
 			return
 		}
 		var path string

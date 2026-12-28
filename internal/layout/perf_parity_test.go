@@ -82,3 +82,66 @@ func TestStyleEqualPointerIdentityAndGridSlices(t *testing.T) {
 		t.Fatal("differing GridTemplateColumns compared equal")
 	}
 }
+
+func TestAnswerInPackUnpackRoundTrip(t *testing.T) {
+	inputs := []layoutInput{
+		{},
+		{
+			knownDimensions:               Size[Opt]{Some(120.5), None},
+			parentSize:                    Size[Opt]{Some(800), Some(600)},
+			availableSpace:                Size[AvailableSpace]{Definite(400), MaxContentSpace},
+			verticalMarginsAreCollapsible: Line[bool]{Start: true, End: false},
+			knownDimensionsAreDefinite:    Size[bool]{Width: true, Height: false},
+			runMode:                       computeSize,
+			sizingMode:                    inherentSize,
+			axis:                          requestHorizontal,
+			ignoreSizeConstraints:         true,
+		},
+		{
+			knownDimensions: Size[Opt]{None, Some(44)},
+			availableSpace: Size[AvailableSpace]{
+				Width:  AvailableSpace{Value: 300, Kind: SpaceDefinite, Fit: true, Max: Some(500)},
+				Height: MinContentSpace,
+			},
+			verticalMarginsAreCollapsible: Line[bool]{Start: false, End: true},
+			knownDimensionsAreDefinite:    Size[bool]{Width: false, Height: true},
+			runMode:                       performLayout,
+			sizingMode:                    contentSize,
+			axis:                          requestBoth,
+		},
+	}
+	for i, in := range inputs {
+		got := packAnswerIn(&in).unpack()
+		if got != in {
+			t.Errorf("case %d: unpack(pack(%+v)) = %+v", i, in, got)
+		}
+	}
+}
+
+func TestTrackIntervalsInlineAndSpill(t *testing.T) {
+	var ti trackIntervals
+	if !ti.isEmpty() {
+		t.Fatal("new trackIntervals should be empty")
+	}
+	ti.paint(0, 2, cellAutoPlaced)
+	ti.paint(2, 4, cellAutoPlaced) // merges into [0,4)
+	if len(ti.slice()) != 1 || ti.slice()[0] != (occupiedInterval{0, 4, cellAutoPlaced}) {
+		t.Fatalf("after merge: %+v", ti.slice())
+	}
+	ti.paint(6, 8, cellAutoPlaced)
+	ti.paint(10, 12, cellAutoPlaced)
+	if len(ti.slice()) != 3 {
+		t.Fatalf("after spill: len=%d, want 3", len(ti.slice()))
+	}
+	if ext, ok := ti.collisionExtent(5, 11); !ok || ext != 11 {
+		t.Fatalf("collisionExtent(5,11) = (%d,%v), want (11,true)", ext, ok)
+	}
+	ti.paint(3, 11, cellAutoPlaced) // overlaps all 3 -> collapses back into 1 inline interval [0,12)
+	if len(ti.slice()) != 1 || ti.slice()[0] != (occupiedInterval{0, 12, cellAutoPlaced}) {
+		t.Fatalf("after overlap merge: %+v", ti.slice())
+	}
+	ti.reset()
+	if !ti.isEmpty() {
+		t.Fatal("reset trackIntervals should be empty")
+	}
+}

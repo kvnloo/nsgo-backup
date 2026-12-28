@@ -1109,7 +1109,7 @@ func (s *surface) startEngine(app engine.App, size driver.Size, g driver.Geometr
 		}
 	}
 	eopts := engine.Options{Updater: updateConfig.State(false), Size: size, Geometry: g, Environment: initialEnv, Appearance: opts.Appearance,
-		Host: host, Secrets: keystore{s}, ReadAsset: s.readAsset, ReadAssetProgress: s.readAssetProgress}
+		Host: host, Secrets: keystore{s}, ReadAsset: s.readAsset, ReadAssetProgress: s.readAssetProgress, OpenAsset: s.openAsset}
 	eopts.SetDirs(engine.AppDirs(""))
 	if test != nil {
 		eopts.UseTest(test.options, &test.pin)
@@ -1423,6 +1423,10 @@ func (s *surface) Prepare(t *driver.AttributedText) driver.PreparedText {
 
 func (s *surface) prepare(owner uint32, t *driver.AttributedText) preparedText {
 	p := preparedText{s: s, owner: owner, text: *t}
+	if t.Style.LineBreak != 0 && s.protocolFeatures.Load()&featLineBreak == 0 {
+		p.text.Style.LineBreak = 0
+		t = &p.text
+	}
 	// StaticLayout ellipsizes a head or a middle on one line only.
 	p.cut = (t.Ellipsize == driver.EllipsizeHead || t.Ellipsize == driver.EllipsizeMiddle) && t.MaxLines > 1
 	for _, a := range t.Attachments {
@@ -2354,6 +2358,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 			w.u32(v.id)
 			feats := s.protocolFeatures.Load()
 			w.audioMicros = feats&featAudioMicros != 0
+			w.popupAnchor = feats&featPopupAnchor != 0
 			encodeBatchWithCanvasTextLanguage(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.canvasTextLanguageCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
 		})
 		if err != nil {
@@ -3109,6 +3114,10 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 			w.u32(it.Count)
 			w.points(it.Point.X)
 			w.points(it.Point.Y)
+			if w.popupAnchor {
+				w.points(it.Frame.Size.Width)
+				w.points(it.Frame.Size.Height)
+			}
 			writeMenuEntries(w, it.Menu())
 		case driver.ItemScrollBy:
 			w.points(it.Point.X)

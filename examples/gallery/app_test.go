@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 
 	"github.com/nsgo-dev/nsgo/base/richeditor"
+	"github.com/nsgo-dev/nsgo/base/terminal"
 	"github.com/nsgo-dev/nsgo/ui"
 	uirich "github.com/nsgo-dev/nsgo/ui/richeditor"
 )
@@ -775,9 +777,10 @@ func TestComposerPlaygroundSetsItsVariant(t *testing.T) {
 	if got := height(); got != 40 || got >= stacked {
 		t.Fatalf("the composer is %v high in one row and %v stacked", got, stacked)
 	}
-	app.Type("id:ui-composer-input", "Hello\nthere")
-	if got := height(); got != 60 {
-		t.Fatalf("two lines are %v high in one row, want 60", got)
+	// Wrapped, as Return sends on a target.
+	app.Type("id:ui-composer-input", strings.Repeat("Hello there ", 40))
+	if got := height(); got != 120 {
+		t.Fatalf("a long draft is %v high in one row, want MaxLines, 120", got)
 	}
 	app.Press("role:button Send")
 	app.Press("role:button Stop")
@@ -1874,10 +1877,19 @@ func TestTerminal(t *testing.T) {
 	}
 }
 
+// needsTerminal skips t where no build of the terminal's library runs, as on the x86_64 Android emulator, whose page says so in its place.
+func needsTerminal(t *testing.T) {
+	t.Helper()
+	if err := terminal.Load(); errors.Is(err, errors.ErrUnsupported) {
+		t.Skip(err)
+	}
+}
+
 // TestTerminalPhone runs the demo session on a phone, which runs no local
 // programs: typed through the key bar and the keyboard, its title reaches
 // the panel; a long press opens the context menu.
 func TestTerminalPhone(t *testing.T) {
+	needsTerminal(t)
 	var keyboard atomic.Int32
 	app := startPhone(t, func(cx *core.Scope) {
 		cx.Effect(func() { keyboard.Store(int32(cx.Env().KeyboardHeight())) })
@@ -1906,6 +1918,7 @@ func TestTerminalPhone(t *testing.T) {
 // TestTerminalPhoneSelect long-presses a word of a full-screen program's
 // rows: it is selected, which the context menu's Copy follows.
 func TestTerminalPhoneSelect(t *testing.T) {
+	needsTerminal(t)
 	app := startPhone(t)
 	openPhone(app, "Terminal")
 	app.Find("id:terminal")

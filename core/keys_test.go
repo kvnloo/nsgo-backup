@@ -272,7 +272,7 @@ func TestAllSurfaceBindingsFollowTheirHomeVisibility(t *testing.T) {
 	}
 }
 
-// On macOS one menu bar shows the menu a surface sent last, the app's own surface's while a window sets none, so a YieldsToMenu binding in any window leaves its key to an enabled item of that menu, and takes it back as the item is disabled. On Windows and Linux each window shows its own menu bar, and the app surface's menu takes no window's key (#446).
+// On macOS one menu bar shows the menu a surface sent last, the app's own surface's while a window sets none, so a YieldsToMenu binding in any window leaves its key to an enabled item of that menu, and takes it back as the item is disabled. On Windows and Linux each window shows its own menu bar, and a shortcut its menu lacks goes to the app surface's menu, so the binding follows that one alike.
 func TestYieldingBindingsFollowTheMenuBarShown(t *testing.T) {
 	for _, os := range []OS{OSMacOS, OSWindows, OSLinux} {
 		var enabled *Signal[bool]
@@ -294,12 +294,6 @@ func TestYieldingBindingsFollowTheMenuBarShown(t *testing.T) {
 		enabled.Set(true)
 		w.commit()
 		items := w.take(1, driver.ItemKeymap)
-		if os != OSMacOS {
-			if len(items) > 0 && len(items[len(items)-1].Keys()) != 1 {
-				t.Fatalf("%s: with the app's menu item enabled, the main window was sent %+v, want mod+r kept", os, items)
-			}
-			continue
-		}
 		if len(items) == 0 || len(items[len(items)-1].Keys()) != 0 {
 			t.Fatalf("%s: with the app's menu item enabled, the main window was sent %+v, want mod+r left to the menu", os, items)
 		}

@@ -81,6 +81,12 @@ const (
 	featAudioMicros uint64 = 1 << 31
 	// featTextLoupe marks a runtime that reads ITEM_TEXT_LOUPE in mount batches (NsgoView.magnify).
 	featTextLoupe uint64 = 1 << 32
+	// featCompositionDetail marks a runtime that sends a composition's selection and clauses in EVENT_COMPOSITION_CHANGE's data (ComposingSpans, readComposition); without it only the text comes.
+	featCompositionDetail uint64 = 1 << 35
+	// featPopupAnchor marks a runtime that reads the size of the frame a menu opens from after ITEM_POPUP_MENU's point (NsgoView.popupMenu); without it the menu drops from the point alone.
+	featPopupAnchor uint64 = 1 << 33
+	// featLineBreak marks a runtime that reads where a text's lines break at the end of textPrepare (TextCache.prepare); without it they break where Android breaks them.
+	featLineBreak uint64 = 1 << 34
 
 	supportedProtocolFeatures uint64 = featExtendedMessages |
 		featBulkTransfer |
@@ -114,7 +120,10 @@ const (
 		featGPUBindGroupSubresource |
 		featSystemProxy |
 		featAudioMicros |
-		featTextLoupe
+		featTextLoupe |
+		featCompositionDetail |
+		featPopupAnchor |
+		featLineBreak
 )
 
 // errIncompatibleProtocol wraps protocol version negotiation failures so callers
@@ -242,7 +251,7 @@ func negotiateHandshake(localVersion, localMinVersion uint32, localFeatures uint
 	features := localFeatures & req.Features
 	if negotiated < 2 {
 		// Legacy v1 protocol does not negotiate v2 extensions.
-		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe
+		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe | featCompositionDetail | featPopupAnchor | featLineBreak
 	}
 	reply.Status = handshakeAccepted
 	reply.NegotiatedVersion = negotiated

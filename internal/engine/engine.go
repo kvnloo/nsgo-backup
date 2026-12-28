@@ -314,6 +314,8 @@ type Options struct {
 	ReadAsset func(context.Context, string) ([]byte, error)
 	// ReadAssetProgress supplies core's progress-reporting bundled file reader.
 	ReadAssetProgress func(context.Context, string, func(loaded, total int64)) ([]byte, error)
+	// OpenAsset supplies core's ranged bundled file reader; nil reads whole files.
+	OpenAsset func(context.Context, string) (driver.AssetFile, error)
 	// DataDir, CacheDir and LogsDir are the app's directories, made when the engine starts; "" where the target has none.
 	DataDir, CacheDir, LogsDir string
 	// ConfigDir is the app's configuration directory, made when the engine starts: AppConfigDir on Linux, DataDir elsewhere.
@@ -965,6 +967,7 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 		Secrets:           opts.Secrets,
 		ReadAsset:         opts.ReadAsset,
 		ReadAssetProgress: opts.ReadAssetProgress,
+		OpenAsset:         opts.OpenAsset,
 		DataDir:           opts.DataDir,
 		CacheDir:          opts.CacheDir,
 		LogsDir:           opts.LogsDir,

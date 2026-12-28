@@ -78,7 +78,8 @@ func Storage(entries map[string]string) Option {
 // function receives the validated slash-separated resource path and a progress
 // callback (nil when the caller did not pass OnProgress), and may call progress
 // incrementally before returning the asset's bytes or an error (fs.ErrNotExist
-// becomes core.ErrAssetNotFound).
+// becomes core.ErrAssetNotFound). core.Scope.OpenAsset serves its bytes from
+// memory.
 func AssetReader(read func(ctx context.Context, path string, progress func(loaded, total int64)) ([]byte, error)) Option {
 	return func(a *App) { a.readAsset = read }
 }
@@ -711,13 +712,13 @@ type App struct {
 	// granted are the permissions GrantPermission turned on, which on a target the test answers from then on (target.syncAnswers); notificationPress is how PressNotification and ChooseNotificationAction reach the app there, set once the test showed a notification in the platform's place.
 	granted           map[core.Permission]bool
 	notificationPress func(driver.Event)
-	// menus are the application menus the surfaces set, by tree, nil under a target; menuBar is the surface that sent one last, menuTree the one Menu came from (shownMenu), dockTree the one that set DockMenu and popupTree the one that shows PopupMenu, where choosing their items goes.
+	// menus are the application menus the surfaces set, by tree, nil under a target; menuOrder the surfaces that sent one, the last sent last, menuTree the one Menu came from (shownMenu), dockTree the one that set DockMenu and popupTree the one that shows PopupMenu, where choosing their items goes.
 	menus map[*core.Tree][]driver.MenuEntry
 	// Menu entries keep the handler IDs used by steps and automation.
 	menu      []driver.MenuEntry
 	dockMenu  []driver.MenuEntry
 	popupMenu []driver.MenuEntry
-	menuBar   *core.Tree
+	menuOrder []*core.Tree
 	menuTree  *core.Tree
 	dockTree  *core.Tree
 	popupTree *core.Tree
@@ -1104,12 +1105,14 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	}
 	readAsset := assetReader()
 	readAssetProgress := assetReaderProgress()
+	openAsset := assetOpener()
 	if a.readAsset != nil {
 		custom := a.readAsset
 		readAsset = func(ctx context.Context, path string) ([]byte, error) {
 			return custom(ctx, path, nil)
 		}
 		readAssetProgress = custom
+		openAsset = nil // core opens what custom reads
 	}
 	a.dataDir = data
 	a.root = core.NewRoot(core.RootOptions{
@@ -1133,6 +1136,7 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 		Storage:           a.store,
 		ReadAsset:         readAsset,
 		ReadAssetProgress: readAssetProgress,
+		OpenAsset:         openAsset,
 		DataDir:           data, CacheDir: cache, LogsDir: logs, ConfigDir: config,
 		UserDir:        userDirFn,
 		Secrets:        a.Secrets,

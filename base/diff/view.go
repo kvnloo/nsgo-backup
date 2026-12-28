@@ -16,7 +16,6 @@ import (
 	"maps"
 	"math"
 	"path"
-	"reflect"
 	"runtime"
 	"slices"
 	"sort"
@@ -366,6 +365,8 @@ func (s *segment) chunked(fitContent bool) bool {
 type dv struct {
 	// looks are the parts' styles, Styles or what StylesFunc returns.
 	looks        *core.Memo[*Styles]
+	wordAdded    *core.Memo[*core.Style]
+	wordDeleted  *core.Memo[*core.Style]
 	p            DiffView
 	cx           *core.Scope
 	m            *model
@@ -410,6 +411,7 @@ type dv struct {
 	geoPending      bool
 	geoBumpCount    int
 	layoutRowsCount int
+	spanBuildCount  int
 	wrapCols        int
 	// oldRow and newRow are the row showing each line, -1 for none;
 	// hunkRow is the first row showing each change, -1 when hidden.
@@ -455,7 +457,11 @@ func (p DiffView) Render(cx *core.Scope) core.Node {
 	if p.Ref != nil {
 		vs = p.Ref.Scroll()
 	}
-	v := &dv{p: p, cx: cx, looks: stylesMemo(cx, p.Styles, p.StylesFunc), rev: core.NewSignal(cx, 0), hlRev: core.NewSignal(cx, 0),
+	looks := stylesMemo(cx, p.Styles, p.StylesFunc)
+	v := &dv{p: p, cx: cx, looks: looks,
+		wordAdded:   wordTextStyleMemo(cx, looks, func(s *Styles) *core.Style { return &s.WordAdded }),
+		wordDeleted: wordTextStyleMemo(cx, looks, func(s *Styles) *core.Style { return &s.WordDeleted }),
+		rev:         core.NewSignal(cx, 0), hlRev: core.NewSignal(cx, 0),
 		scrollY: core.NewSignal(cx, core.Points(0)), viewport: core.NewSignal(cx, core.Size{}), vs: vs,
 		expand: map[int][2]int{}, collapsed: map[string]bool{}, m: &model{},
 		geo: core.NewSignal(cx, 0), selRev: core.NewSignal(cx, 0), hovered: core.NewSignal(cx, LineRange{Start: -1, End: -1}),
@@ -2685,8 +2691,10 @@ func (v *dv) number(side Side, at int) int {
 // state, tabs as four spaces, with the app's decorations layered over them.
 func (v *dv) spans(r row, isOld bool, line, from, to int) []core.Span {
 	v.hlRev.Get()
+	v.spanBuildCount++
 	palette := syntax.Palette(v.cx)
-	text, toks, word := v.lineText(isOld, line), []syntax.Tok(nil), v.styles().WordDeleted
+	text := strings.TrimSuffix(v.lineText(isOld, line), "\n")
+	var toks []syntax.Tok
 	if isOld {
 		if !v.noHighlight && line < len(v.hlOld) {
 			toks = v.hlOld[line]
@@ -2695,15 +2703,20 @@ func (v *dv) spans(r row, isOld bool, line, from, to int) []core.Span {
 		if !v.noHighlight && line < len(v.hlNew) {
 			toks = v.hlNew[line]
 		}
-		word = v.styles().WordAdded
 	}
-	// The word's box draws these (wordBoxes).
-	word.Background, word.Gradients, word.CornerRadius = 0, nil, 0
-	text = strings.TrimSuffix(text, "\n")
+	marks := v.marks(r, isOld)
+	var word core.Style
+	if len(marks) > 0 {
+		if isOld {
+			word = *v.wordDeleted.Get()
+		} else {
+			word = *v.wordAdded.Get()
+		}
+	}
 	if pieces := v.lineDecorations(isOld, line); len(pieces) > 0 {
-		return buildDecoratedSpans(text, toks, v.marks(r, isOld), pieces, v.decorations, palette, word, from, to)
+		return buildDecoratedSpans(text, toks, marks, pieces, v.decorations, palette, word, from, to)
 	}
-	return buildSpans(text, toks, v.marks(r, isOld), palette, word, from, to)
+	return buildSpans(text, toks, marks, palette, word, from, to)
 }
 
 // buildSpans merges sorted non-overlapping syntax tokens and inline diff
@@ -2751,9 +2764,10 @@ func buildSpans(text string, toks []syntax.Tok, marks [][2]int, palette *[syntax
 	}
 
 	out := make([]core.Span, count)
-	wordZero := word.IsZero()
-	var merged [syntax.Kinds]core.Style
-	var mergedOK [syntax.Kinds]bool
+	if !word.IsZero() {
+		fillSpansWithWord(out, text, toks, marks, palette, word, from, to, ti0, mi0)
+		return out
+	}
 
 	ti, mi = ti0, mi0
 	idx := 0
@@ -2780,17 +2794,7 @@ func buildSpans(text string, toks []syntax.Tok, marks [][2]int, palette *[syntax
 
 		sp := &out[idx]
 		sp.Content = expandTabs(text[pos:next])
-		if inMark && !wordZero {
-			kind := syntax.Plain
-			if inTok {
-				kind = toks[ti].Kind
-			}
-			if !mergedOK[kind] {
-				merged[kind] = palette[kind].Merge(word)
-				mergedOK[kind] = true
-			}
-			sp.Style = merged[kind]
-		} else if inTok {
+		if inTok {
 			// syntax.Light and syntax.Dark only populate Color, FontStyle and
 			// FontWeight; writing those fields avoids copying all of core.Style.
 			p := &palette[toks[ti].Kind]
@@ -2802,6 +2806,60 @@ func buildSpans(text string, toks []syntax.Tok, marks [][2]int, palette *[syntax
 		pos = next
 	}
 	return out
+}
+
+// fillSpansWithWord populates out when word carries text styling, isolating
+// the [syntax.Kinds]core.Style scratch array off buildSpans's common zero-word path.
+//
+//go:noinline
+func fillSpansWithWord(out []core.Span, text string, toks []syntax.Tok, marks [][2]int, palette *[syntax.Kinds]core.Style, word core.Style, from, to, ti0, mi0 int) {
+	var merged [syntax.Kinds]core.Style
+	var mergedOK [syntax.Kinds]bool
+
+	ti, mi := ti0, mi0
+	idx := 0
+	for pos := from; pos < to; {
+		for ti < len(toks) && toks[ti].End <= pos {
+			ti++
+		}
+		for mi < len(marks) && marks[mi][1] <= pos {
+			mi++
+		}
+		inTok := ti < len(toks) && toks[ti].Start <= pos
+		inMark := mi < len(marks) && marks[mi][0] <= pos
+		next := to
+		if inTok {
+			next = min(next, toks[ti].End)
+		} else if ti < len(toks) {
+			next = min(next, toks[ti].Start)
+		}
+		if inMark {
+			next = min(next, marks[mi][1])
+		} else if mi < len(marks) {
+			next = min(next, marks[mi][0])
+		}
+
+		sp := &out[idx]
+		sp.Content = expandTabs(text[pos:next])
+		if inMark {
+			kind := syntax.Plain
+			if inTok {
+				kind = toks[ti].Kind
+			}
+			if !mergedOK[kind] {
+				merged[kind] = palette[kind].Merge(word)
+				mergedOK[kind] = true
+			}
+			sp.Style = merged[kind]
+		} else if inTok {
+			p := &palette[toks[ti].Kind]
+			sp.Style.Color = p.Color
+			sp.Style.FontStyle = p.FontStyle
+			sp.Style.FontWeight = p.FontWeight
+		}
+		idx++
+		pos = next
+	}
 }
 
 func expandTabs(s string) string {
@@ -3223,29 +3281,6 @@ func (r *Ref) ScrollToFile(path string) {
 			}
 		}
 	}
-}
-
-// decorationsEqual reports whether a and b describe the same decorations,
-// treating nil and empty slices as equal with zero allocations.
-func decorationsEqual(a, b []Decoration) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	if len(a) == 0 {
-		return true
-	}
-	return reflect.DeepEqual(a, b)
-}
-
-// stylesMemo holds the parts' styles: styles, or what fn returns as it
-// changes. Reading it is tracked, so a part's style follows.
-func stylesMemo(cx *core.Scope, styles Styles, fn func() Styles) *core.Memo[*Styles] {
-	return core.NewMemoFunc(cx, func() *Styles {
-		if fn == nil {
-			return &styles
-		}
-		return new(fn())
-	}, nil)
 }
 
 // styles are the parts' styles, read where a part is styled.

@@ -34,7 +34,7 @@ type LineLayout interface {
 
 // ApproxTextEngine measures text without a platform: every character is
 // 0.6 of the font size wide, lines are 1.2 of it tall, and lines wrap at
-// spaces. Its font's ascent is the line, its descent 0 and its x height
+// spaces unless the style's LineBreak says otherwise. Its font's ascent is the line, its descent 0 and its x height
 // half the font size. Headless tests use it.
 type ApproxTextEngine struct{}
 
@@ -411,7 +411,72 @@ func (a approxText) wordWidth(word string, at int) Points {
 	return w
 }
 
+// brokenLines appends the lines of a text whose style says where they break (driver.LineBreak), which maxWidth wraps.
+func (a approxText) brokenLines(out []approxLine, maxWidth Points) []approxLine {
+	cw, indent := a.charWidth(), a.indent()
+	font, baseAscent, baseDescent := a.fontMetrics()
+	lead := func(first bool) Points {
+		if first {
+			return indent
+		}
+		return 0
+	}
+	// walk calls f with the width and attachment, or -1, of each character of a line, its spaces collapsed into one as buildApproxCarets collapses them.
+	walk := func(start, end int, f func(w Points, att int) bool) {
+		space := false
+		for i, r := range a.t.Text[start:end] {
+			w, k := cw, -1
+			switch {
+			case r == '\u2060', r == ' ' && space:
+				w = 0
+			case r == driver.AttachmentRune:
+				if k = a.attachmentAt(start + i); k >= 0 {
+					w = a.t.Attachments[k].Size.Width
+				}
+			}
+			space = r == ' '
+			if !f(w, k) {
+				return
+			}
+		}
+	}
+	lines := driver.WrapLines(a.t.Style.LineBreak, a.t.Text, func(start, end int, first bool) bool {
+		if maxWidth.IsAuto() || cw <= 0 {
+			return true
+		}
+		x := lead(first)
+		walk(start, end, func(w Points, _ int) bool {
+			x += w
+			return x <= maxWidth+0.01
+		})
+		return x <= maxWidth+0.01
+	})
+	for _, l := range lines {
+		line := approxLine{text: a.t.Text[l.Start:l.Content], start: l.Start, end: l.Content, indent: lead(l.First), ascent: baseAscent}
+		line.width = line.indent
+		below := baseDescent
+		walk(l.Start, l.Content, func(w Points, k int) bool {
+			if k >= 0 {
+				line.atts = append(line.atts, approxAtt{index: k, x: line.width})
+				above, b := a.t.Attachments[k].Extent(font)
+				line.ascent, below = max(line.ascent, above), max(below, b)
+			}
+			line.width += w
+			return true
+		})
+		line.height = line.ascent + below
+		out = append(out, line)
+		if n := a.t.MaxLines; n > 0 && len(out) == n {
+			break
+		}
+	}
+	return out
+}
+
 func (a approxText) appendLines(out []approxLine, maxWidth Points) []approxLine {
+	if a.t.Style.LineBreak != 0 {
+		return a.brokenLines(out, maxWidth)
+	}
 	cw := a.charWidth()
 	font, baseAscent, baseDescent := a.fontMetrics()
 	noAtts := len(a.t.Attachments) == 0
@@ -593,6 +658,9 @@ func (a *approxText) singleLine(maxWidth Points) (approxLine, bool) {
 }
 
 func (a *approxText) measureLines(maxWidth Points) Size {
+	if a.t.Style.LineBreak != 0 {
+		return a.size(a.brokenLines(nil, maxWidth))
+	}
 	var total Size
 	cw := a.charWidth()
 	font, baseAscent, baseDescent := a.fontMetrics()

@@ -146,6 +146,8 @@ type RootOptions struct {
 	ReadAsset func(context.Context, string) ([]byte, error)
 	// ReadAssetProgress reads a slash-separated resource path on a worker goroutine while reporting byte progress (total 0 when unknown); when nil, ReadAssetWith falls back to ReadAsset and reports completion once.
 	ReadAssetProgress func(context.Context, string, func(loaded, total int64)) ([]byte, error)
+	// OpenAsset opens a slash-separated resource path for ranged reads, on the caller's goroutine; when nil, Scope.OpenAsset reads the whole file with ReadAsset.
+	OpenAsset func(context.Context, string) (driver.AssetFile, error)
 	// Updater is the initial state of package updater, supplied by the platform.
 	Updater UpdaterState
 	// UpdaterMirrors are nsgo.yaml's updates.mirrors (UpdaterMirrors).
@@ -195,7 +197,7 @@ func NewRoot(opts RootOptions) *Scope {
 		opts.Clock = SystemClock{}
 	}
 	rt := &runtime{graphOwner: newGraphOwner(opts.CheckCommits), post: opts.Post, clock: opts.Clock, report: opts.Report, checkCommits: opts.CheckCommits,
-		store: opts.Storage, secrets: opts.Secrets, readAsset: opts.ReadAsset, readAssetProgress: opts.ReadAssetProgress, gameServices: opts.GameServices, attest: opts.Attest, cloud: opts.Cloud, dataDir: opts.DataDir, cacheDir: opts.CacheDir, logsDir: opts.LogsDir, configDir: opts.ConfigDir, userDir: opts.UserDir,
+		store: opts.Storage, secrets: opts.Secrets, readAsset: opts.ReadAsset, readAssetProgress: opts.ReadAssetProgress, openAsset: opts.OpenAsset, gameServices: opts.GameServices, attest: opts.Attest, cloud: opts.Cloud, dataDir: opts.DataDir, cacheDir: opts.CacheDir, logsDir: opts.LogsDir, configDir: opts.ConfigDir, userDir: opts.UserDir,
 		requestFrame: opts.RequestFrame, requestSurfaceFrame: opts.RequestSurfaceFrame, setFrameRate: opts.SetFrameRate, windows: opts.Windows, platformMain: opts.PlatformMain, takesHotKeys: opts.HotKeys, tray: opts.Tray, networkWatcher: opts.NetworkWatcher, envProbe: opts.EnvProbe,
 		maxCompRuns: opts.MaxComputationRuns, maxFlushRuns: opts.MaxFlushRuns}
 	rt.root = &Scope{rt: rt}
@@ -385,6 +387,7 @@ type runtime struct {
 	secrets             driver.SecretStore
 	readAsset           func(context.Context, string) ([]byte, error)
 	readAssetProgress   func(context.Context, string, func(loaded, total int64)) ([]byte, error)
+	openAsset           func(context.Context, string) (driver.AssetFile, error)
 	gameServices        driver.GameServices
 	attest              driver.Attester
 	cloud               CloudStore

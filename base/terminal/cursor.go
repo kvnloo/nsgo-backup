@@ -129,6 +129,7 @@ func (v *view) paintCursorAndComposition(
 	focused bool,
 	composing string,
 	clauses []core.CompositionClause,
+	at core.TextRange,
 	drawCursor, drawIME bool,
 ) (caret core.Bounds, cursorNext time.Duration) {
 	cw, ch := v.cellW, v.cellH
@@ -186,11 +187,19 @@ func (v *view) paintCursorAndComposition(
 		font := fonts[0][0]
 		w := d.MeasureText(composing, font)
 		d.SetFillColor(bg).FillRect(x, y, w, ch)
+		from := x + d.MeasureText(composing[:utf16Byte(composing, at.Start)], font)
+		to := x + d.MeasureText(composing[:utf16Byte(composing, at.End)], font)
+		if to > from {
+			d.SetFillColor(v.selectionColor(th, colors)).FillRect(from, y, to-from, ch)
+		}
 		if len(clauses) == 0 {
 			d.SetFillColor(cursorColor).FillText(composing, x, y+base, font)
 			d.FillRect(x, y+ch-1, w, 1)
 		} else {
 			drawClauses(d, composing, clauses, x, y, ch, base, font, cursorColor)
+		}
+		if to <= from {
+			d.SetFillColor(cursorColor).FillRect(from, y, max(1, cw/8), ch)
 		}
 	}
 	return caret, cursorNext

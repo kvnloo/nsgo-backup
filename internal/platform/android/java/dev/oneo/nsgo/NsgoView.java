@@ -4964,6 +4964,56 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** Node ID of the touch responder currently blocking native scroll views and enclosing pans (ITEM_BLOCK_NATIVE). */
     private int blockNativeId;
 
+    /** Keeps the scroll views and pans around n, the touch responder, from taking the touch, or lets the pans again with null. */
+    private void blockNative(Node n) {
+        blockNativeId = n != null ? n.id : 0;
+        if (n == null) return;
+        gestures.blockBy(n.id);
+        blockAround(n);
+    }
+
+    private void blockAround(Node n) {
+        if (n.view.getParent() != null) {
+            blockingNative = true;
+            n.view.getParent().requestDisallowInterceptTouchEvent(true);
+            blockingNative = false;
+        }
+    }
+
+    /** How far a finger moves, in points, before it holds nothing (driver.HoldSlop). */
+    private static final float HOLD_SLOP = 8;
+    /** The holds the finger down waits for, of each view around it that asks for one, and where it went down. */
+    private final List<Runnable> holds = new ArrayList<>();
+    private float holdX, holdY;
+
+    /**
+     * Waits for the finger to rest on n, a touch responder with a delay of its own (driver.ViewProps.HoldDelay),
+     * then keeps the scroll views and pans around it from the touch. It is no press, so what the finger is on in
+     * n keeps its own, and a responder that has the touch by then is left alone.
+     */
+    private void hold(Node n) {
+        if (!n.touchResponder || n.disabled || n.delayLongPress <= 0) return;
+        Runnable hold = () -> {
+            if (touching && blockNativeId == 0) blockAround(n);
+        };
+        holds.add(hold);
+        postDelayed(hold, n.delayLongPress);
+    }
+
+    private void cancelHolds() {
+        for (Runnable hold : holds) removeCallbacks(hold);
+        holds.clear();
+    }
+
+    /**
+     * Reports a long press of n. One that may claim the touch as it moves on, as a text's sweep does, has it
+     * from here: its claim comes from the engine after the move, by when a scroll view may have taken that move.
+     */
+    private void longPressed(Node n, int index) {
+        if (n.touchResponder && (n.touching || n == scrollPressTarget)) blockNative(n);
+        pressed(n, Protocol.EVENT_LONG_PRESS, index);
+    }
+
     /**
      * Reports the fingers of e as EventTouch while a node listens: each as
      * "id x y changed" in points in this view, joined by ";", with the
@@ -4975,7 +5025,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 || Math.hypot(e.getX() - viewDragX, e.getY() - viewDragY) > ViewConfiguration.get(getContext()).getScaledTouchSlop())) {
             cancelViewDragLift();
         }
+        if (action != MotionEvent.ACTION_MOVE || Math.hypot(e.getX() - holdX, e.getY() - holdY) > HOLD_SLOP * density) {
+            cancelHolds();
+        }
         if (action == MotionEvent.ACTION_DOWN) {
+            holdX = e.getX();
+            holdY = e.getY();
             touching = listensTouches();
             touchViews.clear();
         }
@@ -5028,9 +5083,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             for (int i = 0; i < e.getPointerCount(); i++) {
                 if (changed >= 0 && changed != i) continue;
                 Node n = touchHit(this, e.getX(i), e.getY(i));
+                boolean braked = false;
                 targets.append("\nt ").append(e.getPointerId(i)).append(' ').append(n == null ? 0 : n.id);
                 for (; n != null; n = n.up) {
                     if (n.has(Protocol.EVENT_TOUCH)) touchViews.add(n);
+                    if (action == MotionEvent.ACTION_DOWN && e.getToolType(i) != MotionEvent.TOOL_TYPE_STYLUS
+                            && e.getToolType(i) != MotionEvent.TOOL_TYPE_ERASER && e.getToolType(i) != MotionEvent.TOOL_TYPE_MOUSE) {
+                        hold(n);
+                        braked |= n.scroller != null && Scrolling.moving(n.scroller);
+                    }
                     if (action == MotionEvent.ACTION_DOWN && pendingViewDrag == null && n.has(Protocol.EVENT_VIEW_DRAG)) {
                         pendingViewDrag = n;
                         viewDragX = e.getX();
@@ -5038,6 +5099,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         postDelayed(liftViewDrag, ViewConfiguration.getLongPressTimeout());
                     }
                 }
+                // A finger that brakes a glide is the scroll view's, so it holds nothing.
+                if (braked) cancelHolds();
             }
         }
         event(Protocol.EVENT_TOUCH, 0, 0, 0, 0, "", 0, 0, 0, phase, 0, 0, 0, null, e.getEventTime(), 0, false,
@@ -5053,6 +5116,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         if (heldGlass != null) releaseGlass(true);
         if (!touching || blockingNative) return;
         cancelViewDragLift();
+        cancelHolds();
         touching = false;
         event(Protocol.EVENT_TOUCH, 0, 0, 0, 0, "", 0, 0, 0, 4, 0, 0, 0, null, android.os.SystemClock.uptimeMillis(), 0,
                 false, touchGeometry(fingers.replaceAll("(^|;)(\\S+ \\S+ \\S+) [01]", "$1$2 1"), ""), false);
@@ -6377,15 +6441,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             }
             case Protocol.ITEM_BLOCK_NATIVE:
                 // The touch responder stops the scroll views and enclosing pans around it.
-                blockNativeId = n != null ? n.id : 0;
-                if (n != null) {
-                    gestures.blockBy(n.id);
-                    if (n.view.getParent() != null) {
-                        blockingNative = true;
-                        n.view.getParent().requestDisallowInterceptTouchEvent(true);
-                        blockingNative = false;
-                    }
-                }
+                blockNative(n);
                 break;
             case Protocol.ITEM_KEYMAP: {
                 int count = in.readInt();
@@ -8958,8 +9014,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private static final class MenuEntry {
         int id;
         String label;
-        boolean disabled, checkable, checked, separator;
+        boolean disabled, checkable, checked, radio, separator;
         MenuEntry[] items;
+        /** The group of the menu it goes in, which a divider parts from the next, as fillMenu numbers them. */
+        int group;
     }
 
     private static MenuEntry[] readMenu(DataInputStream in) throws IOException {
@@ -8972,8 +9030,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             e.disabled = Protocol.flag(flags, 0);
             e.checkable = Protocol.flag(flags, 1);
             e.checked = Protocol.flag(flags, 2);
+            e.radio = Protocol.flag(flags, 3);
             e.separator = Protocol.flag(flags, 4);
             e.items = readMenu(in);
+            e.radio &= e.items.length == 0;
             out[i] = e;
         }
         return out;
@@ -8983,24 +9043,26 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private android.widget.PopupMenu popup;
     private View popupAnchor;
 
-    /** Shows ITEM_POPUP_MENU: Android's popup menu dropping from a point of the surface, in points, reporting the item chosen with EVENT_MENU and its closing with EVENT_MENU_CLOSED. The menu before it closes first. */
+    /** Shows ITEM_POPUP_MENU: Android's popup menu below a point of the surface, or below or above the frame whose bottom left corner it is, in points, reporting the item chosen with EVENT_MENU and its closing with EVENT_MENU_CLOSED. The menu before it closes first. */
     private void popupMenu(DataInputStream in) throws IOException {
         int id = in.readInt();
         float x = in.readFloat(), y = in.readFloat();
+        // FEAT_POPUP_ANCHOR: the size of the frame it opens from, 0 for the point alone.
+        int width = Math.max(px(in.readFloat()), 1), height = Math.max(px(in.readFloat()), 1);
         MenuEntry[] entries = readMenu(in);
         closePopupMenu();
         View anchor = new View(getContext());
         anchor.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         anchor.setClickable(false);
         anchor.setFocusable(false);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.LEFT);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(width, height, Gravity.TOP | Gravity.LEFT);
         anchor.setTranslationX(x * density);
-        anchor.setTranslationY(y * density - 1);
+        anchor.setTranslationY(y * density - height);
         addView(anchor, lp);
         android.content.Context themed = new android.view.ContextThemeWrapper(getContext(), dark()
                 ? android.R.style.Theme_DeviceDefault : android.R.style.Theme_DeviceDefault_Light);
         android.widget.PopupMenu menu = new android.widget.PopupMenu(themed, anchor, Gravity.NO_GRAVITY);
-        fillMenu(menu.getMenu(), entries, false, new int[] {0});
+        fillMenu(menu.getMenu(), entries, false);
         if (Build.VERSION.SDK_INT >= 28) menu.getMenu().setGroupDividerEnabled(true);
         menu.setOnMenuItemClickListener(item -> {
             if (!item.hasSubMenu() && item.getItemId() != 0) {
@@ -9035,28 +9097,45 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     }
 
     /** Adds entries to menu: a separator starts a group with a divider, an entry with entries a submenu, which Android nests only once, so a deeper one's entries join its submenu as a group. */
-    private static void fillMenu(android.view.Menu menu, MenuEntry[] entries, boolean sub, int[] group) {
+    private static void fillMenu(android.view.Menu menu, MenuEntry[] entries, boolean sub) {
+        ArrayList<MenuEntry> list = new ArrayList<>();
+        int groups = groupMenu(entries, sub, 0, list) + 1;
+        // Android draws a radio button only for the items a group has when it turns exclusive, and a divider between any two groups. So the radio items go in first, each at its place in the menu's order, and the rest join their groups after.
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i).radio) addEntry(menu, list.get(i), i);
+        }
+        for (int group = 0; group < groups; group++) menu.setGroupCheckable(group, true, true);
+        for (int i = 0; i < list.size(); i++) {
+            if (!list.get(i).radio) addEntry(menu, list.get(i), i);
+        }
+    }
+
+    /** Lists the entries of one menu with the group of each, from group on, and returns the last. */
+    private static int groupMenu(MenuEntry[] entries, boolean sub, int group, ArrayList<MenuEntry> out) {
         for (MenuEntry e : entries) {
             if (e.separator) {
-                group[0]++;
-                continue;
+                group++;
+            } else if (sub && e.items.length > 0) {
+                group = groupMenu(e.items, true, group + 1, out) + 1;
+            } else {
+                e.group = group;
+                out.add(e);
             }
-            if (e.items.length > 0) {
-                if (sub) {
-                    group[0]++;
-                    fillMenu(menu, e.items, true, group);
-                    group[0]++;
-                } else {
-                    android.view.SubMenu s = menu.addSubMenu(group[0], 0, android.view.Menu.NONE, e.label);
-                    s.getItem().setEnabled(!e.disabled);
-                    fillMenu(s, e.items, true, new int[] {0});
-                }
-                continue;
-            }
-            android.view.MenuItem item = menu.add(group[0], e.id, android.view.Menu.NONE, e.label);
-            item.setEnabled(!e.disabled && e.id != 0);
-            if (e.checkable) item.setCheckable(true).setChecked(e.checked);
         }
+        return group;
+    }
+
+    private static void addEntry(android.view.Menu menu, MenuEntry e, int order) {
+        if (e.items.length > 0) {
+            android.view.SubMenu s = menu.addSubMenu(e.group, 0, order, e.label);
+            s.getItem().setEnabled(!e.disabled);
+            fillMenu(s, e.items, true);
+            return;
+        }
+        android.view.MenuItem item = menu.add(e.group, e.id, order, e.label);
+        item.setEnabled(!e.disabled && e.id != 0);
+        // Before its group turns exclusive, when checking one would uncheck the rest.
+        if (e.checkable) item.setCheckable(true).setChecked(e.checked);
     }
 
     /** Shows an alert without waiting for it and answers with the index of the action chosen, or, when dismissed, of the cancel action or -1. */
@@ -9604,6 +9683,14 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 event(kind, n.id, count, 0, 0, text, 0, 0, index, 0, 0, 0, 0, null, 0, 0, false, "", finished);
             }
 
+            @Override public boolean composesInDetail() {
+                return engine != null && engine.hasFeature(Protocol.FEAT_COMPOSITION_DETAIL);
+            }
+
+            @Override public void composition(String text, String detail, boolean finished) {
+                event(Protocol.EVENT_COMPOSITION_CHANGE, n.id, 0, 0, 0, text, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, detail, finished);
+            }
+
             @Override public void caret(float x, float y, float w, float h) {
                 if (n.has(Protocol.EVENT_CARET_MOVE)) {
                     event(Protocol.EVENT_CARET_MOVE, n.id, 0, x, y, "", w, h, 0);
@@ -10142,7 +10229,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 return true;
             }
             lastPressID = 0;
-            pressed(n, Protocol.EVENT_LONG_PRESS, pressedIndex(v));
+            longPressed(n, pressedIndex(v));
             pressDone(n);
             return true;
         } : null);
@@ -10171,7 +10258,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                         n.longTimer = null;
                         n.longFired = true;
                         lastPressID = 0;
-                        pressed(n, Protocol.EVENT_LONG_PRESS, pressedIndex(v));
+                        longPressed(n, pressedIndex(v));
                     };
                     v.postDelayed(n.longTimer, n.delayLongPress);
                 }
@@ -12355,7 +12442,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     if (scrollPressTarget != target) return;
                     scrollPressLongFired = true;
                     lastPressID = 0;
-                    pressed(target, Protocol.EVENT_LONG_PRESS, 0);
+                    longPressed(target, 0);
                 };
                 postDelayed(scrollPressLongTimer, delay);
             }

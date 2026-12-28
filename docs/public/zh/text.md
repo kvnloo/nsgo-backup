@@ -19,6 +19,7 @@ core.Text{Content: "Hello from NSGo", Style: core.Style{
 
 - `Content` 是固定内容；`ContentFunc` 跟随 signal。
 - `MaxLines` 限制行数，`EllipsizeMode` 决定省略号的位置。
+- `Style.LineBreak` 决定在哪里换行。`core.LineBreakSpaces` 只在空白处换行，`git status --short` 这样的命令不会把 `--` 留在行尾；只有一个词本身就比一行宽时才会从词中间断开。`core.LineBreakAnywhere` 可在任意两个字符之间换行，适合哈希值和长标识符。默认按平台对文本语言的规则换行；外层视图设置了其他值时，用 `core.LineBreakAuto` 恢复默认。它作用于整段文本，因此 span 上的设置会被忽略，输入框也会忽略它。复制的内容和屏幕阅读器读到的文本不变。
 - `AdjustsFontSizeToFit` 缩小文字以放得下，最小到 `MinimumFontScale`。
 - 文本像 CSS 一样继承外层视图的 `FontSize`、`Color`、`LineHeight` 等文字字段。
 

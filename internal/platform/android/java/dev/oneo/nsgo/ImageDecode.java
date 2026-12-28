@@ -120,7 +120,7 @@ final class ImageDecode {
             out.putInt(0).putInt(0).putInt(0);
         } else {
             out.putInt(pixels.getWidth()).putInt(pixels.getHeight()).putInt(pixels.getRowBytes());
-            pixels.copyPixelsToBuffer(out);
+            PixelFrame.write(pixels, out);
         }
         return out.array();
     }

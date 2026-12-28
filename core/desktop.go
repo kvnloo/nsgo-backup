@@ -755,14 +755,14 @@ func moveMenuActions(shown, next []driver.MenuEntry, from, to map[uint32]menuAct
 	}
 }
 
-// menuSent follows the application menu the tree sent: bindings that yield to the menu (KeyOptions.YieldsToMenu) come and go with its shortcuts, in every surface on macOS, whose one menu bar shows the menu a surface sent last.
+// menuSent follows the application menu the tree sent: bindings that yield to the menu (KeyOptions.YieldsToMenu) come and go with its shortcuts, in every surface on macOS, whose one menu bar shows the menu a surface sent last, and elsewhere for the menu of the app's own surface, which the windows it opened fall back to (menuHasKey).
 func (t *Tree) menuSent() {
 	t.rt.menuOrder++
 	t.menuOrder = t.rt.menuOrder
 	t.rt.menuBar = t
 	t.keysChanged = true
 	t.changed = true
-	if t.root.Env().hostUntracked() != OSMacOS {
+	if t != t.rt.tree && t.root.Env().hostUntracked() != OSMacOS {
 		return
 	}
 	for _, o := range append([]*Tree{t.rt.tree}, t.rt.surfaces...) {
@@ -878,6 +878,11 @@ type popupMenu struct {
 
 // PopupMenu is the core's part of desktop.PopupMenu and base.MenuButton, which apps use: macOS, Windows, Linux, Android and the web show it. A confined owner shows one only as Scope.Confine allows, else closed runs at once.
 func (cx *Scope) PopupMenu(items []MenuItem, at Point, closed func()) {
+	cx.PopupMenuBelow(items, Bounds{Origin: at}, closed)
+}
+
+// PopupMenuBelow is PopupMenu from the bottom left corner of from, the frame of the button that opens it, in the points of the root view. Android opens the menu above the frame where it does not fit below.
+func (cx *Scope) PopupMenuBelow(items []MenuItem, from Bounds, closed func()) {
 	t := cx.tree()
 	if t == nil {
 		return
@@ -896,8 +901,7 @@ func (cx *Scope) PopupMenu(items []MenuItem, at Point, closed func()) {
 	t.popup = popupMenu{id: t.alertID, actions: map[uint32]menuAction{}, owner: owner, closed: closed}
 	entries := t.menuEntries(items, owner, t.popup.actions)
 	enableService(t, driver.PopupMenuEnabler.EnablePopupMenus)
-	t.commands = append(t.commands, driver.MountItem{Kind: driver.ItemPopupMenu, Payload: entries, Point: at,
-		Count: t.popup.id})
+	t.commands = append(t.commands, driver.NewPopupMenuItem(t.popup.id, from, entries))
 	t.changed = true
 }
 

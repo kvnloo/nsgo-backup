@@ -637,16 +637,24 @@ func (a *App) send(v *View, ev driver.Event) {
 	}
 }
 
-// applyAside applies a batch of a surface steps do not act on, the app's own or a window other than the main one: what it asks of the platform, such as alerts, permissions and context menus, which are answered to it, and the app's own application menu, but not its views, keyboard shortcuts, title or window commands, nor another window's menu bar, which that window's own model keeps.
+// applyAside applies a batch of a surface steps do not act on, the app's own or a window other than the main one: what it asks of the platform, such as alerts, permissions and context menus, which are answered to it, and the application menu of the app's own surface, on macOS any surface's, but not its views, keyboard shortcuts, title or window commands, nor another window's menu bar elsewhere, which that window's own model keeps.
 func (a *App) applyAside(b *driver.MountBatch) {
 	aside := *b
 	aside.LayoutAnimation = nil
 	aside.Items = slices.DeleteFunc(slices.Clone(b.Items), func(it driver.MountItem) bool {
-		return surfaceItem(it) && !(it.Kind == driver.ItemMenu && a.responseTree == a.appTree)
+		return surfaceItem(it) && !(it.Kind == driver.ItemMenu && a.ownsMenuBar())
 	})
 	root := a.rootID
 	a.apply(&aside)
 	a.rootID = root
+}
+
+// ownsMenuBar reports whether the menu in the batch being applied aside is one the main window's steps choose from: the app's own surface's, and on macOS any window's, as it has one menu bar. A target's batches name no tree, and those of the app's own surface come without their menu (target.applyOwn), so elsewhere what is left there is another window's own.
+func (a *App) ownsMenuBar() bool {
+	if a.target != nil {
+		return Target() == "macos"
+	}
+	return a.responseTree == a.appTree || a.sharesMenuBar()
 }
 
 // surfaceItem identifies requests and view changes that belong to the
@@ -675,14 +683,20 @@ func (a *App) setMenu(tree *core.Tree, menu []driver.MenuEntry) {
 		a.menus = map[*core.Tree][]driver.MenuEntry{}
 	}
 	a.menus[tree] = menu
-	a.menuBar = tree
+	a.menuOrder = append(slices.DeleteFunc(a.menuOrder, func(t *core.Tree) bool { return t == tree }), tree)
 	a.showMenu()
 }
 
-// showMenu shows, on macOS, the menu of the surface that sent one last, as its one menu bar and the core (menuHasKey) do: none once that surface restored the platform's or closed. Other desktops show the main window's menu, else the app's own surface's, and another window's model its own.
+// sharesMenuBar reports whether one menu bar serves every window, as on macOS; a target's own surfaces keep their menus.
+func (a *App) sharesMenuBar() bool {
+	return a.target == nil && a.env != nil && a.env.OS == core.OSMacOS
+}
+
+// showMenu shows, on macOS, the menu of the surface that sent one last, as its one menu bar and the core (menuHasKey) do: none once that surface restored the platform's, and the one sent before it once it closed. Other desktops show the main window's menu, else the app's own surface's, and another window's model its own.
 func (a *App) showMenu() {
-	if a.env != nil && a.env.OS == core.OSMacOS && a.menuBar != nil {
-		a.menu, a.menuTree = a.menus[a.menuBar], a.menuBar
+	if a.env != nil && a.env.OS == core.OSMacOS && len(a.menuOrder) > 0 {
+		a.menuTree = a.menuOrder[len(a.menuOrder)-1]
+		a.menu = a.menus[a.menuTree]
 	} else {
 		a.menu, a.menuTree = a.menus[a.tree], a.tree
 		if a.menu == nil && a.appTree != nil {
@@ -697,7 +711,7 @@ func (a *App) showMenu() {
 
 // shownMenu is the application menu this surface shows and the surface that set it: its own, except on macOS, whose one menu bar serves every window.
 func (a *App) shownMenu() ([]driver.MenuEntry, *core.Tree) {
-	if a.owner != nil && a.target == nil && a.env != nil && a.env.OS == core.OSMacOS {
+	if a.owner != nil && a.sharesMenuBar() {
 		return a.owner.menu, a.owner.menuTree
 	}
 	return a.menu, a.menuTree
@@ -706,6 +720,7 @@ func (a *App) shownMenu() ([]driver.MenuEntry, *core.Tree) {
 // closed forgets what a surface that closed left in the model: a context menu it showed, its menu, and for the main window its views and keyboard shortcuts, as nothing is left there for steps to reach.
 func (a *App) closed(surface *core.Tree) {
 	delete(a.menus, surface)
+	a.menuOrder = slices.DeleteFunc(a.menuOrder, func(t *core.Tree) bool { return t == surface })
 	if a.dockTree == surface && surface != nil {
 		a.dockMenu, a.DockMenu, a.dockTree = nil, nil, nil
 	}
@@ -3031,6 +3046,15 @@ func (v *View) zoomedFrame() driver.Bounds {
 		b.Size.Height *= z
 	}
 	return b
+}
+
+// showsDrawn reports whether v shows the surface point at where a transform, its own or that of a view around it, draws it. It is false without one, where zoomedFrame says as much.
+func (v *View) showsDrawn(at driver.Point) bool {
+	moved := false
+	for p := v; p != nil && !moved; p = p.Parent {
+		moved = p.pointerMatrix() != driver.Identity3D
+	}
+	return moved && outsideBy(v.localPoint(at), driver.Bounds{Size: v.Frame.Size}) == (driver.Point{})
 }
 
 func (v *View) pageMatrix() driver.Matrix3D {

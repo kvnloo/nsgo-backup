@@ -131,6 +131,7 @@ func (p *parser) parts(inPlural bool) ([]Part, error) {
 				continue
 			}
 			if !usingBuilder {
+				text.Grow(len(src) - runStart)
 				if p.pos > runStart {
 					text.WriteString(src[runStart:p.pos])
 				}
@@ -139,6 +140,9 @@ func (p *parser) parts(inPlural bool) ([]Part, error) {
 			p.quoted(&text, inPlural)
 			runStart = p.pos
 		case c == '{':
+			if parts == nil {
+				parts = make([]Part, 0, 4)
+			}
 			flush()
 			part, err := p.argument(inPlural)
 			if err != nil {
@@ -150,6 +154,9 @@ func (p *parser) parts(inPlural bool) ([]Part, error) {
 			flush()
 			return parts, nil
 		case c == '#' && inPlural:
+			if parts == nil {
+				parts = make([]Part, 0, 4)
+			}
 			flush()
 			parts = append(parts, Pound{})
 			p.pos++
@@ -301,14 +308,53 @@ func checkNumberStyle(style string) error {
 		}
 		return nil
 	}
-	for stem := range strings.FieldsSeq(skel) {
+	checkStem := func(stem string) error {
 		switch {
 		case stem == "integer", stem == "precision-integer", stem == "percent", stem == "group-off",
 			stem == "sign-auto", stem == "sign-always", stem == "sign-except-zero", stem == "sign-never":
+			return nil
 		case isFractionStem(stem):
+			return nil
 		case isSignificantStem(stem):
+			return nil
 		default:
 			return fmt.Errorf("number skeleton stem %q is not supported: use percent, integer, .00, .0#, @@@, sign-always or group-off", stem)
+		}
+	}
+	i, n := 0, len(skel)
+	for i < n {
+		c := skel[i]
+		if c >= 0x80 {
+			for stem := range strings.FieldsSeq(skel[i:]) {
+				if err := checkStem(stem); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' {
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < n {
+			b := skel[i]
+			if b >= 0x80 {
+				for stem := range strings.FieldsSeq(skel[start:]) {
+					if err := checkStem(stem); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v' {
+				break
+			}
+			i++
+		}
+		if err := checkStem(skel[start:i]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -375,7 +421,7 @@ func (p *parser) choice(name, kind string, inPlural bool) (Part, error) {
 	if err := p.expect(','); err != nil {
 		return nil, err
 	}
-	ch := Choice{Name: name, Kind: kind, Cases: make([]Case, 0, 3)}
+	ch := Choice{Name: name, Kind: kind, Cases: make([]Case, 0, 4)}
 	var seen map[string]bool
 	hasOther := false
 	for {
@@ -456,6 +502,9 @@ func checkCase(kind, key string) error {
 		return nil
 	}
 	if n, ok := strings.CutPrefix(key, "="); ok {
+		if _, ok := parseFastUint(n); ok {
+			return nil
+		}
 		if _, err := strconv.ParseFloat(n, 64); err != nil {
 			return fmt.Errorf("bad case %q", key)
 		}
@@ -521,6 +570,21 @@ const (
 	UseDate                       // {name, date} or {name, time}
 )
 
+func parseFastUint(s string) (float64, bool) {
+	if len(s) == 0 || len(s) > 9 {
+		return 0, false
+	}
+	var v int
+	for i := range len(s) {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		v = v*10 + int(c-'0')
+	}
+	return float64(v), true
+}
+
 func isPercentStyle(style string) bool {
 	if style == "percent" {
 		return true
@@ -529,8 +593,39 @@ func isPercentStyle(style string) bool {
 	if !ok {
 		return false
 	}
-	for stem := range strings.FieldsSeq(skel) {
-		if stem == "percent" {
+	i, n := 0, len(skel)
+	for i < n {
+		c := skel[i]
+		if c >= 0x80 {
+			for stem := range strings.FieldsSeq(skel[i:]) {
+				if stem == "percent" {
+					return true
+				}
+			}
+			return false
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' {
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < n {
+			b := skel[i]
+			if b >= 0x80 {
+				for stem := range strings.FieldsSeq(skel[start:]) {
+					if stem == "percent" {
+						return true
+					}
+				}
+				return false
+			}
+			if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v' {
+				break
+			}
+			i++
+		}
+		if skel[start:i] == "percent" {
 			return true
 		}
 	}
@@ -562,6 +657,7 @@ func walkArgs(parts []Part, order *[]string, uses *map[string]ArgUse) {
 			}
 			if *uses == nil {
 				*uses = make(map[string]ArgUse, 4)
+				*order = make([]string, 0, 4)
 			}
 			if _, ok := (*uses)[part.Name]; !ok {
 				*order = append(*order, part.Name)
@@ -574,6 +670,7 @@ func walkArgs(parts []Part, order *[]string, uses *map[string]ArgUse) {
 			}
 			if *uses == nil {
 				*uses = make(map[string]ArgUse, 4)
+				*order = make([]string, 0, 4)
 			}
 			if _, ok := (*uses)[part.Name]; !ok {
 				*order = append(*order, part.Name)
@@ -652,11 +749,16 @@ func walkPluralCases(parts []Part, kind string, out *[]PluralChoice) {
 	for _, part := range parts {
 		if ch, ok := part.(Choice); ok {
 			if ch.Kind == kind {
-				choice := PluralChoice{Offset: ch.Offset}
+				choice := PluralChoice{
+					Categories: make([]string, 0, len(ch.Cases)),
+					Offset:     ch.Offset,
+				}
 				for i := range ch.Cases {
 					key := ch.Cases[i].Key
 					if raw, ok := strings.CutPrefix(key, "="); ok {
-						if n, err := strconv.ParseFloat(raw, 64); err == nil {
+						if n, ok := parseFastUint(raw); ok {
+							choice.Exact = append(choice.Exact, n)
+						} else if n, err := strconv.ParseFloat(raw, 64); err == nil {
 							choice.Exact = append(choice.Exact, n)
 						}
 					} else {
