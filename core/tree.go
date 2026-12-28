@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"hash/maphash"
 	"reflect"
@@ -3447,11 +3448,15 @@ func (t *Tree) setViewParts(n *node, v *View) {
 		types := slices.Clone(v.Desktop.DropValueTypes)
 		dropValueTypes = &types
 	}
+	var loadDragFile *func(context.Context, string) error
+	if load := v.IOS.LoadDragFile; load != nil {
+		loadDragFile = &load
+	}
 	n.setProps(driver.ViewProps{Role: v.Role, Label: v.Label, Hint: v.Hint, Description: v.AccessibilityDescription,
 		LiveRegion: liveRegion(v.Role, v.LiveRegion), Orientation: v.AccessibilityOrientation, TestID: v.TestID, MultiSelectable: v.MultiSelectable, WindowDrag: v.Desktop.WindowDrag, TouchResponder: v.Responder != nil && len(v.Responder.Claims) > 0, SelectionArea: v.Selectable, PointerEvents: v.PointerEvents, HitSlop: v.HitSlop,
 		DelayLongPress: v.DelayLongPress, NoFocus: v.NoFocus, FocusScope: v.FocusScope, Ripple: v.Android.Ripple,
 		PanActivation: v.PanActivation, PanScrollHandoff: v.PanScrollHandoff, WheelActivation: v.WheelActivation, TouchPassive: v.TouchPassive, DragFilesMove: v.Desktop.DragFilesMove,
-		AcceptsValueDrop: v.Desktop.OnValueDrop != nil, DropValueActions: driver.DragActions(v.Desktop.DropValueActions), DropValueTypes: dropValueTypes})
+		AcceptsValueDrop: v.Desktop.OnValueDrop != nil, DropValueActions: driver.DragActions(v.Desktop.DropValueActions), DropValueTypes: dropValueTypes, LoadDragFile: loadDragFile})
 	if v.IOS.BackdropMaterial != 0 || v.Android.Elevation != 0 || n.nodeExtra != &zeroExtra {
 		ex := n.ownExtra()
 		ex.material, ex.elevation = v.IOS.BackdropMaterial, v.Android.Elevation

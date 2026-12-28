@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"math"
 	"reflect"
 	"slices"
@@ -137,6 +138,29 @@ func TestFileDropReachesHandlers(t *testing.T) {
 	h.tree.Dispatch(driver.Event{Kind: driver.EventFileDrop, ID: n.id, URIs: []string{"file:///tmp/a%20b.txt"}})
 	if entered != 1 || left != 1 || len(got) != 1 || got[0] != "file:///tmp/a%20b.txt" {
 		t.Fatalf("enter %d leave %d drop %v", entered, left, got)
+	}
+}
+
+// A view whose files are written only once another app asks for them carries what writes them.
+func TestLoadDragFileReachesProps(t *testing.T) {
+	var asked []string
+	h := newHost(t, Size{Width: 300, Height: 300}, func(*Scope) Node {
+		return Group{
+			View{TestID: "far", Desktop: DesktopViewProps{DragFiles: func() []string { return []string{"/cache/a.mov"} }},
+				IOS: IOSViewProps{LoadDragFile: func(_ context.Context, path string) error { asked = append(asked, path); return nil }}},
+			View{TestID: "near", Desktop: DesktopViewProps{DragFiles: func() []string { return []string{"/tmp/b.mov"} }}},
+		}
+	})
+	h.commit()
+	far, near := h.find("far").props, h.find("near").props
+	if near.LoadDragFile != nil {
+		t.Error("files on the device have something that writes them")
+	}
+	if far.LoadDragFile == nil {
+		t.Fatal("nothing writes the files")
+	}
+	if err := (*far.LoadDragFile)(t.Context(), far.DragFileList()[0]); err != nil || !slices.Equal(asked, []string{"/cache/a.mov"}) {
+		t.Fatalf("asked for %v (%v)", asked, err)
 	}
 }
 
