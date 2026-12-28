@@ -70,7 +70,7 @@ d.DrawSVGIn(badge, 12, 12, 180, 60)
 ```
 
 - `SetImageSmoothing(false)` 让像素画保持锐利。
-- `DrawAtlas` 从一张图中绘制多个精灵；`DrawVertices` 绘制带纹理的网格；`DrawTintedImage` 给图片着色。
+- `DrawAtlas` 从一张图中绘制多个精灵；`DrawVertices` 绘制带纹理的网格；`DrawTintedImage` 给图片着色。透明黑（如 `core.RGBA(0x000000, 0)` 或 `core.ParseColor("transparent")`）就是 `core.Color` 的零值，`AtlasSprite.Color` 和 `CanvasVertex.Color` 把它当作不透明白色：要什么都不画，请用 `core.RGBA(0xffffff, 0)`。
 - `SetTextRendering(core.TextRenderingGeometricPrecision)` 让移动的文字平滑移动，而不是对齐像素跳动。
 
 ## 无障碍
