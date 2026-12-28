@@ -213,6 +213,8 @@ const (
 	emSetCharFormat   uint32 = wmUser + 68
 	emSetEventMask    uint32 = wmUser + 69
 	emSetParaFormat   uint32 = wmUser + 71
+	emRequestResize   uint32 = wmUser + 65
+	emSetZoom         uint32 = wmUser + 225
 	emRedo            uint32 = wmUser + 84
 	emCanRedo         uint32 = wmUser + 85
 	emStopGroupTyping uint32 = wmUser + 88

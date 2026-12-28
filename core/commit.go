@@ -540,6 +540,9 @@ func (t *Tree) commitRound(last bool) {
 			if n.attach != nil {
 				n.layoutDirty = true
 			}
+			if n.input != nil {
+				t.markResolve(n) // it is measured for the display's pixels
+			}
 		}
 		t.relayoutAll()
 	}

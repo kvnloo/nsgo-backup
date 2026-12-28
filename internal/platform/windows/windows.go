@@ -3883,6 +3883,7 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
 		// Under per-monitor awareness Windows leaves the window its pixels: it takes the rect Windows suggests for the new DPI, unless the move is one of the window's own (setWindowPosAt), which chose its pixels already, or the window is full screen and covers its monitor. Either way the engine then lays out the client area in the new points, whether or not a WM_SIZE came before this.
 		if dpi := uint32(wParam & 0xffff); dpi != 0 {
 			w.scale = float64(dpi) / 96
+			w.rescaleEditors()
 			if g := gpus.Load(); g != nil {
 				g.resize(w)
 			}

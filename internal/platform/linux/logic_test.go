@@ -632,6 +632,30 @@ func TestMultilineEditorBounds(t *testing.T) {
 	}
 }
 
+// TestTextViewBoxLeavesTheCaretItsPixel checks that a multiline input's text wraps at the content's width: GtkTextView takes a pixel beside its margins for the caret, from the right padding or, without one, past the box (#5943).
+func TestTextViewBoxLeavesTheCaretItsPixel(t *testing.T) {
+	for _, c := range []struct {
+		pad                driver.Edges
+		content            driver.Points
+		width              driver.Points
+		left, right, wraps int32
+	}{
+		{driver.Edges{}, 114, 115, 0, 0, 114},
+		{driver.All(12), 114, 138, 12, 11, 114},
+		{driver.Edges{Left: 0.5, Right: 0.5}, 80, 82, 1, 0, 80},
+		{driver.All(6), 80.5, 93, 6, 5, 81},
+	} {
+		in := driver.InputConfig{Multiline: true, Padding: c.pad, Content: driver.Bounds{Size: driver.Size{Width: c.content, Height: 20}}}
+		box, left, right := textViewBox(&in)
+		if box.Size.Width != c.width || left != c.left || right != c.right {
+			t.Errorf("padding %v around %v: %v wide with margins %d and %d, want %v, %d and %d", c.pad, c.content, box.Size.Width, left, right, c.width, c.left, c.right)
+		}
+		if got := int32(box.Size.Width) - left - right - cursorSpace; got != c.wraps {
+			t.Errorf("padding %v around %v: the text wraps at %d, want %d", c.pad, c.content, got, c.wraps)
+		}
+	}
+}
+
 func TestHistoryKeysStepThroughAPage(t *testing.T) {
 	for _, c := range []struct {
 		keyval, state uint32

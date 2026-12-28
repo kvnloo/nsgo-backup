@@ -1025,7 +1025,7 @@ func (w *window) allocateView(v *view) {
 				allocateNative(c, sh.effectArea(w, v))
 			}
 		case c == v.entry && v.textView != 0:
-			b := editorBounds(v.inputConfig())
+			b, _, _ := textViewBox(v.inputConfig())
 			spaceEditorAsText(v)
 			allocateNative(c, b)
 			w.settleInputScroll(v, b)

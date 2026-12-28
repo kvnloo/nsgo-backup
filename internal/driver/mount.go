@@ -1819,6 +1819,17 @@ type TextPreparer interface {
 	PrepareBatch(texts []*AttributedText) []PreparedText
 }
 
+// InputTextEngine is an optional TextEngine interface for backends whose multiline editors do not lay lines out quite as their texts do. PrepareInput prepares text, a multiline input's value, for a display of ratio pixels per point; its Measure returns the height the input's editor gives it.
+type InputTextEngine interface {
+	PrepareInput(text *AttributedText, ratio float32) PreparedInput
+}
+
+// PreparedInput is a value an InputTextEngine prepared. Height is Measure's height alone, which a field that grows asks for with each key, without laying the text out a second time for the width.
+type PreparedInput interface {
+	PreparedText
+	Height(maxWidth Points) Points
+}
+
 // TextColorAtDraw is an optional TextEngine interface for engines whose
 // prepared state and final layout do not bake foreground colors (drawing
 // colors from the AttributedText/TextContent instead), so texts differing

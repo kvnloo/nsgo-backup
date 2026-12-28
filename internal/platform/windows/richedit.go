@@ -158,6 +158,14 @@ type richEditHost struct {
 	dropCaret      rect
 	dropCaretShown bool
 	scroll         richEditScrollState
+
+	// zoomed is the window's scale the text is laid out at (syncZoom).
+	zoomed float64
+	// measureScale is set on the host that only measures (richEditMeasurer), to the scale of the window it lays out for. It has no window itself.
+	measureScale float64
+	// asked is set while contentHeight asks RichEdit for the height, which comes to TxNotify, and askedHeight holds it.
+	asked       bool
+	askedHeight int32
 }
 
 var (
@@ -231,12 +239,29 @@ func newRichEditHost(in *textInput) *richEditHost {
 	if in == nil || in.w == nil || in.w.hwnd == 0 || !richEditAvailable() {
 		return nil
 	}
-	h := &richEditHost{
-		vtbl:   &richEditHostVtbl,
-		in:     in,
-		width:  richEditLayoutWidth(in.config, in.width),
-		height: max(in.height, 1),
+	h := makeRichEditHost(&richEditHost{in: in})
+	if h != nil {
+		h.activate()
 	}
+	return h
+}
+
+// activate makes h's text services active, which lays the text out in the client rectangle.
+func (h *richEditHost) activate() {
+	h.suppressNotify++
+	rc := h.clientRect()
+	h.clientBottom = rc.Bottom
+	h.ts2.call(tsOnTxInPlaceActivate, uintptr(unsafe.Pointer(&rc)))
+	h.activated = true
+	h.syncYOffset(false)
+	h.suppressNotify--
+}
+
+// makeRichEditHost makes the text services of h's input, not yet active, and returns h, or nil if it cannot.
+func makeRichEditHost(h *richEditHost) *richEditHost {
+	in := h.in
+	h.vtbl = &richEditHostVtbl
+	h.width, h.height = richEditLayoutWidth(in.config, in.width), max(in.height, 1)
 	h.lcid = localeToLCID(in.config.Style.Font.Language)
 	h.cf = buildCharFormat2W(in.config, fontName(in.config.Style.Font.Family), h.lcid)
 	h.pf = buildParaFormat2(in.config)
@@ -271,11 +296,6 @@ func newRichEditHost(in *textInput) *richEditHost {
 
 	h.suppressNotify++
 	h.applyAllConfig(true)
-	rc := h.clientRect()
-	h.clientBottom = rc.Bottom
-	h.ts2.call(tsOnTxInPlaceActivate, uintptr(unsafe.Pointer(&rc)))
-	h.activated = true
-	h.syncYOffset(false)
 	h.suppressNotify--
 
 	return h
@@ -315,6 +335,9 @@ func (h *richEditHost) close() {
 }
 
 func (h *richEditHost) scale() float64 {
+	if h != nil && h.measureScale > 0 {
+		return h.measureScale
+	}
 	if h != nil && h.in != nil && h.in.w != nil && h.in.w.scale > 0 {
 		return h.in.w.scale
 	}
@@ -375,6 +398,7 @@ func (h *richEditHost) syncYOffset(forceNotify bool) {
 	if h == nil || h.ts2 == nil {
 		return
 	}
+	forceNotify = h.syncZoom() || forceNotify
 	h.yOffset = h.computeYOffset()
 	rc := h.clientRect()
 	if !forceNotify && rc.Bottom == h.clientBottom {
@@ -603,11 +627,32 @@ func (h *richEditHost) resize(width, height float32) {
 	}
 	w := richEditLayoutWidth(cfg, width)
 	ht := max(height, 1)
-	if w == h.width && ht == h.height {
+	if w == h.width && ht == h.height && h.scale() == h.zoomed {
 		return
 	}
 	h.width, h.height = w, ht
 	h.syncYOffset(true)
+}
+
+// rescaleEditors lays the editors out again at the window's new scale: one whose box keeps its size in points gets no new one from the engine.
+func (w *window) rescaleEditors() {
+	for _, v := range w.views {
+		if v != nil && v.field != nil && v.field.re != nil {
+			v.field.re.resize(v.field.width, v.field.height)
+		}
+	}
+}
+
+// syncZoom has RichEdit, which lays out at the scale the process started with, lay out at the window's, and reports whether that changed. Left to itself it takes its zoom from TxGetClientRect over TxGetExtent, which are whole pixels and hundredths of a millimeter, so the size of its text, and where its lines break, would vary a little with the field's height.
+func (h *richEditHost) syncZoom() bool {
+	s := h.scale()
+	if h.ts2 == nil || s == h.zoomed {
+		return false
+	}
+	h.zoomed = s
+	h.line0TopValid = false
+	h.sendMessage(emSetZoom, uintptr(math.Round(s*96)), uintptr(math.Round(systemScale()*96)))
+	return true
 }
 
 // isEmpty reports whether the control holds zero characters via EM_GETTEXTLENGTHEX,
@@ -653,6 +698,8 @@ func (h *richEditHost) setText(text string) {
 	st := setTextEx{flags: stDefault | stUnicode, codepage: cpUnicode}
 	w := wide(nsgoToRichEditText(text))
 	h.sendMessage(emSetTextEx, uintptr(unsafe.Pointer(&st)), uintptr(unsafe.Pointer(w)))
+	h.zoomed = 0 // which the message resets
+	h.syncZoom()
 	h.sendMessage(emEmptyUndoBuffer, 0, 0)
 	h.sendMessage(emSetCharFormat, scfAll|scfNoKBUpdate, uintptr(unsafe.Pointer(&h.cf)))
 	if h.lcid != 0 {
@@ -825,7 +872,7 @@ func (h *richEditHost) rangeRects(from, to int) []driver.Bounds {
 	return out
 }
 
-// vScrollMetrics returns the vertical scroll offset and total content height in DIPs. The offset is EM_GETSCROLLPOS's. Windowless RichEdit keeps no scroll range of its own unless it shows a scroll bar through the host, which NSGo draws itself, so TxGetVScroll and TxSetScrollRange report none (as on Windows 11 26300): the content height is measured from where the text ends instead, unless TxGetVScroll does report a range.
+// vScrollMetrics returns the vertical scroll offset and total content height in DIPs. The offset is EM_GETSCROLLPOS's. Windowless RichEdit keeps no scroll range of its own unless it shows a scroll bar through the host, which NSGo draws itself, so TxGetVScroll and TxSetScrollRange report none (as on Windows 11 26300): the content height is contentHeight's instead, unless TxGetVScroll does report a range.
 func (h *richEditHost) vScrollMetrics() (pos, contentHeight float32, ok bool) {
 	if h == nil || h.ts2 == nil {
 		return 0, 0, false
@@ -846,40 +893,19 @@ func (h *richEditHost) vScrollMetrics() (pos, contentHeight float32, ok bool) {
 	if !failed(hr) && maxV > minV {
 		return pos, max(float32(maxV-minV)/scale+h.yOffset, h.height), true
 	}
-	return pos, max(h.textBottom(cur.Y)/scale+h.yOffset, h.height), true
+	height, _ := h.contentHeight()
+	return pos, max(height, h.height), true
 }
 
-// textBottom returns the bottom of the text's last line in RichEdit's unscrolled physical pixels, given the current vertical scroll position scrollY: the top of the position after the last character plus that line's height. RichEdit places an empty last line, after a line break, at the line before it.
-func (h *richEditHost) textBottom(scrollY int32) float32 {
-	lines, _ := h.sendMessage(emGetLineCount, 0, 0)
-	end, _ := h.sendMessage(emLineIndex, uintptr(max(int(lines)-1, 0)), 0)
-	var last point
-	h.sendMessage(emPosFromChar, uintptr(unsafe.Pointer(&last)), end)
-	lineH := float32(0)
-	if lines > 1 {
-		prev, _ := h.sendMessage(emLineIndex, uintptr(lines-2), 0)
-		var above point
-		h.sendMessage(emPosFromChar, uintptr(unsafe.Pointer(&above)), prev)
-		lineH = float32(last.Y - above.Y)
+// contentHeight returns the height of the text's lines in DIPs, with the space yOffset keeps above them. EM_REQUESTRESIZE answers with it through TxNotify.
+func (h *richEditHost) contentHeight() (float32, bool) {
+	if h == nil || h.ts2 == nil {
+		return 0, false
 	}
-	emptyLast := lines > 1 && lineH == 0
-	if emptyLast && lines > 2 {
-		first, _ := h.sendMessage(emLineIndex, uintptr(lines-3), 0)
-		var above point
-		h.sendMessage(emPosFromChar, uintptr(unsafe.Pointer(&above)), first)
-		lineH = float32(last.Y - above.Y)
-	}
-	if lineH <= 0 {
-		lineH = float32(h.in.config.Style.LineHeight)
-		if lineH <= 0 {
-			lineH = max(float32(h.in.config.Style.Font.Size)*1.25, 12)
-		}
-		lineH *= float32(h.scale())
-	}
-	if emptyLast {
-		lineH *= 2
-	}
-	return float32(last.Y+scrollY) + lineH
+	h.asked, h.askedHeight = true, 0
+	h.sendMessage(emRequestResize, 0, 0)
+	h.asked = false
+	return float32(float64(h.askedHeight)/h.scale()) + h.yOffset, h.askedHeight > 0
 }
 
 // setVScroll scrolls RichEdit vertically to y DIPs and reports whether the scroll offset changed.
@@ -1148,10 +1174,10 @@ func reHostRelease(h *richEditHost) uintptr {
 
 func reHostTxGetDC(h *richEditHost) uintptr {
 	hwnd := h.hwnd()
-	if hwnd == 0 {
+	if hwnd == 0 && h.measureScale == 0 {
 		return 0
 	}
-	dc, _, _ := richEditGetDC.Call(hwnd)
+	dc, _, _ := richEditGetDC.Call(hwnd) // the screen's to measure
 	return dc
 }
 
@@ -1226,7 +1252,8 @@ func reHostTxCreateCaret(h *richEditHost, hbmp, xWidth, yHeight uintptr) uintptr
 
 func reHostTxShowCaret(h *richEditHost, fShow uintptr) uintptr {
 	h.caret.show(fShow != 0)
-	if h.in != nil && h.in.w != nil && h.in.v != nil {
+	// RichEdit hides the caret and shows it again to say how tall its text is, which drawing asks: a redraw for that would never end.
+	if !h.asked && h.in != nil && h.in.w != nil && h.in.v != nil {
 		h.in.w.redrawView(h.in.v)
 	}
 	return 1
@@ -1491,6 +1518,11 @@ func reHostTxGetPropertyBits(h *richEditHost, dwMask uintptr, pdwBits *uint32) u
 }
 
 func reHostTxNotify(h *richEditHost, iNotify uintptr, pv unsafe.Pointer) uintptr {
+	if h.asked && uint32(iNotify) == enRequestResize && pv != nil {
+		rc := (*reqResize)(pv).rc
+		h.askedHeight = rc.Bottom - rc.Top
+		return sOK
+	}
 	if h.suppressNotify > 0 || h.in == nil || h.in.v == nil || h.in.v.deleted {
 		return sOK
 	}

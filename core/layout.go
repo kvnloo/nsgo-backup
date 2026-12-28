@@ -31,6 +31,14 @@ func ceil(p Points, ratio float32) Points {
 	return Points(up)
 }
 
+// floor rounds a width down to a device pixel of ratio pixels per point. One that is a whole pixel but for float32 stays that pixel, as in ceil.
+func floor(p Points, ratio float32) Points {
+	if ratio <= 0 {
+		ratio = 1
+	}
+	return Points(float32(math.Floor(float64(float32(p)*ratio+1e-3))) / ratio)
+}
+
 // borders returns the border widths layout uses.
 func (s *Style) borders() Edges {
 	if s.BorderStyle == BorderNone || s.BorderStyle == BorderHidden {
