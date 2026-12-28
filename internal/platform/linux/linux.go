@@ -2012,7 +2012,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			w.saves.Answer(*it)
 			continue
 		case driver.ItemPopupMenu:
-			w.popupMenu(it.Menu(), it.Point, it.Count)
+			w.popupMenu(it.Menu(), it.Point, it.Frame, it.Count)
 			continue
 		case driver.ItemDockMenu:
 			w.setDockMenu(it.Menu())

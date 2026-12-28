@@ -230,7 +230,7 @@ func TestPopupMenuValidatesEditingRoles(t *testing.T) {
 					t.Error("the input kept the focus")
 				}
 			}
-			w.popupMenu(entries, driver.Point{X: 10, Y: 10}, 3)
+			w.popupMenu(entries, driver.Point{X: 10, Y: 10}, driver.Bounds{}, 3)
 			for action, ref := range w.popupRefs {
 				got[ref] = gActionGetEnabled(action) != 0
 			}

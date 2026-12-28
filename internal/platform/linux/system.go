@@ -767,14 +767,14 @@ func dialogError(gerr uintptr) error {
 	return errors.New(goString(e.message))
 }
 
-// popupMenu shows entries as a GtkPopoverMenu pointing at p, one at a
+// popupMenu shows entries as a GtkPopoverMenu pointing at p, or above the frame from p is the bottom left corner of where it does not fit below, one at a
 // time, and reports it closed.
-func (w *window) popupMenu(entries []driver.MenuEntry, p driver.Point, id uint32) {
-	w.showPopupMenu(entries, p, id, false)
+func (w *window) popupMenu(entries []driver.MenuEntry, p driver.Point, from driver.Bounds, id uint32) {
+	w.showPopupMenu(entries, p, from, id, false)
 }
 
 // showPopupMenu shares the native menu and action path between a context menu and the keyboard's application-menu popup. Keyboard menus select their first item.
-func (w *window) showPopupMenu(entries []driver.MenuEntry, p driver.Point, id uint32, keyboard bool) {
+func (w *window) showPopupMenu(entries []driver.MenuEntry, p driver.Point, from driver.Bounds, id uint32, keyboard bool) {
 	if w.popover != 0 {
 		gtkPopoverPopdown(w.popover) // reports the one before closed
 	}
@@ -814,7 +814,13 @@ func (w *window) showPopupMenu(entries []driver.MenuEntry, p driver.Point, id ui
 	gtkPopoverSetHasArrow(popover, 0)
 	const bottom = 3 // GTK_POS_BOTTOM
 	gtkPopoverSetPosition(popover, bottom)
-	gtkPopoverSetPointingTo(popover, &gdkRectangle{int32(p.X), int32(p.Y), 1, 1})
+	at := gdkRectangle{int32(p.X), int32(p.Y), 1, 1}
+	if from.Size.Height > 0 {
+		// Up to the frame's top, which a menu that opens upward goes above. A pixel wide still: GTK centers the menu on it.
+		at.h += at.y - int32(from.Origin.Y)
+		at.y = int32(from.Origin.Y)
+	}
+	gtkPopoverSetPointingTo(popover, &at)
 	w.popover, w.popoverID = popover, id
 	gSignalConnect(popover, "closed", cbPopoverClosed, w.handle)
 	gtkPopoverPopup(popover)

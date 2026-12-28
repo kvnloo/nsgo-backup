@@ -886,7 +886,7 @@ func (cx *Scope) PopupMenu(items []MenuItem, at Point, closed func()) {
 	cx.PopupMenuBelow(items, Bounds{Origin: at}, closed)
 }
 
-// PopupMenuBelow is PopupMenu from the bottom left corner of from, the frame of the button that opens it, in the points of the root view. Android opens the menu above the frame where it does not fit below.
+// PopupMenuBelow is PopupMenu from the bottom left corner of from, the frame of the button that opens it, in the points of the root view. The menu opens above the frame where it does not fit below.
 func (cx *Scope) PopupMenuBelow(items []MenuItem, from Bounds, closed func()) {
 	t := cx.tree()
 	if t == nil {

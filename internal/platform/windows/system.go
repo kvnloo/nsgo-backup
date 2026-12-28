@@ -691,8 +691,8 @@ var (
 	setForegroundWindowFn = func(hwnd uintptr) {
 		setForegroundWindow.Call(hwnd)
 	}
-	trackPopupMenuExFn = func(menu, flags, x, y, owner, params uintptr) uintptr {
-		r, _, _ := trackPopupMenuEx.Call(menu, flags, x, y, owner, params)
+	trackPopupMenuExFn = func(menu, flags, x, y, owner uintptr, params *tpmParams) uintptr {
+		r, _, _ := trackPopupMenuEx.Call(menu, flags, x, y, owner, uintptr(unsafe.Pointer(params)))
 		return r
 	}
 	appendPopupMenuFn = func(w *window, menu uintptr, entries []driver.MenuEntry, refs *[]menuRef, bitmaps *[]uintptr) int {
@@ -1393,26 +1393,34 @@ func saveDialogPath(dialog *comObject) (string, error) {
 	return shellItemPath(item)
 }
 
+// tpmParams is TPMPARAMS, the screen rectangle a menu keeps off.
+type tpmParams struct {
+	size    uint32
+	exclude rect
+}
+
 type popupRequest struct {
 	entries []driver.MenuEntry
 	at      driver.Point
-	id      uint32
-	screen  bool
-	tray    uint32
+	// clear is the frame the menu opens from, whose bottom left corner is at and which the menu keeps off; empty for a point alone.
+	clear  driver.Bounds
+	id     uint32
+	screen bool
+	tray   uint32
 	// keyboard opens it with its first item selected, as a menu bar's menu opened from the keyboard is.
 	keyboard bool
 }
 
-// popupMenu queues a context menu: TrackPopupMenuEx's loop must not run
+// popupMenu queues a context menu at at, kept off the frame clear when it has one: TrackPopupMenuEx's loop must not run
 // in the batch's. One shows at a time, so one tracking ends first.
-func (w *window) popupMenu(entries []driver.MenuEntry, at driver.Point, id uint32) {
+func (w *window) popupMenu(entries []driver.MenuEntry, at driver.Point, clear driver.Bounds, id uint32) {
 	if !w.modalAlive() {
 		return
 	}
 	if w.popupTracking {
 		endMenuFn()
 	}
-	w.popups = append(w.popups, popupRequest{entries: entries, at: at, id: id})
+	w.popups = append(w.popups, popupRequest{entries: entries, at: at, clear: clear, id: id})
 	modalPostMessageFn(w.hwnd, wmPopup, 0, 0)
 }
 
@@ -1534,7 +1542,17 @@ func (w *window) showPopup() {
 			// The menu's loop takes the thread's key messages, so a Down queued before it starts selects the first item.
 			modalPostMessageFn(w.hwnd, wmKeyDown, vkDown, 0)
 		}
-		chosen := trackPopupMenuExFn(menu, w.popupFlags(), uintptr(at.X), uintptr(at.Y), owner, 0)
+		flags := w.popupFlags()
+		var params *tpmParams
+		if p.clear.Size.Height > 0 {
+			corner, end := point{w.px(p.clear.Origin.X), w.px(p.clear.Origin.Y)}, point{w.px(p.clear.Origin.X + p.clear.Size.Width), 0}
+			clientToScreenFn(w.hwnd, &corner)
+			clientToScreenFn(w.hwnd, &end)
+			params = &tpmParams{exclude: rect{corner.X, corner.Y, end.X, at.Y}}
+			params.size = uint32(unsafe.Sizeof(*params))
+			flags |= tpmVertical
+		}
+		chosen := trackPopupMenuExFn(menu, flags, uintptr(at.X), uintptr(at.Y), owner, params)
 		if p.screen && owner != 0 && w.modalAlive() {
 			modalPostMessageFn(owner, wmNull, 0, 0)
 		}

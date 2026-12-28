@@ -3726,7 +3726,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			s.saves.Answer(*it)
 			continue
 		case driver.ItemPopupMenu:
-			s.popupMenu(it.Menu(), it.Point, it.Count)
+			s.popupMenu(it.Menu(), it.Point, it.Frame, it.Count)
 			continue
 		case driver.ItemAppearance:
 			s.appearance = it.Appearance
