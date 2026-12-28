@@ -2916,15 +2916,13 @@ func (w *window) delete(v *view) {
 
 // windowCommand carries out a Window item.
 func (w *window) windowCommand(c *driver.WindowCommand) {
-	if w.primary && w.opts.PlatformMain {
-		if w.opts.Hidden {
-			return
-		}
-		if c.Action == driver.WindowClose {
-			// Like the close button, this can be canceled, including before first show.
-			w.requestClose()
-			return
-		}
+	if w.primary && w.opts.PlatformMain && w.opts.Hidden {
+		return
+	}
+	if c.Action == driver.WindowClose && !w.embedded && (!w.primary || w.opts.PlatformMain) {
+		// Like the close button, this can be canceled, including before first show; GTK's own close does nothing for a window never shown.
+		w.requestClose()
+		return
 	}
 	w.showFirst.command(c.Action)
 	switch c.Action {
@@ -2973,12 +2971,7 @@ func (w *window) windowCommand(c *driver.WindowCommand) {
 	case driver.WindowSetFullScreen:
 		w.setFullScreen(c.On, c.DisplayID)
 	case driver.WindowClose:
-		if w.primary || w.embedded {
-			w.close()
-		} else if !w.closing.Load() {
-			// As the title bar's close button does; GTK's own close does nothing for a window never shown.
-			w.engine.Dispatch(driver.Event{Kind: driver.EventWindowClose})
-		}
+		w.close()
 	case driver.WindowShow:
 		w.focused = false
 		if w.kind == driver.SurfacePanel {
