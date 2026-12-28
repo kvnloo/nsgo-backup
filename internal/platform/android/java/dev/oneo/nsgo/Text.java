@@ -1270,9 +1270,7 @@ final class Text {
             int count = l == null ? 0 : l.getLineCount();
             d.writeInt(count);
             if (count == 0) return bytes.toByteArray();
-            CharSequence text = l.getText();
-            java.text.BreakIterator chars = java.text.BreakIterator.getCharacterInstance();
-            chars.setText(text.toString());
+            java.text.BreakIterator characters = LineBoxes.characters(l);
             for (int line = 0; line < count; line++) {
                 int start = l.getLineStart(line), end = l.getLineEnd(line);
                 float top = l.getLineTop(line), bottom = l.getLineBottom(line);
@@ -1283,23 +1281,8 @@ final class Text {
                 d.writeFloat(l.getLineWidth(line) / density);
                 d.writeFloat((bottom - top) / density);
                 d.writeByte(l.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT ? 1 : 0);
-                int stop = TextNode.breakStart(l, line);
-                int ellipsis = l.getEllipsisCount(line) > 0 ? start + l.getEllipsisStart(line) : -1;
-                int resume = ellipsis >= 0 ? ellipsis + l.getEllipsisCount(line) : -1;
-                java.util.List<float[]> clusters = new java.util.ArrayList<>();
-                for (int i = start; i < stop; ) {
-                    int j = chars.following(i);
-                    if (j == java.text.BreakIterator.DONE || j > stop) j = stop;
-                    if (ellipsis < 0 || i < ellipsis || i >= resume) {
-                        boolean rtl = l.isRtlCharAt(i);
-                        float[] before = edges(l, line, i), after = edges(l, line, j);
-                        float[] box = narrowest(rtl ? after : before, rtl ? before : after);
-                        if (box == null) box = narrowest(concat(before, after), concat(before, after));
-                        if (box != null) clusters.add(new float[] {i, j, box[0], box[1], rtl ? 1 : 0});
-                    }
-                    i = j;
-                }
-                d.writeInt(clusters.size());
+                float[][] clusters = LineBoxes.clusters(l, line, characters);
+                d.writeInt(clusters.length);
                 for (float[] c : clusters) {
                     d.writeInt((int) c[0]);
                     d.writeInt((int) c[1]);
@@ -1312,45 +1295,6 @@ final class Text {
             throw new AssertionError(impossible);
         }
         return bytes.toByteArray();
-    }
-
-    /**
-     * The x of the end of a line that wrapped: the far edge of the line in
-     * its paragraph's direction, as far from where it starts as it is wide.
-     */
-    private static float wrappedEndX(Layout l, int line) {
-        float width = l.getLineWidth(line);
-        float start = l.getPrimaryHorizontal(l.getLineStart(line));
-        return l.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT ? start - width : start + width;
-    }
-
-    /**
-     * The carets of offset on a line: Android's primary and secondary ones,
-     * which differ where the direction changes. A wrapped line's end is one
-     * of its own: getOffsetForHorizontal and the carets stop before it.
-     */
-    private static float[] edges(Layout l, int line, int offset) {
-        if (offset == l.getLineEnd(line) && line < l.getLineCount() - 1) return new float[] {wrappedEndX(l, line)};
-        float primary = l.getPrimaryHorizontal(offset), secondary = l.getSecondaryHorizontal(offset);
-        return primary == secondary ? new float[] {primary} : new float[] {primary, secondary};
-    }
-
-    /** The narrowest box from one of lefts to one of rights, or null when none has width. */
-    private static float[] narrowest(float[] lefts, float[] rights) {
-        float[] best = null;
-        for (float lo : lefts) {
-            for (float hi : rights) {
-                if (hi > lo && (best == null || hi - lo < best[1] - best[0])) best = new float[] {lo, hi};
-            }
-        }
-        return best;
-    }
-
-    private static float[] concat(float[] a, float[] b) {
-        float[] out = new float[a.length + b.length];
-        System.arraycopy(a, 0, out, 0, a.length);
-        System.arraycopy(b, 0, out, a.length, b.length);
-        return out;
     }
 
     /**

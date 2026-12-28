@@ -4795,7 +4795,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 long downTime = e.getDownTime();
                 selectLater = () -> {
                     selectLater = null;
-                    Selection s = new Selection(this, area, (text, bx, by, bw, bh) -> reportSelection(area, text, bx, by, bw, bh), places, magnifier);
+                    Selection s = new Selection(this, area, report -> reportSelection(area, report), places, magnifier);
                     if (!s.selectWordAt(selectDownX, selectDownY)) return;
                     // The app's touch responder and a view drag about to lift lose it too.
                     touchesTaken();
@@ -4929,11 +4929,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     }
 
     /** Reports an area's selection change in points in the area when the area listens for it. */
-    private void reportSelection(View area, String text, int x, int y, int width, int height) {
+    private void reportSelection(View area, Selection.Report r) {
         Node n = byView.get(area);
-        if (n != null && n.has(Protocol.EVENT_SELECTION_CHANGE)) {
-            event(Protocol.EVENT_SELECTION_CHANGE, n.id, 0, x / density, y / density, text, width / density, height / density, 0);
-        }
+        if (n == null || !n.has(Protocol.EVENT_SELECTION_CHANGE)) return;
+        String detail = engine == null || !engine.hasFeature(Protocol.FEAT_SELECTION_DETAIL) ? "" : r.detail(density, text -> {
+            Node of = byView.get(text);
+            return of == null ? 0 : of.id;
+        });
+        event(Protocol.EVENT_SELECTION_CHANGE, n.id, 0, r.x / density, r.y / density, r.text, r.width / density, r.height / density, 0,
+                0, 0, 0, 0, null, 0, 0, false, detail, false);
     }
 
     /** Follows the selection's texts after a batch or a scroll. */

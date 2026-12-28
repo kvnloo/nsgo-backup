@@ -79,7 +79,7 @@ core.Text{Spans: []core.Span{
 
 ## 选择
 
-`SelectableOn` 让用户选择和复制一段文本。设置了 `Selectable` 的 `View` 会让其中的文本像网页一样一起选择。`OnTextSelection` 以纯文本、Markdown 和 HTML 报告选区。
+`SelectableOn` 让用户选择和复制一段文本。设置了 `Selectable` 的 `View` 会让其中的文本像网页一样一起选择。`OnTextSelection` 以纯文本、Markdown 和 HTML 报告选区，并给出 `Bounds`（选中各行的外框）和 `FocusBounds`（用户拖动结束处的光标），都以该视图为坐标：用视图的 `Ref.Bounds` 换算到界面坐标后，就能把 `Overlay` 锚定在选区旁边。`Ranges` 列出每段文本的 `Ref` 和其中选中的 UTF-16 偏移。HarmonyOS 和终端不报告选区。`cx.ClearTextSelection` 清除当前的文本选区，并取消正在进行的选择拖动。
 
 双击或长按选中一个词。在 macOS 和 iOS 上，词来自系统词典，中文和日文也按词切分；其他平台按 Unicode 词边界切分。`cx.WordRange` 和 `cx.NextWord` 给应用自己的文本处理同样的词，以 UTF-16 偏移表示。
 

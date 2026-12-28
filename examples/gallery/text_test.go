@@ -225,7 +225,7 @@ func TestSelectingReportsTheText(t *testing.T) {
 	}
 	// The platforms that report each text's range give the whole line's, by its Ref.
 	switch last := got[len(got)-1]; nsgotest.Target() {
-	case "macos", "linux", "windows":
+	case "macos", "linux", "windows", "android":
 		if want := []core.SelectedText{{Ref: &line, Start: 0, End: len("serendipity happens every day")}}; !slices.Equal(last.Ranges, want) {
 			t.Errorf("heard ranges %+v, want %+v", last.Ranges, want)
 		}

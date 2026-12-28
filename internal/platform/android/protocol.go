@@ -1406,6 +1406,10 @@ func readEvent(r *reader, ids *eventIDs) (uint32, driver.Event, string, uint64) 
 		readComposition(&ev, data)
 		data = ""
 	}
+	if ev.Kind == driver.EventSelectionChange && data != "" {
+		readSelection(&ev, data)
+		data = ""
+	}
 	var gen uint64
 	if len(r.buf) >= 8 {
 		gen = r.u64()
@@ -1442,6 +1446,37 @@ func readComposition(ev *driver.Event, detail string) {
 			clause.Underline = driver.CompositionUnderlineNone
 		}
 		ev.Clauses = append(ev.Clauses, clause)
+	}
+}
+
+// readSelection reads what a selection area's texts have selected as Selection.Report.detail writes it: numbers a space apart, the box of the selected lines and the caret at the focus, x, y, width and height each, then the ID, start and end of each text.
+func readSelection(ev *driver.Event, detail string) {
+	f := strings.Fields(detail)
+	if len(f) < 11 || (len(f)-8)%3 != 0 {
+		return
+	}
+	var box [8]driver.Points
+	for i := range box {
+		v, err := strconv.ParseFloat(f[i], 32)
+		if err != nil {
+			return
+		}
+		box[i] = driver.Points(v)
+	}
+	ranges := make([]driver.SelectedRange, 0, (len(f)-8)/3)
+	for r := range slices.Chunk(f[8:], 3) {
+		id, err := strconv.ParseUint(r[0], 10, 32)
+		start, err2 := strconv.Atoi(r[1])
+		end, err3 := strconv.Atoi(r[2])
+		if err != nil || err2 != nil || err3 != nil {
+			return
+		}
+		ranges = append(ranges, driver.SelectedRange{ID: driver.NodeID(id), Start: start, End: end})
+	}
+	ev.Ranges = ranges
+	ev.SelectionGeometry = &driver.SelectionGeometry{
+		Range: driver.Bounds{Origin: driver.Point{X: box[0], Y: box[1]}, Size: driver.Size{Width: box[2], Height: box[3]}},
+		Focus: driver.Bounds{Origin: driver.Point{X: box[4], Y: box[5]}, Size: driver.Size{Width: box[6], Height: box[7]}},
 	}
 }
 

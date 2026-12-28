@@ -77,7 +77,7 @@ core.Text{Spans: []core.Span{
 
 ## 選擇
 
-`SelectableOn` 讓使用者選擇和複製一段文字。設定了 `Selectable` 的 `View` 會讓其中的文字像網頁一樣一起選擇。`OnTextSelection` 以純文字、Markdown 和 HTML 報告選區。
+`SelectableOn` 讓使用者選擇和複製一段文字。設定了 `Selectable` 的 `View` 會讓其中的文字像網頁一樣一起選擇。`OnTextSelection` 以純文字、Markdown 和 HTML 報告選區，並給出 `Bounds`（選中各行的外框）和 `FocusBounds`（使用者拖曳結束處的游標），都以該視圖為座標：用視圖的 `Ref.Bounds` 換算到介面座標後，就能把 `Overlay` 錨定在選區旁邊。`Ranges` 列出每段文字的 `Ref` 和其中選中的 UTF-16 位移。HarmonyOS 和終端機不報告選區。`cx.ClearTextSelection` 清除目前的文字選區，並取消進行中的選取拖曳。
 
 `cx.MeasureText` 測量一段文字在某個字型下的尺寸。
 

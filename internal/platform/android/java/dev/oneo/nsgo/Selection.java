@@ -23,8 +23,12 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.ToIntFunction;
 
 /**
  * A selection across the texts of a selection area (a view with
@@ -52,9 +56,60 @@ final class Selection {
         }
     }
 
-    /** Receives selection changes: the text selected and the box of the texts it touches, in the area's pixels; empty text and zero size for no selection. */
+    /** Receives selection changes. */
     interface Listener {
-        void onSelectionChange(String text, int x, int y, int width, int height);
+        void onSelectionChange(Report report);
+    }
+
+    /** What an area has selected, in its pixels; empty text and zero size for no selection. */
+    static final class Report {
+        String text = "";
+        /** The box of the texts the selection touches. */
+        int x, y, width, height;
+        /** What each text has selected, in document order. */
+        final List<TextNode> texts = new ArrayList<>();
+        final List<int[]> ranges = new ArrayList<>();
+        /** The left, top, right and bottom of the selected characters' lines, and of the caret where the selection ends as the user moved it; null when nothing is to measure. */
+        float[] lines, focus;
+
+        /** Whether o says the same, but for what the arithmetic of a scroll moves a box by. */
+        boolean same(Report o) {
+            if (x != o.x || y != o.y || width != o.width || height != o.height || !text.equals(o.text)
+                    || !texts.equals(o.texts) || !near(lines, o.lines) || !near(focus, o.focus)) return false;
+            for (int i = 0; i < ranges.size(); i++) {
+                if (!Arrays.equals(ranges.get(i), o.ranges.get(i))) return false;
+            }
+            return true;
+        }
+
+        private static boolean near(float[] a, float[] b) {
+            if (a == null || b == null) return a == b;
+            for (int i = 0; i < a.length; i++) {
+                if (Math.abs(a[i] - b[i]) > 0.05f) return false;
+            }
+            return true;
+        }
+
+        /**
+         * The lines, the focus and the ranges as Go's readSelection reads
+         * them: numbers a space apart, two boxes of x, y, width and height in
+         * points, then each text's ID, start and end; "" without a range. The lines
+         * have no size where no selected character has a width, as a line break
+         * alone: core takes the box of the texts then, as from Apple's targets.
+         */
+        String detail(float density, ToIntFunction<TextNode> id) {
+            StringBuilder b = new StringBuilder();
+            if (texts.isEmpty()) return "";
+            for (float[] box : new float[][] {lines, focus}) {
+                float[] r = box == null ? new float[4] : box;
+                b.append(r[0] / density).append(' ').append(r[1] / density).append(' ')
+                        .append((r[2] - r[0]) / density).append(' ').append((r[3] - r[1]) / density).append(' ');
+            }
+            for (int i = 0; i < texts.size(); i++) {
+                b.append(id.applyAsInt(texts.get(i))).append(' ').append(ranges.get(i)[0]).append(' ').append(ranges.get(i)[1]).append(' ');
+            }
+            return b.toString();
+        }
     }
 
     /** Maps points between the host view and one in it. */
@@ -80,16 +135,16 @@ final class Selection {
     private final ImageView[] handles = new ImageView[2];
     /** Which of the theme's handles each shows, 0 the left one and 1 the right, and the color it is tinted. */
     private final int[] shape = new int[2], tint = new int[2];
-    /** Whether a drag moves the start. */
-    private boolean movesStart;
+    /** Whether a drag moves the start, and whether the last one that moved an end left it at the start. */
+    private boolean movesStart, focusStart;
     /** Whether a finger moves an end, and where it holds it in the host, for the magnifier. */
     private boolean fingerDown;
     private float fingerX, fingerY;
     private ActionMode toolbar;
     private final int[] hostAt = new int[2];
-    /** The extent (in area pixels) and text last reported. */
-    private int toldX, toldY, toldWidth, toldHeight;
-    private String toldText = "";
+    private Report told = new Report();
+    /** Where the characters of the texts measured are, while they keep their layouts. */
+    private final Map<TextNode, LineBoxes> measured = new HashMap<>();
 
     Selection(ViewGroup host, View area, Listener listener, Places places, TextMagnifier magnifier) {
         this.host = host;
@@ -269,6 +324,7 @@ final class Selection {
         Position p = hitWord(x, y);
         if (p == null) return false;
         int[] range = WordBreak.wordRange(content(p.text), p.offset);
+        focusStart = false;
         set(new Position(p.text, range[0]), new Position(p.text, range[1]));
         return true;
     }
@@ -281,6 +337,7 @@ final class Selection {
             return;
         }
         int last = texts.size() - 1;
+        focusStart = false;
         set(new Position(0, 0), new Position(last, content(last).length()));
     }
 
@@ -326,7 +383,7 @@ final class Selection {
         Position p = hit(x, y);
         if (p == null) return;
         Position fixed = movesStart ? end : start;
-        movesStart = p.before(fixed);
+        movesStart = focusStart = p.before(fixed);
         if (movesStart) {
             set(p, fixed);
         } else {
@@ -369,6 +426,7 @@ final class Selection {
         for (TextNode t : before) {
             if (!texts.contains(t)) t.select(0, 0);
         }
+        measured.keySet().retainAll(texts);
         if (s < 0 || e < 0) return false;
         start = new Position(s, Math.min(start.offset, content(s).length()));
         end = new Position(e, Math.min(end.offset, content(e).length()));
@@ -390,50 +448,96 @@ final class Selection {
         }
         start = end = null;
         startText = endText = null;
+        measured.clear();
         tell();
     }
 
-    /** Reports the selection's text and the box of the texts it touches, in the area's pixels, when either changed. */
+    /** Reports the selection when it changed. */
     private void tell() {
-        int left = 0, top = 0, right = 0, bottom = 0;
+        Report r = new Report();
         if (start != null) {
+            Rect touched = null;
             for (int i = start.text; i <= end.text; i++) {
-                CharSequence c = content(i);
                 int from = i == start.text ? start.offset : 0;
-                int to = i == end.text ? end.offset : c.length();
+                int to = i == end.text ? end.offset : content(i).length();
                 if (from >= to) continue;
+                r.texts.add(texts.get(i));
+                r.ranges.add(new int[] {from, to});
                 Rect f = boxes.get(i);
-                if (bottom <= top) {
-                    left = f.left;
-                    top = f.top;
-                    right = f.right;
-                    bottom = f.bottom;
-                } else {
-                    left = Math.min(left, f.left);
-                    top = Math.min(top, f.top);
-                    right = Math.max(right, f.right);
-                    bottom = Math.max(bottom, f.bottom);
-                }
+                touched = touched == null ? new Rect(f.left, f.top, f.right, f.bottom)
+                        : new Rect(Math.min(touched.left, f.left), Math.min(touched.top, f.top),
+                                Math.max(touched.right, f.right), Math.max(touched.bottom, f.bottom));
             }
+            if (touched != null && touched.bottom > touched.top) {
+                r.x = touched.left;
+                r.y = touched.top;
+                r.width = touched.right - touched.left;
+                r.height = touched.bottom - touched.top;
+                r.text = text();
+            }
+            measure(r);
         }
-        int x = 0, y = 0, width = 0, height = 0;
-        String selected = "";
-        if (bottom > top) {
-            x = left;
-            y = top;
-            width = right - left;
-            height = bottom - top;
-            selected = text();
+        if (r.same(told)) return;
+        told = r;
+        if (listener != null) listener.onSelectionChange(r);
+    }
+
+    /** Measures the lines and the focus of what r has selected. */
+    private void measure(Report r) {
+        float[] lines = none();
+        for (int i = 0; i < r.texts.size(); i++) {
+            TextNode t = r.texts.get(i);
+            float[] map = toArea(t);
+            if (map == null) continue;
+            int[] range = r.ranges.get(i);
+            lineBoxes(t).range(range[0], range[1], (left, top, right, bottom) -> include(lines, map, left, top, right, bottom));
         }
-        if (x == toldX && y == toldY && width == toldWidth && height == toldHeight && selected.equals(toldText)) {
-            return;
+        if (lines[2] >= lines[0]) r.lines = lines;
+        if (r.texts.isEmpty()) return;
+        Position at = focusStart ? start : end;
+        TextNode t = texts.get(at.text);
+        float[] map = toArea(t), caret = lineBoxes(t).caret(at.offset, !focusStart);
+        if (map == null || caret == null) return;
+        r.focus = none();
+        include(r.focus, map, caret[0], caret[1], caret[0], caret[2]);
+    }
+
+    private LineBoxes lineBoxes(TextNode t) {
+        LineBoxes b = measured.get(t);
+        if (b == null || b.layout != t.layout()) {
+            b = new LineBoxes(t.layout());
+            measured.put(t, b);
         }
-        toldX = x;
-        toldY = y;
-        toldWidth = width;
-        toldHeight = height;
-        toldText = selected;
-        if (listener != null) listener.onSelectionChange(selected, x, y, width, height);
+        return b;
+    }
+
+    private static float[] none() {
+        return new float[] {Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
+    }
+
+    /** Where the layout of t is in the area: the area's point of its origin, and how far one pixel right and one down go; null where a transform leaves the area no size. */
+    private float[] toArea(TextNode t) {
+        float x = t.textX(), y = t.textY(), w = Math.max(t.layout().getWidth(), 1), h = Math.max(t.layout().getHeight(), 1);
+        float[] o = inArea(t, x, y), a = inArea(t, x + w, y), b = inArea(t, x, y + h);
+        if (o == null || a == null || b == null) return null;
+        return new float[] {o[0], o[1], (a[0] - o[0]) / w, (a[1] - o[1]) / w, (b[0] - o[0]) / h, (b[1] - o[1]) / h};
+    }
+
+    private float[] inArea(TextNode t, float x, float y) {
+        float[] p = places.toHost(t, x, y);
+        return places.fromHost(area, p[0], p[1]);
+    }
+
+    /** Grows box around a box of a layout toArea placed. */
+    private static void include(float[] box, float[] map, float left, float top, float right, float bottom) {
+        for (int corner = 0; corner < 4; corner++) {
+            float x = corner % 2 == 0 ? left : right, y = corner / 2 == 0 ? top : bottom;
+            float ax = map[0] + x * map[2] + y * map[4], ay = map[1] + x * map[3] + y * map[5];
+            box[0] = Math.min(box[0], ax);
+            box[1] = Math.min(box[1], ay);
+            box[2] = Math.max(box[2], ax);
+            box[3] = Math.max(box[3], ay);
+        }
     }
 
     /** The selected text: continued texts joined directly, texts on one row joined by a tab, others by a line break; attachments as their copy text. */

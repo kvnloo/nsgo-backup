@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -968,7 +969,7 @@ func TestWriteScrollConfigEncodesEdges(t *testing.T) {
 // decodes its text and area-relative box (and zero size/empty text when cleared) and that
 // NsgoView gates emission on Protocol.EVENT_SELECTION_CHANGE and scales by density (#1555).
 func TestReadEventSelectionChange(t *testing.T) {
-	encode := func(surface uint32, id driver.NodeID, text string, box driver.Bounds) []byte {
+	encode := func(surface uint32, id driver.NodeID, text string, box driver.Bounds, detail string) []byte {
 		var w writer
 		w.u32(surface)
 		w.byte(byte(driver.EventSelectionChange))
@@ -988,8 +989,8 @@ func TestReadEventSelectionChange(t *testing.T) {
 		w.u64(0)   // time
 		w.u64(0)   // duration
 		w.byte(0)  // buffering
-		w.str("")  // data
-		w.byte(0)  // finished
+		w.str(detail)
+		w.byte(0) // finished
 		w.points(0)
 		w.points(0)
 		w.points(0)
@@ -1003,24 +1004,38 @@ func TestReadEventSelectionChange(t *testing.T) {
 		id      driver.NodeID
 		text    string
 		box     driver.Bounds
+		detail  string
+		ranges  []driver.SelectedRange
+		lines   *driver.SelectionGeometry
 	}{
 		{
 			name: "selected", surface: 0, id: 17, text: "alpha\nbeta",
 			box: driver.Bounds{Origin: driver.Point{X: 12.5, Y: 24}, Size: driver.Size{Width: 160, Height: 48}},
 		},
 		{
+			name: "ranges", surface: 0, id: 17, text: "ta\nbe", box: driver.Bounds{Origin: driver.Point{X: 12.5, Y: 24}, Size: driver.Size{Width: 160, Height: 48}},
+			detail: "12.5 24.0 60.25 48.0 32.5 48.0 0.0 24.0 21 3 5 23 0 2 ",
+			ranges: []driver.SelectedRange{{ID: 21, Start: 3, End: 5}, {ID: 23, Start: 0, End: 2}},
+			lines: &driver.SelectionGeometry{
+				Range: driver.Bounds{Origin: driver.Point{X: 12.5, Y: 24}, Size: driver.Size{Width: 60.25, Height: 48}},
+				Focus: driver.Bounds{Origin: driver.Point{X: 32.5, Y: 48}, Size: driver.Size{Height: 24}},
+			},
+		},
+		{name: "a detail cut short", surface: 0, id: 17, text: "ta", detail: "12.5 24.0 60.25 48.0 32.5 48.0 0.0 24.0 21 3"},
+		{name: "a detail with no numbers", surface: 0, id: 17, text: "ta", detail: "a b c d e f g h i j k"},
+		{
 			name: "cleared", surface: 2, id: 17, text: "",
 			box: driver.Bounds{},
 		},
 	}
 	for _, tc := range cases {
-		r := reader{encode(tc.surface, tc.id, tc.text, tc.box)}
+		r := reader{encode(tc.surface, tc.id, tc.text, tc.box, tc.detail)}
 		from, ev, data, _ := readEvent(&r, nil)
 		if len(r.buf) != 0 || from != tc.surface || data != "" {
 			t.Fatalf("%s: from=%d data=%q remaining=%d", tc.name, from, data, len(r.buf))
 		}
 		if ev.Kind != driver.EventSelectionChange || ev.ID != tc.id || ev.Text != tc.text ||
-			ev.Point != tc.box.Origin || ev.Size != tc.box.Size || ev.Count != 0 || ev.Index != 0 || ev.Ranges != nil {
+			ev.Point != tc.box.Origin || ev.Size != tc.box.Size || ev.Count != 0 || ev.Index != 0 || !slices.Equal(ev.Ranges, tc.ranges) || !reflect.DeepEqual(ev.SelectionGeometry, tc.lines) {
 			t.Errorf("%s: decoded %+v, want text=%q box=%+v", tc.name, ev, tc.text, tc.box)
 		}
 	}
@@ -1034,7 +1049,7 @@ func TestReadEventSelectionChange(t *testing.T) {
 	if !strings.Contains(string(java), want) {
 		t.Errorf("NsgoView.java missing %q gate for selection reports", want)
 	}
-	wantCall := `event(Protocol.EVENT_SELECTION_CHANGE, n.id, 0, x / density, y / density, text, width / density, height / density, 0)`
+	wantCall := `event(Protocol.EVENT_SELECTION_CHANGE, n.id, 0, r.x / density, r.y / density, r.text, r.width / density, r.height / density, 0`
 	if !strings.Contains(string(java), wantCall) {
 		t.Errorf("NsgoView.java missing %q", wantCall)
 	}
