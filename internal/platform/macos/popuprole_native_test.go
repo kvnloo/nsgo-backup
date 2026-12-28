@@ -16,7 +16,7 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 )
 
-// TestPopupMenuEditsItsOwnWindow opens a context menu over a field while another window, whose field is focused too, is key: Cut and Copy follow the selection of the menu's own window and Cut leaves the key window's text alone, with an OnSelect and without, while the menu bar's items keep to the key window (#6950). The menu does not show: trackMenu validates and chooses its items in its place. Run owns AppKit's process lifetime, so the test gets a process of its own.
+// TestPopupMenuEditsItsOwnWindow opens a context menu over a field while another window, whose field is focused too, is key: Cut and Copy follow the selection of the menu's own window and Cut leaves the key window's text alone, with an OnSelect and without, while the menu bar's items keep to the key window (#6950). So do Close, Minimize, Zoom and Toggle Full Screen by what the menu's own window allows (#6994). The menu does not show: trackMenu validates and chooses its items in its place. Run owns AppKit's process lifetime, so the test gets a process of its own.
 func TestPopupMenuEditsItsOwnWindow(t *testing.T) {
 	if os.Getenv("NSGO_TEST_POPUP_ROLE_PROCESS") != t.Name() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -145,13 +145,40 @@ func TestPopupMenuEditsItsOwnWindow(t *testing.T) {
 						return
 					}
 				}
+				const allowed = 1<<1 | 1<<2 | 1<<3 // closable, miniaturizable, resizable
+				window := menu.Send(selItemAtIndex, 3).Send(sel("submenu"))
+				for _, inOther := range []bool{true, false} {
+					without := key.window
+					if !inOther {
+						without = other.window
+					}
+					style := objc.Send[uint](without, selStyleMask)
+					without.Send(sel("setStyleMask:"), style&^allowed)
+					for i, name := range []string{"Close", "Minimize", "Zoom"} {
+						if got := enabled(window, i); got != inOther {
+							err = fmt.Errorf("%s enabled = %v, allowed by the menu's window %v and by the key window %v", name, got, inOther, !inOther)
+						}
+					}
+					without.Send(sel("setStyleMask:"), style)
+				}
+				if err != nil {
+					return
+				}
+				appKeyWindow = func() objc.ID { return 0 }
+				if !enabled(window, 3) {
+					err = fmt.Errorf("Toggle Full Screen is disabled while no window is key")
+					return
+				}
+				appKeyWindow = func() objc.ID { return key.window }
 				setText(other, "world", all)
 				choose(bar, 0)
 				if k, o := text(key), text(other); k != "lo" || o != "world" {
 					err = fmt.Errorf("the menu bar's Cut left %q in the key window and %q in the other, want %q and %q", k, o, "lo", "world")
 				}
 			}
-			other.popupMenu(append(edit, driver.MenuEntry{Label: "More", Items: edit}), driver.Point{}, 1)
+			other.popupMenu(append(edit, driver.MenuEntry{Label: "More", Items: edit}, driver.MenuEntry{Label: "Window", Items: []driver.MenuEntry{
+				{Role: driver.MenuClose}, {Role: driver.MenuMinimize}, {Role: driver.MenuZoom}, {Role: driver.MenuToggleFullScreen},
+			}}), driver.Point{}, 1)
 		})
 		select {
 		case <-checked:

@@ -1366,10 +1366,18 @@ func (s *surface) keyField() objc.ID {
 	return w
 }
 
-// validateFullScreen enables a full screen item while a window has the
-// keyboard focus, and titles it by what choosing it does there.
+// fullScreenWindow is the window a full screen item toggles: the one a context menu opened in, else the window with the keyboard focus, 0 for none.
+func (s *surface) fullScreenWindow(item objc.ID) objc.ID {
+	if s != nil && s.window != 0 && s.inPopup(item) {
+		return s.window
+	}
+	return appKeyWindow()
+}
+
+// validateFullScreen enables a full screen item while there is a window for
+// it, and titles it by what choosing it does there.
 func (s *surface) validateFullScreen(item objc.ID) bool {
-	w := objc.ID(apple.Class("NSApplication")).Send(sel("sharedApplication")).Send(sel("keyWindow"))
+	w := s.fullScreenWindow(item)
 	if w == 0 {
 		return false
 	}
@@ -1385,9 +1393,9 @@ func (s *surface) validateFullScreen(item objc.ID) bool {
 	return true
 }
 
-// menuFullScreen toggles the window with the keyboard focus.
-func menuFullScreen(objc.ID, objc.SEL, objc.ID) {
-	objc.ID(apple.Class("NSApplication")).Send(sel("sharedApplication")).Send(sel("keyWindow")).Send(sel("toggleFullScreen:"), objc.ID(0))
+// menuFullScreen toggles the item's window.
+func menuFullScreen(self objc.ID, _ objc.SEL, item objc.ID) {
+	menuTargets[self].fullScreenWindow(item).Send(sel("toggleFullScreen:"), objc.ID(0))
 }
 
 // menuChosen reports a chosen menu item's ID to its surface, or, for an item whose key is an editing role's chosen by that key while a field or a web view has the keyboard focus, sends the role's action to it in the item's place (validateMenu).
@@ -1468,7 +1476,7 @@ func (s *surface) inPopup(item objc.ID) bool {
 	return false
 }
 
-// aimPopup sends the text actions of a context menu's items with no target to the responders of the window it opens in: to enable them, AppKit would look for one from the key window, which may be another.
+// aimPopup sends the text and window actions of a context menu's items with no target to the window it opens in, text ones to its responders: to enable them, AppKit would look for one from the key window, which may be another.
 func (s *surface) aimPopup(menu objc.ID) {
 	w := s.focusWindow()
 	if w == 0 {
@@ -1480,15 +1488,19 @@ func (s *surface) aimPopup(menu objc.ID) {
 			s.aimPopup(sub)
 			continue
 		}
-		action := objc.Send[objc.SEL](it, sel("action"))
-		if it.Send(sel("target")) != 0 || !isTextAction(action) {
+		if it.Send(sel("target")) != 0 {
 			continue
 		}
-		target := windowResponder(w, action)
-		if target == 0 {
-			target = w // answers no such action, which disables the item
+		switch action := objc.Send[objc.SEL](it, sel("action")); {
+		case isTextAction(action):
+			target := windowResponder(w, action)
+			if target == 0 {
+				target = w // answers no such action, which disables the item
+			}
+			it.Send(selSetTarget, target)
+		case action == sel("performClose:") || action == sel("performMiniaturize:") || action == sel("performZoom:"):
+			it.Send(selSetTarget, s.window)
 		}
-		it.Send(selSetTarget, target)
 	}
 }
 
