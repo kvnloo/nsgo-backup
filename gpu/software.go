@@ -55,6 +55,7 @@ func newSoftwareRenderer(width, height int, colorFormat, depthFormat TextureForm
 		FramesInFlight: fif,
 	}
 	soft := driver.NewGPUSoftwareDevice(width, height, cfg)
+	soft.Restrict(driver.GPUFeatures{ExtendedFormats: features.ExtendedFormats, IndirectFirstInstance: features.IndirectFirstInstance}, driver.DefaultSoftwareGPULimits())
 	r := &SoftwareRenderer{soft: soft}
 	dev := newDevice(
 		nil,

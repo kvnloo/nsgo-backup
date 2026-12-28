@@ -153,6 +153,8 @@ type softProgram struct {
 	fragDepth int
 	// fragCost estimates how many expressions shading a fragment evaluates (softCost), for beginRasterDraw to weigh a small target by.
 	fragCost float64
+	// sampled reports, for each binding, whether the program may read it through a sampler.
+	sampled []bool
 }
 
 func newSoftProgram(p *shaderir.Program) *softProgram {
@@ -161,6 +163,7 @@ func newSoftProgram(p *shaderir.Program) *softProgram {
 		return sp
 	}
 	sp.fragDepth = p.FragDepthOutput()
+	sp.sampled = p.SampledTextures()
 	sp.hasWorkgroups = len(p.Workgroups) > 0
 	maxIdx := -1
 	for i := range p.Funcs {
@@ -328,6 +331,8 @@ type GPUSoftwareDevice struct {
 	mu            sync.Mutex
 	width, height int
 	cfg           GPUViewConfig
+	features      GPUFeatures // what Restrict left the device
+	limits        GPULimits
 	swapSamples   int
 	colorBuf      []byte
 	swapColor     []float32
@@ -398,6 +403,8 @@ func NewGPUSoftwareDevice(width, height int, cfg GPUViewConfig) *GPUSoftwareDevi
 	}
 	d := &GPUSoftwareDevice{
 		cfg:              cfg,
+		features:         DefaultSoftwareGPUFeatures(),
+		limits:           DefaultSoftwareGPULimits(),
 		swapSamples:      samples,
 		buffers:          map[GPUID]*softBuffer{},
 		textures:         map[GPUID]*softTexture{},
@@ -412,6 +419,43 @@ func NewGPUSoftwareDevice(width, height int, cfg GPUViewConfig) *GPUSoftwareDevi
 	}
 	d.Resize(width, height)
 	return d
+}
+
+// Restrict has d refuse, as an error of the frame, what a device of features and limits cannot do and package gpu cannot see before the frame runs: reading a texture through a sampler where its format is not filterable, an indirect draw whose arguments start at another instance than the first, and a loaded image that is too large. Package gpu refuses the rest where the app asks for it.
+func (d *GPUSoftwareDevice) Restrict(features GPUFeatures, limits GPULimits) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.features, d.limits = features, limits
+}
+
+// checkSampled refuses a draw or dispatch whose shaders read a bound texture through a sampler where the device cannot filter its format.
+func (d *GPUSoftwareDevice) checkSampled(p *shaderir.Program, sp *softProgram, groups map[uint32]softBoundGroup) error {
+	if d.features.ExtendedFormats {
+		return nil
+	}
+	for i, sampled := range sp.sampled {
+		if !sampled {
+			continue
+		}
+		b := p.Bindings[i]
+		bound := groups[b.Group]
+		if bound.bg == nil {
+			continue
+		}
+		tex := d.textures[bound.bg.entries[b.Binding].Texture]
+		if tex != nil && tex.desc.Format.IsExtended() && d.features.ExtendedFormatUsage(tex.desc.Format)&GPUFormatFilterable == 0 {
+			return fmt.Errorf("gpu: @group(%d) @binding(%d) %s reads a %s texture through a sampler, which this device cannot filter: use textureLoad", b.Group, b.Binding, b.Name, tex.desc.Format)
+		}
+	}
+	return nil
+}
+
+// checkFirstInstance refuses an indirect draw that starts at firstInst where the device cannot.
+func (d *GPUSoftwareDevice) checkFirstInstance(firstInst uint32) error {
+	if firstInst != 0 && !d.features.IndirectFirstInstance {
+		return fmt.Errorf("gpu: indirect draw starts at instance %d, and this device lacks IndirectFirstInstance", firstInst)
+	}
+	return nil
 }
 
 // FramesInFlight returns the normalized frame-in-flight count configured on d.
@@ -1715,6 +1759,9 @@ func (d *GPUSoftwareDevice) execPass(pass GPUPass) error {
 			return nil
 		}
 		prog := pipe.combined
+		if err := d.checkSampled(prog, pipe.prog, bindGroups); err != nil {
+			return err
+		}
 		nb := len(prog.Bindings)
 		if cap(s.bindVal) < nb {
 			s.bindVal = make([]irVal, nb)
@@ -1955,6 +2002,9 @@ func (d *GPUSoftwareDevice) execPass(pass GPUPass) error {
 			instCount := binary.LittleEndian.Uint32(b.data[cmd.Offset+4 : cmd.Offset+8])
 			firstVert := binary.LittleEndian.Uint32(b.data[cmd.Offset+8 : cmd.Offset+12])
 			firstInst := binary.LittleEndian.Uint32(b.data[cmd.Offset+12 : cmd.Offset+16])
+			if err := d.checkFirstInstance(firstInst); err != nil {
+				return err
+			}
 			if err := draw(false, vertCount, instCount, firstVert, firstInst, 0); err != nil {
 				return err
 			}
@@ -1974,6 +2024,9 @@ func (d *GPUSoftwareDevice) execPass(pass GPUPass) error {
 			firstIdx := binary.LittleEndian.Uint32(b.data[cmd.Offset+8 : cmd.Offset+12])
 			baseVert := int32(binary.LittleEndian.Uint32(b.data[cmd.Offset+12 : cmd.Offset+16]))
 			firstInst := binary.LittleEndian.Uint32(b.data[cmd.Offset+16 : cmd.Offset+20])
+			if err := d.checkFirstInstance(firstInst); err != nil {
+				return err
+			}
 			if err := draw(true, idxCount, instCount, firstIdx, firstInst, baseVert); err != nil {
 				return err
 			}
@@ -2613,6 +2666,9 @@ func (d *GPUSoftwareDevice) execComputePass(pass GPUPass) error {
 			return nil
 		}
 		prog := pipe.desc.Compute.IR
+		if err := d.checkSampled(prog, pipe.prog, bindGroups); err != nil {
+			return err
+		}
 		ws := prog.ComputeFunc.WorkgroupSize
 		if ws[0] == 0 {
 			ws[0] = 1

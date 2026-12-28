@@ -913,6 +913,32 @@ func DefaultSoftwareGPULimits() GPULimits {
 	return l
 }
 
+// BaselineGLES3GPUFeatures returns what a view has on both WebGL 2 and OpenGL ES 3.0 without extensions, new for each call. Where the backends' baselines differ, it takes what both have: OpenGL ES 3.0 always reads ETC2 textures, which WebGL 2 needs an extension for, and the WebGL 2 backend reads indirect arguments on the CPU, so it starts at their first instance, which OpenGL ES needs an extension for. Tests in internal/platform/webgl and internal/platform/android hold it to those backends.
+func BaselineGLES3GPUFeatures() GPUFeatures {
+	const all = GPUFormatSampled | GPUFormatFilterable | GPUFormatRenderable | GPUFormatBlendable | GPUFormatMultisampled
+	return GPUFeatures{
+		MSAA4x:           true,
+		Depth32Float:     true,
+		Texture3D:        true,
+		InstanceStepRate: true,
+		FormatUsages: map[GPUTextureFormat]GPUFormatUsage{
+			GPUFormatBGRA8UnormSRGB: all,
+			GPUFormatRG11B10Float:   GPUFormatSampled | GPUFormatFilterable,
+			GPUFormatR32Float:       GPUFormatSampled,
+			GPUFormatRGBA32Float:    GPUFormatSampled,
+		},
+	}
+}
+
+// BaselineGLES3GPULimits returns the limits of a view on WebGL 2 or OpenGL ES 3.0 whose context has no more than the specifications require, and so draws to one color target, as separate blending needs an extension or OpenGL ES 3.2.
+func BaselineGLES3GPULimits() GPULimits {
+	l := DefaultGPULimits()
+	l.MaxTextureDimension2D = 2048
+	l.MaxTextureDimension3D = 256
+	l.MaxUniformBufferSize = 16 << 10
+	return l
+}
+
 // SupportedCompressedFormats returns the deduplicated list of compressed texture formats supported by f.
 func (f GPUFeatures) SupportedCompressedFormats() []GPUTextureFormat {
 	if len(f.CompressedFormats) > 0 {

@@ -81,7 +81,7 @@ func (d *GPUSoftwareDevice) execCreateTextureFromSource(op GPUResourceOp) GPUSof
 		res.Message = "decoded image has empty dimensions"
 		return res
 	}
-	lim := DefaultSoftwareGPULimits()
+	lim := d.limits
 	if decoded.Width > lim.MaxTextureDimension2D || decoded.Height > lim.MaxTextureDimension2D {
 		res.ErrorCode = GPUErrorInvalidDescriptor
 		res.Message = fmt.Sprintf("decoded texture %dx%d exceeds limit %d", decoded.Width, decoded.Height, lim.MaxTextureDimension2D)

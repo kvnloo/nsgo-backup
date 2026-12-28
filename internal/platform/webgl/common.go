@@ -936,6 +936,84 @@ func resolveDynamicOffsets(layout []driver.GPUBindGroupLayoutEntry, dynamicOffse
 	return out
 }
 
+// gl2Extensions are the extensions of a WebGL 2 context that decide its texture formats.
+type gl2Extensions struct {
+	colorBufferFloat bool // EXT_color_buffer_float
+	floatLinear      bool // OES_texture_float_linear
+	floatBlend       bool // EXT_float_blend
+	compETC          bool
+	compASTC         bool
+	compS3TC         bool
+	compS3TCSRGB     bool
+	compBPTC         bool
+}
+
+// features is what a context with the extensions e does, and with anisotropic filtering and timer queries where it has those.
+func (e gl2Extensions) features(anisotropy, timerQueries bool) driver.GPUFeatures {
+	bcAll := e.compS3TC && e.compS3TCSRGB && e.compBPTC
+	f := driver.GPUFeatures{
+		IndirectFirstInstance:  true, // its arguments are read on the CPU
+		StorageBuffers:         false,
+		Compute:                false,
+		MSAA4x:                 true,
+		Depth32Float:           true,
+		Anisotropy:             anisotropy,
+		TimestampQueries:       timerQueries,
+		Texture3D:              true,
+		InstanceStepRate:       true,
+		TextureCompressionBC:   bcAll,
+		TextureCompressionETC2: e.compETC,
+		TextureCompressionASTC: e.compASTC,
+		FormatUsages:           e.formatUsages(),
+	}
+	// If only a subset of BC extensions is present (for instance S3TC without BPTC), enumerate the exact supported compressed formats.
+	if !bcAll && (e.compS3TC || e.compS3TCSRGB || e.compBPTC) {
+		var formats []driver.GPUTextureFormat
+		if e.compS3TC {
+			formats = append(formats, driver.GPUFormatBC1RGBAUnorm, driver.GPUFormatBC3RGBAUnorm)
+		}
+		if e.compS3TCSRGB {
+			formats = append(formats, driver.GPUFormatBC1RGBAUnormSRGB, driver.GPUFormatBC3RGBAUnormSRGB)
+		}
+		if e.compBPTC {
+			formats = append(formats, driver.GPUFormatBC6HRGBUfloat, driver.GPUFormatBC6HRGBFloat, driver.GPUFormatBC7RGBAUnorm, driver.GPUFormatBC7RGBAUnormSRGB)
+		}
+		if e.compETC {
+			formats = append(formats,
+				driver.GPUFormatETC2RGB8Unorm, driver.GPUFormatETC2RGB8UnormSRGB,
+				driver.GPUFormatETC2RGBA8Unorm, driver.GPUFormatETC2RGBA8UnormSRGB,
+			)
+		}
+		if e.compASTC {
+			formats = append(formats, driver.GPUFormatASTC4x4Unorm, driver.GPUFormatASTC4x4UnormSRGB)
+		}
+		f.CompressedFormats = formats
+	}
+	return f
+}
+
+// formatUsages is what the context does with the extended formats. 4x attachments of the float formats are left out, because a context may refuse them.
+func (e gl2Extensions) formatUsages() map[driver.GPUTextureFormat]driver.GPUFormatUsage {
+	float32 := driver.GPUFormatSampled
+	rg11b10 := driver.GPUFormatSampled | driver.GPUFormatFilterable
+	if e.floatLinear {
+		float32 |= driver.GPUFormatFilterable
+	}
+	if e.colorBufferFloat {
+		rg11b10 |= driver.GPUFormatRenderable | driver.GPUFormatBlendable
+		float32 |= driver.GPUFormatRenderable
+		if e.floatBlend {
+			float32 |= driver.GPUFormatBlendable
+		}
+	}
+	return map[driver.GPUTextureFormat]driver.GPUFormatUsage{
+		driver.GPUFormatBGRA8UnormSRGB: driver.GPUFormatSampled | driver.GPUFormatFilterable | driver.GPUFormatRenderable | driver.GPUFormatBlendable | driver.GPUFormatMultisampled,
+		driver.GPUFormatRG11B10Float:   rg11b10,
+		driver.GPUFormatR32Float:       float32,
+		driver.GPUFormatRGBA32Float:    float32,
+	}
+}
+
 // ClampLimits fills zero fields with conservative Stage 1 defaults.
 func ClampLimits(l driver.GPULimits) driver.GPULimits {
 	def := driver.DefaultGPULimits()

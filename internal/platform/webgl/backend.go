@@ -160,15 +160,8 @@ type Backend struct {
 	hasStencil         bool
 	anisoExt           js.Value
 	drawBuffersIndexed js.Value // OES_draw_buffers_indexed, null when missing
-	colorBufferFloat   bool     // EXT_color_buffer_float
-	floatLinear        bool     // OES_texture_float_linear
-	floatBlend         bool     // EXT_float_blend
+	exts               gl2Extensions
 	maxAniso           float64
-	compETC            bool
-	compASTC           bool
-	compS3TC           bool
-	compS3TCSRGB       bool
-	compBPTC           bool
 	timerExt           js.Value
 	hasTimerQueries    bool
 	timeElapsedEnum    int
@@ -314,9 +307,9 @@ func (b *Backend) report(ev *driver.GPUEvent) {
 
 func (b *Backend) probeExtensions() {
 	// Enable floating-point color render targets (RGBA16Float) when supported.
-	b.colorBufferFloat = b.gl.Call("getExtension", "EXT_color_buffer_float").Truthy()
-	b.floatLinear = b.gl.Call("getExtension", "OES_texture_float_linear").Truthy()
-	b.floatBlend = b.gl.Call("getExtension", "EXT_float_blend").Truthy()
+	b.exts.colorBufferFloat = b.gl.Call("getExtension", "EXT_color_buffer_float").Truthy()
+	b.exts.floatLinear = b.gl.Call("getExtension", "OES_texture_float_linear").Truthy()
+	b.exts.floatBlend = b.gl.Call("getExtension", "EXT_float_blend").Truthy()
 	b.gl.Call("getExtension", "EXT_color_buffer_half_float")
 	b.drawBuffersIndexed = b.gl.Call("getExtension", "OES_draw_buffers_indexed")
 	b.anisoExt = b.gl.Call("getExtension", "EXT_texture_filter_anisotropic")
@@ -346,11 +339,11 @@ func (b *Backend) probeExtensions() {
 		}
 		b.hasTimerQueries = true
 	}
-	b.compETC = b.gl.Call("getExtension", "WEBGL_compressed_texture_etc").Truthy()
-	b.compASTC = b.gl.Call("getExtension", "WEBGL_compressed_texture_astc").Truthy()
-	b.compS3TC = b.gl.Call("getExtension", "WEBGL_compressed_texture_s3tc").Truthy()
-	b.compS3TCSRGB = b.gl.Call("getExtension", "WEBGL_compressed_texture_s3tc_srgb").Truthy()
-	b.compBPTC = b.gl.Call("getExtension", "EXT_texture_compression_bptc").Truthy()
+	b.exts.compETC = b.gl.Call("getExtension", "WEBGL_compressed_texture_etc").Truthy()
+	b.exts.compASTC = b.gl.Call("getExtension", "WEBGL_compressed_texture_astc").Truthy()
+	b.exts.compS3TC = b.gl.Call("getExtension", "WEBGL_compressed_texture_s3tc").Truthy()
+	b.exts.compS3TCSRGB = b.gl.Call("getExtension", "WEBGL_compressed_texture_s3tc_srgb").Truthy()
+	b.exts.compBPTC = b.gl.Call("getExtension", "EXT_texture_compression_bptc").Truthy()
 }
 
 func (b *Backend) readLimits() driver.GPULimits {
@@ -383,68 +376,7 @@ func (b *Backend) readLimits() driver.GPULimits {
 }
 
 func (b *Backend) features() driver.GPUFeatures {
-	bcAll := b.compS3TC && b.compS3TCSRGB && b.compBPTC
-	f := driver.GPUFeatures{
-		IndirectFirstInstance:  true, // its arguments are read on the CPU
-		StorageBuffers:         false,
-		Compute:                false,
-		MSAA4x:                 true,
-		Depth32Float:           true,
-		Anisotropy:             b.anisoExt.Truthy(),
-		TimestampQueries:       b.hasTimerQueries,
-		Texture3D:              true,
-		InstanceStepRate:       true,
-		TextureCompressionBC:   bcAll,
-		TextureCompressionETC2: b.compETC,
-		TextureCompressionASTC: b.compASTC,
-		FormatUsages:           b.formatUsages(),
-	}
-	// If only a subset of BC extensions is present (for instance S3TC without BPTC), enumerate the exact supported compressed formats.
-	if !bcAll && (b.compS3TC || b.compS3TCSRGB || b.compBPTC) {
-		var formats []driver.GPUTextureFormat
-		if b.compS3TC {
-			formats = append(formats, driver.GPUFormatBC1RGBAUnorm, driver.GPUFormatBC3RGBAUnorm)
-		}
-		if b.compS3TCSRGB {
-			formats = append(formats, driver.GPUFormatBC1RGBAUnormSRGB, driver.GPUFormatBC3RGBAUnormSRGB)
-		}
-		if b.compBPTC {
-			formats = append(formats, driver.GPUFormatBC6HRGBUfloat, driver.GPUFormatBC6HRGBFloat, driver.GPUFormatBC7RGBAUnorm, driver.GPUFormatBC7RGBAUnormSRGB)
-		}
-		if b.compETC {
-			formats = append(formats,
-				driver.GPUFormatETC2RGB8Unorm, driver.GPUFormatETC2RGB8UnormSRGB,
-				driver.GPUFormatETC2RGBA8Unorm, driver.GPUFormatETC2RGBA8UnormSRGB,
-			)
-		}
-		if b.compASTC {
-			formats = append(formats, driver.GPUFormatASTC4x4Unorm, driver.GPUFormatASTC4x4UnormSRGB)
-		}
-		f.CompressedFormats = formats
-	}
-	return f
-}
-
-// formatUsages is what the context does with the extended formats. 4x attachments of the float formats are left out, because a context may refuse them.
-func (b *Backend) formatUsages() map[driver.GPUTextureFormat]driver.GPUFormatUsage {
-	float32 := driver.GPUFormatSampled
-	rg11b10 := driver.GPUFormatSampled | driver.GPUFormatFilterable
-	if b.floatLinear {
-		float32 |= driver.GPUFormatFilterable
-	}
-	if b.colorBufferFloat {
-		rg11b10 |= driver.GPUFormatRenderable | driver.GPUFormatBlendable
-		float32 |= driver.GPUFormatRenderable
-		if b.floatBlend {
-			float32 |= driver.GPUFormatBlendable
-		}
-	}
-	return map[driver.GPUTextureFormat]driver.GPUFormatUsage{
-		driver.GPUFormatBGRA8UnormSRGB: driver.GPUFormatSampled | driver.GPUFormatFilterable | driver.GPUFormatRenderable | driver.GPUFormatBlendable | driver.GPUFormatMultisampled,
-		driver.GPUFormatRG11B10Float:   rg11b10,
-		driver.GPUFormatR32Float:       float32,
-		driver.GPUFormatRGBA32Float:    float32,
-	}
+	return b.exts.features(b.anisoExt.Truthy(), b.hasTimerQueries)
 }
 
 // glPixels copies data into the kind of typed array WebGL takes for pixels of type typ.

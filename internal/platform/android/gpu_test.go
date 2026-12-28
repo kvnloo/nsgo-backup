@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -1509,5 +1510,49 @@ func TestGPUBindGroupSubresourceFollowsNegotiation(t *testing.T) {
 		if want := tc.driver && tc.features == supportedProtocolFeatures; !got.StorageTextures || got.StorageSubresources != want {
 			t.Errorf("runtime features %#x, driver %t: StorageTextures %t, StorageSubresources %t, want true, %t", tc.features, tc.driver, got.StorageTextures, got.StorageSubresources, want)
 		}
+	}
+}
+
+// nsgotest.NoGPUCompute shows an app what GpuView.java reports on an OpenGL ES 3.0 device without extensions, but for what WebGL 2 lacks.
+func TestGPUReadyOnES3IsTheTestedBaseline(t *testing.T) {
+	var w writer
+	w.u32(1)
+	w.u32(7)
+	w.byte(byte(driver.GPUEventDeviceReady))
+	w.u32(1)
+	w.u32(64)
+	w.u32(64)
+	w.byte(byte(driver.GPUFormatRGBA8Unorm))
+	w.u32(2048)      // GL_MAX_TEXTURE_SIZE
+	w.u64(256 << 20) // maxBuf
+	w.u64(16384)     // GL_MAX_UNIFORM_BLOCK_SIZE
+	w.u32(4)
+	w.u32(8)
+	w.u32(16)                                                 // GL_MAX_VERTEX_ATTRIBS
+	w.u32(256)                                                // GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT
+	w.byte(1<<2 | 1<<3 | 1<<5 | 1<<6)                         // MSAA4x, Depth32Float, Texture3D and ETC2, which are core
+	w.u32(256)                                                // GL_MAX_3D_TEXTURE_SIZE
+	w.str("")                                                 // GL_VENDOR
+	w.str("")                                                 // GL_RENDERER
+	w.byte(0)                                                 // feats2
+	w.u64(128 << 20)                                          // maxSSBO
+	for _, n := range []uint32{256, 256, 64, 256, 65535, 1} { // the compute limits' defaults and one color target
+		w.u32(n)
+	}
+	w.byte(0) // floatCaps
+	w.byte(1) // reads STEP_INSTANCE_RATE
+	w.byte(1) // surfaceSamples
+	_, ev := readGPUEvent(&reader{buf: w.buf}, supportedProtocolFeatures)
+	got := ev.Data.(*driver.GPUEvent)
+
+	want := driver.BaselineGLES3GPUFeatures()
+	want.TextureCompressionETC2 = true // An extension of WebGL 2.
+	if !reflect.DeepEqual(got.Features, want) {
+		t.Errorf("features = %+v\nwant %+v; change driver.BaselineGLES3GPUFeatures with the backend", got.Features, want)
+	}
+	wantLimits := driver.BaselineGLES3GPULimits()
+	got.Limits.MaxTextureArrayLayers = wantLimits.MaxTextureArrayLayers // Not sent, so package gpu reads the default.
+	if got.Limits != wantLimits {
+		t.Errorf("limits = %+v\nwant %+v; change driver.BaselineGLES3GPULimits with the backend", got.Limits, wantLimits)
 	}
 }

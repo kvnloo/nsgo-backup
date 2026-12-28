@@ -857,10 +857,14 @@ type App struct {
 	noGPU bool
 	// noCanvasShaders disables Env.SupportsCanvasShaders() in headless mode (NoCanvasShaders).
 	noCanvasShaders bool
-	// noGPUCompute disables compute shaders and storage buffers (NoGPUCompute).
+	// noGPUCompute has GPU views start from what WebGL 2 and OpenGL ES 3.0 have (NoGPUCompute), and gpuEdits change it (EditGPUFeatures).
 	noGPUCompute bool
-	gpuViews     map[driver.NodeID]*gpuViewState
-	gpuFrames    []GPUFrameRecord
+	gpuEdits     []func(*GPUFeatures)
+	// gpuFeatures and gpuLimits are the GPU views' (resolveGPU).
+	gpuFeatures driver.GPUFeatures
+	gpuLimits   driver.GPULimits
+	gpuViews    map[driver.NodeID]*gpuViewState
+	gpuFrames   []GPUFrameRecord
 	// presenting holds modals currently playing their entrance animation before EventModalShown is dispatched.
 	presenting map[driver.NodeID]*modalWait
 	// modalSeq counts the modals presented, ordering them for giveFocusBack.
@@ -939,6 +943,7 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 	for _, o := range opts {
 		o(a)
 	}
+	a.resolveGPU()
 	if a.Clock == nil {
 		t.Fatalf("nsgotest: the Clock option needs a clock, not nil")
 	}

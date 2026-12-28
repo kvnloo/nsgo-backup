@@ -957,7 +957,11 @@ func (d *Device) formatUsage(format TextureFormat) FormatUsage {
 		}
 		return FormatUsageSampled | FormatUsageFilterable
 	case f.IsExtended():
-		return FormatUsage(driver.GPUFeatures{ExtendedFormats: d.features.ExtendedFormats, FormatUsages: d.formatUsages}.ExtendedFormatUsage(f))
+		usage := FormatUsage(driver.GPUFeatures{ExtendedFormats: d.features.ExtendedFormats, FormatUsages: d.formatUsages}.ExtendedFormatUsage(f))
+		if !d.features.MSAA4x {
+			usage &^= FormatUsageMultisampled
+		}
+		return usage
 	}
 	usage := FormatUsageSampled | FormatUsageRenderable
 	if !format.IsDepthStencil() {

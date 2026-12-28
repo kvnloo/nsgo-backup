@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"go/constant"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -645,5 +646,26 @@ func TestCompileWebGL2ShadersCachedArtifactsFastPath(t *testing.T) {
 	}
 	if compileCalls != 1 || !strings.HasPrefix(gotES30.VertexSource, "#version 300 es") {
 		t.Fatalf("expected ES 3.10 artifact rejection and ES 3.00 recompile, got calls=%d vs=%q", compileCalls, gotES30.VertexSource)
+	}
+}
+
+// nsgotest.NoGPUCompute shows an app what this backend reports on a context without extensions, but for what OpenGL ES 3.0 lacks.
+func TestFeaturesWithoutExtensionsAreTheTestedBaseline(t *testing.T) {
+	want := driver.BaselineGLES3GPUFeatures()
+	want.IndirectFirstInstance = true // The backend reads the arguments, where OpenGL ES 3.0 cannot.
+	if got := (gl2Extensions{}).features(false, false); !reflect.DeepEqual(got, want) {
+		t.Errorf("a context without extensions has %+v\nwant %+v; change driver.BaselineGLES3GPUFeatures with the backend", got, want)
+	}
+	// What the WebGL 2 specification requires.
+	got := ClampLimits(driver.GPULimits{MaxTextureDimension2D: 2048, MaxTextureDimension3D: 256, MaxUniformBufferSize: 16384, MaxVertexAttributes: 16, MinUniformBufferAlignment: 256})
+	// Package gpu reads the limits the backend leaves zero as the default ones.
+	def := reflect.ValueOf(driver.DefaultGPULimits())
+	for i, v := 0, reflect.ValueOf(&got).Elem(); i < v.NumField(); i++ {
+		if v.Field(i).IsZero() {
+			v.Field(i).Set(def.Field(i))
+		}
+	}
+	if want := driver.BaselineGLES3GPULimits(); got != want {
+		t.Errorf("limits = %+v\nwant %+v; change driver.BaselineGLES3GPULimits with the backend", got, want)
 	}
 }
