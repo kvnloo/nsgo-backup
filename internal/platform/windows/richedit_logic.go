@@ -470,6 +470,24 @@ func dipsToTwips(d float64) int32 {
 	return int32(math.Round(d * 15))
 }
 
+// zoomRatio is an EM_SETZOOM: RichEdit lays its text out num/den as large.
+type zoomRatio struct{ num, den int32 }
+
+// richEditZoom returns the zoom that has RichEdit, which lays out at the scale the process started with, lay out a font of size twips at a window's scale.
+//
+// RichEdit rounds the zoomed size to twips, and that, to whole pixels, to measure its lines by. Where this rounds down a size that is half a pixel over, such as 13 points at 150%, the lines are too short for the glyphs, whose descenders it then cuts, so such a size gets the next twip.
+func richEditZoom(size int32, scale, started float64) zoomRatio {
+	z := zoomRatio{int32(math.Round(scale * 96)), int32(math.Round(started * 96))}
+	if z.num == z.den || size <= 0 {
+		return z
+	}
+	zoomed := math.Round(float64(size) * float64(z.num) / float64(z.den))
+	if math.Ceil(zoomed*started/15-0.5) < math.Floor(float64(size)*scale/15+0.5) {
+		return zoomRatio{int32(zoomed) + 1, size}
+	}
+	return z
+}
+
 // dipsToHimetric converts DIPs (1/96 inch) to HIMETRIC (1/2540 inch).
 func dipsToHimetric(d float64) int32 {
 	if d <= 0 {

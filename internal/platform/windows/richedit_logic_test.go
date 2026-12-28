@@ -682,3 +682,40 @@ func TestClampRichEditPressX(t *testing.T) {
 		t.Errorf("RTL empty line: got (%d, %v), want (0, true)", gotX, gotM)
 	}
 }
+
+// TestRichEditZoomKeepsHalfPixels checks that RichEdit's own rounding, to twips and then to pixels, never makes a font's lines smaller than its size in the window's pixels rounds to (#7025).
+func TestRichEditZoomKeepsHalfPixels(t *testing.T) {
+	for _, c := range []struct {
+		size           float64
+		scale, started float64
+		want           zoomRatio
+	}{
+		{13, 1, 1, zoomRatio{96, 96}},
+		{13, 1.5, 1.5, zoomRatio{144, 144}},
+		{13, 1, 2, zoomRatio{96, 192}},
+		{13, 1.5, 1, zoomRatio{144, 96}},
+		{13, 1.5, 2, zoomRatio{147, 195}},
+		{13, 1.5, 1.25, zoomRatio{235, 195}},
+		{14, 1.25, 2, zoomRatio{132, 210}},
+	} {
+		if got := richEditZoom(dipsToTwips(c.size), c.scale, c.started); got != c.want {
+			t.Errorf("%v points at %v, started at %v: %v, want %v", c.size, c.scale, c.started, got, c.want)
+		}
+	}
+	scales := []float64{1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3}
+	for _, started := range scales {
+		for _, scale := range scales {
+			for size := int32(8 * 15); size <= 40*15; size++ {
+				z := richEditZoom(size, scale, started)
+				zoomed := math.Round(float64(size) * float64(z.num) / float64(z.den))
+				if z.num == z.den {
+					continue
+				}
+				want := float64(size) * scale / 15
+				if got := zoomed * started / 15; math.Ceil(got-0.5) < math.Floor(want+0.5) || math.Abs(got-want) > 1.5*started/15+1e-9 {
+					t.Fatalf("%v twips at %v, started at %v: %v pixels, want %v", size, scale, started, got, want)
+				}
+			}
+		}
+	}
+}

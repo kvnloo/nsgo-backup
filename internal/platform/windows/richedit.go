@@ -164,8 +164,8 @@ type richEditHost struct {
 	dropCaretShown bool
 	scroll         richEditScrollState
 
-	// zoomed is the window's scale the text is laid out at (syncZoom).
-	zoomed float64
+	// zoomed is the zoom the text is laid out at (syncZoom).
+	zoomed zoomRatio
 	// measureScale is set on the host that only measures (richEditMeasurer), to the scale of the window it lays out for. It has no window itself.
 	measureScale float64
 	// asked is set while contentHeight asks RichEdit for the height, which comes to TxNotify, and askedHeight holds it.
@@ -638,7 +638,7 @@ func (h *richEditHost) resize(width, height float32) {
 	}
 	w := richEditLayoutWidth(cfg, width)
 	ht := max(height, 1)
-	if w == h.width && ht == h.height && h.scale() == h.zoomed {
+	if w == h.width && ht == h.height && h.zoom() == h.zoomed {
 		return
 	}
 	h.width, h.height = w, ht
@@ -654,15 +654,19 @@ func (w *window) rescaleEditors() {
 	}
 }
 
+func (h *richEditHost) zoom() zoomRatio {
+	return richEditZoom(h.cf.yHeight, h.scale(), systemScale())
+}
+
 // syncZoom has RichEdit, which lays out at the scale the process started with, lay out at the window's, and reports whether that changed. Left to itself it takes its zoom from TxGetClientRect over TxGetExtent, which are whole pixels and hundredths of a millimeter, so the size of its text, and where its lines break, would vary a little with the field's height.
 func (h *richEditHost) syncZoom() bool {
-	s := h.scale()
-	if h.ts2 == nil || s == h.zoomed {
+	z := h.zoom()
+	if h.ts2 == nil || z == h.zoomed {
 		return false
 	}
-	h.zoomed = s
+	h.zoomed = z
 	h.line0TopValid = false
-	h.sendMessage(emSetZoom, uintptr(math.Round(s*96)), uintptr(math.Round(systemScale()*96)))
+	h.sendMessage(emSetZoom, uintptr(z.num), uintptr(z.den))
 	return true
 }
 
@@ -722,7 +726,7 @@ func (h *richEditHost) setText(text string) {
 		h.sendMessage(emSetTextEx, uintptr(unsafe.Pointer(&st)), uintptr(unsafe.Pointer(wide(rest))))
 		h.setSel(0, 0)
 	}
-	h.zoomed = 0 // which the message resets
+	h.zoomed = zoomRatio{} // which the message resets
 	h.syncZoom()
 	h.sendMessage(emEmptyUndoBuffer, 0, 0)
 	h.sendMessage(emSetCharFormat, scfAll|scfNoKBUpdate, uintptr(unsafe.Pointer(&h.cf)))
@@ -1134,8 +1138,6 @@ func (h *richEditHost) drawD2D(p *painter, world matrix) bool {
 func (h *richEditHost) drawLines(p *painter, world matrix, down int32) bool {
 	c := h.in.config.Content
 	p.realize()
-	// RichEdit lays out in the window's pixels and has Direct2D draw them at the scale the process started with, which the window's may have left.
-	fix := systemScale() / h.scale()
 	place := translation(float64(c.Origin.X), float64(c.Origin.Y)+float64(h.yOffset)+float64(down)/h.scale()).then(world)
 
 	bounds := h.clientRect()
@@ -1144,8 +1146,44 @@ func (h *richEditHost) drawLines(p *painter, world matrix, down int32) bool {
 	if update.empty() {
 		return true
 	}
-	p.setTransform(scaling(fix, fix).then(place))
-	hr := h.ts2.call(ts2TxDrawD2D, p.dc.ptr(), uintptr(unsafe.Pointer(&bounds)), uintptr(unsafe.Pointer(&update)), uintptr(uint32(txtViewActive)))
+	// RichEdit lays out in the window's pixels, but draws and clips its lines on those of the scale the process started with, whatever DPI the target has: at that DPI its pixels are the target's, where scaling the transform instead cut the last pixels off some lines.
+	toStarted := h.scale() / systemScale()
+	var hr uintptr
+	draw := func() {
+		dpi := f32(96 * p.scale / float32(toStarted))
+		p.dc.callF(rtSetDpi, 0b11, dpi, dpi)
+		at := place
+		at.e, at.f = place.e*toStarted, place.f*toStarted
+		p.set = false
+		p.setTransform(at)
+		hr = h.ts2.call(ts2TxDrawD2D, p.dc.ptr(), uintptr(unsafe.Pointer(&bounds)), uintptr(unsafe.Pointer(&update)), uintptr(uint32(txtViewActive)))
+		p.dc.callF(rtSetDpi, 0b11, f32(96*p.scale), f32(96*p.scale))
+	}
+	if toStarted == 1 || !p.recording() {
+		draw()
+	} else {
+		// A command list, which a filter, a blend mode or a shadow records the view into, keeps no DPI: the text would replay toStarted times its size. One of its own, drawn scaled, keeps the size and whole lines.
+		var list *comObject
+		if failed(p.dc.call(dcCreateCommandList, uintptr(unsafe.Pointer(&list)))) {
+			return false
+		}
+		defer list.release()
+		p.flatten(func() {
+			var target *comObject
+			p.dc.call(dcGetTarget, uintptr(unsafe.Pointer(&target)))
+			p.dc.call(dcSetTarget, list.ptr())
+			draw()
+			p.dc.call(dcSetTarget, target.ptr())
+			target.release()
+			p.set = false
+		})
+		if failed(list.call(commandListClose)) {
+			return false
+		}
+		p.set = false
+		p.setTransform(scaling(1/toStarted, 1/toStarted))
+		p.dc.call(dcDrawImage, list.ptr(), 0, 0, d2dInterpolationLinear, 0)
+	}
 
 	// TxDrawD2D may alter the render target's transform internally; force the painter to re-emit world on the next draw call.
 	p.set = false
@@ -1833,4 +1871,20 @@ func reHostTxDestroyCaret(h *richEditHost) uintptr {
 
 func reHostTxGetHorzExtent(h *richEditHost, plHorzExtent *int32) uintptr {
 	return eNotImpl
+}
+
+// recording reports whether the painter draws into a command list rather than a bitmap.
+func (p *painter) recording() bool {
+	var target *comObject
+	p.dc.call(dcGetTarget, uintptr(unsafe.Pointer(&target)))
+	if target == nil {
+		return false
+	}
+	defer target.release()
+	bitmap := target.query(&iidD2D1Bitmap)
+	if bitmap == nil {
+		return true
+	}
+	bitmap.release()
+	return false
 }
