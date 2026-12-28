@@ -240,8 +240,8 @@ func TestTouchHandlesOfAShortSelection(t *testing.T) {
 		})
 		app.Settle()
 		top, under := app.Find("id:selection-handle-end").Frame, app.Find("id:selection-handle-start").Frame
-		// Beside the caret, where the editor's field, a point wide, lies.
-		at := core.Point{X: top.Size.Width/2 + 2, Y: top.Size.Height / 2}
+		// On the caret, where the editor's field, a point wide, lies under the handles.
+		at := core.Point{X: top.Size.Width / 2, Y: top.Size.Height / 2}
 		want, from, to := "hi two", pos{0, 6}, pos{0, 10}
 		if start {
 			at.X += under.Origin.X - top.Origin.X
