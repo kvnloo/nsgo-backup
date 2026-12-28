@@ -72,6 +72,7 @@ To encode or send named keystrokes programmatically (such as `"ctrl+shift+left"`
 ## Mouse and menus
 
 - Programs that ask for the mouse get clicks and drags; Shift bypasses capture by default for selection and secondary-click actions. `MouseReporting` returning false disables mouse capture reactively, and `MouseReportingBypass` customizes which button events yield to the view and enclosing menus while capture is active.
+- Touchpads, touch screens and the scroll bar move the scrollback by pixels, and it may rest between two rows; a mouse wheel steps whole lines, `MouseScrollMultiplier.Discrete` of them a notch.
 - `ReadOnly: true` shows the program's output without sending it keys, pastes, the mouse or the focus; selecting, copying, searching and scrolling still work.
 - Right-click opens Copy, Paste, Select All and Clear. `RightClickAction` changes it.
 - `CopyOnSelect` copies finished selections automatically: `terminal.CopyOnSelectPrimary` writes to the Linux primary selection (where `cx.Env().PrimarySelection()` is true) without touching the regular clipboard, and `terminal.CopyOnSelectClipboard` writes to the system clipboard on all platforms.

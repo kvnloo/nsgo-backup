@@ -65,6 +65,7 @@ view := terminal.View{
 ## 鼠标与菜单
 
 - 请求鼠标的程序能收到点击和拖动；按住 Shift 仍可选择文字。`MouseReporting` 返回 false 时鼠标保留给选择。
+- 触控板、触摸屏和滚动条按像素滚动回滚区，可以停在两行之间；鼠标滚轮按整行滚动，每格滚动 `MouseScrollMultiplier.Discrete` 行。
 - `ReadOnly: true` 显示程序的输出，但不向它发送按键、粘贴、鼠标或焦点；选择、复制、搜索和滚动照常可用。
 - 右键打开复制、粘贴、全选和清除。`RightClickAction` 可以修改。
 - 程序可以用 Kitty 协议显示图片；`Options.ImageLimit` 限制占用的内存。

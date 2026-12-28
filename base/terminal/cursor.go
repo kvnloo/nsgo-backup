@@ -32,7 +32,8 @@ func (v *view) cursorBlink() {
 }
 
 // CursorPaint is the cursor a View would draw, given to View.CursorPainter
-// to draw in its place. Positions are in the view's points.
+// to draw in its place. Positions are in the view's points with its first row
+// at the top: what is drawn at them scrolls with the rows.
 type CursorPaint struct {
 	// Cell is the cursor's cell: both cells of a wide character.
 	Cell core.Bounds

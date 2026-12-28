@@ -328,25 +328,30 @@ func (r *RenderState) RowCells() []Cell {
 	}
 	dst := r.raw
 	for i, c := range raw {
-		var out Cell
-		tag := cell.tag.of(c)
-		switch tag {
-		case 0, 1: // a codepoint, of a grapheme cluster for 1
-			out.Codepoint = rune(cell.codepoint.of(c))
-			out.Grapheme = tag == 1
-		case 2:
-			out.HasBackground, out.Palette = true, true
-			out.Background.R = uint8(cell.paletteIndex.of(c))
-		case 3:
-			out.HasBackground = true
-			out.Background = RGB{uint8(cell.r.of(c)), uint8(cell.g.of(c)), uint8(cell.b.of(c))}
-		}
-		out.Style = uint16(cell.styleID.of(c))
-		out.Wide = Wide(cell.wide.of(c))
-		out.Hyperlink = cell.hyperlink.of(c) != 0
-		dst[i] = out
+		dst[i] = cellOf(c)
 	}
 	return dst
+}
+
+// cellOf unpacks a GhosttyCell.
+func cellOf(c uint64) Cell {
+	var out Cell
+	tag := cell.tag.of(c)
+	switch tag {
+	case 0, 1: // a codepoint, of a grapheme cluster for 1
+		out.Codepoint = rune(cell.codepoint.of(c))
+		out.Grapheme = tag == 1
+	case 2:
+		out.HasBackground, out.Palette = true, true
+		out.Background.R = uint8(cell.paletteIndex.of(c))
+	case 3:
+		out.HasBackground = true
+		out.Background = RGB{uint8(cell.r.of(c)), uint8(cell.g.of(c)), uint8(cell.b.of(c))}
+	}
+	out.Style = uint16(cell.styleID.of(c))
+	out.Wide = Wide(cell.wide.of(c))
+	out.Hyperlink = cell.hyperlink.of(c) != 0
+	return out
 }
 
 // Color is the color of a style: none (the default), an index of the

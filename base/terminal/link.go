@@ -193,7 +193,9 @@ func linkAtDirectory(term *vt.Terminal, col, row int, dir string, allow func(str
 	} else if uri == "" || !allow(uri) {
 		return link{}
 	}
+	// One row past the viewport's shows while it is scrolled between rows.
 	_, rows := term.Size()
+	rows++
 	return link{url: uri, path: path, found: found, line: line, column: column, spans: linkSpans(term, cells[start:end], y-row, rows)}
 }
 
