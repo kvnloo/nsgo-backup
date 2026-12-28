@@ -237,7 +237,7 @@ func TestTouchRoutingLongPressSweepsAnInputQuickly(t *testing.T) {
 	p.sweepUp("input", selected)
 }
 
-// TestTouchRoutingHeldSourceKeepsAQuickMove moves a finger at once far past the touch slop after it held a drag source, which hears no long press of the platform's: the source drags until the finger lifts, whatever scrolls around it, and what it holds keeps its presses and its own scrolling.
+// TestTouchRoutingHeldSourceKeepsAQuickMove moves a finger at once far past the touch slop after it held a drag source, which hears no long press of the platform's: the source drags until the finger lifts, whatever scrolls around it or in it, and what it holds keeps its presses and responders. An app's own view with a hold does as the source, and a finger that stopped a glide holds nothing.
 func TestTouchRoutingHeldSourceKeepsAQuickMove(t *testing.T) {
 	heard := make(chan string, 64)
 	across, within := make(chan core.Points, 1024), make(chan core.Points, 1024)
@@ -246,15 +246,27 @@ func TestTouchRoutingHeldSourceKeepsAQuickMove(t *testing.T) {
 		return dragdrop.Source{Activation: dragdrop.AfterLongPress, Data: func() any { return id }, View: core.View{TestID: id, DelayLongPress: delay, Style: st, Children: children},
 			OnStart: func(any) { heard <- "start " + id }, OnEnd: func(dragdrop.Result) { heard <- "end" }}
 	}
-	var sideways, list core.Ref
+	var sideways, list, across2, zoomed, slowList core.Ref
+	lists := func(e core.ScrollEvent) { within <- max(e.Offset.X, e.Offset.Y) }
 	p := openLongPressPage(t, dragdrop.Area{Children: []core.Node{
 		source("card", size(300, 120), shortDelay, core.View{TestID: "button", Style: size(300, 60), OnPress: func(core.PressEvent) { heard <- "press" }}),
 		core.Scroll{Ref: &sideways, Horizontal: true, Style: core.Style{Height: core.Pt(120)}, OnScroll: func(e core.ScrollEvent) { across <- e.Offset.X },
 			Children: []core.Node{source("tile", size(180, 120), shortDelay), source("slow tile", size(1500, 120), 0)}},
-		source("slow card", size(300, 120), 0),
+		source("slow card", size(300, 60), 0),
 		source("outer", size(300, 120), shortDelay, source("inner", size(300, 60), shortDelay),
-			core.Scroll{Ref: &list, TestID: "list", Style: size(300, 60), OnScroll: func(e core.ScrollEvent) { within <- e.Offset.Y },
-				Children: []core.Node{core.View{Style: size(300, 600)}}}),
+			core.Scroll{Ref: &list, TestID: "list", Style: size(300, 60), OnScroll: lists,
+				Children: []core.Node{core.View{TestID: "row", Style: size(150, 600), OnPress: func(core.PressEvent) { heard <- "press" }}}}),
+		source("lists", size(300, 120), shortDelay,
+			core.Scroll{Ref: &across2, TestID: "sideways", Horizontal: true, Style: size(300, 60), OnScroll: lists, Children: []core.Node{core.View{Style: size(900, 60)}}},
+			core.Scroll{Ref: &zoomed, TestID: "zoomed", MaxZoomScale: 3, Style: size(300, 60), OnScroll: lists, Children: []core.Node{core.View{Style: size(300, 600)}}}),
+		source("slow lists", size(300, 60), 0,
+			core.Scroll{Ref: &slowList, TestID: "slow list", Style: size(300, 60), OnScroll: lists, Children: []core.Node{core.View{Style: size(300, 600)}}}),
+		source("holds a grip", size(300, 60), shortDelay, core.View{TestID: "grip", Style: size(300, 60), Responder: &core.Responder{Keep: true, Claims: []core.TouchClaim{{}},
+			OnGrant: func(core.ResponderEvent) { heard <- "grip" }, OnRelease: func(core.ResponderEvent) { heard <- "let go" }}}),
+		core.View{Style: size(300, 60), DelayLongPress: shortDelay,
+			Responder: &core.Responder{Claims: []core.TouchClaim{{OnMove: true}},
+				OnGrant: func(core.ResponderEvent) { heard <- "own" }, OnRelease: func(core.ResponderEvent) { heard <- "own ends" }},
+			Children: []core.Node{core.Scroll{TestID: "own list", Style: size(300, 60), OnScroll: lists, Children: []core.Node{core.View{Style: size(300, 600)}}}}},
 		source("below", size(300, 2000), 0),
 	}})
 	moved := func(offsets chan core.Points) bool {
@@ -280,13 +292,20 @@ func TestTouchRoutingHeldSourceKeepsAQuickMove(t *testing.T) {
 		{"its button held and let go", "button", 50, 0, shortHold, core.Point{}, "lift press", ""},
 		{"trembled by 5", "card", 110, 5, shortHold, up, drags("card"), ""},
 		{"trembled by 7", "card", 110, 7, shortHold, up, drags("card"), ""},
-		{"moved by 12", "slow card", 110, 12, shortHold, up, "lift", "page"},
-		{"swiped up", "slow card", 110, 0, 0, up, "lift", "page"},
+		{"moved by 12", "slow card", 50, 12, shortHold, up, "lift", "page"},
+		{"swiped up", "slow card", 50, 0, 0, up, "lift", "page"},
 		{"in a sideways list, held then up", "tile", 100, 0, shortHold, up, drags("tile"), ""},
 		{"in a sideways list, held then left", "tile", 100, 0, shortHold, left, drags("tile"), ""},
 		{"in a sideways list, swiped up", "slow tile", 100, 0, 0, up, "lift", "page"},
 		{"source in a source, held then up", "inner", 50, 0, shortHold, up, drags("inner"), ""},
-		{"list in a source, held then up", "list", 50, 0, shortHold, up, "", "list"}, // the list inside takes the finger, as without a hold
+		{"list in a source, held then up", "list", 50, 0, shortHold, up, drags("outer"), ""},
+		{"list in a source, held by a row then up", "row", 50, 0, shortHold, up, drags("outer"), ""},
+		{"list in a source, its row held and let go", "row", 50, 0, shortHold, core.Point{}, "lift press", ""},
+		{"list in a source, swiped up", "slow list", 50, 0, 0, up, "lift", "list"},
+		{"sideways list in a source, held then left", "sideways", 50, 0, shortHold, left, drags("lists"), ""},
+		{"zoomable view in a source, held then up", "zoomed", 50, 0, shortHold, up, drags("lists"), ""},
+		{"responder in a source, held then up", "grip", 50, 0, shortHold, up, "grip lift let go", ""},
+		{"list in the app's own view, held then up", "own list", 50, 0, shortHold, up, "own lift own ends", ""},
 		{"in a sideways list, swiped left", "slow tile", 100, 0, 0, left, "lift", "across"},
 	} {
 		at := p.drag(c.id, core.Point{X: 150, Y: c.y}, core.Point{Y: -c.tremble}, c.hold, c.by, c.by)
@@ -306,13 +325,13 @@ func TestTouchRoutingHeldSourceKeepsAQuickMove(t *testing.T) {
 		for len(heard) > 0 {
 			said = append(said, <-heard)
 		}
-		if got, s := strings.Join(said, " "), strings.Join(scrolls, " "); c.want != "" && got != c.want || s != c.scrolls {
+		if got, s := strings.Join(said, " "), strings.Join(scrolls, " "); got != c.want || s != c.scrolls {
 			t.Errorf("%s: heard %q, scrolled %q; want %q, %q", c.name, got, s, c.want, c.scrolls)
 		}
 		if len(scrolls) == 0 {
 			continue
 		}
-		p.top(&sideways, &list)
+		p.top(&sideways, &list, &across2, &zoomed, &slowList)
 		moved(across)
 		moved(within)
 	}
@@ -331,17 +350,93 @@ func TestTouchRoutingHeldSourceKeepsAQuickMove(t *testing.T) {
 	p.motion(actionMove, finger(260), 16*time.Millisecond)
 	p.motion(actionMove, finger(220), 16*time.Millisecond)
 	p.Settle()
-	going := 0
-	for len(heard) > 0 {
-		switch s := <-heard; {
-		case strings.HasPrefix(s, "start"):
-			going++
-		case s == "end":
-			going--
-		}
-	}
-	if scrolled := p.scrolled(); going != 0 || !scrolled {
-		t.Errorf("a finger that braked the page: %d drags go on, page scrolled %v; want none and the page following it", going, scrolled)
-	}
 	p.lift(finger(220))
+	var said []string
+	for len(heard) > 0 {
+		said = append(said, <-heard)
+	}
+	if scrolled := p.scrolled(); len(said) != 0 || !scrolled {
+		t.Errorf("a finger that braked the page: heard %q, page scrolled %v; want nothing and the page following it", said, scrolled)
+	}
+}
+
+// TestTouchRoutingBrakingFingerPullsToRefresh and TestTouchRoutingBrakingFingerMovesTheSheet land a finger on rows that glide: they hear it cancelled at once and are not pressed, while past the list's top it pulls to refresh, or moves the sheet around the list.
+func TestTouchRoutingBrakingFingerPullsToRefresh(t *testing.T) { brakingFinger(t, false) }
+
+func TestTouchRoutingBrakingFingerMovesTheSheet(t *testing.T) { brakingFinger(t, true) }
+
+func brakingFinger(t *testing.T, sheet bool) {
+	heard := make(chan string, 256)
+	var ref core.Ref
+	var app *nsgotest.App
+	motion := func(action int, y core.Points, after time.Duration) {
+		(&longPressPage{App: app, t: t}).motion(action, core.Point{X: 150, Y: y}, after)
+	}
+	app = nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		rows := make([]core.Node, 40)
+		for i := range rows {
+			rows[i] = core.View{Style: core.Style{Height: core.Pt(100)}, OnPress: func(core.PressEvent) { heard <- "press" },
+				OnTouch: func(e core.TouchEvent) {
+					if e.Phase != core.TouchMove {
+						heard <- map[core.TouchPhase]string{core.TouchStart: "start", core.TouchEnd: "end", core.TouchCancel: "cancel"}[e.Phase]
+					}
+				}}
+		}
+		list := core.Scroll{Ref: &ref, TestID: "list", Style: core.Style{FlexGrow: 1}, Children: rows}
+		if !sheet {
+			list.OnRefresh = func() { heard <- "refresh" }
+			return list
+		}
+		return core.View{Style: core.Style{FlexGrow: 1}, PanActivation: core.PanActivation{ActiveOffsetY: 8}, PanScrollHandoff: true, Children: []core.Node{list},
+			OnPan: func(e core.PanEvent) {
+				if e.Phase == core.GestureEnded && e.Translation.Y > 0 {
+					heard <- "sheet"
+				}
+			}}
+	})
+	said := func() string {
+		app.Settle()
+		var out []string
+		for len(heard) > 0 {
+			out = append(out, <-heard)
+		}
+		return strings.Join(out, " ")
+	}
+	// brake flings the list towards its top and lands on it as it glides.
+	brake := func() {
+		app.Post(func() { ref.ScrollTo(core.Point{Y: 500}, false) })
+		said()
+		motion(actionDown, 200, 0)
+		for y := core.Points(220); y <= 300; y += 20 {
+			motion(actionMove, y, 16*time.Millisecond)
+		}
+		motion(actionUp, 300, 16*time.Millisecond)
+		time.Sleep(60 * time.Millisecond)
+		for len(heard) > 0 {
+			<-heard
+		}
+		motion(actionDown, 150, 0)
+	}
+	brake()
+	motion(actionUp, 150, 50*time.Millisecond)
+	if got := said(); got != "start cancel" {
+		t.Errorf("a tap that stopped a glide: heard %q, want its cancel and no press", got)
+	}
+	motion(actionDown, 150, 0)
+	motion(actionUp, 150, 50*time.Millisecond)
+	if got := said(); got != "start end press" {
+		t.Errorf("the tap after it: heard %q", got)
+	}
+	brake()
+	for y := core.Points(170); y <= 690; y += 20 {
+		motion(actionMove, y, 16*time.Millisecond)
+	}
+	motion(actionUp, 690, 100*time.Millisecond)
+	want := "start cancel refresh"
+	if sheet {
+		want = "start cancel sheet"
+	}
+	if got := said(); got != want {
+		t.Errorf("a drag past the top that stopped a glide: heard %q, want %q", got, want)
+	}
 }

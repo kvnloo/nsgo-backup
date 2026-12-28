@@ -78,12 +78,6 @@ final class Scrolling {
         return view instanceof VScroll ? ((VScroll) view).d : view instanceof HScroll ? ((HScroll) view).d : null;
     }
 
-    /** Whether the scroll view glides or eases, so that a finger landing on it now is its own (VScroll.dispatchTouchEvent). */
-    static boolean moving(View view) {
-        Driver d = driver(view);
-        return d != null ? d.moving() : view instanceof ZoomScroll && ((ZoomScroll) view).moving();
-    }
-
     private static boolean canScroll(View view, boolean horizontal, int direction) {
         return horizontal ? view.canScrollHorizontally(direction) : view.canScrollVertically(direction);
     }
@@ -304,6 +298,9 @@ final class Scrolling {
         /** Whether PointerEventsBoxNone disables the scroll view itself while keeping children interactive. */
         default boolean boxNone() { return false; }
 
+        /** A finger landing stopped a glide or an eased move, so the touch is the scroll view's from the start. */
+        default void braked() {}
+
         /** Reports a touch the scroll view itself took (not a child inside) for press forwarding (#6129). */
         default void scrollTouch(MotionEvent e, boolean scrolled) {}
     }
@@ -339,6 +336,9 @@ final class Scrolling {
         float offsetX();
 
         float offsetY();
+
+        /** Leaves the touch, which has not dragged the view, to a view around it until the next one. */
+        void leave();
 
         /** How far the view is pulled past its top, its refresh room included, in points. */
         float pulled();
@@ -417,6 +417,8 @@ final class Scrolling {
         private static final long NONE = -1;
         private long touch = NONE;
         private View leader;
+        /** Whether a view around it that a finger held has the touch, which moves nothing here (Scroller.leave). */
+        boolean left;
         /** Whether NoScroll or PointerEventsBoxNone kept an event of the touch from the view. */
         private boolean skipping;
         // The glide or eased move running, with its momentum events.
@@ -704,6 +706,7 @@ final class Scrolling {
             // A touch whose end never reached the view, or that another view leads, is over.
             if (touch != NONE) cancel(e);
             touch = e.getDownTime();
+            left = false;
             leader = from;
             return true;
         }
@@ -1140,7 +1143,10 @@ final class Scrolling {
                 if (!d.skips(e)) {
                     gliding = d.moving();
                     d.before(e);
-                    if (gliding) return superTouch(e);
+                    if (gliding) {
+                        d.host.braked();
+                        return superTouch(e);
+                    }
                 }
             }
             boolean handled = super.dispatchTouchEvent(e);
@@ -1167,7 +1173,7 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (d.skips(e)) return false;
+            if (d.skips(e) || d.left) return false;
             boolean pull = d.intercept(e);
             boolean prev = claimingDisallow;
             claimingDisallow = true;
@@ -1184,6 +1190,7 @@ final class Scrolling {
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             if (d.skips(e)) return false;
+            if (d.left && e.getActionMasked() == MotionEvent.ACTION_MOVE) return true;
             boolean r = d.follow(e);
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && r) d.ownDown = true;
             return r;
@@ -1230,6 +1237,11 @@ final class Scrolling {
         @Override
         public void detach() {
             d.detach();
+        }
+
+        @Override
+        public void leave() {
+            d.left = true;
         }
 
         @Override
@@ -1291,7 +1303,10 @@ final class Scrolling {
                 if (!d.skips(e)) {
                     gliding = d.moving();
                     d.before(e);
-                    if (gliding) return super.onTouchEvent(e);
+                    if (gliding) {
+                        d.host.braked();
+                        return super.onTouchEvent(e);
+                    }
                 }
             }
             boolean handled = super.dispatchTouchEvent(e);
@@ -1318,7 +1333,7 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (d.skips(e)) return false;
+            if (d.skips(e) || d.left) return false;
             d.intercept(e);
             return super.onInterceptTouchEvent(e);
         }
@@ -1326,6 +1341,7 @@ final class Scrolling {
         @Override
         public boolean onTouchEvent(MotionEvent e) {
             if (d.skips(e)) return false;
+            if (d.left && e.getActionMasked() == MotionEvent.ACTION_MOVE) return true;
             boolean r = d.follow(e);
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN && r) d.ownDown = true;
             return r;
@@ -1395,6 +1411,11 @@ final class Scrolling {
         }
 
         @Override
+        public void leave() {
+            d.left = true;
+        }
+
+        @Override
         public float pulled() {
             return 0;
         }
@@ -1425,6 +1446,8 @@ final class Scrolling {
         // The fingers' spread at the last event, and where a pinch starts from.
         private float lastSpan, pinchFrom;
         private boolean dragging, pinching, momentum, tapping, ownDown;
+        /** Whether a view around it that a finger held has the touch, which moves nothing here (leave). */
+        private boolean left;
         /** The eased zoom or scroll running, until a touch, a scroll or another zoom takes over. */
         private Runnable motion;
         // Pixels a ScrollBy moved the view while it eased.
@@ -1587,6 +1610,7 @@ final class Scrolling {
             boolean gliding = false;
             if (action == MotionEvent.ACTION_DOWN) {
                 ownDown = false;
+                left = false;
                 judged = false;
                 gliding = moving();
                 tapping = !config.noScroll && !gliding;
@@ -1617,7 +1641,7 @@ final class Scrolling {
 
         @Override
         public boolean onInterceptTouchEvent(MotionEvent e) {
-            if (config.noScroll || host.boxNone()) return false;
+            if (config.noScroll || host.boxNone() || left) return false;
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     downX = lastX = e.getX();
@@ -1625,6 +1649,7 @@ final class Scrolling {
                     // A touch that brakes a fling, a zoom or an eased scroll is the view's, as in VScroll and HScroll: the child under the finger never sees it, so lifting presses nothing and moving pans the view.
                     if (moving()) {
                         stop();
+                        host.braked();
                         return true;
                     }
                     nest();
@@ -1685,6 +1710,7 @@ final class Scrolling {
             if (config.noScroll || host.boxNone()) return false;
             if (tracker[0] == null) tracker[0] = android.view.VelocityTracker.obtain();
             tracker[0].addMovement(e);
+            if (left && e.getActionMasked() == MotionEvent.ACTION_MOVE) return true;
             // The fingers' middle pans while they pinch. A finger going up is
             // still in its event: the middle of those that stay is where the
             // next move goes on from, or the content jumps by half the
@@ -1863,6 +1889,11 @@ final class Scrolling {
         @Override
         public float offsetY() {
             return getScrollY() / density - config.insetTop;
+        }
+
+        @Override
+        public void leave() {
+            left = true;
         }
 
         @Override

@@ -38,10 +38,9 @@ type touchInput struct {
 	clicks driver.PointerClickTracker
 	press  *pressing
 	pull   *pulling
-	// blocking is the responder that keeps its touches while the views around it scroll (driver.ItemBlockNative), 0 for none.
+	// blocking is the view that keeps its touches while scroll views scroll, 0 for none: a responder (driver.ItemBlockNative), or one a finger held.
 	blocking driver.NodeID
-	// held is the innermost view a finger rested on for its HoldDelay: the scroll views around it leave it the touch, those inside do not. holds stop the waits for it, begun at holdFrom.
-	held     *touchNode
+	// holds stop the waits for a finger, down at holdFrom, to rest on a view for its HoldDelay, which is blocking from then on.
 	holds    []func()
 	holdFrom driver.Point
 	// gliding is when each scroll view in a glide last reported, and stopped when each one's last glide ended.
@@ -113,6 +112,10 @@ func (in *touchInput) touch(ev driver.Event) {
 			in.pull = nil
 			return
 		}
+		if in.stopsGlide(in.down[0].leaf) {
+			// The finger is the scroll view's from the start, as when it begins to drag.
+			in.take(func(*fingerDown) bool { return true })
+		}
 		in.hold(in.down[0])
 		in.begin(in.down[0], ev)
 	case driver.GestureChanged:
@@ -130,19 +133,18 @@ func (in *touchInput) touch(ev driver.Event) {
 	}
 }
 
-// hold waits for f to rest on each view around it that keeps a held touch (driver.ViewProps.HoldDelay). It is no press, so what the finger is on keeps its own.
+// hold waits for f to rest on each view around it that takes a held touch (driver.ViewProps.HoldDelay). It is no press, so what the finger is on keeps its own.
 func (in *touchInput) hold(f *fingerDown) {
 	in.cancelHolds()
-	in.held, in.holdFrom = nil, f.touch.PagePosition
-	// A finger that stops a glide is the scroll view's.
-	if p := f.touch.Pointer; p == driver.PointerPen || p == driver.PointerMouse || in.stopsGlide(f.leaf) {
+	in.holdFrom = f.touch.PagePosition
+	if p := f.touch.Pointer; f.taken || p == driver.PointerPen || p == driver.PointerMouse {
 		return
 	}
 	for n := f.leaf; n != nil; n = n.parent {
 		if delay := n.viewProps().HoldDelay(); delay > 0 {
 			in.holds = append(in.holds, in.after(delay, func() {
-				if !n.deleted && !f.taken && (in.held == nil || n.inside(in.held.id)) {
-					in.held = n
+				if !n.deleted && !f.taken && (in.blocking == 0 || n.inside(in.blocking)) {
+					in.blocking = n.id
 				}
 			}))
 		}
@@ -154,11 +156,6 @@ func (in *touchInput) cancelHolds() {
 		stop()
 	}
 	in.holds = nil
-}
-
-// keeps reports whether scroll view id leaves the touch to the views in it.
-func (in *touchInput) keeps(id driver.NodeID) bool {
-	return in.blocking != 0 || in.held != nil && !in.held.deleted && in.held.inside(id)
 }
 
 func (in *touchInput) finger(id int) *fingerDown {
@@ -261,7 +258,7 @@ func (in *touchInput) moved(t driver.Touch) {
 	}
 	if u := in.pull; u != nil && u.finger == t.ID {
 		dx, dy := t.PagePosition.X-u.from.X, t.PagePosition.Y-u.from.Y
-		if !in.keeps(u.view.id) && !u.view.deleted && !u.view.refreshing && dy >= u.view.refreshAt && dy > max(dx, -dx) {
+		if in.blocking == 0 && !u.view.deleted && !u.view.refreshing && dy >= u.view.refreshAt && dy > max(dx, -dx) {
 			in.pull = nil
 			in.cancelPress()
 			in.refresh(u.view.id)
@@ -287,7 +284,7 @@ func (in *touchInput) end(t driver.Touch, phase driver.GesturePhase) {
 	in.cancelHolds()
 	if len(in.down) == 0 {
 		// No responder outlives its touches, nor does what a long press kept for one that never claimed.
-		in.blocking, in.held = 0, nil
+		in.blocking = 0
 	}
 	if in.pull != nil && in.pull.finger == t.ID {
 		in.pull = nil
@@ -331,10 +328,15 @@ func (in *touchInput) report(p *pressing, kind driver.EventKind) {
 // dragged hears scroll view id start following a finger: the press on it ends, and the views stop hearing the fingers inside it, as on the other platforms, unless a responder blocks that.
 func (in *touchInput) dragged(id driver.NodeID) {
 	delete(in.gliding, id)
-	if in.keeps(id) {
+	if in.blocking != 0 {
 		return
 	}
 	in.cancelHolds()
+	in.take(func(f *fingerDown) bool { return f.leaf.inside(id) })
+}
+
+// take gives a scroll view the fingers that are its: the press of one ends, and the views hear them cancelled.
+func (in *touchInput) take(its func(*fingerDown) bool) {
 	ev := driver.Event{Kind: driver.EventTouch, Phase: driver.GestureCancelled, Time: in.now()}
 	took := false
 	for _, f := range in.down {
@@ -342,7 +344,7 @@ func (in *touchInput) dragged(id driver.NodeID) {
 			continue
 		}
 		t := f.touch
-		t.Changed = f.leaf.inside(id)
+		t.Changed = its(f)
 		if t.Changed && in.press != nil && in.press.finger == t.ID {
 			in.cancelPress()
 		}
@@ -355,7 +357,7 @@ func (in *touchInput) dragged(id driver.NodeID) {
 	in.scene.captureTouches(&ev)
 	in.send(ev)
 	for _, f := range in.down {
-		f.taken = f.taken || f.leaf.inside(id)
+		f.taken = f.taken || its(f)
 	}
 }
 

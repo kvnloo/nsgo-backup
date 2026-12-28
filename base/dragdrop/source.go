@@ -13,9 +13,10 @@ const (
 	// AfterMove starts after the pointer moves Threshold points. It is the default.
 	AfterMove Activation = iota
 	// AfterLongPress first waits for View.DelayLongPress, or the normal long-press
-	// delay, then for movement, and keeps the finger from the scroll views around
-	// from then on. A finger that moves more than 8 points before then scrolls as
-	// usual; a mouse or a pen that moves Threshold gives the drag up.
+	// delay, then for movement, and keeps the finger from the scroll views in the
+	// source and around it from then on. A finger that moves more than 8 points
+	// before then, or that stopped a glide, scrolls as usual; a mouse or a pen that
+	// moves Threshold gives the drag up.
 	AfterLongPress
 )
 
