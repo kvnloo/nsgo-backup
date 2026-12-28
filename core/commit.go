@@ -2494,13 +2494,7 @@ func (n *node) fillSimpleViewStyle(vs *driver.ViewStyle) {
 		vs.Animation = n.sent.viewStyle.Animation
 	}
 	if (n.style.Hover != nil || n.style.Active != nil) && n.style.GroupStyle == nil && vs.Effects == nil && vs.Transition == (driver.Transition{}) {
-		if look := n.interactionLook(*vs); look != nil {
-			if look.Equal(n.sent.viewStyle.Interaction) {
-				vs.Interaction = n.sent.viewStyle.Interaction
-			} else {
-				vs.Interaction = look
-			}
-		}
+		vs.Interaction = n.interactionLook(*vs, n.sent.viewStyle.Interaction, true)
 	}
 }
 
@@ -2590,13 +2584,8 @@ func (n *node) viewStyle() driver.ViewStyle {
 		n.nodeExtra.cursorPixels = nil
 	}
 	if (n.style.Hover != nil || n.style.Active != nil) && n.style.GroupStyle == nil && vs.Effects == nil && vs.Transition == (driver.Transition{}) {
-		if look := n.interactionLook(vs); look != nil {
-			if look.Equal(n.sent.viewStyle.Interaction) {
-				vs.Interaction = n.sent.viewStyle.Interaction
-			} else {
-				vs.Interaction = look
-			}
-		}
+		currentIsRest := n.nodeExtra == &zeroExtra || n.canvas == nil || n.canvas.drawing == nil || !n.canvas.drawing.HasBackground()
+		vs.Interaction = n.interactionLook(vs, n.sent.viewStyle.Interaction, currentIsRest)
 	}
 	return vs
 }

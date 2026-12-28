@@ -128,7 +128,7 @@ type Tree struct {
 	labelScratch     *labelScratch
 	// tooltips registers anchors; described retains their previous description targets.
 	tooltips, described []*node
-	tooltipNext         map[*node]string
+	tooltipNext         map[*node]tooltipDesc
 	dirtyTooltips       []*node
 	tooltipsDirty       bool
 	// tipHovered holds the views with a tooltip the mouse is over, outermost first; only the innermost one's tooltip shows (hoverTip).
