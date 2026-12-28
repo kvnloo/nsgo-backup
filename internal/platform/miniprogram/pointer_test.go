@@ -103,6 +103,103 @@ func TestHitSlopReachesTheRenderLayer(t *testing.T) {
 	}
 }
 
+// TestHitSlopAroundOwnClip checks that a view's own clip does not cut its hit slop: its content clips in a clip wrapper instead, and it takes a press in the slop either way.
+func TestHitSlopAroundOwnClip(t *testing.T) {
+	h := &fakeHost{}
+	m := newMounter(h)
+	m.mount(&driver.MountBatch{Root: 1, Items: []driver.MountItem{
+		{Kind: driver.ItemCreate, ID: 1, View: driver.KindView},
+		{Kind: driver.ItemCreate, ID: 2, View: driver.KindView},
+		{Kind: driver.ItemInsert, ID: 2, Parent: 1},
+		frame(1, 0, 0, 200, 200),
+		frame(2, 20, 20, 40, 40),
+		{Kind: driver.ItemViewStyle, ID: 2, ViewStyle: &driver.ViewStyle{Opacity: 1, Clip: true, BorderWidth: 2}},
+		{Kind: driver.ItemEvents, ID: 2, Events: 1 << driver.EventPress},
+		viewProps(2, driver.ViewProps{HitSlop: driver.All(10)}),
+	}})
+	if css := lastOp(h, "s", "[2,"); strings.Contains(css, "overflow:hidden") {
+		t.Errorf("a clipping view with a hit slop still clips itself: %s", css)
+	}
+	if got, want := lastOp(h, "cl", "[2,"),
+		`[2,"top:-2px;right:-2px;bottom:-2px;left:-2px;width:auto;height:auto;border-width:inherit;overflow:hidden;"]`; got != want {
+		t.Errorf("clip wrapper sent %s, want %s", got, want)
+	}
+	if got, want := lastOp(h, "hs", "[2,"), `[2,"top:-12px;right:-12px;bottom:-12px;left:-12px;"]`; got != want {
+		t.Errorf("hit slop sent %s, want %s", got, want)
+	}
+	if hit := m.hitAt(driver.Point{X: 15, Y: 40}); hit == nil || hit.id != 2 {
+		t.Errorf("a press in the slop of a clipping view hit %v, want view 2", hit)
+	}
+	if hit := m.hitAt(driver.Point{X: 5, Y: 40}); hit == nil || hit.id != 1 {
+		t.Errorf("a press past the slop hit %v, want root 1", hit)
+	}
+
+	// Without presses it shows no slop, so it clips itself again.
+	m.mount(&driver.MountBatch{Items: []driver.MountItem{{Kind: driver.ItemEvents, ID: 2}}})
+	if css := lastOp(h, "s", "[2,"); !strings.Contains(css, "overflow:hidden") {
+		t.Errorf("a clipping view that takes no press does not clip itself: %s", css)
+	}
+	if got := lastOp(h, "cl", "[2,"); got != "[2,null]" {
+		t.Errorf("clearing the slop kept its clip wrapper: %s", got)
+	}
+}
+
+// TestClippingParentCutsChildHitSlop checks that a parent's clip still cuts its child's hit slop, both in the hit test and in what the render layer clips.
+func TestClippingParentCutsChildHitSlop(t *testing.T) {
+	h := &fakeHost{}
+	m := newMounter(h)
+	m.mount(&driver.MountBatch{Root: 1, Items: []driver.MountItem{
+		{Kind: driver.ItemCreate, ID: 1, View: driver.KindView},
+		{Kind: driver.ItemCreate, ID: 2, View: driver.KindView},
+		{Kind: driver.ItemCreate, ID: 3, View: driver.KindView},
+		{Kind: driver.ItemInsert, ID: 2, Parent: 1},
+		{Kind: driver.ItemInsert, ID: 3, Parent: 2},
+		frame(1, 0, 0, 200, 200),
+		frame(2, 100, 20, 40, 40),
+		frame(3, 2, 2, 20, 20),
+		{Kind: driver.ItemViewStyle, ID: 2, ViewStyle: &driver.ViewStyle{Opacity: 1, Clip: true}},
+		{Kind: driver.ItemViewStyle, ID: 3, ViewStyle: &driver.ViewStyle{Opacity: 1, Clip: true}},
+		{Kind: driver.ItemEvents, ID: 3, Events: 1 << driver.EventPress},
+		viewProps(3, driver.ViewProps{HitSlop: driver.All(10)}),
+	}})
+	if css := lastOp(h, "s", "[2,"); !strings.Contains(css, "overflow:hidden") {
+		t.Errorf("the clipping parent does not keep its clip on itself: %s", css)
+	}
+	if got := lastOp(h, "cl", "[2,"); got != "" {
+		t.Errorf("the clipping parent without a slop made a clip wrapper: %s", got)
+	}
+	if css := lastOp(h, "s", "[3,"); strings.Contains(css, "overflow:hidden") {
+		t.Errorf("the clipping child with a slop still clips itself: %s", css)
+	}
+	if got := lastOp(h, "cl", "[3,"); !strings.Contains(got, "overflow:hidden") {
+		t.Errorf("the clipping child with a slop did not clip its content: %s", got)
+	}
+	if hit := m.hitAt(driver.Point{X: 95, Y: 32}); hit == nil || hit.id != 1 {
+		t.Errorf("a press in the child's slop outside its clipping parent hit %v, want root 1", hit)
+	}
+	if hit := m.hitAt(driver.Point{X: 101, Y: 32}); hit == nil || hit.id != 3 {
+		t.Errorf("a press in the child's slop inside its clipping parent hit %v, want view 3", hit)
+	}
+
+	// A parent with a slop of its own clips its children in a wrapper in its place.
+	m.mount(&driver.MountBatch{Items: []driver.MountItem{
+		{Kind: driver.ItemEvents, ID: 2, Events: 1 << driver.EventPress},
+		viewProps(2, driver.ViewProps{HitSlop: driver.All(5)}),
+	}})
+	if css := lastOp(h, "s", "[2,"); strings.Contains(css, "overflow:hidden") {
+		t.Errorf("a clipping parent with a slop still clips itself: %s", css)
+	}
+	if got := lastOp(h, "cl", "[2,"); !strings.Contains(got, "overflow:hidden") {
+		t.Errorf("a clipping parent with a slop does not clip its children in a wrapper: %s", got)
+	}
+	if hit := m.hitAt(driver.Point{X: 95, Y: 32}); hit == nil || hit.id != 2 {
+		t.Errorf("a press in the parent's slop outside it hit %v, want view 2", hit)
+	}
+	if hit := m.hitAt(driver.Point{X: 101, Y: 32}); hit == nil || hit.id != 3 {
+		t.Errorf("a press in the child's slop inside a wrapper-clipping parent hit %v, want view 3", hit)
+	}
+}
+
 // TestPressOutside presses beside an overlay that listens for outside presses, as base's popups do.
 func TestPressOutside(t *testing.T) {
 	outside := 0
