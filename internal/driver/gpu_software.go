@@ -151,6 +151,8 @@ type softProgram struct {
 	implicitLOD bool
 	// fragDepth is the index in FragmentOutputs of the fragment's @builtin(frag_depth) output, whose value the depth test and the depth buffer take instead of the rasterized depth, or -1.
 	fragDepth int
+	// fragCost estimates how many expressions shading a fragment evaluates (softCost), for beginRasterDraw to weigh a small target by.
+	fragCost float64
 }
 
 func newSoftProgram(p *shaderir.Program) *softProgram {
@@ -221,7 +223,85 @@ func newSoftProgram(p *shaderir.Program) *softProgram {
 	for i := range p.Funcs {
 		visitBlock(p.Funcs[i].Block)
 	}
+	cost := softCost{sp: sp, funcs: map[int]float64{}}
+	sp.fragCost = cost.block(p.FragmentFunc.Block)
 	return sp
+}
+
+// softMaxLoopPasses is where the interpreter ends a loop that has not ended itself.
+const softMaxLoopPasses = 4096
+
+// softLoopPasses is how many passes softCost takes a loop for that only a break or a computed bound ends, as most loops the WGSL front end writes are.
+const softLoopPasses = 32
+
+// softCost estimates how many expressions an invocation evaluates: a loop's as often as it runs, a call's with its function's, and of an if its costlier branch's.
+type softCost struct {
+	sp    *softProgram
+	funcs map[int]float64
+}
+
+func (c softCost) block(b *shaderir.Block) float64 {
+	if b == nil {
+		return 0
+	}
+	var n float64
+	for _, s := range b.Stmts {
+		for _, e := range s.Exprs {
+			n += c.expr(e)
+		}
+		var body float64
+		for _, sub := range s.Blocks {
+			body = max(body, c.block(sub))
+		}
+		if s.Type == shaderir.For {
+			body *= loopPasses(s)
+		}
+		n += body
+	}
+	return n
+}
+
+func (c softCost) expr(e shaderir.Expr) float64 {
+	n := 1.0
+	if e.Type == shaderir.FunctionExpr {
+		n += c.function(e.Index)
+	}
+	for _, sub := range e.Exprs {
+		n += c.expr(sub)
+	}
+	return n
+}
+
+func (c softCost) function(index int) float64 {
+	n, ok := c.funcs[index]
+	if !ok && index >= 0 && index < len(c.sp.funcs) && c.sp.funcs[index] != nil {
+		c.funcs[index] = 0 // Ends a function that calls itself, which WGSL does not allow.
+		n = c.block(c.sp.funcs[index].Block)
+		c.funcs[index] = n
+	}
+	return n
+}
+
+// loopPasses returns how many passes loop s makes when its bounds are constants, else softLoopPasses.
+func loopPasses(s shaderir.Stmt) float64 {
+	from, to := s.ForInit, s.ForEnd
+	if len(s.Exprs) >= 2 {
+		from, to = s.Exprs[0].Const, s.Exprs[1].Const
+	}
+	if s.IsForeverLoop() || from == nil || to == nil || s.ForDelta == nil {
+		return softLoopPasses
+	}
+	a, _ := constant.Float64Val(from)
+	b, _ := constant.Float64Val(to)
+	step, _ := constant.Float64Val(s.ForDelta)
+	if step == 0 {
+		return 0
+	}
+	n := math.Ceil((b - a) / step)
+	if s.ForOp == shaderir.LessThanEqualOp || s.ForOp == shaderir.GreaterThanEqualOp {
+		n = math.Floor((b-a)/step) + 1
+	}
+	return min(max(n, 0), softMaxLoopPasses)
 }
 
 type softWorkItem struct {
@@ -1701,6 +1781,7 @@ func (d *GPUSoftwareDevice) execPass(pass GPUPass) error {
 			stencilRef:   stencilRef,
 			sp:           pipe.prog,
 			callStack:    s.callStack[:0],
+			temps:        irTemps{buf: s.temps},
 			localStorage: s.localStorage,
 		}
 		ctx.shadeQuads = ctx.needsQuads()
@@ -1920,13 +2001,13 @@ func (d *GPUSoftwareDevice) execPass(pass GPUPass) error {
 	return nil
 }
 
-// beginRasterDraw sets ctx up to batch its triangles for the device's persistent raster worker pool and returns the active worker count (> 1), or 1 when the draw rasterizes serially: on a small target, with one worker, or when its shaders write storage, whose order across fragments is observable.
+// beginRasterDraw sets ctx up to batch its triangles for the device's persistent raster worker pool and returns the active worker count (> 1), or 1 when the draw rasterizes serially: on a small target whose fragments cost little, with one worker, or when its shaders write storage, whose order across fragments is observable.
 func (d *GPUSoftwareDevice) beginRasterDraw(ctx *softDrawCtx, nb, nv, fLocalN int) int {
 	workers := d.rasterWorkers
 	if workers <= 0 {
-		workers = 1
-		if ctx.targetW*ctx.targetH >= rasterParallelMinPixels {
-			workers = runtime.GOMAXPROCS(0)
+		workers = runtime.GOMAXPROCS(0)
+		if ctx.targetW*ctx.targetH < rasterParallelMinPixels {
+			workers = int(min(float64(workers), ctx.fragmentWork()/rasterWorkerMinWork))
 		}
 	}
 	if ctx.sp.writes {
@@ -1969,6 +2050,7 @@ func (d *GPUSoftwareDevice) finishRasterDraw(ctx *softDrawCtx, activeWorkers int
 	}
 	ctx.stopQuad()
 	d.drawScratch.callStack = ctx.callStack[:0]
+	d.drawScratch.temps = ctx.temps.buf
 	d.drawScratch.localStorage = ctx.localStorage
 }
 
@@ -1990,6 +2072,7 @@ type softDrawScratch struct {
 	bindVal      []irVal
 	bindHit      []bool
 	callStack    []irVal
+	temps        []irVal
 	localStorage map[irLocalFrame][][]irVal
 	clipA        []shadedVertex
 	clipB        []shadedVertex
@@ -2004,6 +2087,7 @@ func (s *softDrawScratch) resetPass() {
 	clear(s.bindVal)
 	clear(s.vLocals)
 	clear(s.fLocals)
+	clear(s.temps)
 	clear(s.localStorage)
 	s.ctx = softDrawCtx{}
 	s.vertex.clearDrawRefs()
@@ -2031,6 +2115,7 @@ func (w *rasterWorker) prepare(base *softDrawCtx, workers, band, nb, nv, fLocalN
 	fragLocals := w.ctx.fragLocals
 	interpVaryings := w.ctx.interpVaryings
 	callStack := w.ctx.callStack
+	temps := w.ctx.temps
 	localStorage := w.ctx.localStorage
 
 	if cap(bindingCache) < nb {
@@ -2063,6 +2148,7 @@ func (w *rasterWorker) prepare(base *softDrawCtx, workers, band, nb, nv, fLocalN
 	w.ctx.fragLocals = fragLocals
 	w.ctx.interpVaryings = interpVaryings
 	w.ctx.callStack = callStack
+	w.ctx.temps = temps
 	w.ctx.localStorage = localStorage
 	// Vertex shading and clipping stay on the draw's goroutine.
 	w.ctx.vertLocals = nil
@@ -2075,6 +2161,7 @@ func (w *rasterWorker) clearDrawRefs() {
 	clear(w.ctx.bindingCache)
 	clear(w.ctx.bindingCached)
 	clear(w.ctx.fragLocals)
+	clear(w.ctx.temps.buf)
 	clear(w.ctx.localStorage)
 	w.ctx.dev = nil
 	w.ctx.prog = nil
@@ -2299,13 +2386,14 @@ func (vc *vertexChunk) begin(d *GPUSoftwareDevice, ctx *softDrawCtx, verts uint6
 	vc.workers = slices.Grow(vc.workers[:0], workers-1)[:workers-1]
 	for k := range vc.workers {
 		w := &vc.workers[k]
-		vertLocals, bindVal, bindHit, callStack, localStorage := w.ctx.vertLocals, w.ctx.bindingCache, w.ctx.bindingCached, w.ctx.callStack, w.ctx.localStorage
+		vertLocals, bindVal, bindHit, callStack, temps, localStorage := w.ctx.vertLocals, w.ctx.bindingCache, w.ctx.bindingCached, w.ctx.callStack, w.ctx.temps, w.ctx.localStorage
 		w.ctx = *ctx
 		w.ctx.vertLocals = slices.Grow(vertLocals[:0], vLocalN)[:vLocalN]
 		w.ctx.bindingCache = slices.Grow(bindVal[:0], nb)[:nb]
 		w.ctx.bindingCached = slices.Grow(bindHit[:0], nb)[:nb]
 		clear(w.ctx.bindingCached)
 		w.ctx.callStack = callStack[:0]
+		w.ctx.temps = temps
 		w.ctx.localStorage = localStorage
 		// A vertex worker only shades vertices; clipping, batching and rasterizing stay on the draw's goroutine.
 		w.ctx.fragLocals, w.ctx.interpVaryings, w.ctx.clipBufA, w.ctx.clipBufB, w.ctx.batch, w.ctx.quad = nil, nil, nil, nil, nil, nil
@@ -2395,8 +2483,9 @@ func (vc *vertexChunk) clearDrawRefs() {
 		w := &workers[k]
 		clear(w.ctx.bindingCache)
 		clear(w.ctx.vertLocals)
+		clear(w.ctx.temps.buf)
 		clear(w.ctx.localStorage)
-		w.ctx = softDrawCtx{vertLocals: w.ctx.vertLocals, bindingCache: w.ctx.bindingCache, bindingCached: w.ctx.bindingCached, callStack: w.ctx.callStack, localStorage: w.ctx.localStorage}
+		w.ctx = softDrawCtx{vertLocals: w.ctx.vertLocals, bindingCache: w.ctx.bindingCache, bindingCached: w.ctx.bindingCached, callStack: w.ctx.callStack, temps: w.ctx.temps, localStorage: w.ctx.localStorage}
 	}
 }
 
@@ -2536,6 +2625,7 @@ func (d *GPUSoftwareDevice) execComputePass(pass GPUPass) error {
 		}
 		block := prog.ComputeFunc.Block
 		locals := make([]irVal, len(block.LocalVars))
+		var temps irTemps
 		wgSize := int(ws[0] * ws[1] * ws[2])
 		concurrent := pipe.prog.hasBarrier && wgSize > 1
 		var atomicMu sync.Mutex
@@ -2598,6 +2688,7 @@ func (d *GPUSoftwareDevice) execComputePass(pass GPUPass) error {
 						bindGroups:    bindGroups,
 						sp:            pipe.prog,
 						workgroupBufs: wgBufs,
+						temps:         temps,
 					}
 					for lz := uint32(0); lz < ws[2]; lz++ {
 						for ly := uint32(0); ly < ws[1]; ly++ {
@@ -2612,11 +2703,13 @@ func (d *GPUSoftwareDevice) execComputePass(pass GPUPass) error {
 									numWorkgroups: [3]uint32{numX, numY, numZ},
 									localIdx:      lz*ws[1]*ws[0] + ly*ws[0] + lx,
 								}
+								ctx.temps.n = 0
 								vm.initLocals(block, 0, -1)
 								vm.execBlock(block)
 							}
 						}
 					}
+					temps = ctx.temps
 				}
 			}
 		}
@@ -2743,6 +2836,8 @@ type softDrawCtx struct {
 	sp *softProgram
 	// callStack holds the locals of the shader functions being called, a frame per call.
 	callStack []irVal
+	// temps holds the fields of the aggregates being evaluated.
+	temps irTemps
 	// localStorage owns aggregate backing arrays separately from their live values.
 	localStorage map[irLocalFrame][][]irVal
 	// bands and band restrict rasterization to the rows this worker owns: those whose rasterBandRows-row band index is band modulo bands. Zero bands means every row.
@@ -2798,8 +2893,19 @@ const rasterBandRows = 4
 // rasterBatchTris is how many triangles a draw collects before its workers rasterize them, bounding the memory of a large draw's copied vertices.
 const rasterBatchTris = 512
 
-// rasterParallelMinPixels is the smallest target the raster workers split: below it, starting them costs more than they save.
+// rasterParallelMinPixels is the smallest target the raster workers split whatever its shader: below it, a draw starts a worker for each rasterWorkerMinWork of fragmentWork.
 const rasterParallelMinPixels = 128 * 128
+
+// rasterWorkerMinWork is the least fragmentWork worth a raster worker, well above what preparing and waking it costs.
+const rasterWorkerMinWork = 1 << 14
+
+// fragmentWork estimates how many expressions the draw's fragments evaluate were each pixel it may write shaded once.
+func (c *softDrawCtx) fragmentWork() float64 {
+	w := min(c.scX+c.scW, c.targetW) - max(c.scX, 0)
+	h := min(c.scY+c.scH, c.targetH) - max(c.scY, 0)
+	area := float64(max(w, 0)) * float64(max(h, 0))
+	return min(area, max(float64(c.vpW)*float64(c.vpH), 0)) * c.sp.fragCost
+}
 
 // rasterBatch is a draw's clipped triangles waiting for the raster workers, which run each over all of them in order, each on its own rows, so that every pixel sees the triangles in submission order and the result matches a serial raster.
 type rasterBatch struct {
@@ -2852,6 +2958,7 @@ type shadedVertex struct {
 }
 
 func (c *softDrawCtx) runVertexInto(out *shadedVertex, attrs []irVal, vertID, instID uint32) {
+	c.temps.n = 0
 	p := c.prog
 	na, nv := len(p.Attributes), len(p.Varyings)
 	locals := c.vertLocals
@@ -2881,6 +2988,7 @@ const maxSoftColorAttachments = 4
 func (c *softDrawCtx) runFragment(fragCoord [4]float32, varyings []irVal, frontFacing bool) ([maxSoftColorAttachments][4]float32, float32, bool) {
 	var outs [maxSoftColorAttachments][4]float32
 	depth := fragCoord[2]
+	c.temps.n = 0
 	p := c.prog
 	if p.FragmentFunc.Block == nil {
 		outs[0] = [4]float32{1, 1, 1, 1}
@@ -4269,13 +4377,13 @@ func encodePixelBytes(dst []byte, format GPUTextureFormat, c [4]float32) {
 // --- Pure-Go shaderir Interpreter ---
 
 type irVal struct {
-	typ      shaderir.Type
-	f        [16]float32
-	i        [4]int32
-	u        [4]uint32
-	b        bool
-	borrowed bool // aggregate fields refer to reusable local storage, directly or via a constructor
-	fields   []irVal
+	typ shaderir.Type
+	f   [16]float32
+	i   [4]int32
+	u   [4]uint32
+	b   bool
+	// fields are an aggregate's. A variable owns its fields' storage, which copyIRVal writes in place; any other value may share a variable's or be a temporary of irTemps, so it is read, or copied, before a later statement runs.
+	fields []irVal
 	// rq is a ray_query's state, which rayQueryInitialize sets.
 	rq *GPURayQuery
 }
@@ -4342,20 +4450,65 @@ func resetIRVal(t shaderir.Type, storage *[]irVal) irVal {
 			v.fields[i] = resetIRVal(t.Sub[0], storage)
 		}
 	}
-	v.borrowed = len(v.fields) != 0
 	return v
 }
 
-func cloneIRVal(v irVal) irVal {
+// irTemps is the stack that holds the fields of the aggregates an invocation's expressions make. A statement gives back what it took as it ends, so a loop needs no more than one of its passes, and the stack keeps its size from one invocation to the next.
+type irTemps struct {
+	buf []irVal
+	n   int
+}
+
+// take returns n fields, which hold old values until they are set. Growing leaves the fields already taken in the old array, where their values still hold them.
+func (t *irTemps) take(n int) []irVal {
+	if t.n+n > len(t.buf) {
+		t.buf = make([]irVal, max(2*len(t.buf), t.n+n, 16))
+	}
+	f := t.buf[t.n : t.n+n : t.n+n]
+	t.n += n
+	return f
+}
+
+// clone returns a copy of v that shares none of its fields.
+func (t *irTemps) clone(v irVal) irVal {
 	if len(v.fields) > 0 {
-		f := make([]irVal, len(v.fields))
-		for i := range v.fields {
-			f[i] = cloneIRVal(v.fields[i])
+		f := t.take(len(v.fields))
+		for i := range f {
+			f[i] = t.clone(v.fields[i])
 		}
 		v.fields = f
 	}
-	v.borrowed = false
 	return v
+}
+
+// zero returns typ's zero value.
+func (t *irTemps) zero(typ shaderir.Type) irVal {
+	f := t.take(irFieldCount(typ))
+	return resetIRVal(typ, &f)
+}
+
+// copyIRVal sets dst, which owns its fields' storage, to a copy of src. No type contains itself, so src's fields are either dst's own or wholly apart from them.
+func copyIRVal(dst *irVal, src *irVal) {
+	if len(src.fields) == 0 {
+		if cap(dst.fields) == 0 {
+			*dst = *src
+			return
+		}
+		f := dst.fields[:0]
+		*dst = *src
+		dst.fields = f
+		return
+	}
+	f := dst.fields
+	if cap(f) < len(src.fields) {
+		f = make([]irVal, len(src.fields))
+	}
+	f = f[:len(src.fields)]
+	for i := range f {
+		copyIRVal(&f[i], &src.fields[i])
+	}
+	*dst = *src
+	dst.fields = f
 }
 
 func lerpIRVal(a, b, c irVal, wa, wb, wc float32) irVal {
@@ -4623,6 +4776,7 @@ func (vm *irVM) execBlock(b *shaderir.Block) {
 		if vm.returned || vm.discarded || vm.broken || vm.continued {
 			return
 		}
+		temps := vm.ctx.temps.n
 		switch s.Type {
 		case shaderir.ExprStmt:
 			vm.evalExpr(s.Exprs[0])
@@ -4639,7 +4793,7 @@ func (vm *irVM) execBlock(b *shaderir.Block) {
 			}
 		case shaderir.Assign:
 			val := vm.evalExpr(s.Exprs[1])
-			vm.assignExpr(s.Exprs[0], cloneIRVal(val))
+			vm.assignExpr(s.Exprs[0], val)
 		case shaderir.If:
 			cond := vm.evalExpr(s.Exprs[0])
 			if cond.b {
@@ -4660,6 +4814,10 @@ func (vm *irVM) execBlock(b *shaderir.Block) {
 			vm.returned = true
 		case shaderir.Discard:
 			vm.discarded = true
+		}
+		// The returned value may be a temporary, which evalCall gives back once it has copied it.
+		if !vm.returned {
+			vm.ctx.temps.n = temps
 		}
 	}
 }
@@ -4687,7 +4845,7 @@ func (vm *irVM) execFor(s shaderir.Stmt) {
 	if delta == 0 {
 		return
 	}
-	for range 4096 {
+	for range softMaxLoopPasses {
 		var ok bool
 		switch s.ForOp {
 		case shaderir.LessThanOp:
@@ -4861,21 +5019,18 @@ func (vm *irVM) assignExpr(lhs shaderir.Expr, val irVal) {
 		encodeBytes(addr.typ, slice, addr.offset, val)
 		return
 	}
-	if len(val.fields) > 0 {
-		val = cloneIRVal(val)
-	}
 	switch lhs.Type {
 	case shaderir.LocalVariable:
 		if lhs.Index >= 0 && lhs.Index < len(vm.locals) {
 			if lhs.Index < len(vm.localRefs) && vm.localRefs[lhs.Index] != nil {
-				*vm.localRefs[lhs.Index] = val
+				copyIRVal(vm.localRefs[lhs.Index], &val)
 				return
 			}
-			vm.locals[lhs.Index] = val
+			copyIRVal(&vm.locals[lhs.Index], &val)
 		}
 	case shaderir.PrivateVariable:
 		if lhs.Index >= 0 && lhs.Index < len(vm.privates) {
-			vm.privates[lhs.Index] = val
+			copyIRVal(&vm.privates[lhs.Index], &val)
 		}
 	case shaderir.FieldSelector:
 		if lhs.Exprs[1].Type == shaderir.SwizzlingExpr && lhs.Exprs[0].Type == shaderir.Index && len(lhs.Exprs[0].Exprs) >= 2 {
@@ -4904,7 +5059,7 @@ func (vm *irVM) assignExpr(lhs shaderir.Expr, val irVal) {
 		switch m := lhs.Exprs[1]; m.Type {
 		case shaderir.StructMember:
 			if m.Index >= 0 && m.Index < len(base.fields) {
-				base.fields[m.Index] = val
+				copyIRVal(&base.fields[m.Index], &val)
 			}
 		case shaderir.SwizzlingExpr:
 			for i, ch := range m.Swizzling {
@@ -4946,7 +5101,7 @@ func (vm *irVM) assignExpr(lhs shaderir.Expr, val irVal) {
 			idx = int(idxVal.u[0])
 		}
 		if base.typ.Main == shaderir.Array && idx >= 0 && idx < len(base.fields) {
-			base.fields[idx] = val
+			copyIRVal(&base.fields[idx], &val)
 		} else if base.typ.IsMatrix() {
 			cols, rows := base.typ.MatrixCols(), base.typ.MatrixRows()
 			if idx >= 0 && idx < cols {
@@ -5082,14 +5237,11 @@ func (vm *irVM) evalExpr(e shaderir.Expr) irVal {
 			}
 		}
 	case shaderir.StructConstruct:
-		v := zeroIRVal(*e.StructType)
+		v := vm.ctx.temps.zero(*e.StructType)
 		for i, a := range e.Exprs {
 			if i < len(v.fields) {
 				f := vm.evalExpr(a)
-				if len(f.fields) > 0 {
-					f = cloneIRVal(f)
-				}
-				v.fields[i] = f
+				copyIRVal(&v.fields[i], &f)
 			}
 		}
 		return v
@@ -5764,6 +5916,12 @@ func (vm *irVM) evalCall(e shaderir.Expr) irVal {
 		vm.ctx.callStack = slices.Grow(vm.ctx.callStack, n)[:base+n]
 		locals := vm.ctx.callStack[base : base+n : base+n]
 		clear(locals)
+		// The result's fields go below those of the arguments and the callee, which are given back once it is copied.
+		var ret irVal
+		if t := fn.Return.Main; t == shaderir.Struct || t == shaderir.Array {
+			ret = vm.ctx.temps.zero(fn.Return)
+		}
+		temps := vm.ctx.temps.n
 		var localRefs []*irVal
 		type matColWriteback struct {
 			mat *irVal
@@ -5801,11 +5959,10 @@ func (vm *irVM) evalCall(e shaderir.Expr) irVal {
 				}
 				continue
 			}
-			arg := vm.evalExpr(a)
-			if len(arg.fields) > 0 {
-				arg = cloneIRVal(arg)
+			locals[i] = vm.evalExpr(a)
+			if len(locals[i].fields) > 0 {
+				locals[i] = vm.ctx.temps.clone(locals[i])
 			}
-			locals[i] = arg
 		}
 		sub := irVM{
 			ctx:           vm.ctx,
@@ -5836,11 +5993,12 @@ func (vm *irVM) evalCall(e shaderir.Expr) irVal {
 		if sub.discarded {
 			vm.discarded = true
 		}
-		// Calls may reuse this frame while an earlier result is still being
-		// evaluated by the caller (e.g. the first argument of another call).
-		if sub.retVal.borrowed || (localRefs != nil && len(sub.retVal.fields) > 0) {
-			return cloneIRVal(sub.retVal)
+		// The result may be a variable's of this frame, which the caller's next call reuses, or of the caller's, which it may change.
+		if len(sub.retVal.fields) > 0 {
+			copyIRVal(&ret, &sub.retVal)
+			sub.retVal.fields = ret.fields
 		}
+		vm.ctx.temps.n = temps
 		return sub.retVal
 	}
 

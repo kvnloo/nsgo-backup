@@ -33,6 +33,8 @@ import (
 // and images inside them name them and are no elements of their own. A
 // canvas's named parts are its children.
 //
+// While an alert shows, which the window draws rather than a view, the root holds only the alert: a dialog with its message and its buttons (uiaalert.go).
+//
 // Each element has a control type, its TestID as the automation id, its Hint as help text, and the patterns its role and state call for: Invoke (presses), Toggle (Checked, except a radio's, which SelectionItem reports), ExpandCollapse, SelectionItem, RangeValue (a range Value) and Value (fields). An element clients were given raises a property-changed event when its name, description, toggle state, range value, expanded state, selection or field text changes, so a screen reader hears the change on the element it is on. Live regions raise LiveRegionChanged; Announce is a notification.
 
 var (
@@ -196,7 +198,7 @@ type uiaIface struct {
 }
 
 // uiaElement is one provider: the window and the view, or a canvas's
-// part of it (part 1 is the first), or the root (no view).
+// part of it (part 1 is the first), an alert or a part of it, or the root (no view and no alert).
 type uiaElement struct {
 	simple, fragment, root, invoke, toggle, rangeValue, expand, selection, selectionProvider, value, text uiaIface
 
@@ -204,8 +206,12 @@ type uiaElement struct {
 	disconnected atomic.Bool
 	w            *window
 	id           driver.NodeID
+	alert        *shownAlert
 	part         int
 }
+
+// isRoot reports whether e is the window's root.
+func (e *uiaElement) isRoot() bool { return e.id == 0 && e.alert == nil }
 
 var (
 	uiaElementsMu sync.Mutex
@@ -255,6 +261,13 @@ func (w *window) element(id driver.NodeID, part int) *uiaElement {
 		return e
 	}
 	e := &uiaElement{w: w, id: id, part: part}
+	e.setVtbls()
+	w.uia[k] = e
+	return e
+}
+
+// setVtbls gives e's interfaces their vtables.
+func (e *uiaElement) setVtbls() {
 	for _, f := range []struct {
 		i    *uiaIface
 		vtbl *[16]uintptr
@@ -263,8 +276,6 @@ func (w *window) element(id driver.NodeID, part int) *uiaElement {
 		{&e.expand, &uiaExpandVtbl}, {&e.selection, &uiaSelectionVtbl}, {&e.selectionProvider, &uiaSelectionProviderVtbl}, {&e.value, &uiaValueVtbl}, {&e.text, &uiaTextVtbl}} {
 		f.i.vtbl, f.i.el = f.vtbl, e
 	}
-	w.uia[k] = e
-	return e
 }
 
 // getObject answers WM_GETOBJECT for UI Automation.
@@ -278,11 +289,14 @@ func (w *window) getObject(wParam, lParam uintptr) (uintptr, bool) {
 	return r, true
 }
 
-// alive returns the element's view, nil for the root, and whether the
+// alive returns the element's view, nil for the root and an alert's, and whether the
 // element still stands for something.
 func (e *uiaElement) alive() (*view, bool) {
 	if e.disconnected.Load() || e.w == nil {
 		return nil, false
+	}
+	if e.alert != nil {
+		return nil, e.w.alert == e.alert
 	}
 	if e.id == 0 {
 		return nil, e.w.hwnd != 0
@@ -316,7 +330,7 @@ func uiaQueryInterface(i *uiaIface, iid *guid, out *unsafe.Pointer) uintptr {
 	case iidRawElementProviderFragment:
 		to = &e.fragment
 	case iidRawElementProviderFragRoot:
-		if e.id == 0 {
+		if e.isRoot() {
 			to = &e.root
 		}
 	default:
@@ -341,6 +355,9 @@ func uiaRelease(i *uiaIface) uintptr { return uintptr(i.el.release()) }
 // pattern returns the interface of pattern iid when the element has it.
 func (e *uiaElement) pattern(iid guid) *uiaIface {
 	v, ok := e.alive()
+	if ok && e.alert != nil && iid == iidInvokeProvider && e.alertButton() >= 0 {
+		return &e.invoke
+	}
 	if !ok || v == nil {
 		return nil
 	}
@@ -479,8 +496,11 @@ func hidesSubtree(v *view) bool {
 	return v.viewProps().ElementsHidden || v.viewStyle().Hidden || v.deleted
 }
 
-// spec returns what element e of view v exposes.
+// spec returns what element e of view v, nil for an alert's, exposes.
 func (e *uiaElement) spec(v *view) uiaSpec {
+	if e.alert != nil {
+		return e.alertSpec()
+	}
 	if e.part > 0 {
 		n := v.canvasNodes()[e.part-1]
 		c := int32(ctGroup)
@@ -663,10 +683,16 @@ func (e *uiaElement) navigationChildren() uiaChildList {
 // children returns the elements inside element e: its view's, flattened, and a canvas's parts.
 func (e *uiaElement) children() []*uiaElement {
 	v, ok := e.alive()
+	if ok && e.alert != nil {
+		return e.alertChildren()
+	}
 	if !ok || e.part > 0 {
 		return nil
 	}
 	w := e.w
+	if v == nil && w.alert != nil {
+		return []*uiaElement{w.alertElement(0)}
+	}
 	var out []*uiaElement
 	if v == nil {
 		root := w.view(w.root)
@@ -701,8 +727,11 @@ func (e *uiaElement) children() []*uiaElement {
 	return out
 }
 
-// modalCovers returns the outermost views the newest modal shown covers, whose subtrees are no elements while it shows, or nil without a modal.
+// modalCovers returns the outermost views the newest modal shown covers, whose subtrees are no elements while it shows, or nil without a modal. An alert covers them all.
 func (w *window) modalCovers() map[*view]bool {
+	if w.alert != nil {
+		return map[*view]bool{w.view(w.root): true}
+	}
 	modal := w.focusScope()
 	if modal == nil || modal.kind != driver.KindModal {
 		return nil
@@ -715,6 +744,12 @@ func (w *window) modalCovers() map[*view]bool {
 // parent returns the element around e.
 func (e *uiaElement) parent() *uiaElement {
 	v, ok := e.alive()
+	if ok && e.alert != nil && e.part > 0 {
+		return e.w.alertElement(0)
+	}
+	if ok && e.alert != nil {
+		return e.w.element(0, 0)
+	}
 	if !ok || v == nil {
 		return nil
 	}
@@ -743,6 +778,8 @@ func (e *uiaElement) screenBounds() uiaRect {
 	var b driver.Bounds
 	if v, ok := e.alive(); ok && v != nil {
 		b, _ = v.placed(e.viewBounds(v))
+	} else if ok && e.alert != nil {
+		b = e.alertBounds()
 	} else {
 		var r rect
 		getClientRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
@@ -786,15 +823,15 @@ func uiaGetPropertyValue(i *uiaIface, id uintptr, out *variant) uintptr {
 	if !ok {
 		return uiaElementGone
 	}
-	if v == nil {
+	if e.isRoot() {
 		return sOK // the root's are the host provider's: the window's
 	}
 	s := e.spec(v)
 	switch id {
 	case propTextPatternAvailable:
-		out.setBool(e.part == 0 && v.field != nil && !v.field.masked())
+		out.setBool(v != nil && e.part == 0 && v.field != nil && !v.field.masked())
 	case propLabeledBy:
-		if e.part == 0 && v.viewProps().LabelledBy != nil {
+		if v != nil && e.part == 0 && v.viewProps().LabelledBy != nil {
 			for _, id := range *v.viewProps().LabelledBy {
 				if label := e.w.view(id); label != nil && !label.deleted {
 					provider := &e.w.element(id, 0).simple
@@ -805,7 +842,7 @@ func uiaGetPropertyValue(i *uiaIface, id uintptr, out *variant) uintptr {
 			}
 		}
 	case propControllerFor:
-		if e.part == 0 {
+		if v != nil && e.part == 0 {
 			var targets []*uiaElement
 			for _, tid := range v.viewProps().ControlsList() {
 				if target := e.w.view(tid); target != nil && !target.deleted {
@@ -886,6 +923,11 @@ func uiaGetPropertyValue(i *uiaIface, id uintptr, out *variant) uintptr {
 			out.setString("busy")
 		}
 	case propIsOffscreen:
+		if v == nil {
+			b := e.alertBounds()
+			out.setBool(b.Size.Width <= 0 || b.Size.Height <= 0)
+			break
+		}
 		_, visible := v.placed(e.viewBounds(v))
 		out.setBool(visible.Size.Width <= 0 || visible.Size.Height <= 0)
 	}
@@ -894,7 +936,7 @@ func uiaGetPropertyValue(i *uiaIface, id uintptr, out *variant) uintptr {
 
 func uiaHostProvider(i *uiaIface, out *uintptr) uintptr {
 	*out = 0
-	if i.el.id != 0 {
+	if !i.el.isRoot() {
 		return sOK
 	}
 	r, _, _ := uiaHostProviderFromHwnd.Call(i.el.w.hwnd, uintptr(unsafe.Pointer(out)))
@@ -953,17 +995,21 @@ func uiaNavigate(i *uiaIface, dir uintptr, out *unsafe.Pointer) uintptr {
 func uiaRuntimeID(i *uiaIface, out *uintptr) uintptr {
 	*out = 0
 	e := i.el
-	if e.id == 0 {
+	if e.isRoot() {
 		return sOK // the host provider's
 	}
 	ids := []int32{uiaAppendRuntimeID, int32(e.id), int32(e.part)}
+	if e.alert != nil {
+		// No view has ID 0, and the engine numbers the alerts.
+		ids = append(ids, int32(e.alert.config.ID))
+	}
 	arr, _, _ := safeArrayCreateVector.Call(vtI4, 0, uintptr(len(ids)))
 	if arr == 0 {
 		return 0x8007000E // E_OUTOFMEMORY
 	}
-	var data *[3]int32
+	var data *int32
 	safeArrayAccessData.Call(arr, uintptr(unsafe.Pointer(&data)))
-	copy(data[:], ids)
+	copy(unsafe.Slice(data, len(ids)), ids)
 	safeArrayUnaccessData.Call(arr)
 	*out = arr
 	return sOK
@@ -973,9 +1019,9 @@ func uiaBoundingRectangle(i *uiaIface, out *uiaRect) uintptr {
 	*out = uiaRect{}
 	if v, ok := i.el.alive(); !ok {
 		return uiaElementGone
-	} else if v == nil {
+	} else if i.el.isRoot() {
 		return sOK // the host provider's
-	} else if v.field != nil && v.parent != nil && i.el.part == 0 && v.viewProps().Document != nil && !v.field.masked() {
+	} else if v != nil && v.field != nil && v.parent != nil && i.el.part == 0 && v.viewProps().Document != nil && !v.field.masked() {
 		// A custom editor's field is as large as the editor it types into.
 		*out = i.el.w.element(v.parent.id, 0).screenBounds()
 		return sOK
@@ -994,7 +1040,11 @@ func uiaSetFocus(i *uiaIface) uintptr {
 	if !ok {
 		return uiaElementGone
 	}
-	if v != nil {
+	if i.el.alert != nil {
+		i.el.w.focusAlertButton(i.el.alertButton())
+		return sOK
+	}
+	if v != nil && i.el.w.alert == nil {
 		if i.el.part > 0 {
 			nodes := v.canvasNodes()
 			if i.el.part > len(nodes) {
@@ -1027,6 +1077,9 @@ func (w *window) fromPoint(x, y float64) *uiaElement {
 	origin := point{}
 	clientToScreen.Call(w.hwnd, uintptr(unsafe.Pointer(&origin)))
 	p := w.point(int32(x)-origin.X, int32(y)-origin.Y)
+	if w.alert != nil {
+		return w.alertFromPoint(p)
+	}
 	root := w.view(w.root)
 	if root == nil {
 		return nil
@@ -1066,6 +1119,12 @@ func uiaElementFromPoint(i *uiaIface, x, y float64, out *unsafe.Pointer) uintptr
 func uiaGetFocus(i *uiaIface, out *unsafe.Pointer) uintptr {
 	*out = nil
 	w := i.el.w
+	if s := w.alert; s != nil {
+		e := w.alertElement(alertButtonPart + s.focus)
+		e.addRef()
+		*out = unsafe.Pointer(&e.fragment)
+		return sOK
+	}
 	if w.axFocusView != 0 && w.axFocusPart > 0 {
 		e := w.element(w.axFocusView, w.axFocusPart)
 		if _, ok := e.alive(); ok {
@@ -1089,6 +1148,10 @@ func uiaGetFocus(i *uiaIface, out *unsafe.Pointer) uintptr {
 // a press.
 func (e *uiaElement) activate() uintptr {
 	v, ok := e.alive()
+	if ok && e.alert != nil {
+		e.pressAlertButton()
+		return sOK
+	}
 	if !ok || v == nil {
 		return uiaElementGone
 	}
@@ -1566,10 +1629,8 @@ func (w *window) structureChanged() {
 		return
 	}
 	root := w.element(0, 0)
-	// The runtime ID of the root is the host's: none of its own.
-	id := []int32{uiaAppendRuntimeID, 0}
-	uiaRaiseStructureChangedEvent.Call(uintptr(unsafe.Pointer(&root.simple)), structureInvalidated,
-		uintptr(unsafe.Pointer(&id[0])), uintptr(len(id)))
+	// Only a removed child's event names a runtime ID: UI Automation drops an invalidation that has one, without an error.
+	uiaRaiseStructureChangedEvent.Call(uintptr(unsafe.Pointer(&root.simple)), structureInvalidated, 0, 0)
 }
 
 func (w *window) clearCanvasFocus() {
@@ -1600,7 +1661,7 @@ func (w *window) focusCanvasNode(v *view, nodeID string) {
 		return
 	}
 	w.axFocusView, w.axFocusPart, w.axFocusNodeID = v.id, idx+1, nodes[idx].NodeID()
-	if uiaListening() {
+	if w.alert == nil && uiaListening() {
 		e := w.element(v.id, idx+1)
 		uiaRaiseAutomationEvent.Call(uintptr(unsafe.Pointer(&e.simple)), eventFocusChanged)
 	}
@@ -1633,9 +1694,9 @@ func (v *view) HidesAccess() bool {
 	return hidesSubtree(v) || v.window != nil && v.window.modalCovers()[v]
 }
 
-// uiaFocusChanged tells clients field v took the keyboard focus.
+// uiaFocusChanged tells clients field v took the keyboard focus. Under an alert, whose buttons have the keys, they hear of it as the alert closes (alertFocusReturned).
 func (w *window) uiaFocusChanged(v *view) {
-	if v == nil || !uiaListening() {
+	if v == nil || w.alert != nil || !uiaListening() {
 		return
 	}
 	e := w.element(v.id, 0)
@@ -1726,6 +1787,9 @@ func (w *window) forgetParts(id driver.NodeID, from, to int) {
 // references remain pinned in uiaElements until uiaRelease drops their count to 0.
 func (w *window) forgetUIA() {
 	w.uiaChildren = nil
+	if w.alert != nil {
+		w.alert.forgetElements()
+	}
 	if len(w.uia) == 0 {
 		return
 	}

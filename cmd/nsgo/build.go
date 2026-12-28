@@ -2350,7 +2350,7 @@ func buildWeb(ctx context.Context, p *project, dir string, dev bool) error {
 		for i, item := range toCompress {
 			paths[i] = item.path
 		}
-		allCopies, err := precompressWebFiles(paths, p.Web.Compress)
+		allCopies, err := precompressWebFiles(paths, p.Web.Compress, p.Web.BrotliQuality)
 		if err != nil {
 			return err
 		}

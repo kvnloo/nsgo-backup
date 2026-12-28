@@ -3,6 +3,7 @@ package richeditor
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -117,8 +118,8 @@ func writeHTMLInline(b *strings.Builder, n *Node, escape func(string) string) {
 		writeHTMLEscaped(b, n.Type.Spec.LeafText(n))
 		b.WriteString("</span>")
 	}
-	for i := len(marks) - 1; i >= 0; i-- {
-		m := marks[i]
+	for _, m := range slices.Backward(marks) {
+
 		if m.Type.Name == "link" {
 			b.WriteString("</a>")
 		} else if tag := htmlMarks[m.Type.Name]; tag != "" {

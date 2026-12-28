@@ -4,6 +4,7 @@ package windows
 
 import (
 	"runtime"
+	"slices"
 	"testing"
 	"unsafe"
 	"weak"
@@ -408,5 +409,37 @@ func TestToastClassFactoryPinnedAcrossUnregisterAndGC(t *testing.T) {
 	churnAndGC()
 	if wp.Value() != nil {
 		t.Fatal("toastClassFactory remained reachable after final Release")
+	}
+}
+
+// TestForgetUIADisconnectsAnAlert checks that a window closing with an alert disconnects the alert's providers, the dialog after what is in it, before the root, and that one a client still holds answers that its element is gone.
+func TestForgetUIADisconnectsAnAlert(t *testing.T) {
+	origDisconnect := disconnectUIAProvider
+	var disconnected []*uiaElement
+	disconnectUIAProvider = func(e *uiaElement) { disconnected = append(disconnected, e) }
+	defer func() { disconnectUIAProvider = origDisconnect }()
+
+	w := &window{hwnd: 1, alert: &shownAlert{config: driver.AlertConfig{ID: 1, Title: "Title", Message: "Message"}, labels: []string{"OK"}}}
+	root := w.element(0, 0)
+	dialog := root.children()[0]
+	inside := dialog.children()
+	if len(inside) != 2 {
+		t.Fatalf("the alert holds %d elements, want its message and its button", len(inside))
+	}
+	message, button := inside[0], inside[1]
+	uiaAddRef(&button.simple)
+	w.forgetUIA()
+	if want := []*uiaElement{button, message, dialog, root}; !slices.Equal(disconnected, want) {
+		t.Errorf("disconnected %v, want %v", disconnected, want)
+	}
+	var name variant
+	if hr := uiaGetPropertyValue(&button.simple, propName, &name); hr != uiaElementGone {
+		t.Errorf("the closed window's button answers %#x, want %#x", hr, uintptr(uiaElementGone))
+	}
+	if hr := uiaInvoke(&button.invoke); hr != uiaElementGone {
+		t.Errorf("Invoke on the closed window's button returns %#x, want %#x", hr, uintptr(uiaElementGone))
+	}
+	if refs := uiaRelease(&button.simple); refs != 0 {
+		t.Errorf("final Release = %d, want 0", refs)
 	}
 }

@@ -349,6 +349,8 @@ type WebConfig struct {
 	// Compress selects the client-decoded compressed wasm copy for static
 	// hosts without encoding negotiation: gzip (default), brotli, or off.
 	Compress string `yaml:"compress"`
+	// BrotliQuality is the Brotli quality, 1 to 11, of a release's compressed web files. 0, the default, is quality 8 with a 4 MiB window; 10 and 11 search for the smallest files with a 16 MiB window, which takes many times longer.
+	BrotliQuality int `yaml:"brotli_quality"`
 	// Head lists custom tags inserted at the start of <head> in release and dev builds.
 	Head []WebHeadTag `yaml:"head"`
 	// Mount is auto (default), where the page mounts the app as it loads, or manual, where the build writes no module that mounts it and a script of the app's own, such as a web.head module from web.public, calls the loader's mount with nsgo.json.
@@ -1177,6 +1179,9 @@ func (c *Config) Validate() error {
 	case "", "gzip", "brotli", "off":
 	default:
 		return fmt.Errorf("nsgo.yaml: web.compress is %q; use gzip, brotli or off", c.Web.Compress)
+	}
+	if q := c.Web.BrotliQuality; q < 0 || q > 11 {
+		return fmt.Errorf("nsgo.yaml: web.brotli_quality is %d; use 1 to 11, or leave it out for 8", q)
 	}
 	if err := c.validateLaunchScreen(); err != nil {
 		return fmt.Errorf("nsgo.yaml: %w", err)

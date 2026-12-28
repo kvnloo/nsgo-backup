@@ -310,8 +310,8 @@ func (e edge) traceBackPath(p *core.Path) {
 		return
 	}
 	segs := e.reduced.segs
-	for i := len(segs) - 1; i >= 0; i-- {
-		s := segs[i]
+	for i, s := range slices.Backward(segs) {
+
 		from := e.points[0]
 		if i > 0 {
 			from = segs[i-1].to
