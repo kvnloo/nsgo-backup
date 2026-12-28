@@ -243,11 +243,18 @@ func (tv TextView) Render(cx *core.Scope) core.Node {
 		search = searchKey.Use(cx)
 	}
 	root := tv.Ref
+	if search != nil || tv.Headings != nil {
+		// A match, or the heading to scroll to, can be in a block, list item or table row that has never entered the viewport.
+		core.ProvideEagerRows(cx, core.NewMemo(cx, func() bool {
+			return search != nil && search.finder.Get() != nil || tv.Headings != nil && tv.Headings.building.Get()
+		}).Get)
+	}
 	if search != nil {
-		// A match can be in a block, list item or table row that has never entered the viewport.
-		core.ProvideEagerRows(cx, core.NewMemo(cx, func() bool { return search.finder.Get() != nil }).Get)
 		r.search = search.join(cx, root)
 		root = r.search.root
+	}
+	if root == nil && tv.Headings != nil {
+		root = new(core.Ref)
 	}
 	// What the sources read may change more often than they do.
 	if tv.MarkdownFunc != nil {
@@ -262,7 +269,7 @@ func (tv TextView) Render(cx *core.Scope) core.Node {
 	var inc incrementalParser
 	doc := core.NewMemoFunc(cx, func() parsedDoc { return tv.parsed(&inc) }, nil)
 	if tv.Headings != nil {
-		tv.Headings.follow(cx, doc.Get)
+		tv.Headings.follow(cx, doc.Get, root)
 	}
 	var caret func() bool
 	if r.caret != nil {
