@@ -473,6 +473,8 @@ const (
 	textWelcomeSummary
 	textDemoConversation
 	textDemoConversationDetail
+	textDemoComposer
+	textDemoComposerDetail
 	textDemoText
 	textDemoTextDetail
 	textDemoScroll
@@ -2731,6 +2733,8 @@ var keyOfText = [numTexts]string{
 	"welcomeSummary",
 	"demoConversation",
 	"demoConversationDetail",
+	"demoComposer",
+	"demoComposerDetail",
 	"demoText",
 	"demoTextDetail",
 	"demoScroll",
@@ -4987,6 +4991,8 @@ Native UI on every platform, written in Go
 Every component in one app, drawn with native views. Try them, set their props and see how they feel.
 Conversation
 A conversation with its composer and toolbar
+Composer
+A message editor with Send and Stop, stacked or in one row
 Text
 Fonts, spans, inline views, decorations, truncation, languages
 Scroll
@@ -7243,6 +7249,8 @@ nsgo.yaml 中的版本、构建号和开发状态。
 "所有组件都在这一个应用里，由原生视图绘制。\n打开看看，改改属性，试试手感。"
 对话
 对话内容、消息输入框和底部工具栏
+消息输入框
+带发送和停止按钮的消息输入框，可分两行或排成一行
 文本
 字体、文本片段、内联视图、装饰线、截断、多语言
 滚动
@@ -10670,6 +10678,20 @@ func DemoConversationDetail(cx *core.Scope) string { return textFor(cx, textDemo
 
 // DemoConversationDetail is the package's DemoConversationDetail in the language of msgs.
 func (msgs Messages) DemoConversationDetail() string { return msgs.text(textDemoConversationDetail) }
+
+// DemoComposer says "Composer"
+// in the language the app shows under cx.
+func DemoComposer(cx *core.Scope) string { return textFor(cx, textDemoComposer) }
+
+// DemoComposer is the package's DemoComposer in the language of msgs.
+func (msgs Messages) DemoComposer() string { return msgs.text(textDemoComposer) }
+
+// DemoComposerDetail says "A message editor with Send and Stop, stacked or in one row"
+// in the language the app shows under cx.
+func DemoComposerDetail(cx *core.Scope) string { return textFor(cx, textDemoComposerDetail) }
+
+// DemoComposerDetail is the package's DemoComposerDetail in the language of msgs.
+func (msgs Messages) DemoComposerDetail() string { return msgs.text(textDemoComposerDetail) }
 
 // DemoText says "Text"
 // in the language the app shows under cx.

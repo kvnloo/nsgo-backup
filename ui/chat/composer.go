@@ -10,6 +10,16 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
+// ComposerVariant is how a Composer lays out its editor and controls.
+type ComposerVariant uint8
+
+const (
+	// ComposerStacked puts the controls in a row of their own below the editor, which has room for two lines at rest. It is the default.
+	ComposerStacked ComposerVariant = iota
+	// ComposerInline puts the editor and the controls in one row, 40 points high with a one-line draft: Accessory, the text, Trailing, then Send or Stop. The controls stay beside the last line as the draft grows.
+	ComposerInline
+)
+
 // Composer is a multiline editor card with send and stop and a row of
 // the app's controls. Return sends on desktops and Shift+Return inserts a
 // line; phones keep Return for lines. While Running, a nonblank draft or an
@@ -24,6 +34,8 @@ import (
 // Suggestion.Token or Trigger.OnAcceptRun rows, and read the ordered runs in
 // OnSubmit.
 type Composer struct {
+	// Variant is where the controls stand, below the editor or beside it.
+	Variant       ComposerVariant
 	Draft         func() string
 	OnDraftChange func(string)
 	// Tokens is a token-aware draft of text runs and atomic inline chips,
@@ -50,8 +62,10 @@ type Composer struct {
 	SuggestLabel string
 	// Triggers open lists of their own after Suggest's "@", such as commands after "/" at the draft's start, skills after "$" or issues after "#"; their texts are distinct, Suggest's among them. With no rows for a query nothing shows, and Return sends the draft, a command's included.
 	Triggers []Trigger
-	// Accessory holds controls in the card's bottom row, such as chips, and
-	// shrinks; Trailing compact ones just before Send or Stop, which do not.
+	// Accessory holds controls at the start of the card's bottom row, such as
+	// chips, and shrinks; Trailing compact ones just before Send or Stop, which
+	// do not. In ComposerInline that row is the editor's too, so Accessory
+	// stands before the text and is best a button or two.
 	Accessory, Trailing View
 	// Attachments shows above the editor while HasAttachments is true.
 	Attachments View
@@ -72,8 +86,10 @@ type Composer struct {
 	SubmitBehaviorFunc func() core.SubmitBehavior
 	// ContinueLists goes on with a Markdown list as the user breaks the line, as core.Input's: the next item after "- one" or "1. one", and no list after an item without words.
 	ContinueLists bool
-	// EditorHeight is the editor's least height and may change, for a composer that opens into a page to write a long message in. The editor is otherwise as tall as its text, up to ten lines, which it still is where the text needs more than EditorHeight.
+	// EditorHeight is the editor's least height and may change, for a composer that opens into a page to write a long message in. The editor is otherwise as tall as its text, up to MaxLines, which it still is where the text needs more than EditorHeight.
 	EditorHeight func() core.Points
+	// MaxLines is how many lines the editor grows to before it scrolls, ten when zero.
+	MaxLines int
 	// AutoFocus focuses the editor as the composer mounts, as core.Input's.
 	AutoFocus bool
 	// Ref is the editor's, so Ref.Focus focuses it and core.FocusedRef returns it while it has the focus.
@@ -196,12 +212,23 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 	}
 	focused, dragging := core.NewSignal(cx, false), core.NewSignal(cx, false)
 	height := core.NewSignal(cx, core.Points(chatEditorLine))
+	inline := m.Variant == ComposerInline
+	most := chatEditorLine * core.Points(cmp.Or(max(0, m.MaxLines), 10))
+	contentSized := func(s core.Size) { height.Set(min(most, max(chatEditorLine, s.Height))) }
+	editorPadding, editorLeast := core.Edges{Top: 2, Right: 14, Left: 14}, core.Points(40)
+	if inline {
+		// One line is as tall as Send, so they share a center.
+		editorPadding, editorLeast = core.Edges{Top: 3, Right: 6, Bottom: 3, Left: 14}, chatPillHeight
+		if m.Accessory != nil {
+			editorPadding.Left = 4
+		}
+	}
 	editorHeight := func() core.Points {
 		least := core.Points(0)
 		if m.EditorHeight != nil {
 			least = m.EditorHeight()
 		}
-		return max(height.Get()+2, least)
+		return max(height.Get()+editorPadding.Top+editorPadding.Bottom, least)
 	}
 	// Suggest is the first trigger, "@".
 	var triggers []Trigger
@@ -317,8 +344,8 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 			OnCaretMove:         m.OnCaretMove,
 			OnPaste:             m.OnPaste,
 			PasteBehavior:       m.PasteBehavior,
-			OnContentSizeChange: func(s core.Size) { height.Set(min(10*chatEditorLine, max(chatEditorLine, s.Height))) },
-			Style: core.Style{Padding: core.Edges{Top: 2, Right: 14, Left: 14}, MinHeight: core.Pt(40), FontSize: 13.5, LineHeight: chatEditorLine,
+			OnContentSizeChange: contentSized,
+			Style: core.Style{Padding: editorPadding, MinHeight: core.Pt(editorLeast), FontSize: 13.5, LineHeight: chatEditorLine,
 				Color: core.ColorText, PlaceholderColor: ui.ColorFaint, SelectionColor: core.ColorSelection, CaretColor: core.ColorAccent},
 			StyleFunc: func() core.Style {
 				return core.Style{Height: core.Pt(editorHeight())}
@@ -348,8 +375,8 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 			OnCompositionChange: compositionChanged,
 			OnSelectionChange:   m.OnSelectionChange,
 			OnCaretMove:         m.OnCaretMove,
-			OnContentSizeChange: func(s core.Size) { height.Set(min(10*chatEditorLine, max(chatEditorLine, s.Height))) },
-			Style: core.Style{Padding: core.Edges{Top: 2, Right: 14, Left: 14}, MinHeight: core.Pt(40), FontSize: 13.5, LineHeight: chatEditorLine, TextAlignVertical: core.TextAlignVerticalTop,
+			OnContentSizeChange: contentSized,
+			Style: core.Style{Padding: editorPadding, MinHeight: core.Pt(editorLeast), FontSize: 13.5, LineHeight: chatEditorLine, TextAlignVertical: core.TextAlignVerticalTop,
 				Color: core.ColorText, PlaceholderColor: ui.ColorFaint, SelectionColor: core.ColorSelection, CaretColor: core.ColorAccent},
 			StyleFunc: func() core.Style {
 				return core.Style{Height: core.Pt(editorHeight())}
@@ -360,20 +387,7 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 		}
 		editor = in
 	}
-	rowCap := 2
-	if m.Trailing != nil {
-		rowCap = 3
-	}
-	row := make([]core.Node, 0, rowCap)
-	var accessory []core.Node
-	if m.Accessory != nil {
-		accessory = []core.Node{core.Func(m.Accessory)}
-	}
-	row = append(row, core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 4}, Children: accessory})
-	if m.Trailing != nil {
-		row = append(row, core.View{Style: core.Style{Direction: core.Row, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{core.Func(m.Trailing)}})
-	}
-	row = append(row, core.Dynamic(func(cx *core.Scope) core.Node {
+	action := core.Dynamic(func(cx *core.Scope) core.Node {
 		if running() && !hasContent() {
 			return chatPill{Label: m.StopLabel, LabelFunc: m.StopLabelFunc, Disabled: m.StopDisabled, OnPress: m.OnStop, Background: func() core.Color {
 				if is(m.StopDisabled) {
@@ -398,7 +412,7 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 			}
 			return core.ColorTextMuted
 		}}
-	}))
+	})
 	bodyCap := 2
 	if m.Attachments != nil {
 		bodyCap++
@@ -408,11 +422,19 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 	}
 	body := make([]core.Node, 0, bodyCap)
 	if m.Attachments != nil {
+		padding := core.Edges{Right: 10, Bottom: 6, Left: 10}
+		if inline {
+			padding = core.Edges{Top: 10, Right: 10, Bottom: 2, Left: 10}
+		}
 		body = append(body, core.Show{When: func() bool { return is(m.HasAttachments) }, Then: func(*core.Scope) core.Node {
-			return core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, Padding: core.Edges{Right: 10, Bottom: 6, Left: 10}}, Children: []core.Node{core.Func(m.Attachments)}}
+			return core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, Padding: padding}, Children: []core.Node{core.Func(m.Attachments)}}
 		}})
 	}
-	body = append(body, editor)
+	if inline {
+		body = append(body, m.inlineRow(editor, action))
+	} else {
+		body = append(body, editor)
+	}
 	if suggest != nil {
 		// With no rows nothing shows, and Return sends. A phone's keyboard sends no arrow keys, so there a row is chosen by tapping it, which leaves the keyboard up and the field focused.
 		body = append(body, ui.SuggestList{Suggest: suggest, Placement: core.PlaceTop, LabelFunc: func() string { return opened().Label }, TestID: suggestionsID,
@@ -461,8 +483,14 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 			},
 			OnOpen: func() { listed.Set(true) }, OnClose: func() { listed.Set(false) }})
 	}
-	body = append(body, core.View{Style: core.Style{Direction: core.Row, MinWidth: core.Pt(0), Margin: core.Edges{Top: 8}, Padding: core.Symmetric(0, 10), AlignItems: core.AlignCenter, Gap: 8}, Children: row})
-	card := core.View{Style: core.Style{MinWidth: core.Pt(0), Padding: core.Symmetric(10, 0), CornerRadius: 13, BorderWidth: 1, FlexShrink: core.NoShrink,
+	cardPadding, radius := core.Symmetric(10, 0), core.Points(13)
+	if inline {
+		// Send's corners and the card's share their centers.
+		cardPadding, radius = core.Edges{}, chatPillHeight/2+chatInlinePadding+1
+	} else {
+		body = append(body, m.controlsRow(action))
+	}
+	card := core.View{Style: core.Style{MinWidth: core.Pt(0), Padding: cardPadding, CornerRadius: radius, BorderWidth: 1, FlexShrink: core.NoShrink,
 		Shadows: chatCardShadows},
 		StyleFunc: func() core.Style {
 			surface := core.ColorSurface
@@ -495,8 +523,17 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 		composers.Update(func(n int) int { return n + 1 })
 		cx.Cleanup(func() { composers.Update(func(n int) int { return n - 1 }) })
 		// Only a single empty line with no attachments shows the card at rest.
+		atRest := func() bool { return atRestEmpty() && !is(m.HasAttachments) }
+		if !core.Untracked(cx, atRest) {
+			// Until the draft empties, the state may hold another variant's height.
+			rest := chatRestingCard
+			if inline {
+				rest = chatInlineCard
+			}
+			m.State.card.Set(rest)
+		}
 		card.OnLayout = func(b core.Bounds) {
-			if core.Untracked(cx, func() bool { return atRestEmpty() && !is(m.HasAttachments) }) {
+			if core.Untracked(cx, atRest) {
 				m.State.card.Set(b.Size.Height)
 			}
 		}
@@ -523,11 +560,52 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 	return core.View{TestID: m.TestID, Style: core.Style{MinWidth: core.Pt(0), FlexShrink: core.NoShrink}, Children: children}
 }
 
+// controlsRow is ComposerStacked's row below the editor: Accessory at the start, Trailing and action, Send or Stop, at the end.
+func (m Composer) controlsRow(action core.Node) core.Node {
+	var accessory []core.Node
+	if m.Accessory != nil {
+		accessory = []core.Node{core.Func(m.Accessory)}
+	}
+	row := make([]core.Node, 0, 3)
+	row = append(row, core.View{Style: core.Style{Direction: core.Row, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 4}, Children: accessory})
+	if m.Trailing != nil {
+		row = append(row, core.View{Style: core.Style{Direction: core.Row, FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{core.Func(m.Trailing)}})
+	}
+	row = append(row, action)
+	return core.View{Style: core.Style{Direction: core.Row, MinWidth: core.Pt(0), Margin: core.Edges{Top: 8}, Padding: core.Symmetric(0, 10), AlignItems: core.AlignCenter, Gap: 8}, Children: row}
+}
+
+// inlineRow is ComposerInline's one row: Accessory, editor, Trailing and action. The controls stand at the bottom in slots as tall as a line, so each is centered beside the last one whatever its own height.
+func (m Composer) inlineRow(editor, action core.Node) core.Node {
+	padding := core.Edges{Top: chatInlinePadding, Right: chatInlinePadding, Bottom: chatInlinePadding}
+	row := make([]core.Node, 0, 4)
+	if m.Accessory != nil {
+		padding.Left = chatInlinePadding
+		row = append(row, core.View{Style: core.Style{Direction: core.Row, Height: core.Pt(chatPillHeight), FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), AlignItems: core.AlignCenter, Gap: 4}, Children: []core.Node{core.Func(m.Accessory)}})
+	}
+	// Accessory shrinks before the text has less than MinWidth.
+	row = append(row, core.View{Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(96)}, Children: []core.Node{editor}})
+	if m.Trailing != nil {
+		row = append(row, core.View{Style: core.Style{Direction: core.Row, Height: core.Pt(chatPillHeight), FlexShrink: core.NoShrink, AlignItems: core.AlignCenter, Gap: 8}, Children: []core.Node{core.Func(m.Trailing)}})
+	}
+	row = append(row, action)
+	return core.View{Style: core.Style{Direction: core.Row, MinWidth: core.Pt(0), Padding: padding, AlignItems: core.AlignEnd, Gap: 8}, Children: row}
+}
+
 // FooterHeight is the height of a composer's Footer.
 const FooterHeight core.Points = 28
 
 // chatEditorLine is a line of the composer's editor.
 const chatEditorLine core.Points = 20
+
+const (
+	// chatPillHeight is Send's and Stop's height, and a line's in ComposerInline.
+	chatPillHeight core.Points = 26
+	// chatInlinePadding is what ComposerInline keeps around its row, inside the border.
+	chatInlinePadding core.Points = 6
+	// chatInlineCard is ComposerInline's card at rest.
+	chatInlineCard = chatPillHeight + 2*chatInlinePadding + 2
+)
 
 var (
 	chatCardShadows       = []core.BoxShadow{ui.Shadow(0, 2, 8, 0, ui.Black(0.04))}
@@ -600,7 +678,7 @@ func (p chatPill) Render(_ *core.Scope) core.Node {
 			p.OnPress()
 		}
 	},
-		Style: core.Style{Height: core.Pt(26), Padding: core.Symmetric(0, 12), FlexShrink: core.NoShrink, CornerRadius: 13, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+		Style: core.Style{Height: core.Pt(chatPillHeight), Padding: core.Symmetric(0, 12), FlexShrink: core.NoShrink, CornerRadius: chatPillHeight / 2, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 			Hover: &chatPillHoverStyle, Active: &chatPillActiveStyle, FocusVisible: ui.FocusRing(2),
 			Disabled: &chatPillDisabledStyle},
 		StyleFunc: func() core.Style {

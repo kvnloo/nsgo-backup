@@ -344,7 +344,7 @@ func floatingEdge(cx *core.Scope, footer, card core.Points) core.Points {
 	return max(0, reach+card/2-chatEdgeFade)
 }
 
-// FloatingEdgeBar blurs scroll, a view that scrolls under a resting floating composer with a footer, as FloatingConversation blurs its transcript.
+// FloatingEdgeBar blurs scroll, a view that scrolls under a resting floating composer with a footer, in ComposerStacked, as FloatingConversation blurs its transcript.
 func FloatingEdgeBar(cx *core.Scope, scroll *core.Ref) core.Node {
 	return core.View{EdgeBar: core.EdgeBar{Scroll: scroll, Side: core.SideBottom}, PointerEvents: core.PointerEventsNone,
 		Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0)},

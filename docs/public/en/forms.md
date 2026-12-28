@@ -66,6 +66,8 @@ return core.VStack(core.Style{},
 
 `chat.Composer` waits for the commit for you, including in drafts with inline tokens. Return sends its draft on desktops and breaks the line on phones and tablets, unless `SubmitBehavior` says otherwise; `SubmitBehaviorFunc` follows a "Press Return to send" setting while the user writes. `base.TokenInput.OnCompositionChange` reports the end after updating the token draft.
 
+`Variant: chat.ComposerInline` puts the whole composer in one row, 40 points high with a one-line draft: `Accessory`, the text, `Trailing`, then Send or Stop. The buttons stay beside the last line as the draft grows to `MaxLines`, ten by default, and then scrolls. The default, `chat.ComposerStacked`, keeps the controls in a row below the text.
+
 ## Focus and the keyboard
 
 `Ref.Focus()` focuses a field; `cx.DismissKeyboard()` closes the phone keyboard. `OnFocus` and `OnBlur` follow focus.
