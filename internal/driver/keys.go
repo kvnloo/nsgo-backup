@@ -472,6 +472,27 @@ func MenuShortcut(entries []MenuEntry, names []string, os OS, editing, speak boo
 	return e, ok
 }
 
+// WindowMenuShortcut is MenuShortcut in a window whose own menu is own and which the app's own surface, with the menu opener, opened: Windows and Linux look each spelling of the press up in the window's menu, then in the opener's, reporting whether the item is the opener's. An item of the window's that leaves its key to the focused view keeps that spelling from the opener's menu too. A Mac has one menu bar, own, and reads no opener's.
+func WindowMenuShortcut(own, opener []MenuEntry, names []string, os OS, editing, speak bool) (e MenuEntry, openers, ok bool) {
+	if os == OSMacOS || len(opener) == 0 {
+		e, ok = MenuShortcut(own, names, os, editing, speak)
+		return e, false, ok
+	}
+	for _, name := range names {
+		name := []string{name}
+		if e, ok := MenuShortcut(own, name, os, editing, speak); ok {
+			return e, false, true
+		}
+		if _, kept := MenuShortcut(own, name, os, false, speak); kept {
+			continue
+		}
+		if e, ok := MenuShortcut(opener, name, os, editing, speak); ok {
+			return e, true, true
+		}
+	}
+	return MenuEntry{}, false, false
+}
+
 // menuShortcutByName follows Windows and Linux, which register the first enabled item of each spelling and then try the press's spellings in order.
 func menuShortcutByName(entries []MenuEntry, names []string, os OS, editing, speak bool) (MenuEntry, bool) {
 	items := map[string]MenuEntry{}

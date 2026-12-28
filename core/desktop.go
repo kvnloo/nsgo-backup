@@ -755,14 +755,14 @@ func moveMenuActions(shown, next []driver.MenuEntry, from, to map[uint32]menuAct
 	}
 }
 
-// menuSent follows the application menu the tree sent: bindings that yield to the menu (KeyOptions.YieldsToMenu) come and go with its shortcuts, in every surface on macOS, whose one menu bar shows the menu a surface sent last.
+// menuSent follows the application menu the tree sent: bindings that yield to the menu (KeyOptions.YieldsToMenu) come and go with its shortcuts, in every surface on macOS, whose one menu bar shows the menu a surface sent last, and elsewhere for the menu of the app's own surface, which the windows it opened fall back to (menuHasKey).
 func (t *Tree) menuSent() {
 	t.rt.menuOrder++
 	t.menuOrder = t.rt.menuOrder
 	t.rt.menuBar = t
 	t.keysChanged = true
 	t.changed = true
-	if t.root.Env().hostUntracked() != OSMacOS {
+	if t != t.rt.tree && t.root.Env().hostUntracked() != OSMacOS {
 		return
 	}
 	for _, o := range append([]*Tree{t.rt.tree}, t.rt.surfaces...) {
