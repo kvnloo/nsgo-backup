@@ -494,6 +494,10 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private boolean statusBarHidden, immersive, wasImmersive;
     /** The WebNode whose page currently holds HTML fullscreen (`element.requestFullscreen()`), or null. */
     private WebNode fullScreenWeb;
+    /** The OnBackInvokedDispatcher and OnBackInvokedCallback that leave fullScreenWeb's fullscreen on API 33 and later. */
+    private Object fullScreenDispatcher, fullScreenCallback;
+    /** Whether systemBars had something to set while fullScreenWeb held the bars. */
+    private boolean barsWaiting;
     private final WebFiles webFiles = new WebFiles();
     /** The pan, pinch and rotation of the touch in progress, on the UI thread. */
     private final Gestures gestures;
@@ -1170,7 +1174,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     @Override
     protected void onDetachedFromWindow() {
-        leaveWebFullScreen();
+        if (fullScreenWeb != null) fullScreenWeb.leaveFullScreen(true);
         cancelModalBack();
         cancelScrollPress(false);
         releaseGlass(false);
@@ -1289,6 +1293,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             detachFromEngine();
             return;
         }
+        leaveWebFullScreen();
         attached = false;
         long detachGen = engine.detachSurface(id, this);
         attachment.detach(detachGen);
@@ -1306,6 +1311,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private void detach(boolean keepAudio) {
         attachmentWanted = false;
         if (!attached) return;
+        // The app hears that fullscreen ended before its view stops listening.
+        leaveWebFullScreen();
         attached = false;
         checkpointNativeState();
         long detachGen = engine != null ? engine.detachSurface(surface, this) : attachment.generation() + 1;
@@ -4062,23 +4069,44 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return Math.round(points * density);
     }
 
-    /** A WebNode entered or left HTML fullscreen: while active, Back exits fullscreen first and system bar updates wait. */
-    private void webFullScreen(WebNode web, boolean full) {
+    /** Node n's page entered or left HTML fullscreen: while active, Back exits fullscreen first and system bar updates wait. */
+    private void webFullScreen(Node n, boolean full) {
         if (full) {
-            fullScreenWeb = web;
-        } else if (fullScreenWeb == web) {
+            fullScreenWeb = n.web;
+            if (Build.VERSION.SDK_INT >= 33) takeFullScreenBack(n.web.content());
+        } else if (fullScreenWeb == n.web) {
             fullScreenWeb = null;
-            systemBars();
+            if (Build.VERSION.SDK_INT >= 33 && fullScreenCallback != null) {
+                ((OnBackInvokedDispatcher) fullScreenDispatcher).unregisterOnBackInvokedCallback((OnBackInvokedCallback) fullScreenCallback);
+                fullScreenDispatcher = null;
+                fullScreenCallback = null;
+            }
+            // The page gave the bars back as they were: only an activity of the host's may have set them itself.
+            if (barsWaiting || activity() instanceof NsgoActivity) systemBars();
+            barsWaiting = false;
         } else {
             return;
         }
-        syncBackCallback();
+        if (n.has(Protocol.EVENT_WEB_FULL_SCREEN))
+            event(Protocol.EVENT_WEB_FULL_SCREEN, n.id, 0, 0, 0, "", 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, "", full);
+    }
+
+    /** Takes Back for fullscreen with a callback of its own, registered last so that it hears Back before the app's and the host's. */
+    private void takeFullScreenBack(View web) {
+        OnBackInvokedDispatcher dispatcher = web.findOnBackInvokedDispatcher();
+        if (dispatcher == null) return;
+        OnBackInvokedCallback callback = () -> {
+            if (inputGate.allowInput()) leaveWebFullScreen();
+        };
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+        fullScreenDispatcher = dispatcher;
+        fullScreenCallback = callback;
     }
 
     /** Exits HTML fullscreen if a WebView holds it; returns whether one did. */
     private boolean leaveWebFullScreen() {
         if (fullScreenWeb == null) return false;
-        fullScreenWeb.leaveFullScreen();
+        fullScreenWeb.leaveFullScreen(false);
         return true;
     }
 
@@ -4109,7 +4137,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         return escapeKey.key(e.getAction() == KeyEvent.ACTION_DOWN, e.getRepeatCount(), takes, composing, () -> back("escape"));
     }
 
-    /** Follows whether the app takes back, holding back's callback only while it does (or a web view holds fullscreen). */
+    /** Follows whether the app takes back, holding back's callback only while it does. */
     private void backTaken(boolean taken) {
         if (taken == backTaken) return;
         backTaken = taken;
@@ -4118,8 +4146,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     private void syncBackCallback() {
         if (Build.VERSION.SDK_INT < 33 || primary != null) return;
-        boolean want = backTaken || fullScreenWeb != null;
-        if (!want) {
+        if (!backTaken) {
             unregisterBack();
         } else if (backCallback == null && isAttachedToWindow() && attached) {
             registerBack();
@@ -4128,7 +4155,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /** Takes back on API 33 and later, where predictive back skips Activity.onBackPressed. */
     private void registerBack() {
-        if (!backTaken && fullScreenWeb == null) return;
+        if (!backTaken) return;
         OnBackInvokedDispatcher dispatcher = findOnBackInvokedDispatcher();
         if (dispatcher == null) return;
         OnBackInvokedCallback callback = Build.VERSION.SDK_INT >= 34 ? new BackGesture(this) : this::back;
@@ -4149,7 +4176,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      */
     void backStarted(float progress, boolean fromRight) {
         if (!inputGate.allowInput()) return;
-        if (fullScreenWeb != null) return;
         // The settling animator still owns the preview until its end listener
         // restores the views and reports any completed pop to the engine.
         if (backMove != null) backMove.end();
@@ -4174,7 +4200,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     /** The gesture went through: the screen leaves, or the engine receives the finished gesture / back press. */
     void backInvoked() {
         if (!inputGate.allowInput()) return;
-        if (leaveWebFullScreen()) return;
         // A button press can invoke back without starting a gesture.
         if (backMove != null) backMove.end();
         boolean hasPreview = backScreen != null || backModal != null;
@@ -7539,7 +7564,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
      */
     private void systemBars() {
         // The system bars are the activity's window's: an overlay's sets none.
-        if (primary != null || fullScreenWeb != null) return;
+        if (primary != null) return;
+        if (fullScreenWeb != null) {
+            barsWaiting = true;
+            return;
+        }
         boolean dark = dark();
         boolean darkIcons = statusBarStyle == Protocol.STATUS_BAR_DARK
                 || statusBarStyle != Protocol.STATUS_BAR_LIGHT && !dark;
@@ -9359,11 +9388,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     }
 
                     @Override public void fullScreen(boolean active) {
-                        webFullScreen(n.web, active);
+                        webFullScreen(n, active);
                     }
 
                     @Override public boolean hasFullScreenWeb() {
                         return fullScreenWeb != null;
+                    }
+
+                    @Override public boolean overlay() {
+                        return primary != null;
                     }
                 });
                 n.web.appearance(dark(), appearance != 0 || hostAppearance != 0);
