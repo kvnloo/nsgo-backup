@@ -146,6 +146,9 @@ func offscreenRefusal(it *driver.MountItem) string {
 	case driver.ItemAnnounce:
 		// Mount leaves an offscreen test's announcement unsaid, so a running screen reader does not speak it.
 		return ""
+	case driver.ItemBadge, driver.ItemTaskProgress:
+		// Mount leaves the Dock tile alone in an offscreen test.
+		return ""
 	case driver.ItemAudio:
 		// Observing only registers for interruptions and route changes. The other commands stay refused: they load or play a sound, or open or change the output.
 		if r, _ := it.Payload.(*driver.AudioRequest); r != nil && r.Command == driver.AudioObserve {

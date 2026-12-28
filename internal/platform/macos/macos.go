@@ -3621,6 +3621,9 @@ func (s *surface) apply(b *driver.MountBatch) {
 			}
 			continue
 		case driver.ItemNotificationPermission, driver.ItemShowNotification, driver.ItemCloseNotification, driver.ItemBadge, driver.ItemTaskProgress:
+			if (it.Kind == driver.ItemBadge || it.Kind == driver.ItemTaskProgress) && s.test != nil && s.test.offscreen != nil {
+				continue
+			}
 			if handle, ok := notifications.Get(); ok {
 				handle(s, it)
 			}
