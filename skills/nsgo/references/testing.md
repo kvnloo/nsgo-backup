@@ -13,7 +13,7 @@ func TestAdd(t *testing.T) {
 }
 ```
 
-Target scroll reveal avoids native bars covering viewport edges, including nested scroll views. Physical iPhone test output retains stderr panic diagnostics after the host starts.
+Target scroll reveal avoids native bars covering viewport edges, including nested scroll views. A target step fails when gestures cannot bring its view into the scroll view, and says how far short it stopped. Physical iPhone test output retains stderr panic diagnostics after the host starts.
 
 Keep `TestMain` in every package with app tests. It gives the main thread to the test host on a target, or on headless macOS runs the main thread's loop for `apple.OnMain` without opening a window. For setup and teardown around the tests, call `nsgotest.MainFunc(func() int { setup(); defer teardown(); return m.Run() })` instead, never code after `nsgotest.Main`, which does not return; on a target it runs once per test, each in a process of its own. On Android, write setup logs to stderr until the host starts: stdout carries its protocol, and a bypassed host or corrupt frame fails the run with a `nsgotest.Main` hint. If a target test times out, `nsgo test` reports whether the host started and includes the tail of that test's logcat. The target runner retries transient screen-state adb reads and stops once with a device-lost error if the device stays unreachable.
 

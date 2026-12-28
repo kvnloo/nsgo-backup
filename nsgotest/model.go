@@ -2821,6 +2821,17 @@ func (a *App) Dump() string {
 	return b.String()
 }
 
+// outlineName names v as Dump lists it: its kind, and its test ID or else its text.
+func (v *View) outlineName() string {
+	switch {
+	case v.Props.TestID != "":
+		return fmt.Sprintf("%s id=%s", v.Kind, v.Props.TestID)
+	case v.Text != "":
+		return fmt.Sprintf("%s %q", v.Kind, v.Text)
+	}
+	return fmt.Sprint(v.Kind)
+}
+
 // center returns the middle of v in its own and in surface points.
 func (v *View) center() (local, page driver.Point) {
 	local = driver.Point{X: v.Frame.Size.Width / 2, Y: v.Frame.Size.Height / 2}
