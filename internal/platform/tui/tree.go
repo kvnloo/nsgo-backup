@@ -279,8 +279,8 @@ func (t *tree) apply(b *driver.MountBatch) {
 		case driver.ItemCapture:
 			t.emit(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoCapture})
 		case driver.ItemWebCommand:
-			if it.WebCommand == driver.WebSnapshotPage {
-				t.emit(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoWebSnapshot})
+			if ev, ok := driver.NoWebAnswer(&it); ok {
+				t.emit(ev)
 			}
 		case driver.ItemPickFiles:
 			t.emit(driver.Event{Kind: driver.EventFiles, Count: it.Count})

@@ -257,6 +257,14 @@ func (*window) EnableWebView() {
 				}
 				data = &webSnapshotRequest{count: it.Count, opts: *opts}
 			}
+			if it.WebCommand == driver.WebFindText {
+				find, _ := it.Data().(*driver.WebFind)
+				if v.web == nil || find == nil {
+					v.window.engine.Dispatch(driver.WebFindAnswer(it.Count, driver.WebFindResult{}, errors.New("windows: the view shows no web page")))
+					return
+				}
+				data = &webFindRequest{count: it.Count, find: *find}
+			}
 			if v.web != nil {
 				v.web.command(it.WebCommand, it.Value, data)
 			}

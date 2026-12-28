@@ -154,6 +154,7 @@ type webView struct {
 	processGen   uint64            // incremented on process exit, remake and close to drop queued callbacks
 	remakeSource *driver.WebSource // source to load after remake when overriding config.Source
 
+	lastFind  driver.WebFind // the search asked last
 	downloads []*webDownload
 	dispatch  func(driver.Event) // test override for wv.w.engine.Dispatch
 }
@@ -1655,9 +1656,7 @@ func sameDocument(a, b string) bool {
 // command does c, or keeps it until the controller exists.
 func (wv *webView) command(c driver.WebCommand, value string, data any) {
 	if wv.failed || wv.closed {
-		if req, ok := data.(*webSnapshotRequest); ok && c == driver.WebSnapshotPage {
-			wv.answer(driver.CaptureResult(req.count, nil, errors.New("windows: the web view has no page")))
-		}
+		wv.noPage(data)
 		return
 	}
 	if c == driver.WebTrustCertificate {
@@ -1680,10 +1679,8 @@ func (wv *webView) command(c driver.WebCommand, value string, data any) {
 				wv.source = *src
 				wv.remake(&wv.source)
 			}
-		case driver.WebSnapshotPage:
-			if req, ok := data.(*webSnapshotRequest); ok {
-				wv.answer(driver.CaptureResult(req.count, nil, errors.New("windows: the web view has no page")))
-			}
+		case driver.WebSnapshotPage, driver.WebFindText:
+			wv.noPage(data)
 		}
 		return
 	}
@@ -1713,6 +1710,10 @@ func (wv *webView) command(c driver.WebCommand, value string, data any) {
 	case driver.WebSnapshotPage:
 		if req, ok := data.(*webSnapshotRequest); ok {
 			wv.snapshot(req)
+		}
+	case driver.WebFindText:
+		if req, ok := data.(*webFindRequest); ok {
+			wv.find(req)
 		}
 	case driver.WebDecideDownload:
 		if dec, ok := data.(*driver.WebDownloadDecision); ok && dec != nil {

@@ -845,6 +845,8 @@ const (
 	WebDecideDownload
 	// WebTrustCertificate accepts the server certificate that Data, a *WebTrust, names. It loads nothing.
 	WebTrustCertificate
+	// WebFindText selects a match of Data, a *WebFind, in the page and answers Count with WebFindAnswer, or with NoWebFind where the platform cannot.
+	WebFindText
 )
 
 // WebSnapshot is what a WebSnapshot command renders: the page's whole document when FullPage is set, else its viewport, either at the surface's pixel scale.
@@ -854,6 +856,48 @@ type WebSnapshot struct {
 
 // NoWebSnapshot is how a platform that cannot render a web view's page reports it.
 const NoWebSnapshot = "this platform cannot render a web view's page"
+
+// WebFind is the text a web view looks for in its page: the next match after what the page has selected, or the one before it with Backward, going on at the page's other end. No Text ends the search.
+type WebFind struct {
+	Text string
+	// Backward looks for the match before the selection instead of the one after it.
+	Backward bool
+	// MatchCase tells upper and lower case apart.
+	MatchCase bool
+}
+
+// WebFindResult is what a web view found.
+type WebFindResult struct {
+	// Found reports whether the page has the text; its match is then selected and in sight.
+	Found bool
+	// Matches is how many matches the page has, at most WebFindLimit, or 0 where the engine does not say.
+	Matches int
+}
+
+// WebFindLimit is how many matches a web view counts.
+const WebFindLimit = 1000
+
+// NoWebFind is how a platform that cannot find text in a web view's page reports it.
+const NoWebFind = "this platform cannot find text in a web view's page"
+
+// WebFindAnswer answers a WebFindText command with what it found, or with err.
+func WebFindAnswer(count uint32, found WebFindResult, err error) Event {
+	if err != nil {
+		return Event{Kind: EventFiles, Count: count, Text: err.Error()}
+	}
+	return Event{Kind: EventFiles, Count: count, Data: found}
+}
+
+// NoWebAnswer is how a platform without web views, or whose engine lacks what it asks, answers a web command that waits for an answer, and whether it is one.
+func NoWebAnswer(it *MountItem) (Event, bool) {
+	switch it.WebCommand {
+	case WebSnapshotPage:
+		return Event{Kind: EventFiles, Count: it.Count, Text: NoWebSnapshot}, true
+	case WebFindText:
+		return Event{Kind: EventFiles, Count: it.Count, Text: NoWebFind}, true
+	}
+	return Event{}, false
+}
 
 // WebInput is input a web view's page takes as the user's hands give it:
 // its events are trusted (isTrusted), which no script it runs can make.

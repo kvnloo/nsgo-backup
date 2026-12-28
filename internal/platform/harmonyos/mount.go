@@ -861,8 +861,10 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 			// Env.CanSendInput is false on HarmonyOS.
 		case driver.WebTrustCertificate:
 			// ArkWeb's OnError carries no certificate to accept.
-		case driver.WebSnapshotPage:
-			m.s.dispatch(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoWebSnapshot})
+		case driver.WebSnapshotPage, driver.WebFindText:
+			if ev, ok := driver.NoWebAnswer(it); ok {
+				m.s.dispatch(ev)
+			}
 		default:
 			m.o.op("wcmd", it.ID).num(float64(it.WebCommand)).str(it.Value)
 		}

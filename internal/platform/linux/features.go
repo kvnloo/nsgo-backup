@@ -162,6 +162,8 @@ func (*window) EnableWebView() {
 		cbWebProcessTerminated = newCallback(webProcessTerminatedCallback)
 		cbWebNavigationChanged = newCallback(webNavigationChangedCallback)
 		cbWebHistoryChanged = newCallback(webHistoryChangedCallback)
+		cbWebFound = newCallback(webFoundCallback)
+		cbWebNotFound = newCallback(webNotFoundCallback)
 		cbWebResourceStarted = newCallback(webResourceStartedCallback)
 		cbWebPolicy = newCallback(webPolicyCallback)
 		cbWebCreate = newCallback(webCreateCallback)

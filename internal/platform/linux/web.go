@@ -91,6 +91,9 @@ var (
 	webkitWebViewStopLoading                       func(uintptr)
 	webkitWebViewEvaluateJavascript                func(uintptr, *byte, int, *byte, *byte, uintptr, uintptr, uintptr)
 	webkitWebViewEvaluateJavascriptFinish          func(view, result, gerr uintptr) uintptr
+	webkitWebViewGetFindController                 func(view uintptr) uintptr
+	webkitFindControllerSearch                     func(controller uintptr, text *byte, options, maxMatches uint32)
+	webkitFindControllerSearchFinish               func(controller uintptr)
 	webkitWebViewGetSnapshot                       func(view uintptr, region, options int32, cancellable, callback, data uintptr)
 	webkitWebViewGetSnapshotFinish                 func(view, result, gerr uintptr) uintptr
 	webkitWebViewExecuteEditingCommand             func(uintptr, *byte)
@@ -242,6 +245,9 @@ func bindWebKit(webkit, jsc, soup uintptr) {
 	reg(&webkitWebViewStopLoading, "webkit_web_view_stop_loading")
 	reg(&webkitWebViewEvaluateJavascript, "webkit_web_view_evaluate_javascript")
 	reg(&webkitWebViewEvaluateJavascriptFinish, "webkit_web_view_evaluate_javascript_finish")
+	reg(&webkitWebViewGetFindController, "webkit_web_view_get_find_controller")
+	reg(&webkitFindControllerSearch, "webkit_find_controller_search")
+	reg(&webkitFindControllerSearchFinish, "webkit_find_controller_search_finish")
 	reg(&webkitWebViewGetSnapshot, "webkit_web_view_get_snapshot")
 	reg(&webkitWebViewGetSnapshotFinish, "webkit_web_view_get_snapshot_finish")
 	reg(&webkitWebViewExecuteEditingCommand, "webkit_web_view_execute_editing_command")
@@ -364,6 +370,7 @@ type web struct {
 	refusedCert   []byte                       // the certificate WebKit refused, until load-failed reports it
 	proxyErr      error                        // non-nil when WebConfig.Proxy is invalid; loadWeb reports OnError instead of connecting directly
 	recovery      driver.WebRecovery           // whether the page loads again when the web process ends
+	finds         []uint32                     // the searches WebKit has not answered yet (findWeb), oldest first
 	terminated    bool                         // the web process ended; drop stale callbacks until a new load starts
 	processGen    uint64                       // incremented on process termination and close to drop queued callbacks
 
@@ -593,6 +600,9 @@ func (w *window) makeWeb(v *view) {
 	w.connect(v, wv.widget, "notify::uri", cbWebNavigationChanged)
 	w.connect(v, wv.widget, "notify::title", cbWebNavigationChanged)
 	w.connect(v, webkitWebViewGetBackForwardList(wv.widget), "changed", cbWebHistoryChanged)
+	finder := webkitWebViewGetFindController(wv.widget)
+	w.connect(v, finder, "found-text", cbWebFound)
+	w.connect(v, finder, "failed-to-find-text", cbWebNotFound)
 	w.connect(v, wv.widget, "resource-load-started", cbWebResourceStarted)
 	w.connect(v, wv.widget, "decide-policy", cbWebPolicy)
 	w.connect(v, wv.widget, "create", cbWebCreate)
@@ -1142,6 +1152,10 @@ func (w *window) webCommand(v *view, c driver.WebCommand, value string, data any
 		w.snapshotWeb(v, req)
 		return
 	}
+	if req, ok := data.(*webFindRequest); ok && c == driver.WebFindText {
+		w.findWeb(v, req)
+		return
+	}
 	if v.web == nil || v.web.widget == 0 {
 		return // the placeholder has no page
 	}
@@ -1557,6 +1571,7 @@ func webProcessTerminatedCallback(page uintptr, reason uint32, data uintptr) {
 	}
 	wv := v.web
 	wv.terminated = true
+	wv.finds = nil // core answers them with the event below
 	w.loadedHidden(v)
 	wv.processGen++
 	wv.failed = false

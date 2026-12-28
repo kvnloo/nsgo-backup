@@ -208,6 +208,10 @@ func (*surface) EnableWebView() {
 				v.snapshotWeb(it)
 				return
 			}
+			if it.WebCommand == driver.WebFindText {
+				v.findWeb(it)
+				return
+			}
 			if v.web == nil {
 				return
 			}

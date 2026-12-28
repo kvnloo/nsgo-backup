@@ -557,8 +557,8 @@ func (s *surface) apply(b *driver.MountBatch) {
 			s.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoCapture})
 			continue
 		case driver.ItemWebCommand:
-			if it.WebCommand == driver.WebSnapshotPage {
-				s.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoWebSnapshot})
+			if ev, ok := driver.NoWebAnswer(it); ok {
+				s.engine.Dispatch(ev)
 			}
 			continue
 		case driver.ItemOpenDirectory, driver.ItemReleaseDirectory:

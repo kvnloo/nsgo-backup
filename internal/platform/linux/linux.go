@@ -2574,6 +2574,10 @@ func (w *window) apply(b *driver.MountBatch) {
 				opts, _ := it.Data().(*driver.WebSnapshot)
 				data = &webSnapshotRequest{count: it.Count, opts: opts}
 			}
+			if it.WebCommand == driver.WebFindText {
+				find, _ := it.Data().(*driver.WebFind)
+				data = &webFindRequest{count: it.Count, find: find}
+			}
 			if wh := webViews.Load(); wh != nil {
 				wh.command(w, v, it.WebCommand, it.Value, data)
 			}

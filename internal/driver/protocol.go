@@ -775,6 +775,11 @@ func validateWebCommandPayload(m *MountItem) error {
 			return payloadMismatch(m.Kind, "*driver.WebSnapshot", p)
 		}
 		return nil
+	case WebFindText:
+		if v, ok := p.(*WebFind); !ok || v == nil {
+			return payloadMismatch(m.Kind, "*driver.WebFind", p)
+		}
+		return nil
 	case WebDecideDownload:
 		if v, ok := p.(*WebDownloadDecision); !ok || v == nil {
 			return payloadMismatch(m.Kind, "*driver.WebDownloadDecision", p)
@@ -966,6 +971,11 @@ func NewWebSendInputItem(id NodeID, in *WebInput) MountItem {
 // NewWebSnapshotItem builds an ItemWebCommand(WebSnapshotPage) mount item.
 func NewWebSnapshotItem(id NodeID, count uint32, opts *WebSnapshot) MountItem {
 	return MountItem{Kind: ItemWebCommand, ID: id, Count: count, WebCommand: WebSnapshotPage, Payload: opts}
+}
+
+// NewWebFindItem builds an ItemWebCommand(WebFindText) mount item.
+func NewWebFindItem(id NodeID, count uint32, find *WebFind) MountItem {
+	return MountItem{Kind: ItemWebCommand, ID: id, Count: count, WebCommand: WebFindText, Payload: find}
 }
 
 // NewWebDownloadDecisionItem builds an ItemWebCommand(WebDecideDownload) mount item.

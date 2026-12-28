@@ -80,6 +80,8 @@ type Web struct {
 	staleNav objc.ID
 	// fullScreen is whether an element of the page covers the screen, as last reported.
 	fullScreen bool
+	// finds are the searches findMarked asked that WebKit has not answered yet, oldest first.
+	finds []func(driver.WebFindResult, error)
 }
 
 var (
@@ -145,7 +147,7 @@ func loadWebKit() {
 		}
 	}
 	classWebHandler = RegisterClass("NsgoWebHandler", Class("NSObject"), protocols,
-		append(append(webPointerLock(), webDialogMethods(runtime.GOOS == "ios")...), []objc.MethodDef{
+		append(append(append(webPointerLock(), webFindMarks()...), webDialogMethods(runtime.GOOS == "ios")...), []objc.MethodDef{
 			{Cmd: sel("webView:didStartProvisionalNavigation:"), Fn: func(self objc.ID, _ objc.SEL, _, navigation objc.ID) {
 				if w := webHandlers[self]; w != nil {
 					w.terminated = false
@@ -1109,6 +1111,7 @@ func (w *Web) processGone() {
 	w.loading = 0
 	w.ownNavigation, w.ownStep, w.ownHTMLNav, w.committingOwn = false, "", 0, false
 	w.terminated = true
+	w.finds = nil // core answers them with the event below
 	w.endAsks()
 	w.processGen++
 	w.stateQueued = false
@@ -1152,6 +1155,7 @@ func (w *Web) close() {
 	w.ownHTMLNav = 0
 	w.loading = 0
 	w.endAsks()
+	w.finds = nil // core has answered them
 	// Detach delegate and handler registry before stopLoading so teardown
 	// never dispatches late cancellation, failure, or process-termination events.
 	// make observes the view's state with its handler; a view made elsewhere, as a test's, has neither, and removing an observer never added raises.
@@ -1162,6 +1166,9 @@ func (w *Web) close() {
 		w.unobserveFullScreen()
 		delete(webHandlers, w.handler)
 		delete(schemeHandlers, w.handler)
+		if responds(w.web, "_setFindDelegate:") {
+			w.web.Send(sel("_setFindDelegate:"), objc.ID(0))
+		}
 	}
 	w.web.Send(sel("setNavigationDelegate:"), objc.ID(0))
 	w.web.Send(sel("setUIDelegate:"), objc.ID(0))

@@ -2499,6 +2499,7 @@ Tree.commitRound appAddress.pending
 Tree.discard ErrWebViewClosed
 Tree.discard Tree.clearNodeFontDeps
 Tree.discard Tree.endEvals
+Tree.discard Tree.endFinds
 Tree.emitHistory appAddress.page
 Tree.emitHistory appAddress.pending
 Tree.emitHistory appAddress.tree

@@ -867,8 +867,10 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 		}
 	case driver.ItemWebCommand:
 		switch it.WebCommand {
-		case driver.WebSnapshotPage:
-			m.h.dispatch(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoWebSnapshot})
+		case driver.WebSnapshotPage, driver.WebFindText:
+			if ev, ok := driver.NoWebAnswer(it); ok {
+				m.h.dispatch(ev)
+			}
 		case driver.WebLoad:
 			if src, ok := it.Data().(*driver.WebSource); ok && src != nil {
 				m.webViewUnsupported(v, *src)

@@ -377,6 +377,10 @@ type (
 	WebProxy = driver.WebProxy
 	// WebSnapshot is what Ref.Snapshot renders of a web view's page.
 	WebSnapshot = driver.WebSnapshot
+	// WebFind is the text Ref.Find looks for in a web view's page.
+	WebFind = driver.WebFind
+	// WebFindResult is what Ref.Find found.
+	WebFindResult = driver.WebFindResult
 	// PasteEvent is what the user pasted into an input, read from the clipboard as they pasted: its HTML when the clipboard holds it, its plain text (empty without any), files with their bytes, such as an image copied in another app, and the file: URLs of local files copied in a file manager, which FileFromURL opens, or DirectoryFromURL for a folder.
 	PasteEvent = driver.PasteEvent
 	// PastedFile is a file the clipboard held: its name when it has one, its

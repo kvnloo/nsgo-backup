@@ -15,6 +15,7 @@ core.WebView{Source: core.WebSource{Src: "https://nsgo.dev"}, Style: core.Style{
 
 - Attach a `core.Ref` to call `Load`, `Reload`, `GoBack`, `GoForward`, `Evaluate` and `EvaluateContext` (settling once with `core.ErrWebPageLeft`, `core.ErrWebViewClosed`, `core.ErrWebEvaluateTimeout`, `ctx.Err()` or `errors.ErrUnsupported` if the page leaves, closes, times out or is unavailable).
 - `Evaluate` takes an expression and gives its result as JSON, awaiting a promise; put statements in a function: `(() => { ... })()`. It works whatever the page's Content Security Policy, except on the web, where a policy that refuses both `eval` and inline scripts makes it an error.
+- `Find` selects the next match of a text in the page, for a search field of the app's own: see [Find in the page](#find-in-the-page).
 - `OnNavigationStateChange` reports the URL, title and history.
 - `UserAgent` replaces the user agent; `UserAgentSuffix` appends to it.
 - `InjectedJavaScriptBeforeContent` runs a script before the page's own.
@@ -30,6 +31,25 @@ Check `cx.Env().HasIsolatedWebDataStore()` and `cx.Env().WebViewCapabilities()` 
 
 - **Fail-closed named profiles**: On macOS 14+, iOS 17+, Windows and Linux, `HasIsolatedWebDataStore()` is true and each `DataStore` isolates cookies, `localStorage`, IndexedDB and caches. On Android, HarmonyOS, the web and earlier Apple OS versions, `HasIsolatedWebDataStore()` is false; setting a non-empty `DataStore` (without `Incognito`) or calling named-store cookie/data APIs fails closed with `core.ErrWebDataStoreUnsupported` (wrapping `errors.ErrUnsupported`) instead of silently sharing the app's default store.
 - **Desktop vs browser boundaries**: On the web target (`<iframe>`), `WebViewCapabilities()` is all false. Guarded `srcdoc` HTML (including `Subresources` via CSP and `Access` navigation guards) and unrestricted external URLs work normally, while browser same-origin policy keeps native iframe history and prevents enforcing custom `ServeScheme` handlers, `Subresources` on external URLs, `Proxy`, named `DataStore`, or restricted `Access` host/scheme allowlists on external cross-origin URLs; requesting any of those fails closed with `core.ErrWebRestrictionUnsupported` or `core.ErrWebDataStoreUnsupported` (wrapping `errors.ErrUnsupported`).
+
+### Find in the page
+
+`Ref.Find` selects a match of a text in the page and scrolls to it, and calls back with whether there is one:
+
+```go
+page.Find(core.WebFind{Text: query, Backward: previous}, func(found core.WebFindResult, err error) {
+	missing.Set(err == nil && !found.Found)
+	count.Set(found.Matches)
+})
+```
+
+- Each call goes on from the match selected last, and at the other end of the page past the last one. While the text grows, the search stays at its match as long as that still fits.
+- `MatchCase` tells upper and lower case apart.
+- `core.WebFind{}`, with no `Text`, ends the search: the marks go and the match stays selected.
+- It moves no focus, so the user goes on typing in the app's field. Call `Focus` on the web view's `Ref` as the search closes.
+- `Matches` counts up to 1,000 on macOS and Linux, where the page marks them all. It is 0 on Windows, iOS and in a Mac App Store build, whose engines tell only `Found`.
+- Android, HarmonyOS, the web, tvOS, watchOS, mini programs and terminals answer `core.CodeUnavailable`.
+- In headless tests, answer it with `App.FindWeb`.
 
 ### Permissions and limits
 

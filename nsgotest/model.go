@@ -317,13 +317,15 @@ const (
 	WebSnapshot
 	WebDecideDownload
 	WebTrustCertificate
+	WebFind
 )
 
 // WebCommand records what the app asked a web view to do. Value is a
 // message or script. WebLoad's Data is a *core.WebSource, WebSendInput's
 // a *core.WebInput, WebSnapshot's a *core.WebSnapshot,
-// WebDecideDownload's a *driver.WebDownloadDecision and
-// WebTrustCertificate's a *driver.WebTrust.
+// WebDecideDownload's a *driver.WebDownloadDecision,
+// WebTrustCertificate's a *driver.WebTrust and WebFind's a
+// *core.WebFind.
 type WebCommand struct {
 	Command WebCommandKind
 	Value   string
@@ -342,6 +344,7 @@ var webCommandKinds = map[driver.WebCommand]WebCommandKind{
 	driver.WebSnapshotPage:     WebSnapshot,
 	driver.WebDecideDownload:   WebDecideDownload,
 	driver.WebTrustCertificate: WebTrustCertificate,
+	driver.WebFindText:         WebFind,
 }
 
 type simWebDownload struct {
@@ -1076,6 +1079,15 @@ func (a *App) apply(b *driver.MountBatch) {
 					a.post(driver.CaptureResult(it.Count, data, err))
 				} else {
 					a.post(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoWebSnapshot})
+				}
+			}
+			if it.WebCommand == driver.WebFindText && a.target == nil {
+				find, _ := it.Data().(*driver.WebFind)
+				if a.FindWeb != nil && find != nil {
+					found, err := a.FindWeb(v, *find)
+					a.post(driver.WebFindAnswer(it.Count, found, err))
+				} else {
+					a.post(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoWebFind})
 				}
 			}
 			if it.WebCommand == driver.WebDecideDownload && a.target == nil {

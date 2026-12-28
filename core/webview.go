@@ -204,6 +204,8 @@ type webNode struct {
 	// navigated-away evaluations so late page replies are swallowed rather
 	// than leaked to OnMessage or OnMessageFrom.
 	retiredEvals []string
+	// finds are the Finds the web view has not answered yet, by request, oldest first.
+	finds []uint32
 	// held is the button Ref.SendInput's last WebDown pressed and no WebUp has released.
 	held MouseButton
 	// hosts are AllowNavigation's patterns, nil when it is not set.
@@ -481,6 +483,7 @@ func (t *Tree) dispatchWeb(n *node, ev driver.Event) {
 		if errors.Is(failure.Err, driver.ErrWebProcessGone) {
 			// The page that would answer is gone.
 			t.endEvals(n, ErrWebProcessGone)
+			t.endFinds(n, ErrWebProcessGone)
 		}
 		if wn.loadError != nil {
 			errVal := failure.Err
@@ -543,7 +546,7 @@ func (wn *webNode) events() driver.EventMask {
 	bit(driver.EventLoadStart, wn.loadStart != nil || len(wn.evals) > 0)
 	bit(driver.EventLoad, wn.load != nil)
 	bit(driver.EventNavigationStateChange, wn.navigation != nil)
-	bit(driver.EventError, wn.loadError != nil || len(wn.evals) > 0)
+	bit(driver.EventError, wn.loadError != nil || len(wn.evals) > 0 || len(wn.finds) > 0)
 	bit(driver.EventMessage, wn.message != nil || wn.messageFrom != nil || len(wn.evals) > 0)
 	bit(driver.EventDownload, wn.download != nil)
 	bit(driver.EventWebOpenWindow, wn.openWindow != nil)
@@ -712,12 +715,12 @@ const WebEvaluateTimeout = 30 * time.Second
 var (
 	// ErrWebPageLeft ends a pending Ref.Evaluate when the web view navigates away
 	// before the script answers.
-	ErrWebPageLeft = errors.New("nsgo: the web view's page left before the script answered")
+	ErrWebPageLeft = errors.New("nsgo: the web view's page left before it answered")
 
-	// ErrWebViewClosed ends a pending Ref.Evaluate when the web view is unmounted
-	// or closed before the script answers, or when Evaluate is called on an
+	// ErrWebViewClosed ends a pending Ref.Evaluate or Ref.Find when the web view is unmounted
+	// or closed before it answers, or when either is called on an
 	// unmounted or closed ref.
-	ErrWebViewClosed = errors.New("nsgo: the web view closed before the script answered")
+	ErrWebViewClosed = errors.New("nsgo: the web view closed before it answered")
 
 	// ErrWebEvaluateTimeout ends a pending Ref.Evaluate when the script does not
 	// answer within WebEvaluateTimeout. It matches context.DeadlineExceeded via
@@ -1002,6 +1005,55 @@ func (r *Ref) Snapshot(opts WebSnapshot, done func(png []byte, err error)) {
 	})
 }
 
+// Find selects a match of find.Text in the web view's page, scrolls it into sight and calls done, when it is not nil, on the engine's goroutine with what it found: the match after the page's selection, or the one before it with find.Backward, going on at the other end of the page past the last one. A search whose Text grows stays at its match while that still fits. A Find with no Text ends the search, taking away the marks the engine put on the page and leaving the match selected. Find moves no focus, so the field the user types the search into keeps it: focus the web view through its Ref to go on in the page.
+//
+// It answers once: with CodeUnavailable where the web view cannot find text (the web, Android, HarmonyOS, mini programs, tvOS, watchOS and terminals), and with ErrWebViewClosed or ErrWebProcessGone when the view closes or its process ends first.
+func (r *Ref) Find(find WebFind, done func(WebFindResult, error)) {
+	if done == nil {
+		done = func(WebFindResult, error) {}
+	}
+	if r.n == nil || r.n.deleted || r.n.web == nil {
+		done(WebFindResult{}, ErrWebViewClosed)
+		return
+	}
+	t, n := r.t, r.n
+	item := driver.MountItem{Kind: driver.ItemWebCommand, ID: n.id, WebCommand: driver.WebFindText, Payload: &find}
+	var id uint32
+	id = t.requestFor(n.owner, item, func(ev driver.Event) {
+		if wn := n.web; wn != nil {
+			if i := slices.Index(wn.finds, id); i >= 0 {
+				wn.finds = slices.Delete(wn.finds, i, i+1)
+				if len(wn.finds) == 0 && !n.deleted {
+					t.touch(n)
+				}
+			}
+		}
+		found, ok := ev.Data.(WebFindResult)
+		switch err, _ := ev.Data.(error); {
+		case ok:
+			done(found, nil)
+		case err != nil:
+			done(WebFindResult{}, err)
+		case ev.Text == driver.NoWebFind:
+			done(WebFindResult{}, Unavailable(ev.Text))
+		default:
+			done(WebFindResult{}, errors.New(ev.Text))
+		}
+	})
+	n.web.finds = append(n.web.finds, id)
+	t.touch(n)
+}
+
+// endFinds ends the Finds n's web view still owes an answer with err.
+func (t *Tree) endFinds(n *node, err error) {
+	if n.web == nil {
+		return
+	}
+	for _, id := range slices.Clone(n.web.finds) {
+		t.answer(driver.Event{Kind: driver.EventFiles, Count: id, Data: err})
+	}
+}
+
 // answerEval hands a page's answer to the Evaluate it is for, and
 // reports whether text was an evaluation reply (including a late reply for a
 // retired evaluation, which is swallowed rather than passed to OnMessage).
@@ -1157,6 +1209,7 @@ func (t *Tree) endDownloads(n *node) {
 
 func (t *Tree) closeWeb(n *node) {
 	t.endEvals(n, ErrWebViewClosed)
+	t.endFinds(n, ErrWebViewClosed)
 }
 
 // endEvals ends the Evaluates n waits for with err, in call order.

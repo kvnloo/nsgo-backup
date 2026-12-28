@@ -2434,6 +2434,7 @@ func (t *Tree) discard(n *node) {
 	}
 	if n.web != nil {
 		t.endEvals(n, ErrWebViewClosed)
+		t.endFinds(n, ErrWebViewClosed)
 	}
 	if n.input != nil {
 		n.input.measured.release()

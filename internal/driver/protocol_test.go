@@ -460,6 +460,8 @@ func TestValidateItemAllDeclaredKinds(t *testing.T) {
 		NewWebSendInputItem(1, &WebInput{Kind: WebInputClick}),
 		NewWebSnapshotItem(1, 7, &WebSnapshot{FullPage: true}),
 		{Kind: ItemWebCommand, ID: 1, WebCommand: WebTrustCertificate, Payload: &WebTrust{Host: "localhost", Certificate: []byte{1}}},
+		NewWebFindItem(1, 8, &WebFind{Text: "word"}),
+		NewWebFindItem(1, 9, &WebFind{}),
 	}
 	for i, it := range optionalValid {
 		if err := ValidateItem(it); err != nil {
@@ -501,6 +503,7 @@ func TestValidateItemRejectsInvalid(t *testing.T) {
 	var nilWebSrc *WebSource
 	var nilWebIn *WebInput
 	var nilWebSnap *WebSnapshot
+	var nilWebFind *WebFind
 	var nilWebDec *WebDownloadDecision
 
 	invalidCases := []struct {
@@ -546,6 +549,8 @@ func TestValidateItemRejectsInvalid(t *testing.T) {
 		{"web send input typed-nil payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebSendInput, Payload: nilWebIn}},
 		{"web snapshot missing payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebSnapshotPage}},
 		{"web snapshot typed-nil payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebSnapshotPage, Payload: nilWebSnap}},
+		{"web find missing payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebFindText}},
+		{"web find typed-nil payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebFindText, Payload: nilWebFind}},
 		{"web decide download missing payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebDecideDownload}},
 		{"web trust certificate missing payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebTrustCertificate}},
 		{"web decide download typed-nil payload", MountItem{Kind: ItemWebCommand, ID: 1, WebCommand: WebDecideDownload, Payload: nilWebDec}},
@@ -652,6 +657,7 @@ func TestTypedConstructors(t *testing.T) {
 		NewWebLoadItem(1, &WebSource{Src: "https://example.com"}),
 		NewWebSendInputItem(1, &WebInput{Kind: WebInputClick}),
 		NewWebSnapshotItem(1, 1, &WebSnapshot{}),
+		NewWebFindItem(1, 1, &WebFind{}),
 		NewVideoItem(1, &VideoConfig{}),
 		NewNativeItem(1, &NativeConfig{Component: "map"}),
 		NewNativeCommandItem(1, "ping", nil),

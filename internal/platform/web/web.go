@@ -2541,9 +2541,9 @@ func (s *surface) mount(b *driver.MountBatch) {
 				wh.setWeb(s, v, it.Web())
 			}
 		case driver.ItemWebCommand:
-			if it.WebCommand == driver.WebSnapshotPage {
-				// A cross-origin iframe's pixels are not the page's to read.
-				s.engine.Dispatch(driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: driver.NoWebSnapshot})
+			if ev, ok := driver.NoWebAnswer(it); ok {
+				// A cross-origin iframe's pixels and text are not the page's to read.
+				s.engine.Dispatch(ev)
 				continue
 			}
 			if wh := webViews.Load(); wh != nil {

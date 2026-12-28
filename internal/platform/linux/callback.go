@@ -61,6 +61,8 @@ var (
 	cbWebProcessTerminated   uintptr
 	cbWebNavigationChanged   uintptr
 	cbWebHistoryChanged      uintptr
+	cbWebFound               uintptr
+	cbWebNotFound            uintptr
 	cbWebResourceStarted     uintptr
 	cbWebPolicy              uintptr
 	cbWebCreate              uintptr
