@@ -116,14 +116,16 @@ func TestHeadlessPressAtReachesHeaderViews(t *testing.T) {
 			OnPress: func(e core.PressEvent) { got, at = append(got, "add"), append(at, e.Position) }},
 		core.View{TestID: "cover", Style: core.Style{Position: core.Absolute, Top: core.Pt(4), Left: core.Pt(24), Width: core.Pt(20), Height: core.Pt(20)}},
 	}}
-	a := Start(t, func(*core.Scope) core.Node {
+	app := func(*core.Scope) core.Node {
 		return core.Stack{Style: core.Style{FlexGrow: 1}, Children: []core.Node{
 			core.Screen{Title: "Inbox", HeaderLeft: button("close"), HeaderTitle: button("title"), HeaderRight: right, Children: []core.Node{
 				core.View{TestID: "under", Style: core.Style{FlexGrow: 1},
 					OnPress: func(e core.PressEvent) { got, at = append(got, "under"), append(at, e.Position) }},
 			}},
 		}}
-	}, Size(400, 800), Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, HeaderHeight: 44, LargeHeaderHeight: 96}))
+	}
+	opts := []Option{Size(400, 800), Environment(core.Environment{OS: core.OSIOS, Idiom: core.IdiomPhone, HeaderHeight: 44, LargeHeaderHeight: 96})}
+	a := Start(t, app, opts...)
 
 	a.PressAt("id:close", core.Point{X: 3, Y: 4})
 	a.PressAt("id:add", core.Point{X: 3, Y: 4})
@@ -139,9 +141,7 @@ func TestHeadlessPressAtReachesHeaderViews(t *testing.T) {
 	// An unpressable sibling inside the same header root still blocks PressAt, and a point outside misses it.
 	for _, pt := range []core.Point{{X: 30, Y: 10}, {X: 100, Y: 100}} {
 		msg := fails(t, func(tb testing.TB) {
-			a.t = tb
-			defer func() { a.t = t }()
-			a.PressAt("id:add", pt)
+			Start(tb, app, opts...).PressAt("id:add", pt)
 		})
 		if !strings.Contains(msg, "nothing pressable at") {
 			t.Errorf("PressAt(id:add, %v) failed with %q, want nothing pressable", pt, msg)

@@ -810,6 +810,8 @@ type App struct {
 	target *target
 	// manualFrames keeps steps from waiting for animations.
 	manualFrames bool
+	// endless is set while style transitions that settleLimit did not see the end of wait for it, as an OnTransitionEnd that starts the next one leaves them: a step does not wait for them before it acts.
+	endless bool
 	// viewPacing keeps lazy rows and native view culling active in headless tests.
 	viewPacing bool
 	// displayRate and displayRateSet hold DisplayRate's configuration; displayFrame is the resolved frame interval (0 means driver.FrameInterval).
@@ -1417,12 +1419,28 @@ const settleLimit = 2 * time.Second
 // without moving the app's clock or depending on how long a commit takes.
 const settlePassLimit = int((settleLimit + driver.FrameInterval - 1) / driver.FrameInterval)
 
-// step starts the step name: the alerts the last one left unanswered get their default answer, and views that wait for a frame to enter do.
+// step starts the step name as nameStep does. What finished between steps, such as an App.Post, has had no step to take its frames: the style transitions it started that wait for their OnTransitionEnd end, so a closing dialog no longer takes the step's presses, and views that wait for a frame to enter do.
 func (a *App) step(format string, args ...any) {
+	a.t.Helper()
+	a.nameStep(format, args...)
+	if a.owner != nil {
+		a = a.owner
+	}
+	if a.target != nil {
+		a.target.endPending()
+		a.target.enter()
+		return
+	}
+	a.endPending()
+	a.enter()
+}
+
+// nameStep starts the step name without moving the clock: the alerts the last one left unanswered get their default answer.
+func (a *App) nameStep(format string, args ...any) {
 	a.t.Helper()
 	a.stepName = fmt.Sprintf(format, args...)
 	if a.owner != nil {
-		a.owner.step(format, args...)
+		a.owner.nameStep(format, args...)
 		return
 	}
 	a.checkRefused(a.stepName)
@@ -1435,12 +1453,6 @@ func (a *App) step(format string, args ...any) {
 			a.t.Fatalf("nsgotest: %v", err)
 		}
 		a.answerAt(0, index)
-	}
-	// What App.Post showed has had no step to take its frame.
-	if a.target != nil {
-		a.target.enter()
-	} else {
-		a.enter()
 	}
 }
 
@@ -1482,8 +1494,28 @@ func (a *App) enter() {
 func (a *App) takeFrames() {
 	a.t.Helper()
 	a.Settle()
-	frame := a.frameInterval()
 	a.enter()
+	a.finishWork()
+}
+
+// endPending settles what changed since the last step, then takes the frames of the style transitions that wait for their OnTransitionEnd as a step starts, unless ManualFrames was set or the last frames taken left some waiting: those never end.
+func (a *App) endPending() {
+	a.t.Helper()
+	if a.manualFrames {
+		return
+	}
+	if a.hasPendingPosts() || a.anyTree((*core.Tree).Changed) {
+		a.Settle()
+	}
+	if !a.endless && a.anyTree((*core.Tree).PendingTransitionEnds) {
+		a.finishWork()
+	}
+}
+
+// finishWork is takeFrames' frames, once it settled.
+func (a *App) finishWork() {
+	a.t.Helper()
+	frame := a.frameInterval()
 	limit := a.Clock.Now().Add(settleLimit)
 	for !a.manualFrames && a.surfaceWork() && a.Clock.Now().Before(limit) {
 		if !a.wantsFrame() && !a.hasPendingPosts() && !a.surfaceHasTreeWork() {
@@ -1526,6 +1558,7 @@ func (a *App) takeFrames() {
 		a.runFrame()
 		a.Settle()
 	}
+	a.endless = a.anyTree((*core.Tree).PendingTransitionEnds)
 }
 
 // answerAlerts has OnAlert answer the alerts shown, counting them in answered, and reports whether it answered any; the step fails once the step's answers pass alertAnswers.
@@ -1848,7 +1881,7 @@ func (a *App) FrameAt(at time.Time) {
 	if a.target != nil {
 		a.t.Skip("nsgotest: FrameAt drives the headless frame loop")
 	}
-	a.step("frameAt(%s)", at.Format(time.RFC3339Nano))
+	a.nameStep("frameAt(%s)", at.Format(time.RFC3339Nano))
 	a.mu.Lock()
 	wanted := a.frameWanted
 	a.frameWanted = false

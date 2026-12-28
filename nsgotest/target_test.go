@@ -1326,6 +1326,41 @@ func TestTargetTakeFramesDoesNotFreezeWallClockItemAnimations(t *testing.T) {
 	}
 }
 
+// A step on a target takes the frames of a transition that waits as it starts, unless ManualFrames was set or the step before could not see the end of it.
+func TestTargetStepEndsPendingTransitionsFirst(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	start := func() (*App, *target) {
+		clk := core.NewManualClock(t0)
+		app := &App{t: t, Clock: clk, start: t0, views: map[driver.NodeID]*View{}, edits: map[driver.NodeID]uint32{}, anim: driver.NewAnimator(func(driver.Event) {})}
+		tg := &target{a: app, surface: settlingSurface{sync: func() {}}}
+		tg.source, app.target = tg.surface, tg
+		return app, tg
+	}
+	app, tg := start()
+	tg.transitionsEnding = func() bool { return app.Clock.Now().Sub(t0) < 200*time.Millisecond }
+	app.step("press")
+	if took := app.Clock.Now().Sub(t0); took < 200*time.Millisecond || took > 200*time.Millisecond+driver.FrameInterval {
+		t.Fatalf("the step acts after %v of the clock, want the transition's 200ms", took)
+	}
+
+	app, tg = start()
+	app.manualFrames = true
+	tg.transitionsEnding = func() bool { return true }
+	app.step("press")
+	if took := app.Clock.Now().Sub(t0); took != 0 {
+		t.Fatalf("with ManualFrames the step moved the clock by %v", took)
+	}
+
+	app, tg = start()
+	tg.transitionsEnding = func() bool { return true }
+	tg.takeFrames()
+	began := app.Clock.Now()
+	app.step("press")
+	if took := app.Clock.Now().Sub(began); took != 0 {
+		t.Fatalf("the step waited %v of the clock for transitions that never end", took)
+	}
+}
+
 func TestTargetTakeFramesStepsZeroOpacityStartingTransition(t *testing.T) {
 	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	clk := core.NewManualClock(t0)

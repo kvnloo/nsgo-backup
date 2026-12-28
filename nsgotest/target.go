@@ -1265,23 +1265,47 @@ func (t *target) takeFrames() {
 		return
 	}
 	t.enter()
+	t.endTransitions()
+}
+
+// endPending is App.endPending on a target. It waits for the engine's commit alone, which shows whether a transition waits, as a settle takes quietFor and most steps have nothing to wait for.
+func (t *target) endPending() {
+	if t.owner != nil {
+		t.owner.endPending()
+		return
+	}
+	if t.a.measure || t.a.manualFrames {
+		return
+	}
+	t.runPosts()
+	if !t.sync(time.Now().Add(settleWait)) {
+		return
+	}
+	t.drain()
+	if !t.a.endless {
+		t.endTransitions()
+	}
+}
+
+// endTransitions is takeFrames' frames, once it settled.
+func (t *target) endTransitions() {
 	t.mu.Lock()
 	ending := t.transitionsEnding
 	t.mu.Unlock()
+	t.a.endless = false
 	if ending == nil || !ending() {
 		return
 	}
+	t.a.endless = true
 	limit := t.a.Clock.Now().Add(settleLimit)
 	frame := t.a.frameInterval()
-	for t.a.Clock.Now().Before(limit) {
+	for t.a.endless && t.a.Clock.Now().Before(limit) {
 		t.a.Clock.Advance(frame)
 		t.stepFrame()
 		t.syncSurface()
 		t.drain()
 		t.a.stepAllLayoutMotions()
-		if !ending() {
-			break
-		}
+		t.a.endless = ending()
 	}
 	t.settle()
 }

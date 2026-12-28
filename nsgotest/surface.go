@@ -222,6 +222,19 @@ func (a *App) surfaceWork() bool {
 	return false
 }
 
+// anyTree reports whether is holds for the tree of any modeled headless surface.
+func (a *App) anyTree(is func(*core.Tree) bool) bool {
+	if is(a.tree) {
+		return true
+	}
+	for _, s := range a.surfaceModels {
+		if s.model != a && is(s.model.tree) {
+			return true
+		}
+	}
+	return false
+}
+
 // hasEnteringTransition reports whether any visible non-modal view in a or its
 // open surfaces currently sits at Opacity <= 0 with a style Transition
 // configured (the first-frame StartingStyle pattern used by base.Toast and
