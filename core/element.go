@@ -515,8 +515,10 @@ type Text struct {
 	HintFunc   func() string
 	// LiveRegion has screen readers announce the text as it changes; a RoleStatus text is a polite one when 0.
 	LiveRegion LiveRegion
-	TestID     string
-	TestIDFunc func() string
+	// ImportantForAccessibility works as a View's; ImportantNo keeps its attachment children reachable.
+	ImportantForAccessibility Importance
+	TestID                    string
+	TestIDFunc                func() string
 }
 
 // Render implements Node.

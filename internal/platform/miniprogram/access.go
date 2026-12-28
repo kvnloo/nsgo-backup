@@ -123,6 +123,10 @@ func accessJSON(kind driver.ViewKind, p *driver.ViewProps) []byte {
 	if p.ElementsHidden {
 		o.boolean("hd", true)
 	}
+	if kind == driver.KindText && p.Accessible == driver.AccessibleNo && !p.ElementsHidden {
+		// Hide the drawn text alone; its attachment children stay reachable.
+		o.boolean("nt", true)
+	}
 	if checked != "" {
 		o.str("ck", checked)
 	}

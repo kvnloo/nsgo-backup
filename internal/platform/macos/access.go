@@ -339,6 +339,9 @@ func (v *view) axRole() [2]string {
 		// A canvas with named parts holds them.
 		return [2]string{"AXGroup", ""}
 	}
+	if p.Accessible == driver.AccessibleNo {
+		return [2]string{}
+	}
 	if p.Role == driver.RoleButton && p.Pressed {
 		// A button that stays on, as browsers make ARIA's aria-pressed.
 		return [2]string{"AXCheckBox", "AXToggle"}
@@ -356,7 +359,7 @@ func (v *view) axRole() [2]string {
 	switch {
 	case v.kind == driver.KindText:
 		return roles[driver.RoleText]
-	case p.Accessible == driver.AccessibleNo || p.Role == driver.RoleTextField:
+	case p.Role == driver.RoleTextField:
 		return [2]string{}
 	case !p.LabelPress && (v.events.Has(driver.EventPress) || v.events.Has(driver.EventLongPress)):
 		return roles[driver.RoleButton]

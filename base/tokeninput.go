@@ -1866,10 +1866,11 @@ func (w tokenChipAttachment) Render(cx *core.Scope) core.Node {
 		}
 	}
 	return core.View{
-		Accessible: true,
-		Label:      w.token.AccessibleLabel(),
-		NoFocus:    true,
-		OnPress:    selectSelf,
+		Accessible:       true,
+		YieldsToControls: true,
+		Label:            w.token.AccessibleLabel(),
+		NoFocus:          true,
+		OnPress:          selectSelf,
 		Style: core.Style{
 			Padding:       core.Symmetric(0, 1),
 			VerticalAlign: core.VerticalAlignMiddle,
@@ -2199,10 +2200,11 @@ func (e *tokenInput) view() core.Node {
 	}
 
 	textNode := core.Text{
-		Ref:           e.textRef,
-		SpansFunc:     e.spans,
-		PointerEvents: core.PointerEventsBoxNone,
-		StyleFunc:     textStyle,
+		Ref:                       e.textRef,
+		ImportantForAccessibility: core.ImportantNo,
+		SpansFunc:                 e.spans,
+		PointerEvents:             core.PointerEventsBoxNone,
+		StyleFunc:                 textStyle,
 		OnLayout: func(b core.Bounds) {
 			e.geo.Update(func(n int) int { return n + 1 })
 			if e.p.OnContentSizeChange != nil {
@@ -2216,8 +2218,9 @@ func (e *tokenInput) view() core.Node {
 
 	desktop := core.Untracked(e.cx, e.cx.Env().Desktop)
 	content := core.View{
-		Ref:     e.contentRef,
-		NoFocus: true,
+		Ref:                       e.contentRef,
+		ImportantForAccessibility: core.ImportantNo,
+		NoFocus:                   true,
 		Style: core.Style{
 			Position: core.Relative,
 			Cursor:   core.CursorText,

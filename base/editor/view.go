@@ -284,6 +284,7 @@ func (e *ed) gutter() core.Node {
 			children := []core.Node{e.gutterMarks(cx, row.Get, reach.Get)}
 			if !e.p.NoLineNumbers {
 				number := core.Text{
+					ImportantForAccessibility: core.ImportantNo,
 					ContentFunc: func() string {
 						if l := line.Get(); l >= 0 {
 							return itoa(l + 1)
@@ -358,7 +359,7 @@ func (e *ed) gutter() core.Node {
 						}
 					},
 					NoFocus: true,
-					Children: []core.Node{core.Text{ContentFunc: func() string {
+					Children: []core.Node{core.Text{ImportantForAccessibility: core.ImportantNo, ContentFunc: func() string {
 						switch {
 						case folded.Get():
 							return "›"
@@ -413,8 +414,9 @@ func (e *ed) textArea() core.Node {
 	s, c := e.styles, &e.p.Classes
 	desktop := core.Untracked(e.cx, e.cx.Env().Desktop)
 	box := core.View{
-		Ref:   e.box,
-		Class: c.Content,
+		Ref:                       e.box,
+		ImportantForAccessibility: core.ImportantNo,
+		Class:                     c.Content,
 		StyleFunc: func() core.Style {
 			e.textRev.Get()
 			return merge(core.Style{Width: core.Pt(core.Points(e.boxWidth())), Height: core.Pt(core.Points(e.contentHeight())),
@@ -520,8 +522,9 @@ func (e *ed) textArea() core.Node {
 						Top: core.Pt(core.Points(e.rowTop(r))), Height: core.Pt(core.Points(e.rowHeight(r)))}, s().Line)
 				},
 				Children: []core.Node{core.Text{
-					Ref:      text,
-					MaxLines: 1,
+					Ref:                       text,
+					ImportantForAccessibility: core.ImportantNo,
+					MaxLines:                  1,
 					SpansFunc: func() []core.Span {
 						rev.Get()
 						r := textRow.Get()
