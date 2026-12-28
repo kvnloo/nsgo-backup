@@ -858,15 +858,22 @@ func (t *Terminal) SelectionText() (string, bool) {
 	if t.get(dataSelection, unsafe.Pointer(&sel)) != nil {
 		return "", false
 	}
+	s, ok := t.format(&sel, true)
+	return withoutPictures(s), ok
+}
+
+// format returns the text of a selection with trailing spaces trimmed, and
+// with soft-wrapped lines joined when unwrap is set.
+func (t *Terminal) format(sel *Selection, unwrap bool) (string, bool) {
 	var f uintptr
 	if !ok(call(fnFormatterTerminalNew, 0, uintptr(unsafe.Pointer(&f)), t.h)) {
 		return "", false
 	}
 	defer call(fnFormatterFree, f)
 	yes := true
-	call(fnFormatterSet, f, formatterOptUnwrap, uintptr(unsafe.Pointer(&yes)))
+	call(fnFormatterSet, f, formatterOptUnwrap, uintptr(unsafe.Pointer(&unwrap)))
 	call(fnFormatterSet, f, formatterOptTrim, uintptr(unsafe.Pointer(&yes)))
-	if !ok(call(fnFormatterSet, f, formatterOptSelection, uintptr(unsafe.Pointer(&sel)))) {
+	if !ok(call(fnFormatterSet, f, formatterOptSelection, uintptr(unsafe.Pointer(sel)))) {
 		return "", false
 	}
 	var p, n uintptr
@@ -877,7 +884,7 @@ func (t *Terminal) SelectionText() (string, bool) {
 	if p != 0 {
 		call(fnFree, 0, p, n)
 	}
-	return withoutPictures(s), true
+	return s, true
 }
 
 // Text returns the text of the screen and its scrollback, with

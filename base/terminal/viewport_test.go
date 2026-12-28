@@ -70,7 +70,7 @@ func TestViewportChanges(t *testing.T) {
 	v := s.ref.v
 	cell := core.Size{Width: core.Points(v.cellW), Height: core.Points(v.cellH)}
 	end := s.end()
-	at := Viewport{Row: end, Cols: v.cols, Rows: v.rows, ContentRows: end + v.rows, Cell: cell, Padding: Padding{X: 6, Y: 4}, Size: core.Size{Width: 320, Height: 246}}
+	at := Viewport{Row: end, Cols: v.cols, Rows: v.rows, ContentRows: end + v.rows, EndRow: end + v.rows - 1, Cell: cell, Padding: Padding{X: 6, Y: 4}, Size: core.Size{Width: 320, Height: 246}}
 	check := func(name string, got, want Viewport) {
 		t.Helper()
 		if got != want {
@@ -82,6 +82,8 @@ func TestViewportChanges(t *testing.T) {
 		t.Fatalf("the callback heard %+v, want %+v last", s.heard, at)
 	}
 	s.changed("drawn again", false, func() { s.app.Post(func() { v.rev.Update(func(n int) int { return n + 1 }) }) })
+	at.EndRow++
+	check("on the last row", s.changed("on the last row", true, func() { s.feed("last") }), at)
 	s.changed("output in place", false, func() { s.feed("\rsame rows") })
 
 	at.Row = 10
@@ -95,13 +97,14 @@ func TestViewportChanges(t *testing.T) {
 	s.changed("scrolled to the same place", false, between)
 
 	at.ContentRows += 2
+	at.EndRow++
 	check("output below", s.changed("output below", true, func() { s.feed("\r\n\r\n") }), at)
 
 	at.Row, at.Offset = at.ContentRows-at.Rows, 0
 	check("back at the end", s.changed("back at the end", true, func() { s.ref.ScrollToBottom() }), at)
 
 	main := at
-	at.Row, at.ContentRows, at.AltScreen = 0, at.Rows, true
+	at.Row, at.ContentRows, at.EndRow, at.AltScreen = 0, at.Rows, at.Rows, true
 	check("alternate screen", s.changed("alternate screen", true, func() { s.feed("\x1b[?1049h") }), at)
 	check("main screen", s.changed("main screen", true, func() { s.feed("\x1b[?1049l") }), main)
 
@@ -136,5 +139,109 @@ func TestViewportAlignsMarks(t *testing.T) {
 		if want := 4 + core.Points(at.row)*ch - core.Points(at.rows)*ch; got != want {
 			t.Errorf("scrolled %v rows, the marker of row %d is at %v, want %v", at.rows, at.row, got, want)
 		}
+	}
+}
+
+// TestViewportEndRow checks where the output is said to end.
+func TestViewportEndRow(t *testing.T) {
+	s := newViewportScene(t, "")
+	end := func(name string, want int) {
+		t.Helper()
+		s.app.Settle()
+		if got := s.ref.Viewport(); got.EndRow != want {
+			t.Fatalf("%s: the output ends at row %d, want %d, in %+v", name, got.EndRow, want, got)
+		}
+	}
+	end("empty", 0)
+	for _, step := range []struct {
+		name, output string
+		want         int
+	}{
+		{"text", "one", 1},
+		{"line feed", "\r\n", 1},
+		{"blank lines", "\n\n", 3},
+		{"progress", "a\r\nb\r\nc", 6},
+		{"cursor moved up", "\x1b[2A\r", 6},
+		{"redrawn", "A\r\nB\r\nC\r\n", 6},
+		{"cursor above blank rows", "\x1b[2H", 6},
+		{"cursor past a gap", "\x1b[9;1H  ", 9},
+		{"erased below", "\x1b[4;1H\x1b[J", 3},
+		{"erased", "\x1b[H\x1b[2J", 0},
+		{"a background", "\x1b[5;1H\x1b[41m\x1b[K\x1b[m\x1b[H", 0},
+		{"reset", "x\x1bc", 0},
+	} {
+		s.feed(step.output)
+		end(step.name, step.want)
+	}
+	s.changed("output in a screen that is not full", true, func() { s.feed("line\r\n") })
+	s.changed("output on the same row", true, func() { s.feed("l") })
+	s.changed("more of it", false, func() { s.feed("ine") })
+
+	s.feed("\x1b[?2026h\r\n\n\nheld")
+	end("held by a synchronized update", 2)
+	s.feed("\x1b[?2026l")
+	end("the update ended", 5)
+
+	s.feed("\x1bc" + scrollLines(60))
+	last := s.ref.Viewport().ContentRows - 1
+	end("with a scrollback", last)
+	s.to(10)
+	s.feed("below\r\nmore")
+	end("output below the viewport", last+2)
+
+	s.feed("\x1b[?1049h")
+	end("alternate screen", s.ref.v.rows)
+	s.feed("\x1b[?1049l")
+	end("main screen", last+2)
+	s.feed("\x1b[H\x1b[J")
+	end("an empty screen below a scrollback", s.ref.Viewport().ContentRows-s.ref.v.rows)
+	s.feed("\x1b[3J")
+	end("the scrollback erased", 0)
+
+	s.feed(scrollLines(30) + "$ ")
+	if !s.term.ClearScreen() {
+		t.Fatal("the screen was not cleared")
+	}
+	end("ClearScreen", 1)
+	s.term.Reset()
+	end("Reset", 0)
+
+	s.feed(strings.Repeat("x", s.ref.v.cols+1) + "\r\n")
+	end("a wrapped line", 2)
+	s.app.Resize(640, 246)
+	end("a wider view", 1)
+	s.feed("\x1b[?1049h")
+	s.app.Resize(160, 246)
+	s.app.Settle()
+	s.feed("\x1b[?1049l")
+	end("a narrower one while the alternate screen showed", 3)
+}
+
+// TestViewportRemount keeps following as another theme builds the view again.
+func TestViewportRemount(t *testing.T) {
+	term := newTerminal(t, Options{Conn: newRecordingConn()})
+	ref := &Ref{}
+	var theme *core.Signal[*Theme]
+	var read Viewport
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		theme = core.NewSignal(cx, LightTheme())
+		fill := core.Style{Width: core.Pct(100), Height: core.Pct(100)}
+		return core.View{Style: fill, Children: []core.Node{
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				return View{Terminal: term, Ref: ref, Theme: theme.Get(), NoKeyBar: true, Style: fill}
+			}),
+			core.View{StyleFunc: func() core.Style {
+				read = ref.Viewport()
+				return core.Style{Position: core.Absolute}
+			}},
+		}}
+	}, nsgotest.Size(320, 246))
+	app.Settle()
+	app.Post(func() { theme.Set(DarkTheme()) })
+	app.Settle()
+	term.Feed([]byte("one\r\ntwo\r\n"))
+	app.Settle()
+	if read.EndRow != 2 || read != ref.Viewport() {
+		t.Errorf("after another theme %+v was read, not %+v", read, ref.Viewport())
 	}
 }

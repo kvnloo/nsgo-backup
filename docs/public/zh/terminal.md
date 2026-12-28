@@ -44,6 +44,7 @@ return terminal.View{
 - `Terminal.CommandMarks` 返回当前回滚区和屏幕中的命令标记；`Terminal.PreviousCommandMark` 和 `Terminal.NextCommandMark`（以及 `Keybinds` / `Ref.Perform` 中的同名 `Action`）可在回滚区中跳转到上一个或下一个命令提示符。
 - `CommandMark.ID` 标识一个命令块，在标记和回调中相同。只要提示符所在的行仍在屏幕或回滚区中，滚动和重排后它都保持不变，且不会被重复使用。
 - `Terminal.CommandRows(id)` 返回命令块的提示符和命令按原样绘制的快照，供应用制作自己的标题栏或列表：每行由带列位置、软换行和样式的片段组成。颜色只标明来源（默认、调色板索引或 RGB），因此会随绘制所用的主题变化。命令块消失后返回 false。
+- 命令块的输出到下一个提示符的 `CommandMark.Row` 为止。最后一个命令块还没有下一个提示符，它到 `Ref.Viewport().EndRow` 为止：该值随运行中命令的输出增长，不包含屏幕下方的空行。
 
 ## 快捷键与缩放
 
@@ -62,7 +63,7 @@ view := terminal.View{
 
 `Ref.SetFontSize` 和 `Ref.Perform` 从应用自己的控件执行操作。`Ref.ScrollToTop`、`Ref.ScrollToBottom`、`Ref.ScrollLines` 和 `Ref.ScrollPages`（以及 `ScrollToTop`、`ScrollToBottom`、`ScrollPageUp`、`ScrollPageDown` 动作）用于在主屏幕上滚动视口。
 
-`Ref.Viewport` 返回视图当前显示的内容和位置，供应用在行旁边或上方绘制自己的内容：首行（与 `CommandMark.Row` 的计数相同）、超出首行的偏移、网格行列数、单元格尺寸、内边距、视图尺寸、包含回滚区的总行数，以及是否显示备用屏幕。它是信号，读取它的样式会随行一起移动；`View.OnViewportChange` 接收它的变化：
+`Ref.Viewport` 返回视图当前显示的内容和位置，供应用在行旁边或上方绘制自己的内容：首行（与 `CommandMark.Row` 的计数相同）、超出首行的偏移、网格行列数、单元格尺寸、内边距、视图尺寸、包含回滚区的总行数、输出结束的行，以及是否显示备用屏幕。它是信号，读取它的样式会随行一起移动，前提是它在树中位于 `View` 之后：先于视图挂载的内容没有可跟随的视图。要在终端上方放置内容，可将它作为 `core.ColumnReverse` 的第二个子节点。`View.OnViewportChange` 也接收它的变化：
 
 ```go
 marker := core.View{StyleFunc: func() core.Style {

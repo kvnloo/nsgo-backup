@@ -23,6 +23,14 @@ type Viewport struct {
 	// ContentRows the rows of the screen and scrollback together.
 	Cols, Rows  int
 	ContentRows int
+	// EndRow is the row after the last one the output reached, counted as
+	// Row, where a command block that is still running ends: below the last
+	// text and every row above the cursor, and below the cursor's own once
+	// something precedes the cursor on it. ContentRows also counts the blank
+	// rows the screen has after that. On an empty screen it is the screen's
+	// first row, so 0 without a scrollback, and on the alternate screen, which
+	// has no command blocks, it is ContentRows.
+	EndRow int
 	// Cell is the size of a cell, Padding the room left of and above the grid,
 	// the default one resolved, and Size the view's own without its key bar.
 	Cell    core.Size
@@ -35,11 +43,13 @@ type Viewport struct {
 // Viewport returns what the mounted view shows, as it last drew it. It is a
 // signal, so a style that reads it moves in the same frame as the rows; it is
 // the zero Viewport before the first drawing and without a terminal.
-// View.OnViewportChange hears its changes.
+// What reads it follows only if the view was mounted by then, so put it after
+// the View in the tree. View.OnViewportChange hears its changes.
 func (r *Ref) Viewport() Viewport {
 	if r.v == nil {
 		return Viewport{}
 	}
+	r.v.gone.Get()
 	return r.v.viewport.Get()
 }
 
@@ -52,11 +62,33 @@ func (v *view) syncViewport() {
 	}
 	v.setViewport(Viewport{
 		Row: l.top, Offset: l.past.GetUntracked(),
-		Cols: v.cols, Rows: v.rows, ContentRows: l.total,
+		Cols: v.cols, Rows: v.rows, ContentRows: l.total, EndRow: l.outputEnd,
 		Cell:    core.Size{Width: core.Points(v.cellW), Height: core.Points(v.cellH)},
 		Padding: Padding{X: core.Points(v.padX), Y: core.Points(v.padY)},
 		Size:    v.lastSize, AltScreen: l.alt,
 	})
+}
+
+// readOutputEnd reads Viewport.EndRow of a frame's snapshot, once readNext did
+// its rows; t.mu is held.
+func (v *view) readOutputEnd(contentGen uint64) {
+	l, term := &v.layer, v.t.term
+	if l.outputRead && l.outputGen == contentGen {
+		return
+	}
+	l.outputRead, l.outputGen = true, contentGen
+	if l.alt {
+		l.outputEnd = l.total
+		return
+	}
+	x, end := term.Cursor()
+	if x > 0 {
+		end++
+	}
+	if y, ok := term.LastTextRow(end); ok {
+		end = y + 1
+	}
+	l.outputEnd = term.ScrollbackRows() + end
 }
 
 func (v *view) setViewport(to Viewport) {

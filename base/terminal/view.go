@@ -200,7 +200,7 @@ func (p View) Render(cx *core.Scope) core.Node {
 		gridSize: core.NewSignal(cx, [2]int{clampGridDim(p.Cols), clampGridDim(p.Rows)}),
 		bounds:   core.NewSignal(cx, core.Bounds{}), rootRef: &core.Ref{},
 		layer:    newScrollLayer(cx),
-		viewport: core.NewSignal(cx, Viewport{})}
+		viewport: core.NewSignal(cx, Viewport{}), gone: core.NewSignal(cx, false)}
 	v.selOffscreen = cx.NewOffscreenImage(core.Size{}, 0, func(d *core.Drawing) {
 		v.paintSelectedScreen(d, v.lastSize, 0, len(v.rowCache)-1)
 	})
@@ -211,6 +211,7 @@ func (p View) Render(cx *core.Scope) core.Node {
 			if p.Ref.v == v {
 				p.Ref.v = nil
 			}
+			v.gone.Set(true)
 		})
 	}
 	v.ended = core.NewSignal(cx, v.t == nil || v.t.hasEnded())
@@ -364,8 +365,11 @@ type view struct {
 	viewport         *core.Signal[Viewport]
 	viewportReported Viewport
 	viewportPosted   bool
-	ratio            float32
-	lastSize         core.Size
+	// gone tells what read the viewport that the view is unmounted: another
+	// theme builds it again, with a viewport of its own.
+	gone     *core.Signal[bool]
+	ratio    float32
+	lastSize core.Size
 	// scrollY is the scroll layer's offset; setY the one the view last
 	// scrolled it to, whose report it ignores as it ignores stale ones.
 	scrollY, setY     float64
@@ -565,6 +569,7 @@ func (v *view) draw(d *core.Drawing, size core.Size) {
 		}
 		updated = t.rs.BeginUpdate(t.term) == nil
 		v.readNext(sb, altScreen)
+		v.readOutputEnd(contentGen)
 		gsnap = v.captureGraphicsLocked()
 		// Output and scrolling move what is under the mouse.
 		v.findLink()

@@ -33,6 +33,10 @@ type scrollLayer struct {
 	// and alt that the alternate screen shows.
 	top, end, total int
 	alt             bool
+	// outputEnd is Viewport.EndRow, read when outputRead at outputGen.
+	outputEnd  int
+	outputGen  uint64
+	outputRead bool
 	// align asks the next frame to rest the scroll view on the viewport's row,
 	// as scrolling by whole lines does.
 	align bool

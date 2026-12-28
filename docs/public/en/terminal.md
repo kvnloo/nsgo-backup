@@ -47,6 +47,7 @@ return terminal.View{
 - `Terminal.CommandMarks` lists the marks currently in the scrollback and screen; `Terminal.PreviousCommandMark` and `Terminal.NextCommandMark` (and the `PreviousCommandMark` / `NextCommandMark` actions in `Keybinds` or `Ref.Perform`) jump between command prompts in the scrollback.
 - `CommandMark.ID` identifies a command's block in the marks and the callbacks alike. It stays the same while its prompt's row is on the screen or in the scrollback, through scrolling and reflow, and is never used again.
 - `Terminal.CommandRows(id)` returns a snapshot of a block's prompt and command as they were drawn, for headers or lists of the app's own: rows of spans with their columns, soft wraps and style. Colors say their source (the default, a palette index or RGB), so they follow the theme you draw with. It reports false once the block is gone.
+- A block's output ends at the next prompt's `CommandMark.Row`. The last block has none yet: it ends at `Ref.Viewport().EndRow`, which grows with a running command's output and does not count the blank rows of the screen below it.
 
 ## Keys and zoom
 
@@ -69,7 +70,7 @@ view := terminal.View{
 
 `Ref.SetFontSize` and `Ref.Perform` run actions from the app's own controls. `Ref.SelectedText` gives the text that Copy would take, for an app's own action on a selection; `Ref.Selected` is a signal that says whether there is one. `Ref.ScrollToTop`, `Ref.ScrollToBottom`, `Ref.ScrollLines` and `Ref.ScrollPages` (plus the `ScrollToTop`, `ScrollToBottom`, `ScrollPageUp` and `ScrollPageDown` actions) scroll the viewport on the primary screen.
 
-`Ref.Viewport` says what the view shows and where, for content of the app's own beside or over the rows: the first row (as `CommandMark.Row` counts), the offset past it, the grid, a cell's size, the padding, the view's size, the rows there are with the scrollback, and whether the alternate screen shows. It is a signal, so a style that reads it moves with the rows, and `View.OnViewportChange` hears its changes:
+`Ref.Viewport` says what the view shows and where, for content of the app's own beside or over the rows: the first row (as `CommandMark.Row` counts), the offset past it, the grid, a cell's size, the padding, the view's size, the rows there are with the scrollback, the row the output ends at, and whether the alternate screen shows. It is a signal, so a style that reads it moves with the rows, as long as it comes after the `View` in the tree: what is mounted before the view finds none to follow. For content above the terminal, put it second in a `core.ColumnReverse`. `View.OnViewportChange` hears the changes too:
 
 ```go
 marker := core.View{StyleFunc: func() core.Style {
