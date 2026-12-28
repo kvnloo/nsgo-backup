@@ -55,6 +55,10 @@ func (s *surface) listenFocus(ls *listeners) {
 		}
 		v := s.target(e.Get("target"))
 		if v != nil && v.kind != driver.KindInput && v.pressable() || s.pressedThrough(v) {
+			if s.selectsIn(v, e.Get("target")) {
+				s.unfocusable(v)
+				return
+			}
 			e.Call("preventDefault")
 			// Canceling the press also keeps the browser from moving keyboard focus into an embedded page, so its keys would keep going to the page around it.
 			if !s.doc.Call("hasFocus").Bool() {
@@ -64,6 +68,36 @@ func (s *surface) listenFocus(ls *listeners) {
 	})
 	ls.on(s.host, "keydown", s.tabFocusScope)
 	s.listenRefocus(ls)
+}
+
+// selectsIn reports whether el is a text with SelectableOn inside the pressable view v, which a drag from there selects, as on the desktops, while a click presses v.
+func (s *surface) selectsIn(v *view, el js.Value) bool {
+	if v == nil || v.kind == driver.KindInput || v.kind == driver.KindText || v.touchResponder || v.hasGestures() {
+		return false
+	}
+	for ; el.Truthy() && !el.Equal(v.el); el = el.Get("parentElement") {
+		if t := s.viewOf(el); t != nil && t.kind == driver.KindText {
+			return t.selectable == driver.SelectableOn
+		}
+	}
+	return false
+}
+
+// unfocusable keeps v from taking the focus from the mousedown being handled, whose default starts a text selection too.
+func (s *surface) unfocusable(v *view) {
+	if v.el.Equal(s.doc.Get("activeElement")) {
+		return
+	}
+	v.el.Call("removeAttribute", "tabindex")
+	var restore js.Func
+	restore = js.FuncOf(func(js.Value, []js.Value) any {
+		restore.Release()
+		if s.view(v.id) == v {
+			v.setTabIndex()
+		}
+		return nil
+	})
+	js.Global().Call("setTimeout", restore, 0)
 }
 
 // refocus is, in a page inside another, the element that has the focus or is to have it. A page that gives an iframe the keyboard leaves it with the focus on none of its elements, and browsers may keep the iframe from focusing one until then, or until the user acts in it.

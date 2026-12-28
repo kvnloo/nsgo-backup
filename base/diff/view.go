@@ -254,6 +254,11 @@ type DiffView struct {
 	// OnChange receives the texts after a change was reverted or kept.
 	OnChange          func(Change)
 	OnLineNumberPress func(Line)
+	// OnLinePress receives a press on a line's text, all its wrapped lines
+	// one target, as OnLineNumberPress does one on its number. It selects no
+	// line, and a press that scrolls or selects text is none. The lines of
+	// a side are one Tab stop, between which Up and Down move.
+	OnLinePress func(Line)
 	// OnLineSelectionChange receives the lines selected on the numbers, nil
 	// for none: a press selects a line, a Shift-press extends to it, and a
 	// mouse drag over the numbers selects those it goes over.
@@ -420,7 +425,10 @@ type dv struct {
 	// gutterRow is one more than the row whose number a press is on, 0 for
 	// none (dragsNumbers).
 	gutterRow int
-	hovered   *core.Signal[LineRange]
+	// lines are the keyboard focus's lines of each column while the app
+	// takes presses on their text.
+	lines   [2]*lineStop
+	hovered *core.Signal[LineRange]
 	// rowSel is the rows the text selection touches. onActions says the
 	// pointer is on the region's actions, which a press on would clear
 	// the selection under, and cleared that it did.
@@ -485,6 +493,9 @@ func (p DiffView) Render(cx *core.Scope) core.Node {
 		v.wraps = core.Untracked(cx, p.SoftWrapFunc)
 	}
 	v.window = core.NewMemo(cx, v.measureWindow)
+	if p.OnLinePress != nil {
+		v.lines = [2]*lineStop{v.newLineStop(int(Old)), v.newLineStop(int(New))}
+	}
 	v.followMetrics()
 	v.followWidth()
 	if p.Annotations != nil {
@@ -2130,7 +2141,7 @@ func (v *dv) box() core.Node {
 const barWidth = 4
 
 // rowsOf is the rows in the window, made by piece in a column of a side.
-func (v *dv) rowsOf(piece func(i int, r row) core.Node) core.Node {
+func (v *dv) rowsOf(piece func(cx *core.Scope, i int, r row) core.Node) core.Node {
 	return core.Each(func() []int {
 		s, e := v.windowRows()
 		out := make([]int, e-s)
@@ -2145,7 +2156,7 @@ func (v *dv) rowsOf(piece func(i int, r row) core.Node) core.Node {
 			if i() >= len(v.rows) || v.rows[i()].kind == rowSeparator || v.rows[i()].kind == rowFile {
 				return core.Group{}
 			}
-			return piece(i(), v.rows[i()])
+			return piece(cx, i(), v.rows[i()])
 		})
 	})
 }
@@ -2166,7 +2177,7 @@ func (v *dv) side(side int) core.Node {
 			v.rev.Get()
 			return merge(core.Style{Width: core.Pt(core.Points(v.gutterWidth())), FlexShrink: core.NoShrink}, v.styles().Gutter)
 		},
-		Children: []core.Node{v.rowsOf(func(i int, r row) core.Node { return v.gutterPiece(i, r, side) })},
+		Children: []core.Node{v.rowsOf(func(_ *core.Scope, i int, r row) core.Node { return v.gutterPiece(i, r, side) })},
 	}
 	if desktop {
 		// A drag over the numbers selects the lines it goes over. The touch
@@ -2180,12 +2191,12 @@ func (v *dv) side(side int) core.Node {
 	}
 	rows := core.View{
 		TestID:     "diff-rows",
-		Selectable: v.p.Selectable || v.p.RenderRegionActions != nil,
+		Selectable: v.selectable(),
 		StyleFunc: func() core.Style {
 			v.geo.Get()
 			return core.Style{Width: core.Pt(core.Points(v.textWidth())), Height: core.Pt(core.Points(v.height()))}
 		},
-		Children: []core.Node{v.rowsOf(func(i int, r row) core.Node { return v.textPiece(i, r, side) })},
+		Children: []core.Node{v.rowsOf(func(cx *core.Scope, i int, r row) core.Node { return v.textPiece(cx, i, r, side) })},
 	}
 	if v.p.RenderRegionActions != nil {
 		rows.OnTextSelection = v.textSelected
@@ -2388,7 +2399,7 @@ func (v *dv) gutterPiece(i int, r row, side int) core.Node {
 }
 
 // textPiece is row r's text in column side: a Text per wrapped line.
-func (v *dv) textPiece(i int, r row, side int) core.Node {
+func (v *dv) textPiece(cx *core.Scope, i int, r row, side int) core.Node {
 	s, c := v.styles, &v.p.Classes
 	sd, line := r.pieceSide(side)
 	added, deleted := v.tints(r, side)
@@ -2453,6 +2464,10 @@ func (v *dv) textPiece(i int, r row, side int) core.Node {
 				},
 				SpansFunc: func() []core.Span { return v.spans(r, isOld, line, a, b) },
 			}
+			if v.p.OnLinePress != nil && v.selectable() {
+				// The web selects no text of a pressable view otherwise.
+				text.Selectable = core.SelectableOn
+			}
 			texts = append(texts, v.wordBoxes(r, isOld, line, a, b, text))
 		}
 	}
@@ -2471,6 +2486,7 @@ func (v *dv) textPiece(i int, r row, side int) core.Node {
 		},
 		Children: texts,
 	}
+	v.pressableLine(cx, &view, i, r, side)
 	v.hoverable(&view, r, side)
 	return view
 }
