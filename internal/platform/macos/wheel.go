@@ -275,7 +275,7 @@ func averageTouchPosition(event objc.ID, phase uint) (apple.CGPoint, int) {
 		return apple.CGPoint{}, 0
 	}
 	var sumX, sumY float64
-	for i := 0; i < n; i++ {
+	for i := range n {
 		touch := all.Send(sel("objectAtIndex:"), uint(i))
 		pos := objc.Send[apple.CGPoint](touch, sel("normalizedPosition"))
 		sumX += pos.X
