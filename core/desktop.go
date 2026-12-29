@@ -170,7 +170,12 @@ func (cx *Scope) OnFullScreenError(fn func(error)) {
 }
 
 // CloseWindow is the core's part of desktop.CloseWindow, which apps use.
-func (cx *Scope) CloseWindow() { cx.window(driver.WindowCommand{Action: driver.WindowClose}) }
+func (cx *Scope) CloseWindow() {
+	if t := cx.tree(); t != nil && t.window != nil && !t.window.closed {
+		t.window.closePending = true
+	}
+	cx.window(driver.WindowCommand{Action: driver.WindowClose})
+}
 
 // SetWindowFrame is the core's part of desktop.SetWindowFrame, which apps use.
 func (cx *Scope) SetWindowFrame(f WindowFrame) {

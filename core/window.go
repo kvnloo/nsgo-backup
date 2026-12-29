@@ -159,6 +159,7 @@ type Window struct {
 	placement       driver.WindowPlacement
 	align           driver.WindowAlign
 	closed          bool
+	closePending    bool
 	closing         []*closingHandler
 	closes          []*closeHandler
 	placementErrors []*placementErrorHandler
@@ -205,7 +206,7 @@ func (cx *Scope) openWindow(opts WindowOptions, content func(cx *Scope) Node, ma
 		return nil
 	}
 	if opts.Key != "" {
-		if w := rt.keyed[opts.Key]; w != nil && !w.closed {
+		if w := rt.keyed[opts.Key]; w != nil && !w.closed && !w.closePending {
 			w.Focus()
 			return w
 		}
@@ -250,7 +251,7 @@ func (cx *Scope) OpenPanel(opts PanelOptions, content func(cx *Scope) Node) *Win
 		return nil
 	}
 	if opts.Key != "" {
-		if w := rt.keyed[opts.Key]; w != nil && !w.closed {
+		if w := rt.keyed[opts.Key]; w != nil && !w.closed && !w.closePending {
 			return w
 		}
 	}
@@ -767,8 +768,10 @@ func (w *Window) requestClose() {
 		w.t.within(h.owner, func() { h.fn(c) })
 	}
 	if c.canceled || w.closed {
+		w.closePending = false
 		return
 	}
+	w.closePending = true
 	t := w.t
 	rt := t.rt
 	switch t.reported.OS {
@@ -777,6 +780,8 @@ func (w *Window) requestClose() {
 			rt.requestQuit(quitUser, func(approved bool) {
 				if approved {
 					t.within(t.root, w.Close)
+				} else {
+					w.closePending = false
 				}
 			})
 			return

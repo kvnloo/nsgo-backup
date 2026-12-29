@@ -518,6 +518,40 @@ func TestWindowKeyAndOwner(t *testing.T) {
 	}
 }
 
+func TestKeyedWindowReopenWhileClosing(t *testing.T) {
+	var root *Scope
+	w := newWindows(t, func(cx *Scope) {
+		root = cx
+		cx.SetShutdownMode(ShutdownOnExplicit)
+	})
+	first := root.OpenWindow(WindowOptions{Key: "dialog"}, nil)
+	w.commit()
+	first.Scope().CloseWindow()
+	if reopened := root.OpenWindow(WindowOptions{Key: "dialog"}, nil); reopened == first {
+		t.Fatal("OpenWindow returned a window whose close is pending")
+	}
+	w.commit()
+	reopened := root.OpenWindow(WindowOptions{Key: "dialog"}, nil)
+	if got := root.OpenWindow(WindowOptions{Key: "dialog"}, nil); got != reopened {
+		t.Fatal("reopened window did not take the key")
+	}
+
+	canceled := root.OpenWindow(WindowOptions{Key: "cancel"}, nil)
+	canceled.OnClosing(root, func(c *WindowClosing) { c.Cancel() })
+	canceled.Scope().CloseWindow()
+	w.dispatch(canceled.t.ID(), driver.Event{Kind: driver.EventWindowClose})
+	if got := root.OpenWindow(WindowOptions{Key: "cancel"}, nil); got != canceled {
+		t.Fatal("a canceled close kept the window unavailable for keyed reuse")
+	}
+
+	panel := root.OpenPanel(PanelOptions{Key: "mini"}, nil)
+	w.commit()
+	panel.Scope().CloseWindow()
+	if reopenedPanel := root.OpenPanel(PanelOptions{Key: "mini"}, nil); reopenedPanel == panel {
+		t.Fatal("OpenPanel returned a panel whose close is pending")
+	}
+}
+
 func TestTrayAndPanel(t *testing.T) {
 	var chosen, clicked int
 	var panel *Window
