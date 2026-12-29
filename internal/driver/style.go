@@ -265,12 +265,12 @@ func (c Curve) At(x float64) float64 {
 		return math.Min(math.Max(x, 0), 1)
 	}
 	x1, y1, x2, y2 := float64(c.X1), float64(c.Y1), float64(c.X2), float64(c.Y2)
-	// Polynomial coefficients of cubic Bézier B(t) = ((a*t + b)*t + c)*t.
-	cx := 3 * x1
-	bx := 3*(x2-x1) - cx
+	// Polynomial coefficients of cubic Bézier B(t) = ((a*t + b)*t + c)*t. The conversions round each product, so that no platform fuses it into the addition after it.
+	cx := float64(3 * x1)
+	bx := float64(3*(x2-x1)) - cx
 	ax := 1 - cx - bx
-	cy := 3 * y1
-	by := 3*(y2-y1) - cy
+	cy := float64(3 * y1)
+	by := float64(3*(y2-y1)) - cy
 	ay := 1 - cy - by
 
 	// Find t with B_x(t) == x using bracketed Newton-Raphson with bisection
@@ -278,7 +278,7 @@ func (c Curve) At(x float64) float64 {
 	lo, hi := 0.0, 1.0
 	t := x
 	for range 40 {
-		err := ((ax*t+bx)*t+cx)*t - x
+		err := float64((float64((float64(ax*t)+bx)*t)+cx)*t) - x
 		if math.Abs(err) < 1e-12 {
 			break
 		}
@@ -287,7 +287,7 @@ func (c Curve) At(x float64) float64 {
 		} else {
 			hi = t
 		}
-		d := (3*ax*t+2*bx)*t + cx
+		d := float64((float64(3*ax*t)+float64(2*bx))*t) + cx
 		if d > 1e-9 {
 			if next := t - err/d; next > lo && next < hi {
 				t = next
@@ -299,7 +299,7 @@ func (c Curve) At(x float64) float64 {
 			break
 		}
 	}
-	return ((ay*t+by)*t + cy) * t
+	return (float64((float64(ay*t)+by)*t) + cy) * t
 }
 
 // FrameInterval is a frame at 60 Hz, in whole microseconds as NSH's:
