@@ -125,6 +125,7 @@ build_number: 1         # CFBundleVersion 和 Android 的 versionCode；省略�
 # copyright: © 2026 Example  # Windows 可执行文件的详细信息和安装程序，以及 macOS 的“关于”面板
 # appearance: dark      # 无论系统设置如何，都使用 light 或 dark
 # single_instance: strict  # 用于两个进程绝不能共用的数据：开发构建也会获取单实例锁，已有副本运行时直接退出；拿不到锁时应用不会启动；nsgo dev 重新加载时先停止旧进程再启动新进程
+# resources: [resources, ../shared/resources]  # 要打包的目录，取代默认的 resources/（files.md#内置资源）
 # i18n: { dir: locales, source: en, coverage: warn }  # coverage: off 关闭依赖文案的翻译覆盖率警告
 icon:
   apple: assets/AppIcon.icon  # macOS、iOS 和 watchOS，或仅用于 macOS 的 .icns

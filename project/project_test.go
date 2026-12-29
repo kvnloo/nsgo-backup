@@ -1712,3 +1712,47 @@ func TestLoadDevIgnore(t *testing.T) {
 		t.Fatalf("empty dev.ignore error = %v", err)
 	}
 }
+
+func TestLoadResources(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "app")
+	for _, name := range []string{"app/resources", "shared/resources"} {
+		if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "file.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeYAML(t, dir, "name: App\nresources: [resources, ../shared/resources/]\n")
+	cfg, err := project.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(dir, "resources"), filepath.Join(root, "shared", "resources")}; !slices.Equal(cfg.Resources, want) {
+		t.Fatalf("resources = %q, want %q", cfg.Resources, want)
+	}
+	writeYAML(t, dir, "name: App\n")
+	if cfg, err := project.Load(dir); err != nil || cfg.Resources != nil {
+		t.Fatalf("resources left out = %q, %v; want nil", cfg.Resources, err)
+	}
+
+	refused := map[string]string{
+		"[]":            "resources is empty",
+		"['']":          "blank entry",
+		"[.]":           "holds the project itself",
+		"[..]":          "holds the project itself",
+		"[../missing]":  `"../missing"`,
+		"[../file.txt]": "must be a directory",
+		"[../shared/resources, ../shared/x/../resources]": "twice",
+	}
+	if err := os.Symlink(filepath.Join(root, "shared"), filepath.Join(root, "linked")); err == nil {
+		refused["[../linked]"] = "symbolic link"
+	}
+	for list, want := range refused {
+		writeYAML(t, dir, "name: App\nresources: "+list+"\n")
+		if _, err := project.Load(dir); err == nil || !strings.HasPrefix(err.Error(), "nsgo.yaml: resources ") || !strings.Contains(err.Error(), want) {
+			t.Errorf("Load with resources: %s = %v, want %s", list, err, want)
+		}
+	}
+}

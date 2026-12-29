@@ -61,6 +61,20 @@ build:
     - resources/certs/public-ca.pem
 ```
 
+Projects beside each other can share files. List the directories to ship under `resources` in `nsgo.yaml`, relative to it:
+
+```yaml
+resources:
+  - resources
+  - ../shared/resources
+```
+
+- The list replaces the default, so name `resources` too while the project has files of its own.
+- A file's `asset:` path is its path inside the listed directory: `../shared/resources/sounds/chime.wav` is `asset:sounds/chime.wav`. Settings that take a path under `resources/`, such as `mobile.exclude_resources`, mean that path for shared files as well.
+- A file in two of the directories is an error naming both.
+- `build.allow_resources` applies only inside the project, so shared directories can hold no exceptions, and symbolic links are always refused.
+- An App Clip ships the `resources/` of its own package.
+
 ## Storage
 
 `cx.Storage()` keeps strings by key, on the device:

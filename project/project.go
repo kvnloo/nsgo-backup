@@ -81,6 +81,8 @@ type Config struct {
 	// per language, Source's with every message. Their languages are the ones the
 	// app shows.
 	I18n I18nConfig `yaml:"i18n"`
+	// Resources are the directories whose files the app's packages carry, relative to nsgo.yaml and possibly outside its directory: a file's path inside its directory is its asset: path, and no two directories may hold the same one. Empty means the project's own resources directory, which may be missing; a list replaces it.
+	Resources []string `yaml:"resources"`
 	// Components configures where copied components are placed: Dir, relative to
 	// nsgo.yaml, holds copies written by nsgo add (default: components).
 	Components ComponentsConfig `yaml:"components"`
@@ -1130,6 +1132,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateAssetPacks(); err != nil {
 		return err
+	}
+	if err := c.validateResources(); err != nil {
+		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
 	if err := c.ValidateIdentity(); err != nil {
 		return err

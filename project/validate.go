@@ -415,6 +415,37 @@ func validateAllowResources(paths []string) error {
 	return nil
 }
 
+// validateResources resolves the listed resources directories and refuses those packaging could not read or that would ship the project itself.
+func (c *Config) validateResources() error {
+	if c.Resources != nil && len(c.Resources) == 0 {
+		return fmt.Errorf("resources is empty; list the directories whose files ship, or leave it out for resources/")
+	}
+	for i, entry := range c.Resources {
+		if strings.TrimSpace(entry) == "" {
+			return fmt.Errorf("resources has a blank entry; list the directories whose files ship")
+		}
+		dir := filepath.Clean(c.Resolve(entry))
+		if inside, err := filepath.Rel(dir, c.Dir); err == nil && filepath.IsLocal(inside) {
+			return fmt.Errorf("resources entry %q holds the project itself; list a directory of only files to ship", entry)
+		}
+		if slices.Contains(c.Resources[:i], dir) {
+			return fmt.Errorf("resources lists %q twice", entry)
+		}
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return fmt.Errorf("resources entry %q: %w", entry, err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("resources entry %q is a symbolic link; list the directory it leads to", entry)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("resources entry %q must be a directory", entry)
+		}
+		c.Resources[i] = dir
+	}
+	return nil
+}
+
 func (c *Config) validateAssetPacks() error {
 	names := map[string]bool{}
 	for i := range c.Mobile.AssetPacks {

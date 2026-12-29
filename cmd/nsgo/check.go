@@ -44,6 +44,9 @@ func check(ctx context.Context, p *project, target string, jobs int) error {
 		if err := p.checkWebMeta(); err != nil {
 			return err
 		}
+		if err := p.checkResources(); err != nil {
+			return err
+		}
 	}
 	if err := checkModuleComponents(ctx, p); err != nil {
 		if col != nil {

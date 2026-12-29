@@ -61,6 +61,20 @@ build:
     - resources/certs/public-ca.pem
 ```
 
+并列的多个项目可以共用文件。在 `nsgo.yaml` 的 `resources` 下列出要打包的目录，路径相对于该文件：
+
+```yaml
+resources:
+  - resources
+  - ../shared/resources
+```
+
+- 这个列表取代默认值，所以项目自己也有文件时，要把 `resources` 一起列上。
+- 文件的 `asset:` 路径是它在所列目录内的路径：`../shared/resources/sounds/chime.wav` 就是 `asset:sounds/chime.wav`。以 `resources/` 下路径为值的设置，例如 `mobile.exclude_resources`，对共用文件也按这个路径匹配。
+- 两个目录里有同一个文件时会报错，并指出这两个文件。
+- `build.allow_resources` 只对项目内的路径有效，所以共用目录里不能有例外；符号链接一律拒绝。
+- App Clip 打包它自己的包目录下的 `resources/`。
+
 ## 存储
 
 `cx.Storage()` 在设备上按键保存字符串：
