@@ -74,24 +74,26 @@ func (b IconButton) Render(cx *core.Scope) core.Node {
 		size = 28
 	}
 	var press func(core.PressEvent)
-	if b.OnPress != nil {
-		press = func(core.PressEvent) { b.OnPress() }
+	if onPress := b.OnPress; onPress != nil {
+		press = func(core.PressEvent) { onPress() }
 	}
 	style := core.Style{Width: core.Pt(size), Height: core.Pt(size), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 		CornerRadius: 8, Color: core.ColorText, Disabled: Dimmed(), FocusVisible: FocusRing(-2),
 		Selected: &listSelectedStyle}
 	styleFunc := func() core.Style { return core.Style{Transition: stateMotion(cx)} }
-	if b.Selected == nil {
+	if sel := b.Selected; sel == nil {
 		style.Hover = &iconButtonGhostHoverStyle
 		style.Active = &iconButtonGhostActiveStyle
 	} else {
+		dis := b.Disabled
+		selOverride := *mergeStyle(style, b.Style).Selected
 		styleFunc = func() core.Style {
 			// A selected button's hover and press go a step past its fill, as state styles merge over Selected.
-			if b.Selected() {
+			if sel() {
 				s := core.Style{Transition: stateMotion(cx), Hover: &iconButtonGhostActiveStyle, Active: &iconButtonSelectedActiveStyle}
-				if is(b.Disabled) {
+				if dis != nil && dis() {
 					// A disabled view leaves its Selected style out.
-					s = s.Merge(*mergeStyle(style, b.Style).Selected)
+					s = s.Merge(selOverride)
 				}
 				return s
 			}
@@ -103,8 +105,8 @@ func (b IconButton) Render(cx *core.Scope) core.Node {
 		SVGFunc: b.Icon,
 		Style:   core.Style{Width: core.Pt(glyphSize), Height: core.Pt(glyphSize)},
 	}
-	if b.Tint != nil {
-		icon.StyleFunc = func() core.Style { return core.Style{Color: b.Tint()} }
+	if tint := b.Tint; tint != nil {
+		icon.StyleFunc = func() core.Style { return core.Style{Color: tint()} }
 	}
 	return base.Button{OnPress: press, Label: b.Label, LabelFunc: b.LabelFunc, KeyShortcuts: keyShortcuts(b.Shortcut),
 		Selected: b.Selected, Disabled: b.Disabled, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, TestID: b.TestID, Tooltip: b.tooltip(cx), Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
@@ -126,9 +128,9 @@ func (b IconButton) circle(cx *core.Scope) core.Node {
 		faceStyle.Background = core.ColorAccent
 		faceStyle.GroupStyle = &iconButtonPrimaryGroupStyle
 	case filled:
-		if b.Fill != nil {
+		if fill := b.Fill; fill != nil {
 			faceStyleFunc = func() core.Style {
-				base := b.Fill()
+				base := fill()
 				return core.Style{Transition: stateMotion(cx), Background: base,
 					GroupStyle: &core.GroupStyle{Hover: &core.Style{Background: Mix(base, core.ColorText, 0.08)}, Active: &core.Style{Background: Mix(base, core.ColorText, 0.14)}}}
 			}
@@ -154,8 +156,8 @@ func (b IconButton) circle(cx *core.Scope) core.Node {
 	if primary {
 		faceStyle.Color = core.ColorAccentText
 	}
-	if b.Tint != nil {
-		icon.StyleFunc = func() core.Style { return core.Style{Color: b.Tint()} }
+	if tint := b.Tint; tint != nil {
+		icon.StyleFunc = func() core.Style { return core.Style{Color: tint()} }
 	}
 	return Press{OnPress: b.OnPress, Scale: 0.96, Label: b.Label, LabelFunc: b.LabelFunc, KeyShortcuts: keyShortcuts(b.Shortcut), Selected: b.Selected, Disabled: b.Disabled, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, TestID: b.TestID,
 		HitSlop: max(0, (44-size)/2), Style: core.Style{Group: "button"}, Tooltip: b.tooltip(cx),
@@ -167,7 +169,8 @@ func (b IconButton) styled(look func() core.Style) func() core.Style {
 	if b.Style.IsZero() {
 		return look
 	}
-	return func() core.Style { return look().Merge(b.Style) }
+	over := b.Style
+	return func() core.Style { return look().Merge(over) }
 }
 
 // tooltip is the bubble that shows as the pointer rests on the button: Tooltip, else the label, and none while that is empty.
@@ -176,13 +179,14 @@ func (b IconButton) tooltip(cx *core.Scope) core.Node {
 	if text == nil {
 		text = b.LabelFunc
 	}
+	shortcut := b.Shortcut
 	if text == nil {
 		if b.Label == "" {
 			return nil
 		}
-		return tooltipBubbleShortcut(cx, b.Label, nil, b.Shortcut)
+		return tooltipBubbleShortcut(cx, b.Label, nil, shortcut)
 	}
-	return core.Show{When: func() bool { return text() != "" }, Then: func(cx *core.Scope) core.Node { return tooltipBubbleShortcut(cx, "", text, b.Shortcut) }}
+	return core.Show{When: func() bool { return text() != "" }, Then: func(cx *core.Scope) core.Node { return tooltipBubbleShortcut(cx, "", text, shortcut) }}
 }
 
 // glyph is the icon's size, ratio of size unless IconSize sets it.

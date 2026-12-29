@@ -2156,13 +2156,11 @@ func (e *ed) setMarks(diags []Diagnostic, decos []Decoration) {
 			if d.LineClass != "" {
 				hasLineBoxes = true
 			}
-			if (!hasLineBoxes || !hasLineMetrics) && !d.LineStyle.IsZero() {
-				if !hasLineBoxes && hasLineBoxStyle(d.LineStyle) {
-					hasLineBoxes = true
-				}
-				if !hasLineMetrics && hasLineTextStyle(d.LineStyle) {
-					hasLineMetrics = true
-				}
+			if !hasLineMetrics && hasLineTextStyle(&d.LineStyle) {
+				hasLineMetrics = true
+			}
+			if !hasLineBoxes && hasLineBoxStyle(&d.LineStyle) {
+				hasLineBoxes = true
 			}
 		}
 		if d.Gutter != nil {

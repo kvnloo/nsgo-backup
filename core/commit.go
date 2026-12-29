@@ -1268,7 +1268,18 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 			}
 			if len(tn.spans) > 0 {
 				var b strings.Builder
-				for k, sp := range tn.spans {
+				totalBytes := 0
+				for k := range tn.spans {
+					if tn.spans[k].attach != nil {
+						totalBytes += 3
+					} else {
+						totalBytes += len(tn.spans[k].content)
+					}
+				}
+				b.Grow(totalBytes)
+				at.Spans = make([]driver.TextSpan, 0, len(tn.spans))
+				for k := range tn.spans {
+					sp := &tn.spans[k]
 					start := b.Len()
 					if w := sp.attach; w != nil {
 						b.WriteRune(driver.AttachmentRune)
@@ -1287,41 +1298,42 @@ func (t *Tree) resolveNode(n *node, inherited textFields, inheritedPS *Scope, fo
 						at.Spans = append(at.Spans, driver.TextSpan{Start: start, End: b.Len(), Style: ts, Cursor: sp.style.Cursor, Copy: sp.content, CopyItem: copyItem, TestID: sp.testID})
 						continue
 					}
-					if sp.style.Hover != nil && tn.mouse != nil && k == tn.mouse.hovered-1 {
-						sp.style = sp.style.Merge(*sp.style.Hover)
+					spStyle := &sp.style
+					var hoveredStyle Style
+					if spStyle.Hover != nil && tn.mouse != nil && k == tn.mouse.hovered-1 {
+						hoveredStyle = spStyle.Merge(*spStyle.Hover)
+						spStyle = &hoveredStyle
 					}
-					own := sp.style.inheritWithPalette(inherited, pal)
+					own := spStyle.inheritWithPalette(inherited, pal)
 					text := own.TextTransform.Apply(sp.content)
-					pad := func(width Points) {
-						at.Attachments = append(at.Attachments, driver.TextAttachment{Offset: b.Len(), Size: Size{Width: width}, Spacer: true})
-						b.WriteRune(driver.AttachmentRune)
-					}
-					left, right := validEdge(sp.style.Padding.Left, false), validEdge(sp.style.Padding.Right, false)
+					left, right := validEdge(spStyle.Padding.Left, false), validEdge(spStyle.Padding.Right, false)
 					if ts.RTL {
 						left, right = right, left
 					}
 					if text != "" && left > 0 {
-						pad(left)
+						at.Attachments = append(at.Attachments, driver.TextAttachment{Offset: b.Len(), Size: Size{Width: left}, Spacer: true})
+						b.WriteRune(driver.AttachmentRune)
 						b.WriteString(driver.PaddingGlue)
 					}
 					b.WriteString(text)
 					if text != "" && right > 0 {
 						b.WriteString(driver.PaddingGlue)
-						pad(right)
+						at.Attachments = append(at.Attachments, driver.TextAttachment{Offset: b.Len(), Size: Size{Width: right}, Spacer: true})
+						b.WriteRune(driver.AttachmentRune)
 					}
 					spanStyle := scaleText(own.textStyleWithPalette(pal), scale)
-					spanStyle.BaselineShift = spanBaselineShift(sp.style, ts.Font.Size, spanStyle)
+					spanStyle.BaselineShift = spanBaselineShift(*spStyle, ts.Font.Size, spanStyle)
 					spanStyle.RTL, spanStyle.LineBreak = ts.RTL, ts.LineBreak
 					spanStyle.Align = sidedAlign(spanStyle.Align, ts.RTL)
-					span := driver.TextSpan{Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text), Cursor: sp.style.Cursor, Link: sp.press != nil, ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
+					span := driver.TextSpan{Start: start, End: b.Len(), Style: spanStyle, Padded: b.Len()-start > len(text), Cursor: spStyle.Cursor, Link: sp.press != nil, ContextMenu: n.h.contextMenu == nil && sp.contextMenu != nil, TestID: sp.testID,
 						Background: driver.TextBackground{
-							Color: sp.style.resolveBackground(spanStyle.Color, pal), Radius: sp.style.CornerRadius,
-							Top: sp.style.BackgroundInsetTop, Bottom: sp.style.BackgroundInsetBottom,
+							Color: spStyle.resolveBackground(spanStyle.Color, pal), Radius: spStyle.CornerRadius,
+							Top: spStyle.BackgroundInsetTop, Bottom: spStyle.BackgroundInsetBottom,
 						}}
-					if o := sp.style.Opacity.Value(); o < 1 {
+					if o := spStyle.Opacity.Value(); o < 1 {
 						fadeSpan(&span, o)
 					}
-					if sp.style.Visibility == VisibilityHidden {
+					if spStyle.Visibility == VisibilityHidden {
 						// In place: laid out, skipped as the engine draws, no link.
 						span.Hidden, span.Link, span.ContextMenu, span.Background = true, false, false, driver.TextBackground{}
 					} else {

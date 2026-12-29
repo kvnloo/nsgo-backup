@@ -44,7 +44,7 @@ func HitTest(p Point, refs ...*Ref) []PointerHit {
 func (t *Tree) hitLeaf(p Point) *node {
 	leaf := t.hitLeafAt(p)
 	for n := leaf; n != nil; n = n.nativeParent() {
-		if n.labelProps().Disabled {
+		if n.isDisabled() {
 			return nil
 		}
 	}
@@ -55,7 +55,7 @@ func (t *Tree) hitLeaf(p Point) *node {
 // disabled view's subtree takes no drop, the way hitLeaf starts no drag in it.
 func disabledWithin(n *node) bool {
 	for ; n != nil; n = n.nativeParent() {
-		if n.labelProps().Disabled {
+		if n.isDisabled() {
 			return true
 		}
 	}

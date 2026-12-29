@@ -486,14 +486,14 @@ func (e *ed) collectBlocks() []blockSpec {
 
 // hasLineTextStyle reports whether st overrides any font, height or color
 // property of a line's text.
-func hasLineTextStyle(st core.Style) bool {
+func hasLineTextStyle(st *core.Style) bool {
 	return st.LineHeight > 0 || st.FontSize > 0 || st.FontFamily != "" ||
 		st.FontWeight != 0 || st.FontStyle != 0 || st.Color != 0
 }
 
 // lineTextFields returns only the text-styling fields of st, for merging onto
 // a line's core.Text without pulling in box backgrounds or borders.
-func lineTextFields(st core.Style) core.Style {
+func lineTextFields(st *core.Style) core.Style {
 	return core.Style{
 		Color:      st.Color,
 		FontFamily: st.FontFamily,
@@ -506,14 +506,21 @@ func lineTextFields(st core.Style) core.Style {
 
 // hasLineBoxStyle reports whether st has any non-text box style (background,
 // border, padding, etc.) that lineRects should draw behind the line.
-func hasLineBoxStyle(st core.Style) bool {
-	st.Color = 0
-	st.FontFamily = ""
-	st.FontSize = 0
-	st.FontWeight = 0
-	st.FontStyle = 0
-	st.LineHeight = 0
-	return !st.IsZero()
+func hasLineBoxStyle(st *core.Style) bool {
+	if st.IsZero() {
+		return false
+	}
+	if !hasLineTextStyle(st) {
+		return true
+	}
+	cp := *st
+	cp.Color = 0
+	cp.FontFamily = ""
+	cp.FontSize = 0
+	cp.FontWeight = 0
+	cp.FontStyle = 0
+	cp.LineHeight = 0
+	return !cp.IsZero()
 }
 
 // collectLineMetrics extracts per-line text metrics from LineStyle decorations.
@@ -524,7 +531,7 @@ func (e *ed) collectLineMetrics() map[int]lineMetric {
 	for i := range e.marks {
 		m := &e.marks[i]
 		d := m.deco
-		if d == nil || d.Block || !hasLineTextStyle(d.LineStyle) {
+		if d == nil || d.Block || !hasLineTextStyle(&d.LineStyle) {
 			continue
 		}
 		if m.to.less(m.from) {
@@ -532,7 +539,7 @@ func (e *ed) collectLineMetrics() map[int]lineMetric {
 		}
 		fromLine := min(max(m.from.line, 0), max(n-1, 0))
 		toLine := min(max(lastLine(m), fromLine), max(n-1, 0))
-		tf := lineTextFields(d.LineStyle)
+		tf := lineTextFields(&d.LineStyle)
 		if raw == nil {
 			raw = map[int]core.Style{}
 		}

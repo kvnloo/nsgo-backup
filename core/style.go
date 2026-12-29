@@ -359,7 +359,7 @@ func (s *Style) hasDeferredColorFields() bool {
 }
 
 func (s *Style) usesPalette() bool {
-	if s == nil {
+	if s == nil || s == &zeroStyle {
 		return false
 	}
 	if s.hasDeferredColorFields() && (colorUsesPalette(s.Background) || colorUsesPalette(s.BorderColor) ||
@@ -370,7 +370,7 @@ func (s *Style) usesPalette() bool {
 		colorUsesPalette(s.SelectionColor) || colorUsesPalette(s.CaretColor) || colorUsesPalette(s.PlaceholderColor)) {
 		return true
 	}
-	if driver.PaintUsesPalette(s.Fill) || driver.PaintUsesPalette(s.Stroke) {
+	if (s.Fill.IsSet() && driver.PaintUsesPalette(s.Fill)) || (s.Stroke.IsSet() && driver.PaintUsesPalette(s.Stroke)) {
 		return true
 	}
 	for _, sh := range s.Shadows {
@@ -401,6 +401,9 @@ func (s *Style) usesPalette() bool {
 				return true
 			}
 		}
+	}
+	if !s.hasStateStyles() {
+		return false
 	}
 	for _, sp := range s.states().slots {
 		if *sp != nil && (*sp).usesPalette() {

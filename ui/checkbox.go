@@ -41,9 +41,10 @@ type Checkbox struct {
 
 // Render implements core.Node.
 func (c Checkbox) Render(cx *core.Scope) core.Node {
+	checked, indet := c.Checked, c.Indeterminate
 	face := func() core.Style {
 		s := checkboxFace(cx)
-		if is(c.Checked) || is(c.Indeterminate) {
+		if is(checked) || is(indet) {
 			s.Disabled = checkboxOnDisabled
 		}
 		return s

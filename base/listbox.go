@@ -1321,13 +1321,13 @@ func (lb *listbox) itemRow(cx *core.Scope, row *core.Memo[listRow], p listParts,
 		}
 	}
 	content := core.Node(core.Text{ContentFunc: func() string { return item.Get().Title }})
-	if p.renderItem != nil {
+	if renderItem := p.renderItem; renderItem != nil {
 		content = core.Dynamic(func(*core.Scope) core.Node {
 			e := item.Get()
 			if e.Index < 0 {
 				return nil
 			}
-			return p.renderItem(e)
+			return renderItem(e)
 		})
 	}
 	children := []core.Node{content}

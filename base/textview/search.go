@@ -358,9 +358,11 @@ func (r *renderer) searched(cx *core.Scope, place TextRef, t core.Text) core.Tex
 		return t
 	}
 	var spans func() []core.Span
+	owned := false
 	switch {
 	case t.SpansFunc != nil:
 		spans = t.SpansFunc
+		owned = true
 	case t.Spans != nil:
 		static := pinned(t.Spans)
 		spans = func() []core.Span { return resolvedSpans(static) }
@@ -372,6 +374,9 @@ func (r *renderer) searched(cx *core.Scope, place TextRef, t core.Text) core.Tex
 	t.Ref, t.Content, t.Spans = st.ref, "", nil
 	t.SpansFunc = func() []core.Span {
 		sh := st.shown.Get()
+		if len(sh.ranges) == 0 && owned {
+			return spans()
+		}
 		return r.searchSpans(spans(), sh.ranges, sh.selected)
 	}
 	return t

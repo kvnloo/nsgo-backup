@@ -79,7 +79,7 @@ func (b Button) Render(cx *core.Scope) core.Node {
 	// A button remains a press target and keyboard stop without an action; its look must not decide its behavior.
 	press := b.OnPress
 	if press == nil {
-		press = func(core.PressEvent) {}
+		press = noopPress
 	}
 	role := b.Role
 	if role == core.RoleNone {
@@ -123,8 +123,9 @@ func (b Button) Render(cx *core.Scope) core.Node {
 		IOS: core.IOSViewProps{Menu: b.iosMenu},
 	}, nil)
 	if b.AutoFocus && !b.NoFocus && ref != nil {
+		disabled := view.Disabled
 		cx.Post(func() {
-			if view.Disabled == nil || !view.Disabled() {
+			if disabled == nil || !disabled() {
 				ref.Focus()
 			}
 		})

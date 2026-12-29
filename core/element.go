@@ -1097,26 +1097,60 @@ func FocusedRef(cx *Scope) *Ref {
 // Before reports whether r's view comes before other's in tree order,
 // the order Tab goes through them; views not mounted come last.
 func (r *Ref) Before(other *Ref) bool {
-	a, b := r.path(), other.path()
-	for i := range min(len(a), len(b)) {
-		if a[i] != b[i] {
-			return a[i] < b[i]
+	if r == nil || other == nil || r.n == nil || r.n.deleted || other.n == nil || other.n.deleted {
+		return false
+	}
+	if r.n == other.n || r.n.parent == nil || other.n.parent == nil {
+		return false
+	}
+	var bufA, bufB [32]*node
+	ancA := ancestorChain(r.n, bufA[:0])
+	ancB := ancestorChain(other.n, bufB[:0])
+	ia, ib := len(ancA)-1, len(ancB)-1
+	if ancA[ia] != ancB[ib] {
+		// Different trees: preserve path-index comparison from each root.
+		for ia > 0 && ib > 0 {
+			idxA := slices.Index(ancA[ia].children, ancA[ia-1])
+			idxB := slices.Index(ancB[ib].children, ancB[ib-1])
+			if idxA != idxB {
+				return idxA < idxB
+			}
+			ia--
+			ib--
+		}
+		return ia < ib
+	}
+	for ia > 0 && ib > 0 && ancA[ia-1] == ancB[ib-1] {
+		ia--
+		ib--
+	}
+	if ia == 0 || ib == 0 {
+		return ia < ib
+	}
+	parent := ancA[ia]
+	childA, childB := ancA[ia-1], ancB[ib-1]
+	idxA, idxB := -1, -1
+	for i, c := range parent.children {
+		if c == childA {
+			idxA = i
+			if idxB >= 0 {
+				break
+			}
+		} else if c == childB {
+			idxB = i
+			if idxA >= 0 {
+				break
+			}
 		}
 	}
-	return len(a) < len(b) && a != nil
+	return idxA < idxB
 }
 
-// path is the view's index under each of its ancestors, from the root.
-func (r *Ref) path() []int {
-	if r.n == nil || r.n.deleted {
-		return nil
+func ancestorChain(n *node, dst []*node) []*node {
+	for ; n != nil; n = n.parent {
+		dst = append(dst, n)
 	}
-	var path []int
-	for n := r.n; n.parent != nil; n = n.parent {
-		path = append(path, slices.Index(n.parent.children, n))
-	}
-	slices.Reverse(path)
-	return path
+	return dst
 }
 
 // ScrollTo scrolls the element, a Scroll, List or multiline Input, so its content's offset is at.

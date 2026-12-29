@@ -719,19 +719,19 @@ func (a IconAction) Render(_ *core.Scope) core.Node {
 		Style:    core.Style{Color: core.ColorTextMuted, GroupStyle: &chatActionGroupStyle},
 		Children: []core.Node{core.Icon{SVGFunc: name, Style: core.Style{Width: core.Pt(14), Height: core.Pt(14)}}},
 	}
-	if a.Active != nil && a.Tint != nil {
+	if active, tint := a.Active, a.Tint; active != nil && tint != nil {
 		iconWrap.StyleFunc = func() core.Style {
-			if a.Active() {
-				return core.Style{Color: a.Tint()}
+			if active() {
+				return core.Style{Color: tint()}
 			}
 			return core.Style{}
 		}
 	}
-	button := base.Button{Label: a.Label, LabelFunc: a.LabelFunc, Selected: a.Active, Disabled: a.Disabled, TestID: a.TestID, OnPress: func(core.PressEvent) {
-		if a.OnPress != nil {
-			a.OnPress()
-		}
-	},
+	var press func(core.PressEvent)
+	if onPress := a.OnPress; onPress != nil {
+		press = func(core.PressEvent) { onPress() }
+	}
+	button := base.Button{Label: a.Label, LabelFunc: a.LabelFunc, Selected: a.Active, Disabled: a.Disabled, TestID: a.TestID, OnPress: press,
 		Style: core.Style{Group: "chat-action", Width: core.Pt(26), Height: core.Pt(26), FlexShrink: core.NoShrink, CornerRadius: 6, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 			Hover: &chatActionHoverStyle, FocusVisible: ui.FocusRing(2), Disabled: ui.Dimmed()},
 		Children: []core.Node{iconWrap}}

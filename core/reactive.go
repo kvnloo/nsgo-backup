@@ -541,6 +541,9 @@ type runtime struct {
 	onPaletteScope    func(*Scope)
 	// confined is set once a scope is confined (Scope.Confine), as apps without one skip finding its frames and its owners (confinement).
 	confined bool
+	// hasCarried is set once Scope.Carry mounts a carried scope in this graph,
+	// so provided() skips the carriedKey{} map lookup in graphs that never carry.
+	hasCarried bool
 	// devKeep holds per-graph dev-restart state counters in nsgodev builds (empty in release builds).
 	devKeep devKeepState
 }
@@ -1251,6 +1254,7 @@ type carriedKey struct{}
 // carried between them was made, the nearest first.
 func provided(from *Scope, k any) (any, bool) {
 	var made []*Scope
+	checkCarried := from != nil && from.rt != nil && from.rt.hasCarried
 	for s := from; s != nil; s = s.parent {
 		if s.values == nil {
 			continue
@@ -1258,8 +1262,10 @@ func provided(from *Scope, k any) (any, bool) {
 		if v, ok := s.values[k]; ok {
 			return v, true
 		}
-		if m, ok := s.values[carriedKey{}].(*Scope); ok && !m.Disposed() {
-			made = append(made, m)
+		if checkCarried {
+			if m, ok := s.values[carriedKey{}].(*Scope); ok && !m.Disposed() {
+				made = append(made, m)
+			}
 		}
 	}
 	// Each was made before what carries it, so this ends.

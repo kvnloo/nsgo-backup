@@ -124,21 +124,32 @@ func buttonLookFor(v ButtonVariant) buttonVariantLook {
 func (b Button) Render(cx *core.Scope) core.Node {
 	style, focus, face := b.parts(cx)
 	var press func(core.PressEvent)
-	if b.OnPress != nil {
-		press = func(core.PressEvent) {
-			if !is(b.Busy) {
-				b.OnPress()
+	if onPress := b.OnPress; onPress != nil {
+		if busy := b.Busy; busy != nil {
+			press = func(core.PressEvent) {
+				if !busy() {
+					onPress()
+				}
 			}
+		} else {
+			press = func(core.PressEvent) { onPress() }
 		}
 	}
 	label, labelFunc := b.labelBinding()
-	if b.Busy != nil && (b.BusyLabel != "" || b.BusyLabelFunc != nil) {
+	if busy := b.Busy; busy != nil && (b.BusyLabel != "" || b.BusyLabelFunc != nil) {
 		resting, restingFunc := label, labelFunc
+		busyLbl, busyLblFunc := b.BusyLabel, b.BusyLabelFunc
 		label = ""
 		labelFunc = func() string {
-			if b.Busy() {
-				if busy := b.busyLabel(); busy != "" {
-					return busy
+			if busy() {
+				var bText string
+				if busyLblFunc != nil {
+					bText = busyLblFunc()
+				} else {
+					bText = busyLbl
+				}
+				if bText != "" {
+					return bText
 				}
 			}
 			return textValue(resting, restingFunc)
@@ -187,8 +198,8 @@ func (b Button) parts(cx *core.Scope) (core.Style, func() core.Style, core.Node)
 			SVGFunc: b.Icon,
 			Style:   core.Style{Width: core.Pt(size), Height: core.Pt(size)},
 		}
-		if b.Tint != nil {
-			icon.StyleFunc = func() core.Style { return core.Style{Color: b.Tint()} }
+		if tint := b.Tint; tint != nil {
+			icon.StyleFunc = func() core.Style { return core.Style{Color: tint()} }
 		} else {
 			icon.Style.Color = fg
 		}
@@ -221,11 +232,15 @@ func (b Button) parts(cx *core.Scope) (core.Style, func() core.Style, core.Node)
 	}
 	if hasShortcut {
 		// The shortcut is the label's color, fainter, so it reads on every variant's fill.
+		shortcut := b.Shortcut
+		shortcutID := shortcutTestID(b.TestID)
+		shortcutFontSize := sizeText.FontSize
+		shortcutColor := Alpha(labelColor, 0.6)
 		children = append(children, core.Show{
 			When: func() bool { return showShortcuts(cx) },
 			Then: func(cx *core.Scope) core.Node {
-				return core.Text{ContentFunc: func() string { return cx.KeyLabel(b.Shortcut) }, MaxLines: 1, TestID: shortcutTestID(b.TestID),
-					Style: core.Style{FontSize: sizeText.FontSize, FontWeight: Regular, FlexShrink: core.NoShrink, Color: Alpha(labelColor, 0.6)}}
+				return core.Text{ContentFunc: func() string { return cx.KeyLabel(shortcut) }, MaxLines: 1, TestID: shortcutID,
+					Style: core.Style{FontSize: shortcutFontSize, FontWeight: Regular, FlexShrink: core.NoShrink, Color: shortcutColor}}
 			},
 		})
 	}

@@ -184,14 +184,35 @@ func (s *listState) effective(i int) Points {
 	return s.estimated
 }
 
-func (s *listState) rowCount() int   { return (s.count + s.columns - 1) / s.columns }
-func (s *listState) rowOf(i int) int { return i / s.columns }
+func (s *listState) rowCount() int {
+	if s.columns <= 1 {
+		return s.count
+	}
+	return (s.count + s.columns - 1) / s.columns
+}
+
+func (s *listState) rowOf(i int) int {
+	if s.columns <= 1 {
+		return i
+	}
+	return i / s.columns
+}
+
 func (s *listState) columnOf(i int) int {
+	if s.columns <= 1 {
+		return 0
+	}
 	return i % s.columns
 }
 
 // rowSize is row r's size: its largest item.
 func (s *listState) rowSize(r int) Points {
+	if s.columns <= 1 {
+		if r < len(s.sizes) {
+			return s.effective(r)
+		}
+		return 0
+	}
 	var m Points
 	for i := r * s.columns; i < min((r+1)*s.columns, len(s.sizes)); i++ {
 		m = max(m, s.effective(i))
@@ -250,7 +271,10 @@ func (s *listState) blocks() listBlocks {
 // list fills what the content insets leave of its viewport so short content
 // sits between them, and an end-aligned list fills its viewport.
 func (s *listState) contentLen() Points {
-	total := s.blocks().total
+	return s.contentLenWith(s.blocks().total)
+}
+
+func (s *listState) contentLenWith(total Points) Points {
 	if s.endAligned {
 		return max(total, s.viewport)
 	}
@@ -274,6 +298,13 @@ func (s *listState) leadRoom() Points {
 		return 0
 	}
 	return max(s.viewport-s.blocks().total, 0)
+}
+
+func (s *listState) leadRoomWith(total Points) Points {
+	if !s.endAligned {
+		return 0
+	}
+	return max(s.viewport-total, 0)
 }
 
 // toContent is the content coordinate of a span at natural position at.
@@ -1401,6 +1432,42 @@ func (k keptIndex) get(i int) (int, bool) {
 // buf. in is cleared before returning so no key references are retained.
 func listKeptInto(old, new []any, at, removed, inserted int, in map[any]int, buf []int32) (keptIndex, map[any]int, []int32) {
 	if removed == 0 || inserted == 0 {
+		return keptIndex{}, in, buf
+	}
+	// Fast path for tiny single-element splices without touching the hash map.
+	if removed == 1 {
+		target := old[at]
+		for j := at; j < at+inserted; j++ {
+			if new[j] == target {
+				var to []int32
+				if cap(buf) >= 1 {
+					to = buf[:1]
+				} else {
+					to = make([]int32, 1)
+					buf = to
+				}
+				to[0] = int32(j + 1)
+				return keptIndex{at: at, to: to, count: 1}, in, buf
+			}
+		}
+		return keptIndex{}, in, buf
+	}
+	if inserted == 1 {
+		target := new[at]
+		for i := at; i < at+removed; i++ {
+			if old[i] == target {
+				var to []int32
+				if cap(buf) >= removed {
+					to = buf[:removed]
+					clear(to)
+				} else {
+					to = make([]int32, removed)
+					buf = to
+				}
+				to[i-at] = int32(at + 1)
+				return keptIndex{at: at, to: to, count: 1}, in, buf
+			}
+		}
 		return keptIndex{}, in, buf
 	}
 	if in == nil {

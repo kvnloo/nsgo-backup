@@ -1322,7 +1322,7 @@ func (e *ed) lineRects() []rect {
 	if e.hasLineBoxes {
 		for i := range e.marks {
 			m := &e.marks[i]
-			if m.deco == nil || m.deco.Block || !hasLineBoxStyle(m.deco.LineStyle) && m.deco.LineClass == "" {
+			if m.deco == nil || m.deco.Block || !hasLineBoxStyle(&m.deco.LineStyle) && m.deco.LineClass == "" {
 				continue
 			}
 			toLine := lastLine(m)
@@ -1495,6 +1495,23 @@ func expandTabs(seg string, col, tab int) (string, int) {
 	return text.String(), col
 }
 
+func expandTabSeg(seg string, col, tab int) (string, int) {
+	if strings.IndexByte(seg, '\t') >= 0 {
+		return expandTabs(seg, col, tab)
+	}
+	for i := 0; i < len(seg); {
+		if b := seg[i]; b < utf8.RuneSelf {
+			col++
+			i++
+			continue
+		}
+		c, sz := utf8.DecodeRuneInString(seg[i:])
+		col += runeCols(c, col, tab)
+		i += sz
+	}
+	return seg, col
+}
+
 // rowSpansRuns is rowSpans, appending to runs, when not nil, which bytes of the line each span shows.
 func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 	e.textRev.Get()
@@ -1562,41 +1579,47 @@ func (e *ed) rowSpansRuns(row int, runs *[]rowRun) []core.Span {
 		if hasTabs && d.start > 0 {
 			col = colAt(l, d.start, e.st.tab)
 		}
-		emitFast := func(seg string, style core.Style) {
-			if !hasTabs || strings.IndexByte(seg, '\t') < 0 {
-				if hasTabs {
-					for i := 0; i < len(seg); {
-						if b := seg[i]; b < utf8.RuneSelf {
-							col++
-							i++
-							continue
-						}
-						c, sz := utf8.DecodeRuneInString(seg[i:])
-						col += runeCols(c, col, e.st.tab)
-						i += sz
-					}
-				}
-				out = append(out, core.Span{Content: seg, Style: style})
-				return
-			}
-			txt, nextCol := expandTabs(seg, col, e.st.tab)
-			col = nextCol
-			out = append(out, core.Span{Content: txt, Style: style})
-		}
 		cur = d.start
-		for _, t := range toks {
-			ts, te := max(t.Start, cur), min(t.End, d.end)
-			if te <= ts {
-				continue
+		if !hasTabs {
+			for _, t := range toks {
+				ts, te := max(t.Start, cur), min(t.End, d.end)
+				if te <= ts {
+					continue
+				}
+				if ts > cur {
+					out = append(out, core.Span{Content: l[cur:ts]})
+				}
+				idx := len(out)
+				out = append(out, core.Span{Content: l[ts:te]})
+				out[idx].Style = palette[t.Kind]
+				cur = te
 			}
-			if ts > cur {
-				emitFast(l[cur:ts], core.Style{})
+			if cur < d.end {
+				out = append(out, core.Span{Content: l[cur:d.end]})
 			}
-			emitFast(l[ts:te], palette[t.Kind])
-			cur = te
-		}
-		if cur < d.end {
-			emitFast(l[cur:d.end], core.Style{})
+		} else {
+			for _, t := range toks {
+				ts, te := max(t.Start, cur), min(t.End, d.end)
+				if te <= ts {
+					continue
+				}
+				if ts > cur {
+					var txt string
+					txt, col = expandTabSeg(l[cur:ts], col, e.st.tab)
+					out = append(out, core.Span{Content: txt})
+				}
+				var txt string
+				txt, col = expandTabSeg(l[ts:te], col, e.st.tab)
+				idx := len(out)
+				out = append(out, core.Span{Content: txt})
+				out[idx].Style = palette[t.Kind]
+				cur = te
+			}
+			if cur < d.end {
+				var txt string
+				txt, col = expandTabSeg(l[cur:d.end], col, e.st.tab)
+				out = append(out, core.Span{Content: txt})
+			}
 		}
 		if folded {
 			out = append(out, core.Span{Content: " ⋯ ", Class: e.p.Classes.FoldPlaceholder, Style: e.styles().FoldPlaceholder})

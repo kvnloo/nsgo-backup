@@ -1148,6 +1148,9 @@ func (t *Tree) updateList(v *node) bool {
 		}
 		t.restick(ln, c, false)
 	}
+	blocks := st.blocks()
+	contentLen := st.contentLenWith(blocks.total)
+	leadRoom := st.leadRoomWith(blocks.total)
 	sticky := st.stickyEnabled()
 	var ranges []stickyRange
 	for i, c := range ln.byIndex {
@@ -1155,7 +1158,13 @@ func (t *Tree) updateList(v *node) bool {
 			c.pos.count.Set(count)
 		}
 		size := max(st.rowExtent(i), ln.main(c.node.frame.Size))
-		at := st.toContent(st.itemAt(i), size)
+		naturalAt := blocks.body + st.rows.sum(st.rowOf(i))
+		var at Points
+		if st.inverted {
+			at = contentLen - leadRoom - naturalAt - size
+		} else {
+			at = naturalAt + leadRoom
+		}
 		x, w := st.column(cross, st.columnOf(i))
 		if t.placeCell(ln, c.node, at, size, x, w) {
 			changed = true
@@ -1166,7 +1175,6 @@ func (t *Tree) updateList(v *node) bool {
 			ranges = append(ranges, st.stickyRange(i, c.node.id, ln.main(c.node.frame.Size)))
 		}
 	}
-	blocks := st.blocks()
 	x, w := st.fullWidth(cross)
 	for kind, c := range ln.extras {
 		if c == nil {
@@ -1174,7 +1182,13 @@ func (t *Tree) updateList(v *node) bool {
 		}
 		at := [...]Points{blocks.header, blocks.footer, blocks.body}[kind]
 		size := ln.main(c.frame.Size)
-		if t.placeCell(ln, c, st.toContent(at, size), size, x, w) {
+		var contentAt Points
+		if st.inverted {
+			contentAt = contentLen - leadRoom - at - size
+		} else {
+			contentAt = at + leadRoom
+		}
+		if t.placeCell(ln, c, contentAt, size, x, w) {
 			changed = true
 		}
 	}
@@ -1183,16 +1197,16 @@ func (t *Tree) updateList(v *node) bool {
 	}
 	ln.sticky = ranges
 
-	total := st.contentLen() - st.padStart - st.padEnd
+	total := contentLen - st.padStart - st.padEnd
 	wantCross := ln.crossExtent
 	if ln.spacerLen() != total || ln.spacerCross() != wantCross {
 		t.setSpacer(ln, total, wantCross)
 		t.relayout(ln.spacer)
 		changed = true
 	}
-	contentSize = Size{Width: cross, Height: st.contentLen()}
+	contentSize = Size{Width: cross, Height: contentLen}
 	if ln.spec.Horizontal {
-		contentSize = Size{Width: st.contentLen(), Height: cross}
+		contentSize = Size{Width: contentLen, Height: cross}
 	}
 	t.noteListContentSize(v, contentSize)
 
@@ -1224,6 +1238,9 @@ func (t *Tree) updateList(v *node) bool {
 // holding the keyboard focus and the rows beside it, so Tab walks every
 // row, and those holding an open overlay, such as a row's menu.
 func (t *Tree) heldRows(ln *listNode, count int) []int {
+	if t.focus == nil && (t.view == nil || len(t.view.hosted) == 0) && len(t.frames) == 0 {
+		return nil
+	}
 	var held []int
 	cellOf := func(n *node) (int, bool) {
 		for ; n != nil; n = n.parent {
