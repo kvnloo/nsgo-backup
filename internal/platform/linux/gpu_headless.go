@@ -78,7 +78,6 @@ const (
 	eglContextMinorVersion     = 0x30FB
 	eglContextOpenGLProfile    = 0x30FD
 	eglContextOpenGLCoreBit    = 0x0001
-	eglExtensions              = 0x3055
 )
 
 var (
@@ -163,7 +162,8 @@ func eglClientExtensions() string {
 	}
 	var queryString func(dpy uintptr, name int32) uintptr
 	purego.RegisterFunc(&queryString, addr)
-	p := queryString(0, eglExtensions)
+	const eglClientExtensionsEnum = 0x3055 // EGL_EXTENSIONS
+	p := queryString(0, eglClientExtensionsEnum)
 	if p == 0 {
 		return ""
 	}
