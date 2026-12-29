@@ -433,14 +433,14 @@ type rv struct {
 	buildTextCount int
 	// link is the hint of the link under the pointer.
 	link linkHover
-	// rev counts states; geo the layouts they took; compRev composition updates.
-	rev, geo, compRev *core.Signal[int]
-	focused           *core.Signal[bool]
-	composing, sink   *core.Signal[string]
-	compSel           core.TextRange
-	compHasSel        bool
-	compClauses       []core.CompositionClause
-	typed             string
+	// rev counts states; sessionRev counts EditorFunc swaps; geo the layouts they took; compRev composition updates.
+	rev, sessionRev, geo, compRev *core.Signal[int]
+	focused                       *core.Signal[bool]
+	composing, sink               *core.Signal[string]
+	compSel                       core.TextRange
+	compHasSel                    bool
+	compClauses                   []core.CompositionClause
+	typed                         string
 	// Ignore a pending platform commit only until the composition ends. The next ordinary edit may contain exactly the same text.
 	resettingComposition bool
 	// startingComposition suppresses endCompositionForApp during the initial
@@ -512,7 +512,7 @@ func (p View) Render(cx *core.Scope) core.Node {
 			return core.Group{}
 		}
 	}
-	v := &rv{p: p, cx: cx, s: s, rev: core.NewSignal(cx, 0), geo: core.NewSignal(cx, 0), compRev: core.NewSignal(cx, 0), focused: core.NewSignal(cx, false),
+	v := &rv{p: p, cx: cx, s: s, rev: core.NewSignal(cx, 0), sessionRev: core.NewSignal(cx, 0), geo: core.NewSignal(cx, 0), compRev: core.NewSignal(cx, 0), focused: core.NewSignal(cx, false),
 		composing: core.NewSignal(cx, ""), sink: core.NewSignal(cx, ""), sinkCenter: -1, content: new(core.Ref), vs: new(core.Ref), sinkRef: new(core.Ref),
 		viewport: core.NewSignal(cx, core.Size{}), scrollY: core.NewSignal(cx, core.Points(0)),
 		touch:     touchState{rev: core.NewSignal(cx, 0)},
@@ -543,11 +543,15 @@ func (p View) Render(cx *core.Scope) core.Node {
 				next.views = append(next.views, h)
 				stop = next.Subscribe(func(st *State, trs []*Transaction) { v.changed(st, trs) })
 				st := next.State()
+				v.closeEditMenu()
+				v.link.hide()
+				v.revealReq = revealReq{}
 				v.root.built = false
 				v.cx.Batch(func() {
 					v.sync(st)
 					v.lastSel, v.lastDoc, v.lastLineage, v.lastSeq = st.Selection, st.Doc, st.lineage, st.seq
 					v.syncSink()
+					v.sessionRev.Update(func(n int) int { return n + 1 })
 					v.rev.Update(func(n int) int { return n + 1 })
 				})
 			})
@@ -627,10 +631,13 @@ func (p View) Render(cx *core.Scope) core.Node {
 			v.bubbleMenu(),
 			v.linkHint(),
 			v.dragPreview(),
-			core.Show{When: func() bool { return v.focused.Get() && v.composing.Get() == "" }, Then: func(cx *core.Scope) core.Node {
-				v.keys(cx)
-				return core.Group{}
-			}},
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				v.sessionRev.Get()
+				return core.Show{When: func() bool { return v.focused.Get() && v.composing.Get() == "" }, Then: func(cx *core.Scope) core.Node {
+					v.keys(cx)
+					return core.Group{}
+				}}
+			}),
 			v.escapeKey(),
 		},
 	}
