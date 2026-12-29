@@ -774,7 +774,7 @@ func (w *Window) requestClose() {
 	switch t.reported.OS {
 	case OSMacOS, OSWindows, OSLinux:
 		if w.endsApp(rt.main == w) {
-			rt.requestQuit(false, func(approved bool) {
+			rt.requestQuit(quitUser, func(approved bool) {
 				if approved {
 					t.within(t.root, w.Close)
 				}

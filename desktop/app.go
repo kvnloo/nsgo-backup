@@ -24,7 +24,7 @@ type (
 	WindowClosing = core.WindowClosing
 	// ShutdownMode says when the app ends by itself.
 	ShutdownMode = core.ShutdownMode
-	// QuitRequest is a user or system request to quit. Forced reports a system session ending.
+	// QuitRequest is a user or system request to quit, or a request to restart. Forced reports a system session ending; Restart reports a restart after it quits.
 	QuitRequest = core.QuitRequest
 	// Tray is a tray icon: in the macOS menu bar, or a Linux StatusNotifierItem.
 	Tray = core.Tray
@@ -147,7 +147,7 @@ func MainWindow(cx *core.Scope) *Window { return cx.MainWindow() }
 // handler the main window shows and takes the focus.
 func OnReopen(cx *core.Scope, fn func()) { cx.OnReopen(fn) }
 
-// OnQuitRequest runs fn when the user chooses Quit, when closing a window would end the desktop app (after OnClosing), when the system ends the session, or when NSGo's Windows setup or uninstaller closes the app. Handlers run newest first and may cancel or defer a user quit. Check QuitRequest.Forced before asking the user for a decision. core.Scope.Quit and Restart quit without asking.
+// OnQuitRequest runs fn when the user chooses Quit, when closing a window would end the desktop app (after OnClosing), when the system ends the session, when NSGo's Windows setup or uninstaller closes the app, or when desktop.RequestRestart or an update asks to restart. Handlers run newest first and may cancel or defer a user quit or restart. Check QuitRequest.Forced and QuitRequest.Restart before asking the user for a decision. core.Scope.Quit and Restart quit without asking.
 //
 //	desktop.OnQuitRequest(cx, func(q *desktop.QuitRequest) {
 //		if q.Forced() || !dirty.Get() {
@@ -232,8 +232,9 @@ func ClearRecentFiles(cx *core.Scope) { cx.ClearRecentFiles() }
 // dev, and in a view a host embeds, it only quits.
 func Restart(cx *core.Scope) { cx.Restart() }
 
-// RequestRestart asks the OnQuitRequest handlers before restarting. A
-// canceled request leaves the app running; a deferred one waits for its answer.
+// RequestRestart asks the OnQuitRequest handlers before restarting, with
+// QuitRequest.Restart true. A canceled request leaves the app running; a
+// deferred one waits for its answer.
 func RequestRestart(cx *core.Scope) {
 	if IsAvailable(cx) {
 		cx.RequestRestart()

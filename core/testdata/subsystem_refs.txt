@@ -1095,14 +1095,13 @@ Scope.PostHost Scope.denied
 Scope.PostHost serviceHost
 Scope.RegisterHotKey Scope.denied
 Scope.RegisterHotKey serviceHotKey
-Scope.RequestRestart Scope.Restart
-Scope.RequestRestartWith Scope.RestartWith
 Scope.SetLaunchAtLogin Scope.denied
 Scope.SetLaunchAtLogin serviceLaunchAtLogin
 Scope.SetStatusBar Scope.denied
 Scope.SetStatusBar serviceStatusBar
 Scope.openWindow Scope.windowPointer
 Scope.openWindow titleBarHeight
+Scope.requestRestart Scope.restart
 TabBar.native Native
 TabBar.native Native.Component
 TabBar.native Native.OnEvent

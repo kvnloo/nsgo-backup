@@ -807,6 +807,30 @@ func (a *App) requestQuit(forced bool) {
 	}
 }
 
+// RequestRestart sends a restart request, as desktop.RequestRestart does, to the app's OnQuitRequest handlers. An approved request counts in Quits and Restarts. The step runs headless and on macOS, Windows and Linux.
+func (a *App) RequestRestart() {
+	a.t.Helper()
+	a.step("requestRestart()")
+	a.requestRestart()
+	a.done()
+}
+
+func (a *App) requestRestart() {
+	a.t.Helper()
+	request := a.root.RequestRestart
+	if t := a.target; t != nil {
+		t.mu.Lock()
+		cx := t.appScope
+		t.mu.Unlock()
+		if cx == nil {
+			a.t.Fatal("nsgotest: RequestRestart: the platform has not rendered the app yet")
+		}
+		request = cx.RequestRestart
+	}
+	a.Post(request)
+	a.Settle()
+}
+
 // HeaderBack presses the back button in the system header of the screen
 // selector matches, as iOS and Android draw it.
 func (a *App) HeaderBack(selector string) {
