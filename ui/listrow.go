@@ -67,6 +67,8 @@ type ListRow struct {
 	TestID    string
 	Style     core.Style
 	StyleFunc func() core.Style
+	// inheritsColor leaves the title's color to the row around it, a Sidebar's.
+	inheritsColor bool
 }
 
 var (
@@ -140,11 +142,15 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 		})
 	}
 	titleText, titleFunc := textPair(r.Title, r.TitleFunc)
+	titleStyle := listRowTitleStyle
+	if r.inheritsColor {
+		titleStyle.Color = 0
+	}
 	line1Children = append(line1Children, core.Text{
 		Content:     titleText,
 		ContentFunc: titleFunc,
 		MaxLines:    1,
-		Style:       listRowTitleStyle,
+		Style:       titleStyle,
 	})
 	if r.Trailing != nil {
 		line1Children = append(line1Children, core.View{

@@ -699,6 +699,44 @@ func TestSidebarDynamicTintsAndDuplicateIDs(t *testing.T) {
 	}
 }
 
+// TestSidebarRowStyle restyles the rows, the chosen one's fill, weight and color, and gives them a look under the pointer.
+func TestSidebarRowStyle(t *testing.T) {
+	const chosen, hover, title = core.Color(0xffece9fb), core.Color(0xfff0f0f0), core.Color(0xff4b35d9)
+	app, p := start(t, desktopEnv, func(cx *core.Scope) core.Node {
+		selected := core.NewSignal(cx, "inbox")
+		items := []SidebarItem{{ID: "inbox", Text: "Inbox", TestID: "inbox"}, {ID: "web", Text: "Website", TestID: "web"},
+			{ID: "docs", Text: "Docs", Subtitle: "12 pages", TestID: "docs"}}
+		style := core.Style{MinHeight: core.Pt(36), Hover: &core.Style{Background: hover}, AriaSelected: &core.Style{Background: chosen, Color: title, FontWeight: Medium}}
+		return core.View{Style: core.Style{Height: core.Pt(400)}, Children: []core.Node{
+			Sidebar{Selected: selected.Get, OnSelect: selected.Set, RowStyle: style, Sections: []SidebarSection{{Items: items}}},
+			Sidebar{Selected: selected.Get, Sections: []SidebarSection{{Items: []SidebarItem{{ID: "plain", Text: "Plain", TestID: "plain"}}}}},
+		}}
+	})
+	check := func(id, text string, fill, color core.Color, weight core.FontWeight) {
+		t.Helper()
+		if got := app.Find(id).Style.Background; got != fill {
+			t.Errorf("%s's fill = %x, want %x", id, got, fill)
+		}
+		if got := app.Find("text:" + text).TextStyle; got.Color != color || got.Font.Weight != weight {
+			t.Errorf("%s's text = %x at %v, want %x at %v", id, got.Color, got.Font.Weight, color, weight)
+		}
+	}
+	if got := app.Find("web").Frame.Size.Height; got != 36 {
+		t.Errorf("row height = %v, want RowStyle's 36", got)
+	}
+	check("inbox", "Inbox", chosen, title, Medium)
+	check("web", "Website", 0, p.Text, Regular)
+	app.Hover("web")
+	check("web", "Website", hover, p.Text, Regular)
+	app.Hover("inbox")
+	check("inbox", "Inbox", chosen, title, Medium)
+	app.Hover("plain")
+	check("plain", "Plain", 0, p.Text, Regular)
+	app.Press("docs")
+	check("docs", "Docs", chosen, title, Medium)
+	check("inbox", "Inbox", 0, p.Text, Regular)
+}
+
 // TestSidebarRingsWhereTheKeysGo rings an item for the keyboard focus while no selected one shows: the first with none selected, the next showing one while the selected one's section is folded, moving as the sections change.
 func TestSidebarRingsWhereTheKeysGo(t *testing.T) {
 	var selected *core.Signal[string]

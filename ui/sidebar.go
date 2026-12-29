@@ -106,6 +106,8 @@ type Sidebar struct {
 	Selected     func() string
 	OnSelect     func(id string)
 	TestID       string
+	// RowStyle merges over each item's row, as List's does. Its Selected restyles the chosen row, whose text takes a FontWeight or a Color set there, and its Hover gives rows a look under the pointer, which they have none of by default. Hover merges over Selected and AriaSelected over both, so a fill the chosen row keeps under the pointer goes in AriaSelected.
+	RowStyle core.Style
 }
 
 // Render implements core.Node.
@@ -157,6 +159,12 @@ func (s Sidebar) Render(cx *core.Scope) core.Node {
 		}
 		return all
 	}
+	rowStyle := func(padding core.Edges) core.Style {
+		return mergeStyle(core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, MinHeight: core.Pt(height),
+			Padding: padding, CornerRadius: 8, Cursor: core.CursorDefault, FontWeight: Regular, Color: core.ColorText,
+			Selected: &listSelectedStyle, FocusVisible: FocusRing(-2)}, s.RowStyle)
+	}
+	plainStyle, richStyle := rowStyle(core.Symmetric(0, 8)), rowStyle(core.Symmetric(6, 8))
 	scroll, content := &core.Ref{}, &core.Ref{}
 	var offset core.Points
 	reveal := func(id string) {
@@ -259,7 +267,7 @@ func (s Sidebar) Render(cx *core.Scope) core.Node {
 				return d != nil && d()
 			}
 		}
-		pad := core.Symmetric(0, 8)
+		style := plainStyle
 		children := []core.Node{first.Content}
 		if first.Content == nil {
 			if !first.isRich() {
@@ -289,11 +297,11 @@ func (s Sidebar) Render(cx *core.Scope) core.Node {
 				} else {
 					icon.Style.Color = core.ColorAccent
 				}
-				label := textNode(labelText, labelFunc, 13, Regular, core.ColorText)
-				label.MaxLines, label.Style.FlexGrow, label.Style.FlexShrink, label.Style.MinWidth = 1, 1, core.Shrink(1), core.Pt(0)
+				// The row gives it its weight and color, so that they follow the row's states.
+				label := textLine(labelText, labelFunc, core.Style{FontSize: 13, FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, 1)
 				children = dimmed(dimmedFn, icon, label)
 			} else {
-				pad = core.Symmetric(6, 8)
+				style = richStyle
 				leadW := first.LeadingWidth
 				if leadW == 0 && first.Leading == nil && first.Icon != nil {
 					leadW = iconSize
@@ -353,6 +361,7 @@ func (s Sidebar) Render(cx *core.Scope) core.Node {
 					SubtitleFunc:     subFunc,
 					SubtitleTrailing: first.SubtitleTrailing,
 					Dimmed:           dimmedFn,
+					inheritsColor:    true,
 				}}
 			}
 		}
@@ -361,9 +370,7 @@ func (s Sidebar) Render(cx *core.Scope) core.Node {
 				take()
 				choose(id)
 			},
-			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, MinHeight: core.Pt(height),
-				Padding: pad, CornerRadius: 8, Cursor: core.CursorDefault,
-				Selected: &listSelectedStyle, FocusVisible: FocusRing(-2)},
+			Style:      style,
 			PartStates: func() core.PartStates { return core.PartStates{Focused: ringed.Get() == sidebarStop{id, true}} },
 			Children:   children}
 		if first.Menu == nil {

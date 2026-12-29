@@ -54,6 +54,8 @@ type FormRow struct {
 	// LabelFunc binds an explicit accessible name; an empty name uses Title.
 	LabelFunc func() string
 	TestID    string
+	// Style merges over the row's. A pressable row has no look under the pointer unless it sets Hover; its Active replaces the press fill, and its Checked marks the chosen core.RoleRadio row.
+	Style core.Style
 }
 
 // Render implements core.Node.
@@ -122,6 +124,7 @@ func (r FormRow) Render(cx *core.Scope) core.Node {
 	if r.Role == core.RoleRadio {
 		style.FocusVisible = FocusRing(-2)
 		style.Disabled = Dimmed()
+		style = mergeStyle(style, r.Style)
 		return base.Radio{Label: label, LabelFunc: labelFunc, TestID: r.TestID, Checked: r.Checked, Disabled: r.Disabled,
 			OnChange: func(bool) {
 				if r.OnPress != nil {
@@ -134,13 +137,13 @@ func (r FormRow) Render(cx *core.Scope) core.Node {
 		if r.Role == core.RoleNone {
 			label, labelFunc = "", nil
 		}
-		return core.View{TestID: r.TestID, Role: r.Role, Label: label, LabelFunc: labelFunc, Style: style, Children: children}
+		return core.View{TestID: r.TestID, Role: r.Role, Label: label, LabelFunc: labelFunc, Style: mergeStyle(style, r.Style), Children: children}
 	}
 	style.Active = &surfaceHoverStyle
 	style.FocusVisible = FocusRing(-2)
 	style.Disabled = Dimmed()
 	return base.Button{Role: r.Role, Label: label, LabelFunc: labelFunc, TestID: r.TestID, Disabled: r.Disabled, OnPress: func(core.PressEvent) { r.OnPress() },
-		Style:    style,
+		Style:    mergeStyle(style, r.Style),
 		Children: children}
 }
 

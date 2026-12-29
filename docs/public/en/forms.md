@@ -140,7 +140,7 @@ ui.NumberInput{Value: gravity.Get, OnChange: gravity.Set, Min: 0, Max: 100, Step
 
 ## Grouped rows
 
-`ui.FormSection` puts rows on a card, with a title above and a footer below, and a divider between rows. `ui.FormRow` is one row: a title, a detail, an icon or a control.
+`ui.FormSection` puts rows on a card, with a title above and a footer below, and a divider between rows. `ui.FormRow` is one row: a title, a detail, an icon or a control. Its `Style` merges over the row's, such as a `Hover` fill, which rows have none of by default.
 
 - `CardStyle` changes the card; `DividerInset` adjusts dividers.
 - `LeadingWidth`, `TileSize` and `MinHeight` size a row.

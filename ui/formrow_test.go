@@ -201,3 +201,39 @@ func TestFormRowTextColumnFillsBesideValue(t *testing.T) {
 		}
 	})
 }
+
+// TestFormRowStyle merges Style over a plain, a pressable and a radio row's, whose hover, press and checked fills are the app's.
+func TestFormRowStyle(t *testing.T) {
+	const hover, press, checked = core.Color(0xfff0f0f0), core.Color(0xffe0e0e0), core.Color(0xffece9fb)
+	app, _ := start(t, desktopEnv, func(cx *core.Scope) core.Node {
+		style := core.Style{MinHeight: core.Pt(52), Hover: &core.Style{Background: hover}, Active: &core.Style{Background: press}, Checked: &core.Style{Background: checked}}
+		return FormSection{Children: []core.Node{
+			FormRow{TestID: "plain", Title: "Plain", Style: core.Style{MinHeight: core.Pt(52)}},
+			FormRow{TestID: "press", Title: "Press", OnPress: func() {}, Style: style},
+			FormRow{TestID: "radio", Title: "Radio", Role: core.RoleRadio, Checked: func() bool { return true }, Style: style},
+			FormRow{TestID: "default", Title: "Default", OnPress: func() {}},
+		}}
+	})
+	fill := func(id string) core.Color { return app.Find(id).Style.Background }
+	for _, id := range []string{"plain", "press", "radio"} {
+		if got := app.Find(id).Frame.Size.Height; got != 52 {
+			t.Errorf("%s's height = %v, want Style's 52", id, got)
+		}
+	}
+	if fill("radio") != checked || fill("press") != 0 {
+		t.Errorf("fills = %x checked, %x at rest", fill("radio"), fill("press"))
+	}
+	app.Hover("press")
+	if fill("press") != hover {
+		t.Errorf("fill under the pointer = %x, want %x", fill("press"), hover)
+	}
+	app.PressDown("press")
+	if fill("press") != press {
+		t.Errorf("fill while pressed = %x, want %x", fill("press"), press)
+	}
+	app.PressUp("press")
+	app.Hover("default")
+	if fill("default") != 0 {
+		t.Errorf("a row without a Style shows %x under the pointer", fill("default"))
+	}
+}

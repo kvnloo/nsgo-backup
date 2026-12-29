@@ -91,7 +91,7 @@ ui.NumberInput{Value: gravity.Get, OnChange: gravity.Set, Min: 0, Max: 100, Step
 
 ## 分组行
 
-`ui.FormSection` 把行放在卡片上，上方有标题，下方有脚注，行之间有分隔线。`ui.FormRow` 是一行：标题、详情、图标或控件。
+`ui.FormSection` 把行放在卡片上，上方有标题，下方有脚注，行之间有分隔线。`ui.FormRow` 是一行：标题、详情、图标或控件。它的 `Style` 合并到行的样式上，例如默认没有的 `Hover` 底色。
 
 - `CardStyle` 修改卡片；`DividerInset` 调整分隔线。
 - `LeadingWidth`、`TileSize` 和 `MinHeight` 调整行的尺寸。
