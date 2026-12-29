@@ -213,10 +213,8 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 		}
 	}
 	focused, dragging := core.NewSignal(cx, false), core.NewSignal(cx, false)
-	height := core.NewSignal(cx, core.Points(chatEditorLine))
 	inline := m.Variant == ComposerInline
 	most := chatEditorLine * core.Points(cmp.Or(max(0, m.MaxLines), 10))
-	contentSized := func(s core.Size) { height.Set(min(most, max(chatEditorLine, s.Height))) }
 	editorPadding, editorLeast := core.Edges{Top: 2, Right: 14, Left: 14}, core.Points(40)
 	if inline {
 		// One line is as tall as Send, so they share a center.
@@ -225,12 +223,15 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 			editorPadding.Left = 4
 		}
 	}
-	editorHeight := func() core.Points {
-		least := core.Points(0)
+	editorStyle := func() core.Style {
+		least := editorLeast
 		if m.EditorHeight != nil {
-			least = m.EditorHeight()
+			least = max(least, m.EditorHeight())
 		}
-		return max(height.Get()+editorPadding.Top+editorPadding.Bottom, least)
+		return core.Style{
+			MinHeight: core.Pt(least),
+			MaxHeight: core.Pt(max(least, most+editorPadding.Top+editorPadding.Bottom)),
+		}
 	}
 	// Suggest is the first trigger, "@".
 	var triggers []Trigger
@@ -346,12 +347,9 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 			OnCaretMove:         m.OnCaretMove,
 			OnPaste:             m.OnPaste,
 			PasteBehavior:       m.PasteBehavior,
-			OnContentSizeChange: contentSized,
-			Style: core.Style{Padding: editorPadding, MinHeight: core.Pt(editorLeast), FontSize: 13.5, LineHeight: chatEditorLine,
+			Style: core.Style{Padding: editorPadding, FontSize: 13.5, LineHeight: chatEditorLine,
 				Color: core.ColorText, PlaceholderColor: ui.ColorFaint, SelectionColor: core.ColorSelection, CaretColor: core.ColorAccent},
-			StyleFunc: func() core.Style {
-				return core.Style{Height: core.Pt(editorHeight())}
-			},
+			StyleFunc: editorStyle,
 		}
 		if suggest != nil {
 			in.Role = core.RoleCombobox
@@ -377,12 +375,9 @@ func (m Composer) Render(cx *core.Scope) core.Node {
 			OnCompositionChange: compositionChanged,
 			OnSelectionChange:   m.OnSelectionChange,
 			OnCaretMove:         m.OnCaretMove,
-			OnContentSizeChange: contentSized,
-			Style: core.Style{Padding: editorPadding, MinHeight: core.Pt(editorLeast), FontSize: 13.5, LineHeight: chatEditorLine, TextAlignVertical: core.TextAlignVerticalTop,
+			Style: core.Style{Padding: editorPadding, FontSize: 13.5, LineHeight: chatEditorLine, TextAlignVertical: core.TextAlignVerticalTop,
 				Color: core.ColorText, PlaceholderColor: ui.ColorFaint, SelectionColor: core.ColorSelection, CaretColor: core.ColorAccent},
-			StyleFunc: func() core.Style {
-				return core.Style{Height: core.Pt(editorHeight())}
-			}}
+			StyleFunc: editorStyle}
 		if suggest != nil {
 			// A combobox while it suggests, as base.Combobox's field is.
 			in.Role, in.Expanded = core.RoleCombobox, listed.Get

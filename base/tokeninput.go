@@ -2224,7 +2224,10 @@ func (e *tokenInput) view() core.Node {
 		},
 		StyleFunc: func() core.Style {
 			s := e.resolvedStyle()
-			minH := e.viewport.Get().Height
+			minH := core.Points(0)
+			if _, fixed := s.Height.Points(); fixed || s.FlexGrow > 0 {
+				minH = e.viewport.Get().Height
+			}
 			if pt, ok := s.MinHeight.Points(); ok && pt > minH {
 				minH = pt
 			}
@@ -2280,19 +2283,18 @@ func (e *tokenInput) view() core.Node {
 		},
 		Children: []core.Node{
 			e.sinkView(),
-			core.Scroll{
-				Ref:      e.scrollRef,
-				Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
-				Style: core.Style{
-					Position: core.Absolute,
-					Left:     core.Pt(0),
-					Top:      core.Pt(0),
-					Right:    core.Pt(0),
-					Bottom:   core.Pt(0),
+			core.View{
+				Style: core.Style{Position: core.Relative, FlexGrow: 1, Width: core.Pt(0), MinWidth: core.Pct(100)},
+				Children: []core.Node{
+					core.Scroll{
+						Ref:      e.scrollRef,
+						Behavior: core.ScrollBehavior{KeyboardShouldPersistTaps: core.KeyboardTapsAlways},
+						Style:    core.Style{FlexGrow: 1},
+						OnScroll: func(ev core.ScrollEvent) { e.scrollY.Set(ev.Offset.Y) },
+						OnLayout: func(b core.Bounds) { e.viewport.Set(b.Size) },
+						Children: []core.Node{content},
+					},
 				},
-				OnScroll: func(ev core.ScrollEvent) { e.scrollY.Set(ev.Offset.Y) },
-				OnLayout: func(b core.Bounds) { e.viewport.Set(b.Size) },
-				Children: []core.Node{content},
 			},
 			core.Show{
 				When: func() bool { return e.focused.Get() && e.composing.Get() == "" },
