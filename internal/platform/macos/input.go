@@ -477,6 +477,7 @@ func (v *view) setEditor(multiline, masked bool) {
 	text := ""
 	if in.field != 0 {
 		text = in.text()
+		in.resignFirstResponder()
 		in.stopObservingScroll()
 		in.clearPendingBegan()
 		in.host.Send(selRemoveFromSuperview)
@@ -1209,6 +1210,40 @@ func sameVisibleWindow(v, parentView *view, parent objc.ID) bool {
 		return false
 	}
 	return true
+}
+
+// resignFirstResponder clears the window's focus when the field or its
+// editor still holds it.
+func (in *input) resignFirstResponder() {
+	if in == nil || in.field == 0 {
+		return
+	}
+	w := in.field.Send(selWindow)
+	if w == 0 {
+		return
+	}
+	first := w.Send(selFirstResponder)
+	if first == 0 {
+		return
+	}
+	if first == in.field || (!in.multiline && first == in.field.Send(selCurrentEditor)) {
+		w.Send(selMakeFirstResponer, objc.ID(0))
+		if in.focused && !in.stillEditing() {
+			in.focusChanged(false)
+		}
+	}
+}
+
+// unfocusInputs unfocuses every input of the surface before its native view
+// leaves the window.
+func (s *surface) unfocusInputs() {
+	for v := range s.inputs {
+		if v == nil || v.input == nil {
+			continue
+		}
+		v.input.unfocus()
+		v.input.resignFirstResponder()
+	}
 }
 
 // unfocusLeavingInputs unfocuses any inputs in v's subtree (including v

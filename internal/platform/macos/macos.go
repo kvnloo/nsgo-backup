@@ -1073,6 +1073,7 @@ func (v *View) Close() {
 	}
 	// The view keeps a guard of its own: the surface is already closed when its app ends, while the native view is still the host's to close.
 	v.closed = true
+	v.s.unfocusInputs()
 	v.s.close()
 	native := v.s.native
 	v.s.native = 0
@@ -3878,6 +3879,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 				delete(s.treeOrders, v)
 			}
 		case driver.ItemDelete:
+			v.unfocusLeavingInputs()
 			delete(s.treeOrders, v)
 			if v.screen != nil {
 				v.screen = nil

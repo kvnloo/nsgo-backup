@@ -534,6 +534,7 @@ func (s *surface) hidePanel(blurred bool) {
 	s.panelMotion.Stop()
 	s.panelRepickAfter = 0
 	s.stopOutsideClicks()
+	s.window.Send(selMakeFirstResponer, objc.ID(0))
 	s.window.Send(sel("orderOut:"), objc.ID(0))
 	s.repickPanel()
 	tray := s.blurTray
@@ -558,11 +559,13 @@ func (s *surface) destroy() {
 	window := s.window
 	if s.embedded {
 		// The host's View holds the native view until its Close releases it, so an embedded surface whose engine ends on a fault only stops.
+		s.unfocusInputs()
 		s.native.Send(selRemoveFromSuperview)
 		s.close()
 		return
 	}
 	if window != 0 {
+		window.Send(selMakeFirstResponer, objc.ID(0))
 		s.clearWindowSearch()
 		s.closePopup()
 		// The window does not retain its delegate (setWindowDelegate).
