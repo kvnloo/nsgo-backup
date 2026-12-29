@@ -9,11 +9,11 @@ import (
 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
 )
 
-// setFrame applies an ItemFrame to v, moving to it with the batch's layout animation or the item's own transition when v existed before the batch, and updates field and image layouts to match. A frame that continues a motion turns it toward the frame.
-func (s *surface) setFrame(v *view, it *driver.MountItem, lb *layoutBatch, now time.Time) {
+// setFrame applies an ItemFrame to v, moving to it on the item's transition, and updates field and image layouts to match. A frame that continues a motion turns it toward the frame.
+func (s *surface) setFrame(v *view, it *driver.MountItem, now time.Time) {
 	frame := it.Frame
-	if lb != nil && lb.anim.Update != nil || !it.Continues() || !s.redirectNode(v.watchNode, frame) {
-		s.setNodeFrame(v.watchNode, frame, it.Transition(), lb, now)
+	if !it.Continues() || !s.redirectNode(v.watchNode, frame) {
+		s.setNodeFrame(v.watchNode, frame, it.Transition(), now)
 	}
 	if v.kind == driver.KindInput {
 		s.relayoutField(v)

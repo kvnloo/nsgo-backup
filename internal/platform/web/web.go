@@ -2016,10 +2016,6 @@ func (s *surface) mount(b *driver.MountBatch) {
 	defer s.uncoverFocus()
 	defer s.syncTabIndexes()
 	s.batch++
-	var lb *layoutBatch
-	if b.LayoutAnimation != nil && !s.motionReduced() {
-		lb = &layoutBatch{anim: b.LayoutAnimation, created: map[driver.NodeID]bool{}}
-	}
 	wasSuppressed := s.animator.Running() && !s.animatorWantsFrames()
 	preStepped := false
 	if wasSuppressed {
@@ -2050,9 +2046,6 @@ func (s *surface) mount(b *driver.MountBatch) {
 			continue
 		case driver.ItemCreate:
 			v := s.create(it.ID, it.View)
-			if lb != nil {
-				lb.created[it.ID] = true
-			}
 			if it.ID == b.Root {
 				s.root = v
 				s.host.Call("appendChild", v.el)
@@ -2341,7 +2334,7 @@ func (s *surface) mount(b *driver.MountBatch) {
 				s.covers.modals = append(s.covers.modals, v)
 			}
 			s.covers.stale = true
-			s.appear(v, lb, it.Parent)
+			s.appear(v, it.Transition())
 			if v.framed && v.el.Get("isConnected").Bool() {
 				// Kept content can move between scroll views without a new drawing, and a new subtree's canvases drew before it reached the page. A subtree still being assembled waits for its root's insert, so each canvas is checked once.
 				if ch := canvases.Load(); ch != nil {
@@ -2414,7 +2407,7 @@ func (s *surface) mount(b *driver.MountBatch) {
 			if v.track.Truthy() {
 				v.track.Call("remove")
 			}
-			vanishing := s.vanish(v, lb)
+			vanishing := s.vanish(v, it.Transition())
 			if !vanishing {
 				v.el.Call("remove")
 			}
@@ -2470,7 +2463,7 @@ func (s *surface) mount(b *driver.MountBatch) {
 			}
 		case driver.ItemMatch:
 			s.dom.flush()
-			s.match(v, s.view(it.Before), lb)
+			s.match(v, s.view(it.Before), it.Transition())
 		case driver.ItemFrame:
 			v.frame = it.Frame
 			s.slopsMoved = s.slopsMoved || len(s.slops) > 0
@@ -2479,12 +2472,12 @@ func (s *surface) mount(b *driver.MountBatch) {
 			case v.track.Truthy():
 				s.dom.flush()
 				s.placeTrack(v)
-			case s.dom.ok && lb == nil && it.Transition() == nil && v.layoutMotion == nil && !v.layoutAnim.Truthy():
+			case s.dom.ok && it.Transition() == nil && v.layoutMotion == nil && !v.layoutAnim.Truthy():
 				s.dom.frame(opFrame, v.id, it.Frame, v.placed, !v.placedOK)
 				v.placed, v.placedOK = it.Frame, true
 			default:
 				s.dom.flush()
-				if !s.moveFrame(v, it, lb) {
+				if !s.moveFrame(v, it) {
 					v.place(it.Frame)
 				}
 			}

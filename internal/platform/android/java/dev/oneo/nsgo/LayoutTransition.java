@@ -5,7 +5,7 @@ import java.io.DataInputStream;
 import java.io.IOException;
 
 /**
- * One phase of a batch's LayoutAnimation, or a frame's own transition,
+ * What an item of a batch animates on,
  * sampled as driver.LayoutTransition.At (internal/driver/animated.go).
  * Durations are in nanoseconds. Springs run by their physics (response and
  * damping ratio) until settled, and Motion preserves frame position and
@@ -59,7 +59,7 @@ final class LayoutTransition {
     }
 
     /**
-     * Moves a phase on the keyboard's curve onto the keyboard's motion
+     * Moves a transition on the keyboard's curve onto the keyboard's motion
      * while it runs at now: its interpolator and duration, and as far in
      * as the keyboard is.
      */

@@ -3491,10 +3491,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 	var activeChanged []*view
 	var focus []driver.MountItem
 	hasDeferredInsert := false
-	var lb *layoutBatch
-	if b.LayoutAnimation != nil && !s.motionReduced() {
-		lb = &layoutBatch{Animation: b.LayoutAnimation, Created: map[driver.NodeID]bool{}, Deleted: map[objc.ID]bool{}}
-	}
+	moves := false // whether an item animates layout
 	// Row frames and their anchoring scroll must reach the display in the same transaction.
 	if apple.Msg(s.native, selWindow) != 0 {
 		s.inTransaction = true
@@ -3518,6 +3515,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 	live := viewtree.CanvasLiveChanges(b, s.viewOf)
 	for i := range b.Items {
 		it := &b.Items[i]
+		moves = moves || it.Transition() != nil
 		switch it.Kind {
 		case driver.ItemPictureInPictureCommand:
 			if it.Count == driver.PictureInPictureRestored {
@@ -3533,9 +3531,6 @@ func (s *surface) apply(b *driver.MountBatch) {
 				s.views = append(s.views, nil)
 			}
 			s.views[it.ID] = s.create(it.View, it.ID)
-			if lb != nil {
-				lb.Created[it.ID] = true
-			}
 			continue
 		case driver.ItemAnimation:
 			s.animator.Apply(it.Animation())
@@ -3929,7 +3924,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 				p.close()
 			}
 			s.repick = true
-			kept := s.vanish(v, lb)
+			kept := s.vanish(v, it.Transition())
 			s.delete(v, kept)
 			if v.kind == driver.KindModal {
 				s.modalGone(v)
@@ -3971,12 +3966,12 @@ func (s *surface) apply(b *driver.MountBatch) {
 				s.presenting = append(s.presenting, v)
 				s.modalCame(v)
 			}
-			s.appear(v, lb, it.Parent)
+			s.appear(v, it.Transition())
 		case driver.ItemFrame:
-			s.setFrame(v, it, lb)
+			s.setFrame(v, it)
 			s.repick = true
 		case driver.ItemMatch:
-			s.match(v, s.views[it.Before], lb)
+			s.match(v, s.views[it.Before], it.Transition())
 		case driver.ItemOverflow:
 			v.overflow, v.transformedKids = it.Frame, it.Transformed
 		case driver.ItemViewStyle:
@@ -4263,16 +4258,16 @@ func (s *surface) apply(b *driver.MountBatch) {
 		}
 		s.animator.MarkBoundDirty()
 	}
-	if lb != nil || len(s.scrollFollows) > 0 || s.animator.HasPending() || len(s.stickyBound) > 0 {
+	if moves || len(s.scrollFollows) > 0 || s.animator.HasPending() || len(s.stickyBound) > 0 {
 		if s.inTransaction {
-			if lb != nil {
+			if moves {
 				s.stepMotions(s.clock(), false)
 			}
 			s.advanceScrollFollows()
 			s.applyAnimated()
 		} else {
 			apple.WithoutAnimation(func() {
-				if lb != nil {
+				if moves {
 					s.stepMotions(s.clock(), false)
 				}
 				s.advanceScrollFollows()

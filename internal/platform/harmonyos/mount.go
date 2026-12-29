@@ -194,10 +194,6 @@ func (m *mounter) mount(b *driver.MountBatch) {
 		// before a batch adds one.
 		m.s.clock.Step(m.s.clock.Elapsed())
 	}
-	if b.LayoutAnimation != nil && b.LayoutAnimation.Update != nil {
-		u := b.LayoutAnimation.Update
-		m.o.op("la", 0).num(float64((u.End() - u.Delay).Milliseconds())).num(float64(u.Curve))
-	}
 	var detached driver.DetachBatch[touchNode]
 	for i := range b.Items {
 		it := &b.Items[i]
@@ -909,7 +905,13 @@ func (m *mounter) itemWithDetach(b *driver.MountBatch, it *driver.MountItem, det
 	case driver.ItemMatch:
 		// The created view shares the element the deleted view Before
 		// showed: the render layer starts it at Before's frame and moves
-		// it to its own over the batch's layout animation.
+		// it to its own over the "la" before it, which holds for the whole
+		// batch, or puts it there at once without a match.
+		tr := it.Transition()
+		if tr == nil {
+			break
+		}
+		m.o.op("la", 0).num(float64((tr.End() - tr.Delay).Milliseconds())).num(float64(tr.Curve))
 		m.o.op("match", it.ID).num(float64(it.Before))
 	case driver.ItemBlockNative:
 		// ArkUI cannot be kept from scrolling, but the responder keeps its touches while it does.

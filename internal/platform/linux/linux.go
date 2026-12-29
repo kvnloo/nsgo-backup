@@ -1817,7 +1817,7 @@ func (w *window) apply(b *driver.MountBatch) {
 	}
 	var focus []focusChange
 	var selections map[*view]bool
-	lb := w.newLayoutBatch(b)
+	now := time.Now()
 	w.prepareRoles(b)
 	wasSuppressed := w.animator.Running() && !w.animatorWantsFrames()
 	preStepped := false
@@ -1840,9 +1840,6 @@ func (w *window) apply(b *driver.MountBatch) {
 		switch it.Kind {
 		case driver.ItemCreate:
 			w.create(it.ID, it.View)
-			if lb != nil {
-				lb.created[it.ID] = true
-			}
 			continue
 		case driver.ItemPointerLock:
 			if fn, ok := linuxPointerLocks.Get(); ok {
@@ -2222,7 +2219,7 @@ func (w *window) apply(b *driver.MountBatch) {
 					queueScrollSync(p)
 				}
 				w.keyframeChanged(p)
-				w.inserted(v, p, lb)
+				w.inserted(v, it.Transition(), now)
 				if v.kind == driver.KindModal || w.modalCount > 0 {
 					focusTreeDirty = true
 				} else {
@@ -2280,9 +2277,9 @@ func (w *window) apply(b *driver.MountBatch) {
 			case v.parent != nil && v.parent.dying:
 				detached.Flush((*view).compactDetached)
 				w.retireInner(v)
-			case w.retiring(v, lb):
+			case w.retiring(v, it.Transition()):
 				detached.Flush((*view).compactDetached)
-				w.retire(v, lb)
+				w.retire(v, it.Transition(), now)
 			default:
 				if v.fx != nil || v.pickNatives > 0 {
 					detached.Flush((*view).compactDetached)
@@ -2306,12 +2303,12 @@ func (w *window) apply(b *driver.MountBatch) {
 			v.overflow, v.transformedKids = it.Frame, it.Transformed
 			pointerTargetsDirty = true
 		case driver.ItemMatch:
-			w.match(v, w.view(it.Before), lb)
+			w.match(v, w.view(it.Before), it.Transition(), now)
 			pointerTargetsDirty, cursorDirty, inputRegionDirty = true, true, true
 		case driver.ItemFrame:
 			oldFrame := v.shownFrame()
 			oldTarget := v.frame.Size
-			w.framed(v, it, lb)
+			w.framed(v, it, now)
 			if v.imagePending || v.source.validated || v.placeholder.validated {
 				loads = append(loads, v)
 			}

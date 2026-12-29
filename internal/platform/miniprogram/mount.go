@@ -154,8 +154,6 @@ type view struct {
 	// wasCovered is covered as its subtree's styles were last sent, slop its hit slop as sent, clip its clip wrapper as sent, and sentFocus whether the render layer was last told to focus it.
 	slop string
 	clip string
-	// batch is the one that created it (mounter.batch).
-	batch uint64
 	// transition is what the page last heard moves the frame, and transitionEnd when that is over; nil when the frame moves at once.
 	transition    *driver.LayoutTransition
 	transitionEnd time.Time
@@ -211,7 +209,7 @@ type view struct {
 	shown                           bool // a modal was presented
 	// animationStart is when its keyframe animation last started, which screen painting and pointer hit-testing evaluate it from.
 	animationStart time.Duration
-	// appearStart, appearDur and appearScale track a one-shot render-layer appear animation (op ka) from LayoutAnimation.Create.
+	// appearStart, appearDur and appearScale track a one-shot render-layer appear animation (op ka) from an insert's transition.
 	appearStart, appearDur time.Duration
 	appearScale            bool
 }
@@ -226,7 +224,6 @@ func (v *view) border() driver.Edges {
 
 type mounter struct {
 	h        host
-	batch    uint64 // counts the batches mounted
 	views    []*view
 	root     driver.NodeID
 	modals   []*view
@@ -346,11 +343,6 @@ func (m *mounter) mount(b *driver.MountBatch) {
 		m.o.reset()
 	}
 	m.dirty = false
-	m.batch++
-	var lb *driver.LayoutAnimation
-	if b.LayoutAnimation != nil && !m.reduce {
-		lb = b.LayoutAnimation
-	}
 	var detached driver.DetachBatch[view]
 	compact := func(p *view) {
 		p.children = slices.DeleteFunc(p.children, func(c *view) bool { return c.parent != p })
@@ -360,7 +352,7 @@ func (m *mounter) mount(b *driver.MountBatch) {
 		if it.Kind != driver.ItemRemove && it.Kind != driver.ItemDelete {
 			detached.Flush(compact)
 		}
-		m.item(b, it, lb, &detached)
+		m.item(b, it, &detached)
 	}
 	detached.Flush(compact)
 	m.applyAnimated()
@@ -389,7 +381,7 @@ func (m *mounter) flush() {
 	}
 }
 
-func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.LayoutAnimation, detached *driver.DetachBatch[view]) {
+func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, detached *driver.DetachBatch[view]) {
 	switch it.Kind {
 	case driver.ItemAnimation:
 		m.animator.Apply(it.Animation())
@@ -404,7 +396,7 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 		for len(m.views) <= int(it.ID) {
 			m.views = append(m.views, nil)
 		}
-		v := &view{id: it.ID, kind: it.View, style: &driver.DefaultViewStyle, batch: m.batch}
+		v := &view{id: it.ID, kind: it.View, style: &driver.DefaultViewStyle}
 		m.views[it.ID] = v
 		if m.emitOps {
 			m.o.op("c", it.ID).str(kindName(it.View))
@@ -520,9 +512,8 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 			v.shown = true
 			m.present(v)
 		}
-		// Only the top view of each subtree the batch made appears, and a modal comes in its own way.
-		if lb != nil && lb.Create != nil && v.batch == m.batch && parent.batch != m.batch && v.kind != driver.KindModal {
-			m.appear(v, lb.Create)
+		if tr := it.Transition(); tr != nil {
+			m.appear(v, tr)
 		}
 	case driver.ItemRemove:
 		m.detachModal(v)
@@ -578,14 +569,11 @@ func (m *mounter) item(b *driver.MountBatch, it *driver.MountItem, lb *driver.La
 		v.frame, v.framed = it.Frame, true
 		if m.emitOps {
 			tr := it.Transition()
-			if lb != nil && lb.Update != nil {
-				tr = lb.Update
-			}
 			switch {
-			case tr.End() > 0 && !m.reduce:
+			case tr.End() > 0:
 				v.transition, v.transitionEnd = tr, m.wallNow().Add(tr.End())
 				m.o.op("tr", v.id).str(layoutTransitionCSS(tr))
-			case v.transition != nil && it.Continues() && !m.reduce && m.wallNow().Before(v.transitionEnd):
+			case v.transition != nil && it.Continues() && m.wallNow().Before(v.transitionEnd):
 				// CSS starts a transition over from where the view shows, so it gets the time that is left: on time, though on an easing begun anew.
 				rest := driver.LayoutTransition{Curve: v.transition.Curve, Bezier: v.transition.Bezier, Duration: v.transitionEnd.Sub(m.wallNow())}
 				if rest.Curve == driver.LayoutSpring {
@@ -1519,7 +1507,7 @@ func (m *mounter) present(v *view) {
 	m.startTicking()
 }
 
-// appear fades a view the batch inserts in, as its layout animation's Create says, a spring over its settling time.
+// appear fades a view the batch inserts in on tr, a spring over its settling time.
 func (m *mounter) appear(v *view, tr *driver.LayoutTransition) {
 	delay := max(tr.Delay, 0)
 	dur := tr.End() - delay

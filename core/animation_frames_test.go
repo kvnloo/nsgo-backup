@@ -162,12 +162,8 @@ func TestAnimateLayoutOnEndAccountsForPhaseDelaysAndDurations(t *testing.T) {
 		},
 	})
 	wide.Set(true)
-	b := h.commit()
-	if b == nil || b.LayoutAnimation == nil {
-		t.Fatal("expected batch with LayoutAnimation")
-	}
-	if b.LayoutAnimation.OnEnd != nil {
-		t.Fatal("MountBatch.LayoutAnimation must not expose app OnEnd closure to backends")
+	if h.commit() == nil {
+		t.Fatal("expected a batch")
 	}
 	if !h.tree.PendingTransitionEnds() {
 		t.Fatal("expected PendingTransitionEnds=true while waiting on LayoutAnimation.OnEnd")

@@ -1902,7 +1902,7 @@ func (w *window) apply(b *driver.MountBatch) {
 	structure := false  // views came or went, for UI Automation
 	recursor := false   // a text's span cursors changed
 	hoverDirty := false // geometry, visibility, events, or transforms changed
-	lb := w.layoutBatch(b)
+	now := w.clockAt(time.Now())
 	type focusChange struct {
 		v     *view // nil dismisses the keyboard
 		focus bool
@@ -1929,7 +1929,7 @@ func (w *window) apply(b *driver.MountBatch) {
 	for i := range b.Items {
 		it := &b.Items[i]
 		// An exit animation records the departing view's current sibling index.
-		if it.Kind != driver.ItemRemove && (it.Kind != driver.ItemDelete || lb != nil && lb.anim.Delete != nil) {
+		if it.Kind != driver.ItemRemove && (it.Kind != driver.ItemDelete || it.Transition() != nil) {
 			detached.Flush(compact)
 		}
 		switch it.Kind {
@@ -1937,9 +1937,6 @@ func (w *window) apply(b *driver.MountBatch) {
 			structure = true
 			hoverDirty = true
 			w.create(it.ID, it.View)
-			if lb != nil {
-				lb.created[w.views[it.ID]] = true
-			}
 			continue
 		case driver.ItemAnimation:
 			hoverDirty = true
@@ -2332,9 +2329,7 @@ func (w *window) apply(b *driver.MountBatch) {
 					v.presented = true
 					modals = append(modals, v)
 				}
-				if lb != nil && lb.created[v] {
-					lb.inserted = append(lb.inserted, v)
-				}
+				w.appear(v, it.Transition(), now)
 			}
 		case driver.ItemTreeOrder:
 			if order := it.TreeOrder(); len(order) > 0 {
@@ -2355,7 +2350,7 @@ func (w *window) apply(b *driver.MountBatch) {
 			structure = true
 			isModal := v.kind == driver.KindModal
 			id := v.id
-			if !w.leave(v, lb) {
+			if !w.leave(v, it.Transition(), now) {
 				detached.Detach(&v.parent)
 				w.destroy(v)
 				if isModal && w.engine != nil {
@@ -2365,9 +2360,9 @@ func (w *window) apply(b *driver.MountBatch) {
 		case driver.ItemOverflow:
 			v.overflow, v.transformedKids = it.Frame, it.Transformed
 		case driver.ItemMatch:
-			w.match(v, w.view(it.Before), lb)
+			w.match(v, w.view(it.Before), it.Transition(), now)
 		case driver.ItemFrame:
-			w.setFrame(v, it, lb)
+			w.setFrame(v, it, now)
 			if v.kind == driver.KindScroll {
 				rescroll = append(rescroll, v)
 			}
@@ -2589,7 +2584,6 @@ func (w *window) apply(b *driver.MountBatch) {
 	}
 	w.root = b.Root
 	w.uiaMounting = false
-	w.appear(lb)
 	for _, v := range modals {
 		if !v.deleted {
 			w.present(v)

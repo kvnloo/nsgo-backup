@@ -738,8 +738,7 @@ type App struct {
 
 	// StatusBar is the status bar the app last set.
 	StatusBar StatusBarConfig
-	// LayoutAnimation is the layout animation the last batch to carry
-	// one asked the platform for.
+	// LayoutAnimation is how the last batch to animate its layout did: the transitions its first moving frame, appearing view and leaving view got.
 	LayoutAnimation *driver.LayoutAnimation
 
 	mu    sync.Mutex

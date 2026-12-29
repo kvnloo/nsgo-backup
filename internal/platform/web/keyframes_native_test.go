@@ -12,7 +12,7 @@ import (
 )
 
 // motionProbe opens a surface in a page and returns a way to mount items in it.
-func motionProbe(t *testing.T) (*surface, func(la *driver.LayoutAnimation, items ...driver.MountItem)) {
+func motionProbe(t *testing.T) (*surface, func(items ...driver.MountItem)) {
 	t.Helper()
 	doc := js.Global().Get("document")
 	if !doc.Truthy() {
@@ -29,14 +29,14 @@ func motionProbe(t *testing.T) (*surface, func(la *driver.LayoutAnimation, items
 			t.Fatal("no root")
 		}
 	}
-	return s, func(la *driver.LayoutAnimation, items ...driver.MountItem) {
-		s.mount(&driver.MountBatch{LayoutAnimation: la, Items: items})
+	return s, func(items ...driver.MountItem) {
+		s.mount(&driver.MountBatch{Items: items})
 	}
 }
 
 // motionView mounts a 50 by 50 view with style vs.
-func motionView(s *surface, mount func(*driver.LayoutAnimation, ...driver.MountItem), id driver.NodeID, vs driver.ViewStyle) *view {
-	mount(nil, driver.MountItem{Kind: driver.ItemCreate, ID: id, View: driver.KindView}, driver.MountItem{Kind: driver.ItemViewStyle, ID: id, ViewStyle: &vs},
+func motionView(s *surface, mount func(...driver.MountItem), id driver.NodeID, vs driver.ViewStyle) *view {
+	mount(driver.MountItem{Kind: driver.ItemCreate, ID: id, View: driver.KindView}, driver.MountItem{Kind: driver.ItemViewStyle, ID: id, ViewStyle: &vs},
 		driver.MountItem{Kind: driver.ItemInsert, ID: id, Parent: s.root.id},
 		driver.MountItem{Kind: driver.ItemFrame, ID: id, Frame: driver.Bounds{Size: driver.Size{Width: 50, Height: 50}}})
 	return s.view(id)
@@ -60,7 +60,7 @@ func TestKeyframesSurviveOpacityChanges(t *testing.T) {
 		time.Sleep(300 * time.Millisecond)
 		next := vs
 		next.Opacity = 0.5
-		mount(nil, driver.MountItem{Kind: driver.ItemViewStyle, ID: v.id, ViewStyle: &next})
+		mount(driver.MountItem{Kind: driver.ItemViewStyle, ID: v.id, ViewStyle: &next})
 		for _, a := range v.running {
 			if state := a.Get("playState").String(); iterations == 1 && state != "finished" {
 				t.Errorf("the finished animation is %s after an opacity change", state)
@@ -90,7 +90,7 @@ func TestReducedMotionStyles(t *testing.T) {
 	set := func(to float32) {
 		next := vs
 		next.Opacity = to
-		mount(nil, driver.MountItem{Kind: driver.ItemViewStyle, ID: v.id, ViewStyle: &next})
+		mount(driver.MountItem{Kind: driver.ItemViewStyle, ID: v.id, ViewStyle: &next})
 	}
 	set(0)
 	if o := opacity(); o != 0 {

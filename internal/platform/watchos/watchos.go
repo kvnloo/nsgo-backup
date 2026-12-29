@@ -454,19 +454,15 @@ func (s *surface) apply(b *driver.MountBatch) {
 	defer func() { s.devGeometry.End(); s.reportGeometry() }()
 	s.batch++
 	now := time.Now()
-	lb := s.newLayoutBatch(b.LayoutAnimation, now, s.motionReduced())
 	var detached driver.DetachBatch[watchNode]
 	for i := range b.Items {
 		it := &b.Items[i]
-		if it.Kind != driver.ItemRemove && (it.Kind != driver.ItemDelete || lb != nil && lb.anim.Delete != nil) {
+		if it.Kind != driver.ItemRemove && (it.Kind != driver.ItemDelete || it.Transition() != nil) {
 			s.flushDetaches(&detached)
 		}
 		switch it.Kind {
 		case driver.ItemCreate:
-			v := s.create(it.View, it.ID)
-			if lb != nil {
-				lb.created[v.watchNode] = true
-			}
+			s.create(it.View, it.ID)
 			continue
 		case driver.ItemAnimation:
 			s.animator.Apply(it.Animation())
@@ -592,7 +588,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 		case driver.ItemDelete:
 			isModal := v.kind == driver.KindModal
 			id := v.id
-			s.deleteView(v, lb, &detached)
+			s.deleteView(v, it.Transition(), now, &detached)
 			if isModal {
 				s.engine.Dispatch(driver.Event{Kind: driver.EventModalDismissed, ID: id})
 			}
@@ -607,7 +603,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			if it.Before != 0 {
 				before = s.node(it.Before)
 			}
-			s.insertNode(v.watchNode, p.watchNode, before, lb)
+			s.insertNode(v.watchNode, p.watchNode, before, it.Transition(), now)
 			if v.kind == driver.KindModal && !v.presented {
 				v.presented = true
 				s.engine.Dispatch(driver.Event{Kind: driver.EventModalShown, ID: v.id})
@@ -615,9 +611,9 @@ func (s *surface) apply(b *driver.MountBatch) {
 		case driver.ItemOverflow:
 			v.overflow, v.transformedKids = it.Frame, it.Transformed
 		case driver.ItemMatch:
-			s.matchNode(v.watchNode, s.node(it.Before), lb)
+			s.matchNode(v.watchNode, s.node(it.Before), it.Transition(), now)
 		case driver.ItemFrame:
-			s.setFrame(v, it, lb, now)
+			s.setFrame(v, it, now)
 		case driver.ItemViewStyle:
 			s.setNodeStyle(v.watchNode, it.ViewStyle, now, s.motionReduced())
 		case driver.ItemViewProps:
@@ -783,8 +779,8 @@ func (s *surface) destroyPayload(n *watchNode) {
 	v.frozenOps = nil
 }
 
-func (s *surface) deleteView(v *view, lb *layoutBatch, detached *driver.DetachBatch[watchNode]) {
-	if s.deleteNodeBatched(v.watchNode, lb, detached, s.retirePayload, s.destroyPayload) {
+func (s *surface) deleteView(v *view, tr *driver.LayoutTransition, now time.Time, detached *driver.DetachBatch[watchNode]) {
+	if s.deleteNodeBatched(v.watchNode, tr, now, detached, s.retirePayload, s.destroyPayload) {
 		s.tick(true)
 	}
 }

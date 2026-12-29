@@ -2407,6 +2407,7 @@ func (s *surface) mount(v *treeView, b *driver.MountBatch) error {
 			w.audioMicros = feats&featAudioMicros != 0
 			w.popupAnchor = feats&featPopupAnchor != 0
 			w.layoutContinue = feats&featLayoutContinue != 0
+			w.itemMotion = feats&featItemMotion != 0
 			w.selectionActions = feats&featSelectionActions != 0
 			encodeBatchWithCanvasTextLanguage(w, sent, first, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.canvasTextLanguageCap.Load(), s.eventIDs.Load(), v.language, requests, nativeItems, shaderItems, canvasesMap)
 		})
@@ -3073,7 +3074,11 @@ func encodeBatchWithCurrent(w *writer, b *driver.MountBatch, first, sendScrollTa
 
 func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendScrollFadingAndPin, sendCheckpoint, sendImageStill, sendDeviceCredential, sendHeaderSearch, sendSelectionHighlight, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendModalBackPreview, sendKeyframeFill, sendSoundRegion, sendStyleShadow, sendClipPath, sendAccessibilityCurrent, sendCanvasTextLanguage bool, ids *eventIDs, lang string, requests []uint32, nativeItems []nativeItem, shaderItems []shaderItem, canvasesMap map[int][]string) {
 	w.u32(uint32(b.Root))
-	writeLayoutAnimation(w, b.LayoutAnimation)
+	if w.itemMotion {
+		writeLayoutAnimation(w, nil)
+	} else {
+		writeLayoutAnimation(w, batchAnimation(b.Items))
+	}
 	w.flags(first)
 	if first {
 		w.buf = append(w.buf, defaultsWithCurrent(sendScrollTarget, sendPanScrollHandoff, sendActiveDescendant, sendDocument, sendKeyframeFrameRate, sendWheelActivation, sendMaskImage, sendKeyframeFill, sendStyleShadow, sendClipPath, sendAccessibilityCurrent, w.selectionActions)...)
@@ -3106,6 +3111,13 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 		case driver.ItemInsert:
 			w.u32(uint32(it.Parent))
 			w.u32(uint32(it.Before))
+			if w.itemMotion {
+				writeLayoutTransition(w, it.Transition())
+			}
+		case driver.ItemDelete:
+			if w.itemMotion {
+				writeLayoutTransition(w, it.Transition())
+			}
 		case driver.ItemTreeOrder:
 			order := it.TreeOrder()
 			w.u32(uint32(len(order)))
@@ -3121,6 +3133,9 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 			}
 		case driver.ItemMatch:
 			w.u32(uint32(it.Before))
+			if w.itemMotion {
+				writeLayoutTransition(w, it.Transition())
+			}
 		case driver.ItemHistory:
 			w.flags(it.BackTaken)
 		case driver.ItemBackPreview:

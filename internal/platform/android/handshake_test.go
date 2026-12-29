@@ -101,6 +101,7 @@ func TestJavaHandshakeConstantsMatchGo(t *testing.T) {
 	checkBit("FEAT_POPUP_ANCHOR", featPopupAnchor)
 	checkBit("FEAT_LINE_BREAK", featLineBreak)
 	checkBit("FEAT_LAYOUT_CONTINUE", featLayoutContinue)
+	checkBit("FEAT_ITEM_MOTION", featItemMotion)
 	checkBit("FEAT_SELECTION_DETAIL", featSelectionDetail)
 	checkBit("FEAT_SELECTION_ACTIONS", featSelectionActions)
 	checkInt("EVENT_SELECTION_ACTION", uint32(driver.EventSelectionAction))

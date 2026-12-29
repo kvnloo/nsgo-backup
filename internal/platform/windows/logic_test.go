@@ -1524,10 +1524,7 @@ func TestUIASiblingWalkReusesFlattenedOrder(t *testing.T) {
 	}
 }
 
-// TestLayoutAnimationKeepsRemovedViewsDrawnApartFromTheirIDs applies
-// batches without a window: a Delete animation keeps a removed subtree
-// drawn under its parent while its IDs serve new views, an Update moves
-// a frame from the one shown, and the end destroys what went.
+// TestLayoutAnimationKeepsRemovedViewsDrawnApartFromTheirIDs applies batches without a window: a delete's transition keeps a removed subtree drawn under its parent while its IDs serve new views, a frame's moves it from the one shown, and the end destroys what went.
 func TestLayoutAnimationKeepsRemovedViewsDrawnApartFromTheirIDs(t *testing.T) {
 	w := &window{animator: driver.NewAnimator(func(driver.Event) {}), drops: map[*view]bool{}, hosts: map[*component]bool{}}
 	frame := func(id driver.NodeID, x, y, width, height driver.Points) driver.MountItem {
@@ -1546,13 +1543,15 @@ func TestLayoutAnimationKeepsRemovedViewsDrawnApartFromTheirIDs(t *testing.T) {
 	}})
 	root, old, child, mover := w.views[1], w.views[2], w.views[3], w.views[4]
 	tr := &driver.LayoutTransition{Duration: time.Second}
-	w.apply(&driver.MountBatch{Root: 1, LayoutAnimation: &driver.LayoutAnimation{Update: tr, Delete: tr, Create: tr},
+	moved := frame(4, 0, 40, 50, 50)
+	moved.Payload = tr
+	w.apply(&driver.MountBatch{Root: 1,
 		Items: []driver.MountItem{
-			{Kind: driver.ItemDelete, ID: 2},
+			{Kind: driver.ItemDelete, ID: 2, Payload: tr},
 			{Kind: driver.ItemDelete, ID: 3},
 			{Kind: driver.ItemCreate, ID: 2, View: driver.KindView},
-			{Kind: driver.ItemInsert, ID: 2, Parent: 1, Before: 4},
-			frame(2, 0, 0, 100, 40), frame(4, 0, 40, 50, 50),
+			{Kind: driver.ItemInsert, ID: 2, Parent: 1, Before: 4, Payload: tr},
+			frame(2, 0, 0, 100, 40), moved,
 		}})
 	fresh := w.views[2]
 	switch {
@@ -1581,7 +1580,7 @@ func TestLayoutAnimationKeepsRemovedViewsDrawnApartFromTheirIDs(t *testing.T) {
 }
 
 // TestFrameTransitionMovesOnlyItsView moves a view by its frame item's
-// own transition, and lets a batch's Update win over it.
+// transition, which the next one's replaces.
 func TestFrameTransitionMovesOnlyItsView(t *testing.T) {
 	w := &window{animator: driver.NewAnimator(func(driver.Event) {}), drops: map[*view]bool{}, hosts: map[*component]bool{}}
 	frame := func(id driver.NodeID, width driver.Points, tr *driver.LayoutTransition) driver.MountItem {
@@ -1606,10 +1605,9 @@ func TestFrameTransitionMovesOnlyItsView(t *testing.T) {
 		t.Fatal("a frame without a transition animated")
 	}
 	update := &driver.LayoutTransition{Duration: 2 * time.Second}
-	w.apply(&driver.MountBatch{Root: 1, LayoutAnimation: &driver.LayoutAnimation{Update: update},
-		Items: []driver.MountItem{frame(2, 100, own)}})
+	w.apply(&driver.MountBatch{Root: 1, Items: []driver.MountItem{frame(2, 100, update)}})
 	if bar.moving == nil || bar.moving.motion.Transition() != *update {
-		t.Fatalf("the batch's Update did not win: %+v", bar.moving)
+		t.Fatalf("the next frame's transition did not take over: %+v", bar.moving)
 	}
 	// A frame that continues a motion turns it, places a view at rest, and one that says nothing ends it.
 	goesOn := func(id driver.NodeID, width driver.Points) driver.MountItem {

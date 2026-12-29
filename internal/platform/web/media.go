@@ -328,12 +328,6 @@ func (s *surface) applyAnimatedAt(at time.Duration) bool {
 	return changed
 }
 
-// layoutBatch is what a batch with a layout animation tracks.
-type layoutBatch struct {
-	anim    *driver.LayoutAnimation
-	created map[driver.NodeID]bool
-}
-
 // timing returns the Web Animations timing of a layout transition: its
 // curve, a spring sampled into CSS's linear() easing.
 func timing(tr *driver.LayoutTransition) map[string]any {
@@ -381,12 +375,9 @@ func (s *surface) computedBounds(v *view) driver.Bounds {
 	}
 }
 
-// moveFrame animates v from where it shows to the item's frame, when the batch animates layout or the item carries a transition. It reports whether it placed v's frame itself (for physics springs driven on rAF).
-func (s *surface) moveFrame(v *view, it *driver.MountItem, lb *layoutBatch) bool {
+// moveFrame animates v from where it shows to the item's frame on the item's transition, or turns the motion it is in toward it. It reports whether it placed v's frame itself (for physics springs driven on rAF).
+func (s *surface) moveFrame(v *view, it *driver.MountItem) bool {
 	tr := it.Transition()
-	if lb != nil && lb.anim.Update != nil && !lb.created[v.id] {
-		tr = lb.anim.Update
-	}
 	if tr == nil && it.Continues() {
 		if m := v.layoutMotion; m != nil {
 			m.Redirect(it.Frame)
@@ -497,12 +488,11 @@ func (s *surface) redirectAnimation(v *view, f driver.Bounds) bool {
 	return true
 }
 
-// appear animates a view the batch created into view.
-func (s *surface) appear(v *view, lb *layoutBatch, parent driver.NodeID) {
-	if lb == nil || lb.anim.Create == nil || !lb.created[v.id] || lb.created[parent] {
+// appear animates v, the top of a subtree the batch added, into view on tr.
+func (s *surface) appear(v *view, tr *driver.LayoutTransition) {
+	if tr == nil {
 		return
 	}
-	tr := lb.anim.Create
 	from := map[string]any{"opacity": 0}
 	if tr.Property == driver.LayoutScale {
 		from = map[string]any{"scale": "0"}
@@ -510,12 +500,9 @@ func (s *surface) appear(v *view, lb *layoutBatch, parent driver.NodeID) {
 	v.appearAnim = v.el.Call("animate", []any{from, map[string]any{}}, timing(tr))
 }
 
-// match moves v, which the batch created, from where old, which it
-// deletes, shows, on the batch's Update rather than appearing, and hides
-// old at once (driver.ItemMatch). Both rectangles are the page's, so the
-// difference between them carries v's frame to where old shows.
-func (s *surface) match(v, old *view, lb *layoutBatch) {
-	if lb == nil || lb.anim.Update == nil || old == nil || !v.framed || !old.el.Get("isConnected").Bool() ||
+// match moves v, which the batch created, from where old, which it deletes, shows, on tr rather than appearing, and hides old at once (driver.ItemMatch). Both rectangles are the page's, so the difference between them carries v's frame to where old shows.
+func (s *surface) match(v, old *view, tr *driver.LayoutTransition) {
+	if tr == nil || old == nil || !v.framed || !old.el.Get("isConnected").Bool() ||
 		!v.el.Get("isConnected").Bool() {
 		return
 	}
@@ -535,13 +522,13 @@ func (s *surface) match(v, old *view, lb *layoutBatch) {
 		v.layoutAnim.Call("cancel")
 		v.layoutAnim = js.Undefined()
 	}
-	if lb.anim.Update.Curve == driver.LayoutSpring {
+	if tr.Curve == driver.LayoutSpring {
 		fromBounds := driver.Bounds{
 			Origin: driver.Point{X: f.Origin.X + dx, Y: f.Origin.Y + dy},
 			Size:   driver.Size{Width: driver.Points(was.Get("width").Float()), Height: driver.Points(was.Get("height").Float())},
 		}
 		stamp := time.Duration(now() * float64(time.Millisecond))
-		lm := driver.StartLayoutMotion(fromBounds, f, *lb.anim.Update, stamp)
+		lm := driver.StartLayoutMotion(fromBounds, f, *tr, stamp)
 		v.layoutMotion = &lm
 		v.place(fromBounds)
 		if !v.layoutMotion.Done() {
@@ -555,14 +542,14 @@ func (s *surface) match(v, old *view, lb *layoutBatch) {
 		}
 		return
 	}
-	v.layoutAnim, v.layoutOvershoots = v.el.Call("animate", []any{from, to}, timing(lb.anim.Update)), lb.anim.Update.Overshoots()
+	v.layoutAnim, v.layoutOvershoots = v.el.Call("animate", []any{from, to}, timing(tr)), tr.Overshoots()
 }
 
 // vanish keeps a deleted view's element where it is while it fades or
-// shrinks away, unless a view the batch deleted around it does, and its
-// classes until it is gone. It reports whether it kept it.
-func (s *surface) vanish(v *view, lb *layoutBatch) bool {
-	if lb == nil || lb.anim.Delete == nil || v.kind == driver.KindModal || !v.el.Get("parentElement").Truthy() {
+// shrinks away on tr or goes with a view the batch deleted around it, and
+// its classes until it is gone. It reports whether it kept it.
+func (s *surface) vanish(v *view, tr *driver.LayoutTransition) bool {
+	if tr == nil && len(s.ghosts) == 0 || v.kind == driver.KindModal || !v.el.Get("parentElement").Truthy() {
 		return false
 	}
 	if g := v.el.Call("closest", "[data-nsgo-ghost]"); g.Truthy() {
@@ -570,6 +557,9 @@ func (s *surface) vanish(v *view, lb *layoutBatch) bool {
 		id := g.Get("dataset").Get("nsgoGhost").String()
 		s.ghosts[id] = append(s.ghosts[id], v)
 		return true
+	}
+	if tr == nil {
+		return false
 	}
 	s.ghostID++
 	id := strconv.Itoa(s.ghostID)
@@ -581,7 +571,6 @@ func (s *surface) vanish(v *view, lb *layoutBatch) bool {
 	el.Get("dataset").Set("nsgoGhost", id)
 	el.Set("nsgoID", js.Undefined())
 	setStyle(el, map[string]string{"pointer-events": "none"})
-	tr := lb.anim.Delete
 	to := map[string]any{"opacity": 0}
 	if tr.Property == driver.LayoutScale {
 		to = map[string]any{"scale": "0"}

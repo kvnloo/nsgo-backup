@@ -337,17 +337,24 @@ func TestLayoutAnimationRidesTheNextBatch(t *testing.T) {
 			return Style{Width: Pt(100), Height: Pt(10)}
 		}}
 	})
-	if b := h.commit(); b.LayoutAnimation != nil {
+	moves := func(b *driver.MountBatch) (tr *driver.LayoutTransition) {
+		for i := range b.Items {
+			if it := &b.Items[i]; it.Kind == driver.ItemFrame && it.Transition() != nil {
+				tr = it.Transition()
+			}
+		}
+		return tr
+	}
+	if moves(h.commit()) != nil {
 		t.Fatal("animated without asking")
 	}
 	cx0.AnimateLayout(LayoutSpringPreset)
 	wide.Set(true)
-	b := h.commit()
-	if b.LayoutAnimation == nil || b.LayoutAnimation.Update.Curve != driver.LayoutSpring {
-		t.Fatalf("layout animation %+v", b.LayoutAnimation)
+	if tr := moves(h.commit()); tr == nil || tr.Curve != driver.LayoutSpring {
+		t.Fatalf("layout animation %+v", tr)
 	}
 	wide.Set(false)
-	if b := h.commit(); b.LayoutAnimation != nil {
+	if moves(h.commit()) != nil {
 		t.Fatal("the animation applied twice")
 	}
 	tr := LayoutEaseInEaseOutPreset.Update

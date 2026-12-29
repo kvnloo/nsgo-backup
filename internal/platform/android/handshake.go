@@ -89,6 +89,8 @@ const (
 	featLineBreak uint64 = 1 << 34
 	// featLayoutContinue marks a runtime that reads frameContinues for a frame's transition and turns the motion the view is in toward the frame (NsgoView.setFrame); without it the frame ends the motion.
 	featLayoutContinue uint64 = 1 << 36
+	// featItemMotion marks a runtime that reads the transition at the end of ITEM_INSERT, ITEM_DELETE and ITEM_MATCH (NsgoView.motion); without it Go gives one layout animation for the whole batch (batchAnimation).
+	featItemMotion uint64 = 1 << 37
 	// featSelectionDetail marks a runtime that sends what each text of a selection area has selected, and where, in EVENT_SELECTION_CHANGE's data (Selection.Report.detail, readSelection); without it only the text and the box of the texts come.
 	featSelectionDetail uint64 = 1 << 39
 	// featSelectionActions marks a runtime that reads ViewProps.SelectionActions at the end of the view props and offers them in the selection toolbar (Selection.showToolbar), answering with EventSelectionAction.
@@ -131,6 +133,7 @@ const (
 		featPopupAnchor |
 		featLineBreak |
 		featLayoutContinue |
+		featItemMotion |
 		featSelectionDetail |
 		featSelectionActions
 )
@@ -260,7 +263,7 @@ func negotiateHandshake(localVersion, localMinVersion uint32, localFeatures uint
 	features := localFeatures & req.Features
 	if negotiated < 2 {
 		// Legacy v1 protocol does not negotiate v2 extensions.
-		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe | featCompositionDetail | featPopupAnchor | featLineBreak | featLayoutContinue | featSelectionDetail | featSelectionActions
+		features &^= featMultiSurface | featGenerationFencing | featProcessChannel | featNativeCheckpoint | featTextBatch | featClipboard | featAppShortcuts | featVideoFrames | featInsertText | featEditCommand | featAssetPacks | featPopupMenu | featCommitComposition | featSelectionHighlight | featKeyframeFrameRate | featWordBreak | featImageDecode | featDecoders | featClearTextSelection | featWheelActivation | featMaskImage | featModalBackPreview | featStyleShadow | featKeyframeFill | featSoundRegion | featGPUFrameDone | featClipPath | featGPUBindGroupSubresource | featSystemProxy | featAudioMicros | featTextLoupe | featCompositionDetail | featPopupAnchor | featLineBreak | featLayoutContinue | featItemMotion | featSelectionDetail | featSelectionActions
 	}
 	reply.Status = handshakeAccepted
 	reply.NegotiatedVersion = negotiated

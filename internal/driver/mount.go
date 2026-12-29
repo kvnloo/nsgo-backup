@@ -88,12 +88,15 @@ const (
 	ItemCreate ItemKind = iota + 1
 	// ItemInsert inserts or moves ID into Parent, below sibling Before
 	// (on top when 0). Siblings rather than indices, so views a platform
-	// adds of its own cannot shift positions.
+	// adds of its own cannot shift positions. The top view of a subtree
+	// the batch adds appears on the *LayoutTransition it may carry (Payload).
 	ItemInsert
 	// ItemRemove detaches ID from its parent and keeps it.
 	ItemRemove
 	// ItemDelete detaches and destroys ID; its ID may be created again
-	// later in the same batch.
+	// later in the same batch. The top view of a subtree the batch deletes
+	// keeps showing, with what it holds, while it leaves on the
+	// *LayoutTransition it may carry (Payload).
 	ItemDelete
 	// ItemFrame moves and sizes ID relative to its parent (Frame), on the *LayoutTransition or as the LayoutContinue it may carry (Payload).
 	ItemFrame
@@ -327,10 +330,10 @@ const (
 	ItemTakePhoto
 	// ItemMatch has view ID, which the batch creates and inserts, move and
 	// resize from the frame view Before shows, which the batch deletes,
-	// on the batch's LayoutAnimation Update instead of appearing with its
-	// Create; Before stops showing at once (View.MatchID). It comes after
+	// on its *LayoutTransition (Payload) instead of appearing on its
+	// insert's; Before stops showing at once (View.MatchID). It comes after
 	// the round's inserts and before its deletes, so both views are in
-	// place, and only in a batch whose LayoutAnimation has an Update.
+	// place. Without a transition both views come and go as any.
 	ItemMatch
 	// ItemCheckForUpdates asks the platform's updater for a newer version
 	// of the app, in the background when On; the platform answers with
@@ -931,9 +934,6 @@ type MountBatch struct {
 	Items []MountItem
 	// GeometryVersion identifies the committed tree for DevTools' native geometry snapshots. Zero when no displayed geometry was requested.
 	GeometryVersion uint64
-	// LayoutAnimation, when set, animates the batch's frame changes,
-	// insertions and removals on the platform (Scope.AnimateLayout).
-	LayoutAnimation *LayoutAnimation
 	// Sent is when the engine handed the batch to the platform, for the
 	// performance monitor's latency reading; the zero time when no monitor
 	// measures.

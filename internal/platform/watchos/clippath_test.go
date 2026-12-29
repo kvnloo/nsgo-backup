@@ -13,7 +13,7 @@ func TestLookCarriesClipPathAndBlur(t *testing.T) {
 	tr.epoch = t0
 	n := tr.createNode(driver.KindView, 1)
 	tr.setRootNode(1)
-	tr.setNodeFrame(n, rectBounds(0, 0, 100, 40), nil, nil, t0)
+	tr.setNodeFrame(n, rectBounds(0, 0, 100, 40), nil, t0)
 	st := driver.DefaultViewStyle
 	st.Effects = &driver.Effects{
 		Filters:  []driver.Filter{{Kind: driver.FilterBlur, Amount: 3}, {Kind: driver.FilterGrayscale, Amount: 1}},
@@ -33,7 +33,7 @@ func TestStyleTransitionMovesBlurAndClipPath(t *testing.T) {
 	tr.epoch = t0
 	n := tr.createNode(driver.KindView, 1)
 	tr.setRootNode(1)
-	tr.setNodeFrame(n, rectBounds(0, 0, 100, 40), nil, nil, t0)
+	tr.setNodeFrame(n, rectBounds(0, 0, 100, 40), nil, t0)
 	from := driver.DefaultViewStyle
 	from.Effects = &driver.Effects{ClipPath: &driver.ClipPath{}}
 	tr.setNodeStyle(n, &from, t0, false)

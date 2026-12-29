@@ -629,13 +629,12 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
     private final byte[] frameBuf12 = new byte[12];
     private final ArrayList<Ghost> ghosts = new ArrayList<>();
     private final Set<View> ghostViews = new HashSet<>();
-    // The layout animation of the batch being mounted: its phases, when it
-    // was applied and the nodes it created.
-    private LayoutTransition layoutCreate, layoutUpdate, layoutDelete;
+    // The batch being mounted: how many came before it, and when it was
+    // applied, which its layout animations start at.
+    private int batches;
     private long batchTime;
     /** The keyboard's last motion, from its WindowInsetsAnimation (API 30). */
     private final LayoutTransition.Keyboard keyboardMotion = new LayoutTransition.Keyboard();
-    private final Set<Integer> created = new HashSet<>();
     private final HashSet<String> batchAnnounced = new HashSet<>();
     private final ArrayList<Node> batchActiveChanged = new ArrayList<>();
     /** The canvases the batch being mounted draws, and the views it shows again to assistive technology (CanvasNode.reportParts). */
@@ -1403,7 +1402,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         setKeepScreenOn(false);
         canvasImages.clear();
         batchScrolls.clear();
-        layoutCreate = layoutUpdate = layoutDelete = null;
         ArrayList<Node> old = new ArrayList<>();
         for (int i = 0; i < nodes.size(); i++) old.add(nodes.valueAt(i));
         DataInputStream empty = new DataInputStream(new ByteArrayInputStream(new byte[0]));
@@ -1413,7 +1411,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
         for (Ghost ghost : ghosts) ghost.overlay.remove(ghost.view);
         ghosts.clear();
-        created.clear();
         touchViews.clear();
         rootView = null;
         removeAllViews();
@@ -5452,23 +5449,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             in.readInt();
             int root = in.readInt();
             if (root != 0) rootID = root;
-            layoutCreate = layoutUpdate = layoutDelete = null;
+            batches++;
+            batchTime = System.nanoTime();
+            // A layout animation for the whole batch, from Go without FEAT_ITEM_MOTION: its views change at once.
             if (in.readUnsignedByte() != 0) {
-                LayoutTransition create = LayoutTransition.read(in), update = LayoutTransition.read(in);
-                LayoutTransition delete = LayoutTransition.read(in);
-                // Reduced motion turns layout animations off.
-                if (!reduceMotion()) {
-                    layoutCreate = create;
-                    layoutUpdate = update;
-                    layoutDelete = delete;
-                    batchTime = System.nanoTime();
-                    for (LayoutTransition t : new LayoutTransition[] {create, update, delete}) {
-                        if (t != null) t.alignToKeyboard(keyboardMotion, batchTime);
-                    }
-                    if (keyboardMotion.interactive && layoutUpdate != null && layoutUpdate.curve == LayoutTransition.KEYBOARD) {
-                        layoutUpdate = null;
-                    }
-                }
+                for (int i = 0; i < 3; i++) LayoutTransition.read(in);
             }
             // The first batch carries a new view's default style and props.
             if (in.readUnsignedByte() != 0) {
@@ -5490,7 +5475,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (kind == Protocol.ITEM_CREATE) {
                     Node n = create(id, in.readUnsignedByte());
                     startDefault(n);
-                    if (layoutCreate != null || layoutUpdate != null) created.add(id);
+                    n.batch = batches;
                     // Show the root at once, so text fields can take focus
                     // while the rest of its first batch mounts.
                     if (id == root) show(n.view);
@@ -5527,8 +5512,6 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             batchScrolls.get(i).run();
         }
         batchScrolls.clear();
-        layoutCreate = layoutUpdate = layoutDelete = null;
-        created.clear();
         for (int i = 0; i < batchActiveChanged.size(); i++) {
             Node n = batchActiveChanged.get(i);
             if (nodes.get(n.id) != n || n.activeDescendant == 0) continue;
@@ -5711,6 +5694,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             case Protocol.ITEM_INSERT: {
                 Node parent = nodes.get(in.readInt());
                 Node before = nodes.get(in.readInt()); // none for ID 0: last
+                LayoutTransition appear = itemMotion() ? motion(in) : null;
                 if (n.up != null) n.up.kids.remove(n);
                 n.up = parent;
                 int kidIndex = before == null ? -1 : parent.kids.indexOf(before);
@@ -5737,9 +5721,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                     n.presented = true;
                     present(n);
                 }
-                // The top view of each subtree the batch creates appears.
-                if (layoutCreate != null && created.contains(n.id) && !created.contains(parent.id)) {
-                    n.appear = layoutCreate;
+                if (appear != null) {
+                    n.appear = appear;
                     n.appearStart = batchTime;
                     moving.add(n);
                     paint(n);
@@ -5774,7 +5757,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 }
                 break;
             }
-            case Protocol.ITEM_DELETE:
+            case Protocol.ITEM_DELETE: {
+                LayoutTransition leave = !clearingNativeTree && itemMotion() ? motion(in) : null;
                 if (!clearingNativeTree && engine != null) {
                     engine.stateStore.removeNode(surface, n.id);
                 }
@@ -5789,7 +5773,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 // Dropping the node drops its views, its text layout and its
                 // bitmaps. A view inside one fading out goes with it.
                 if (n.modal >= 0) n.view.animate().cancel();
-                if (!vanish(n) && !inGhost(n.view)) detach(n.view);
+                if (!vanish(n, leave) && !inGhost(n.view)) detach(n.view);
                 if (n.image != null) n.image.request++; // retire queued decodes
                 nodes.remove(n.id);
                 gestures.forget(n);
@@ -5836,13 +5820,15 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 if (n.embedded != null) n.embedded.destroy();
                 if (n.modal >= 0) event(Protocol.EVENT_MODAL_DISMISSED, n.id, 0, 0, 0, "");
                 break;
+            }
             case Protocol.ITEM_FRAME:
-                setFrame(n, new float[] {in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()},
-                        LayoutTransition.read(in));
+                setFrame(n, new float[] {in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()}, motion(in));
                 break;
-            case Protocol.ITEM_MATCH:
-                match(n, nodes.get(in.readInt()));
+            case Protocol.ITEM_MATCH: {
+                Node old = nodes.get(in.readInt());
+                if (itemMotion()) match(n, old, motion(in));
                 break;
+            }
             case Protocol.ITEM_OVERFLOW: {
                 float[] area = {in.readFloat(), in.readFloat(), in.readFloat(), in.readFloat()};
                 n.area = area[2] > 0 && area[3] > 0 ? area : null;
@@ -7186,29 +7172,33 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         }
     }
 
+    /** Whether Go ends inserts, deletes and matches with the transition they animate on. */
+    private boolean itemMotion() {
+        return engine != null && engine.hasFeature(Protocol.FEAT_ITEM_MOTION);
+    }
+
+    /** Reads what an item animates on, on the keyboard's motion while that runs, or null: a finger that drags the keyboard moves what follows it itself. */
+    private LayoutTransition motion(DataInputStream in) throws IOException {
+        LayoutTransition t = LayoutTransition.read(in);
+        if (t == null || t == LayoutTransition.CONTINUES || t.curve != LayoutTransition.KEYBOARD) return t;
+        if (keyboardMotion.interactive) return null;
+        t.alignToKeyboard(keyboardMotion, batchTime);
+        return t;
+    }
+
     /**
-     * Moves n to frame f in points; under a layout animation's Update a
-     * node that showed before the batch moves there from where it shows.
+     * Moves n to frame f in points, from where it shows on t, or on the
+     * motion it is in when t is CONTINUES.
      */
-    /**
-     * Moves n to frame f, animating from where it shows with the batch's
-     * Update, else with the item's own transition when it has one, else on
-     * the motion it is in when the item continues it.
-     */
-    private void setFrame(Node n, float[] f, LayoutTransition own) {
+    private void setFrame(Node n, float[] f, LayoutTransition t) {
         float[] target = n.motion != null ? n.motion.target : n.frame;
         if (target != null && Arrays.equals(target, f)) return;
-        LayoutTransition motion = own == LayoutTransition.CONTINUES ? null : own;
-        long start = System.nanoTime();
-        if (layoutUpdate != null && !created.contains(n.id)) {
-            motion = layoutUpdate;
-            start = batchTime;
-        }
+        LayoutTransition motion = t == LayoutTransition.CONTINUES ? null : t;
         if (motion != null && n.frame != null && n != accessoryShown) {
             if (n.motion != null) {
-                n.motion.retarget(f, motion, start);
+                n.motion.retarget(f, motion, batchTime);
             } else {
-                n.motion = LayoutTransition.Motion.start(n.frame, f, motion, start);
+                n.motion = LayoutTransition.Motion.start(n.frame, f, motion, batchTime);
             }
             if (n.motion.done) {
                 place(n, f);
@@ -7219,7 +7209,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             startTicking();
             return;
         }
-        if (own == LayoutTransition.CONTINUES && n.motion != null) {
+        if (t == LayoutTransition.CONTINUES && n.motion != null) {
             n.motion.redirect(f);
             return;
         }
@@ -7229,16 +7219,16 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /**
      * Moves n, which the batch created, from where old, which it deletes,
-     * shows, on the batch's Update rather than appearing, and hides old at
+     * shows, on t rather than appearing, and hides old at
      * once (core's ItemMatch). The views the batch created are not laid
      * out yet, so n's parent is found through their frames from the
      * nearest view that is.
      */
-    private void match(Node n, Node old) {
-        if (layoutUpdate == null || old == null || n.frame == null || !old.view.isAttachedToWindow()) return;
+    private void match(Node n, Node old, LayoutTransition t) {
+        if (t == null || old == null || n.frame == null || !old.view.isAttachedToWindow()) return;
         float x = 0, y = 0;
         Node p = n.up;
-        for (; p != null && created.contains(p.id) && p.frame != null; p = p.up) {
+        for (; p != null && p.batch == batches && p.frame != null; p = p.up) {
             x += p.frame[0];
             y += p.frame[1];
         }
@@ -7250,7 +7240,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 old.view.getWidth() / density, old.view.getHeight() / density};
         old.view.setVisibility(View.INVISIBLE);
         n.appear = null;
-        n.motion = LayoutTransition.Motion.start(from, n.frame, layoutUpdate, batchTime);
+        n.motion = LayoutTransition.Motion.start(from, n.frame, t, batchTime);
         place(n, from);
         paint(n);
         if (n.motion.done) {
@@ -7445,12 +7435,11 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
 
     /**
      * Keeps a view the batch deletes drawn where it was while it fades or
-     * shrinks out under the layout animation's Delete, and reports whether
-     * it does. Only the top view of a deleted subtree does; the views it
-     * holds go with it.
+     * shrinks out on t, and reports whether it does. Only the top view of
+     * a deleted subtree has a t; the views it holds go with it.
      */
-    private boolean vanish(Node n) {
-        if (layoutDelete == null || !(n.view.getParent() instanceof ViewGroup) || inGhost(n.view)) return false;
+    private boolean vanish(Node n, LayoutTransition t) {
+        if (t == null || !(n.view.getParent() instanceof ViewGroup) || inGhost(n.view)) return false;
         ViewGroup parent = (ViewGroup) n.view.getParent();
         if (!parent.isAttachedToWindow() || n.view.getVisibility() != VISIBLE) return false;
         Ghost g = new Ghost();
@@ -7459,9 +7448,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         g.alpha = n.view.getAlpha();
         g.scaleX = n.view.getScaleX();
         g.scaleY = n.view.getScaleY();
-        g.transition = layoutDelete;
+        g.transition = t;
         g.start = batchTime;
-        if (layoutDelete.property != LayoutTransition.SCALE && n.background != null && n.background.drawsOutside()) {
+        if (t.property != LayoutTransition.SCALE && n.background != null && n.background.drawsOutside()) {
             // As Look.apply does while an opacity moves: a layer of its bounds would cut off its shadows and outline.
             n.background.flattened = true;
             n.view.forceHasOverlappingRendering(false);
@@ -12948,6 +12937,8 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
         float shiftX, shiftY;
         /** A layout animation's frame motion, preserving spring velocity across retargets. */
         LayoutTransition.Motion motion;
+        /** The batch that created it (batches). */
+        int batch;
         /** A layout animation's appearance, and when it began. */
         LayoutTransition appear;
         long appearStart;

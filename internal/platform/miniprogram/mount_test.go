@@ -1336,7 +1336,9 @@ func TestLayoutSpringWithoutDurationMovesFrame(t *testing.T) {
 	want, _ := json.Marshal([]any{2, layoutTransitionCSS(spring)})
 	m, h := mounted()
 	h.batches = nil
-	m.mount(&driver.MountBatch{LayoutAnimation: &driver.LayoutAnimation{Update: spring}, Items: []driver.MountItem{frame(2, 50, 0, 10, 10)}})
+	moved := frame(2, 50, 0, 10, 10)
+	moved.Payload = spring
+	m.mount(&driver.MountBatch{Items: []driver.MountItem{moved}})
 	if tr := h.ops("tr"); len(tr) != 1 || tr[0] != string(want) {
 		t.Fatalf("tr = %v, want %s", tr, want)
 	}
@@ -1348,7 +1350,8 @@ func TestLayoutSpringWithoutDurationMovesFrame(t *testing.T) {
 	}
 }
 
-func TestLayoutAnimationCreateFadesTopOfNewSubtrees(t *testing.T) {
+// TestInsertTransitionFadesItsView checks that an insert's transition fades in the view it inserts alone.
+func TestInsertTransitionFadesItsView(t *testing.T) {
 	item := func(kind driver.ItemKind, id, parent driver.NodeID) driver.MountItem {
 		return driver.MountItem{Kind: kind, ID: id, Parent: parent, View: driver.KindView}
 	}
@@ -1364,14 +1367,16 @@ func TestLayoutAnimationCreateFadesTopOfNewSubtrees(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, h := mounted()
 			h.batches = nil
-			m.mount(&driver.MountBatch{LayoutAnimation: &driver.LayoutAnimation{Create: &tc.create}, Items: []driver.MountItem{
+			card := item(driver.ItemInsert, 4, 1)
+			card.Payload = &tc.create
+			m.mount(&driver.MountBatch{Items: []driver.MountItem{
 				// A new card holding a new view, in a view that was there.
 				item(driver.ItemCreate, 4, 0),
 				item(driver.ItemCreate, 5, 0),
 				frame(4, 0, 0, 100, 40),
 				frame(5, 0, 0, 50, 20),
 				item(driver.ItemInsert, 5, 4),
-				item(driver.ItemInsert, 4, 1),
+				card,
 				// A view that was there moves to the end.
 				item(driver.ItemInsert, 2, 1),
 			}})
@@ -1394,42 +1399,45 @@ func TestFrameContinuesLayoutTransition(t *testing.T) {
 		it.Payload = driver.LayoutContinue{}
 		return it
 	}
-	apply := func(la *driver.LayoutAnimation, it driver.MountItem) string {
+	apply := func(it driver.MountItem) string {
 		t.Helper()
 		before := len(h.ops("tr"))
-		m.mount(&driver.MountBatch{LayoutAnimation: la, Items: []driver.MountItem{it}})
+		m.mount(&driver.MountBatch{Items: []driver.MountItem{it}})
 		if ops := h.ops("tr"); len(ops) > before {
 			return ops[len(ops)-1]
 		}
 		return ""
 	}
 	m.mount(&driver.MountBatch{Root: 1, Items: []driver.MountItem{{Kind: driver.ItemCreate, ID: 1, View: driver.KindView}, frame(1, 0, 0, 100, 50)}})
-	if op := apply(nil, goesOn(10)); op != "" {
+	if op := apply(goesOn(10)); op != "" {
 		t.Errorf("a view at rest gets the transition %s", op)
 	}
-	update := &driver.LayoutAnimation{Update: &driver.LayoutTransition{Curve: driver.LayoutLinear, Duration: 400 * time.Millisecond}}
-	apply(update, frame(1, 100, 0, 100, 50))
+	moving := frame(1, 100, 0, 100, 50)
+	moving.Payload = &driver.LayoutTransition{Curve: driver.LayoutLinear, Duration: 400 * time.Millisecond}
+	apply(moving)
 	now = now.Add(100 * time.Millisecond)
-	if op := apply(nil, goesOn(120)); !strings.Contains(op, "left 300ms linear 0ms") {
+	if op := apply(goesOn(120)); !strings.Contains(op, "left 300ms linear 0ms") {
 		t.Errorf("a continued frame's transition = %s, want the 300 ms left", op)
 	}
 	now = now.Add(100 * time.Millisecond)
-	if op := apply(nil, goesOn(140)); !strings.Contains(op, "left 200ms linear 0ms") {
+	if op := apply(goesOn(140)); !strings.Contains(op, "left 200ms linear 0ms") {
 		t.Errorf("a frame continued again has the transition %s, want the 200 ms left", op)
 	}
-	if op := apply(nil, frame(1, 150, 0, 100, 50)); op != `[1,""]` {
+	if op := apply(frame(1, 150, 0, 100, 50)); op != `[1,""]` {
 		t.Errorf("a plain frame's transition = %s, want none", op)
 	}
-	apply(update, frame(1, 200, 0, 100, 50))
+	moving.Frame.Origin.X = 200
+	apply(moving)
 	now = now.Add(time.Second)
-	if op := apply(nil, goesOn(220)); op != `[1,""]` {
+	if op := apply(goesOn(220)); op != `[1,""]` {
 		t.Errorf("a frame after the transition's end has the transition %s, want none", op)
 	}
 	spring := &driver.LayoutTransition{Curve: driver.LayoutSpring, Response: 250 * time.Millisecond, DampingRatio: 0.4}
-	apply(&driver.LayoutAnimation{Update: spring}, frame(1, 300, 0, 100, 50))
+	moving.Frame.Origin.X, moving.Payload = 300, spring
+	apply(moving)
 	now = now.Add(100 * time.Millisecond)
 	want, _ := json.Marshal([]any{1, layoutTransitionCSS(&driver.LayoutTransition{Curve: driver.LayoutEaseOut, Duration: spring.End() - 100*time.Millisecond})})
-	if op := apply(nil, goesOn(320)); op != string(want) {
+	if op := apply(goesOn(320)); op != string(want) {
 		t.Errorf("a continued spring's transition = %s, want the time left, %s", op, want)
 	}
 }

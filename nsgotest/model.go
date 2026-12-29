@@ -648,7 +648,6 @@ func (a *App) send(v *View, ev driver.Event) {
 // applyAside applies a batch of a surface steps do not act on, the app's own or a window other than the main one: what it asks of the platform, such as alerts, permissions and context menus, which are answered to it, and the application menu of the app's own surface, on macOS any surface's, but not its views, keyboard shortcuts, title or window commands, nor another window's menu bar elsewhere, which that window's own model keeps.
 func (a *App) applyAside(b *driver.MountBatch) {
 	aside := *b
-	aside.LayoutAnimation = nil
 	aside.Items = slices.DeleteFunc(slices.Clone(b.Items), func(it driver.MountItem) bool {
 		return surfaceItem(it) && !(it.Kind == driver.ItemMenu && a.ownsMenuBar())
 	})
@@ -807,14 +806,38 @@ var viewItemNames = map[driver.ItemKind]string{
 	driver.ItemGPU:                "ItemGPU",
 }
 
+// layoutAnimationOf returns the first transition b gives a frame or match, an insert and a delete, or nil when it moves nothing.
+func layoutAnimationOf(b *driver.MountBatch) *driver.LayoutAnimation {
+	var la driver.LayoutAnimation
+	for i := range b.Items {
+		it := &b.Items[i]
+		var phase **driver.LayoutTransition
+		switch it.Kind {
+		case driver.ItemFrame, driver.ItemMatch:
+			phase = &la.Update
+		case driver.ItemInsert:
+			phase = &la.Create
+		case driver.ItemDelete:
+			phase = &la.Delete
+		default:
+			continue
+		}
+		if *phase == nil {
+			*phase = it.Transition()
+		}
+	}
+	if la.Create == nil && la.Update == nil && la.Delete == nil {
+		return nil
+	}
+	return &la
+}
+
 func (a *App) apply(b *driver.MountBatch) {
 	a.rootID = b.Root
-	if b.LayoutAnimation != nil {
-		a.LayoutAnimation = b.LayoutAnimation
+	if la := layoutAnimationOf(b); la != nil {
+		a.LayoutAnimation = la
 	}
-	reduceMotion := a.env != nil && a.env.ReduceMotion
 	now := a.Clock.Now().Sub(a.start)
-	var created map[driver.NodeID]bool
 	var resized []*View
 	var gpuConfigured []*View
 	var modalInserted []*View
@@ -831,10 +854,6 @@ func (a *App) apply(b *driver.MountBatch) {
 		switch it.Kind {
 		case driver.ItemCreate:
 			a.views[it.ID] = &View{ID: it.ID, Kind: viewKind(it.View), Style: viewStyle(driver.DefaultViewStyle), anim: a.anim}
-			if created == nil {
-				created = map[driver.NodeID]bool{}
-			}
-			created[it.ID] = true
 		case driver.ItemDelete:
 			if v != nil {
 				v.releaseDrawing()
@@ -901,14 +920,7 @@ func (a *App) apply(b *driver.MountBatch) {
 				target = v.motion.Target()
 			}
 			v.Frame = it.Frame
-			tr := it.Transition()
-			if b.LayoutAnimation != nil && b.LayoutAnimation.Update != nil && !created[it.ID] {
-				tr = b.LayoutAnimation.Update
-			}
-			if reduceMotion {
-				tr = nil
-			}
-			switch {
+			switch tr := it.Transition(); {
 			case tr != nil && v.framed:
 				if it.Frame != target {
 					if v.motion != nil {
@@ -922,7 +934,7 @@ func (a *App) apply(b *driver.MountBatch) {
 						v.motion = nil
 					}
 				}
-			case v.motion != nil && it.Continues() && !reduceMotion:
+			case v.motion != nil && it.Continues():
 				v.motion.Redirect(it.Frame)
 				v.ShownFrame = v.motion.Shown()
 			default:
@@ -933,7 +945,7 @@ func (a *App) apply(b *driver.MountBatch) {
 			resized = append(resized, v)
 			screensChanged = true
 		case driver.ItemMatch:
-			if !reduceMotion && b.LayoutAnimation != nil && b.LayoutAnimation.Update != nil {
+			if tr := it.Transition(); tr != nil {
 				if old := a.views[it.Before]; old != nil && v.Parent != nil && old.Parent != nil {
 					shownAt := func(x *View) driver.Bounds {
 						f := x.ShownFrame
@@ -950,7 +962,7 @@ func (a *App) apply(b *driver.MountBatch) {
 						Origin: driver.Point{X: was.Origin.X - in.Origin.X, Y: was.Origin.Y - in.Origin.Y},
 						Size:   was.Size,
 					}
-					m := driver.StartLayoutMotion(from, v.Frame, *b.LayoutAnimation.Update, now)
+					m := driver.StartLayoutMotion(from, v.Frame, *tr, now)
 					v.motion = &m
 					v.ShownFrame = m.Shown()
 					if v.motion.Done() {

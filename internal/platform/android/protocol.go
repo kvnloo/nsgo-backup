@@ -113,6 +113,30 @@ func shaderPixels(images []driver.ImageSource, sent []*image.RGBA, budget int) (
 // prop and command too, and may implement core.AndroidPropMapper and
 // core.AndroidEventMapper to translate them.
 
+// batchAnimation returns the layout animation of a batch for a runtime without featItemMotion, which reads it for the whole batch: what the first view to appear and the first to leave do, and an Update only where such a runtime needs one, to move a match or to follow the keyboard, as its frames carry their own transitions but it moves every frame on an Update.
+func batchAnimation(items []driver.MountItem) *driver.LayoutAnimation {
+	var a driver.LayoutAnimation
+	for i := range items {
+		it := &items[i]
+		tr := it.Transition()
+		if tr == nil {
+			continue
+		}
+		switch {
+		case it.Kind == driver.ItemInsert && a.Create == nil:
+			a.Create = tr
+		case it.Kind == driver.ItemDelete && a.Delete == nil:
+			a.Delete = tr
+		case it.Kind == driver.ItemMatch, it.Kind == driver.ItemFrame && tr.Curve == driver.LayoutKeyboard && a.Update == nil:
+			a.Update = tr
+		}
+	}
+	if a.Create == nil && a.Update == nil && a.Delete == nil {
+		return nil
+	}
+	return &a
+}
+
 // writeLayoutAnimation writes a batch's layout animation: whether there
 // is one, then each phase as LayoutTransition.read reads it.
 func writeLayoutAnimation(w *writer, a *driver.LayoutAnimation) {
@@ -129,7 +153,7 @@ func writeLayoutAnimation(w *writer, a *driver.LayoutAnimation) {
 // frameContinues stands for a frame's transition when the frame goes on with the motion its view is in (driver.LayoutContinue).
 const frameContinues = 2
 
-// writeLayoutTransition writes a layout animation's phase or a frame's
+// writeLayoutTransition writes a layout animation's phase or an item's
 // transition: whether there is one, then what LayoutTransition.read reads.
 func writeLayoutTransition(w *writer, tr *driver.LayoutTransition) {
 	if tr == nil {
@@ -686,6 +710,8 @@ type writer struct {
 	popupAnchor bool
 	// layoutContinue is set for a runtime that negotiated featLayoutContinue (ItemFrame).
 	layoutContinue bool
+	// itemMotion is set for a runtime that negotiated featItemMotion (ItemInsert, ItemDelete and ItemMatch).
+	itemMotion bool
 	// selectionActions is set for a runtime that negotiated featSelectionActions (ViewProps).
 	selectionActions bool
 }

@@ -115,6 +115,7 @@ const (
 	payloadPageHead
 	payloadPageAddressOptional
 	payloadLayoutTransitionOptional
+	payloadFrameMotionOptional
 	payloadInputConfig
 	payloadScrollConfig
 	payloadImageConfig
@@ -188,11 +189,11 @@ type itemSpec struct {
 var itemSpecs = [256]itemSpec{
 	// Render domain: view tree, geometry, styles, media, shaders, GPU, scrolling, caches, animation.
 	ItemCreate:             {DomainRender, payloadNone},
-	ItemInsert:             {DomainRender, payloadNone},
+	ItemInsert:             {DomainRender, payloadLayoutTransitionOptional},
 	ItemRemove:             {DomainRender, payloadNone},
 	ItemTreeOrder:          {DomainRender, payloadNodeIDsOptional},
-	ItemDelete:             {DomainRender, payloadNone},
-	ItemFrame:              {DomainRender, payloadLayoutTransitionOptional},
+	ItemDelete:             {DomainRender, payloadLayoutTransitionOptional},
+	ItemFrame:              {DomainRender, payloadFrameMotionOptional},
 	ItemViewStyle:          {DomainRender, payloadNone},
 	ItemText:               {DomainRender, payloadNone},
 	ItemViewProps:          {DomainRender, payloadNone},
@@ -223,7 +224,7 @@ var itemSpecs = [256]itemSpec{
 	ItemNative:             {DomainRender, payloadNativeConfig},
 	ItemNativeCommand:      {DomainRender, payloadAny},
 	ItemAnimation:          {DomainRender, payloadAnimationOps},
-	ItemMatch:              {DomainRender, payloadNone},
+	ItemMatch:              {DomainRender, payloadLayoutTransitionOptional},
 
 	// Input domain: focus, text fields, IME, shortcuts, pointer & touch routing, accessibility focus.
 	ItemInput:              {DomainInput, payloadInputConfig},
@@ -474,6 +475,12 @@ func validatePayload(m *MountItem, pk payloadKind) error {
 			}
 		}
 	case payloadLayoutTransitionOptional:
+		if p != nil {
+			if _, ok := p.(*LayoutTransition); !ok {
+				return payloadMismatch(m.Kind, "nil or *driver.LayoutTransition", p)
+			}
+		}
+	case payloadFrameMotionOptional:
 		if p != nil {
 			switch p.(type) {
 			case *LayoutTransition, LayoutContinue:

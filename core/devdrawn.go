@@ -32,11 +32,8 @@ type devDrawn struct {
 
 	// Per-commit sync state so multi-round commits (e.g. audit redraws) apply
 	// each emitted MountItem once.
-	synced         int
-	insertedSynced int
-	batchCreated   map[NodeID]bool
-	batchInserted  []NodeID
-	batchMatched   map[NodeID]bool
+	synced       int
+	batchCreated map[NodeID]bool
 }
 
 type drawnView struct {
@@ -96,7 +93,6 @@ func (t *Tree) ensureDevDrawn() *devDrawn {
 		now:          now,
 		views:        map[NodeID]*drawnView{},
 		batchCreated: map[NodeID]bool{},
-		batchMatched: map[NodeID]bool{},
 	}
 	for _, n := range t.nodes {
 		if n == nil || n.deleted || !n.created {
@@ -125,10 +121,7 @@ func (t *Tree) ensureDevDrawn() *devDrawn {
 
 func (d *devDrawn) beginCommit() {
 	d.synced = 0
-	d.insertedSynced = 0
 	clear(d.batchCreated)
-	d.batchInserted = d.batchInserted[:0]
-	clear(d.batchMatched)
 }
 
 func (d *devDrawn) elapsed(now time.Time) time.Duration {
@@ -196,10 +189,6 @@ func (t *Tree) syncDevDrawn(now time.Time) {
 	d.step(t, now)
 
 	reduce := t.root.Env().reduce.GetUntracked()
-	la := t.layoutAnim
-	if reduce {
-		la = nil
-	}
 	moved := false
 
 	for i := d.synced; i < len(t.items); i++ {
@@ -210,11 +199,16 @@ func (t *Tree) syncDevDrawn(now time.Time) {
 			d.batchCreated[it.ID] = true
 
 		case driver.ItemInsert:
-			if v := d.views[it.ID]; v != nil {
-				v.parent = it.Parent
+			v := d.views[it.ID]
+			if v == nil {
+				continue
 			}
-			if d.batchCreated[it.ID] {
-				d.batchInserted = append(d.batchInserted, it.ID)
+			v.parent = it.Parent
+			if tr := it.Transition(); tr != nil && tr.Property == driver.LayoutScale {
+				v.fading = &drawnFade{start: now, tr: *tr}
+				if !t.isDevNode(it.ID) {
+					moved = true
+				}
 			}
 
 		case driver.ItemRemove:
@@ -230,15 +224,12 @@ func (t *Tree) syncDevDrawn(now time.Time) {
 			old := v.shownLaid()
 			v.laid = it.Frame
 			tr := it.Transition()
-			if la != nil && la.Update != nil && !d.batchCreated[it.ID] && v.kind != driver.KindModal {
-				tr = la.Update
-			}
-			if tr == nil && v.moving != nil && it.Continues() && !reduce {
+			if v.moving != nil && it.Continues() {
 				v.moving.Redirect(it.Frame)
 				if !t.isDevNode(it.ID) {
 					moved = true
 				}
-			} else if reduce || tr == nil || old == (Bounds{}) || old == it.Frame {
+			} else if tr == nil || old == (Bounds{}) || old == it.Frame {
 				v.moving = nil
 			} else {
 				m := driver.StartLayoutMotion(old, it.Frame, *tr, d.elapsed(now))
@@ -249,7 +240,7 @@ func (t *Tree) syncDevDrawn(now time.Time) {
 			}
 
 		case driver.ItemMatch:
-			if la != nil && la.Update != nil {
+			if tr := it.Transition(); tr != nil {
 				v, old := d.views[it.ID], d.views[it.Before]
 				if v != nil && old != nil && v.parent != 0 {
 					was := t.drawnViewSurfaceBounds(old)
@@ -258,9 +249,8 @@ func (t *Tree) syncDevDrawn(now time.Time) {
 						Origin: Point{X: was.Origin.X - in.X, Y: was.Origin.Y - in.Y},
 						Size:   was.Size,
 					}
-					d.batchMatched[it.ID] = true
 					v.fading = nil
-					m := driver.StartLayoutMotion(from, v.laid, *la.Update, d.elapsed(now))
+					m := driver.StartLayoutMotion(from, v.laid, *tr, d.elapsed(now))
 					v.moving = &m
 					if !t.isDevNode(it.ID) {
 						moved = true
@@ -328,21 +318,7 @@ func (t *Tree) syncDevDrawn(now time.Time) {
 		}
 	}
 
-	if la != nil && la.Create != nil && la.Create.Property == driver.LayoutScale {
-		for i := d.insertedSynced; i < len(d.batchInserted); i++ {
-			id := d.batchInserted[i]
-			v := d.views[id]
-			if v == nil || v.parent == 0 || d.batchCreated[v.parent] || d.batchMatched[id] || v.kind == driver.KindModal {
-				continue
-			}
-			v.fading = &drawnFade{start: now, tr: *la.Create, shown: 0}
-			if !t.isDevNode(id) {
-				moved = true
-			}
-		}
-	}
 	d.synced = len(t.items)
-	d.insertedSynced = len(d.batchInserted)
 
 	if moved {
 		t.framesMoved = true

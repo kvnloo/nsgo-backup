@@ -123,7 +123,7 @@ func TestImageDecodesAtTheFrameAMoveEndsAt(t *testing.T) {
 	}
 	v := &view{kind: driver.KindImage, image: &driver.ImageConfig{}, frame: frame(40)}
 	for _, end := range []driver.Points{400, 80} { // the second retargets the first midway
-		w.setFrame(v, &driver.MountItem{Frame: frame(end), Payload: &driver.LayoutTransition{Duration: time.Second}}, nil)
+		w.setFrame(v, &driver.MountItem{Frame: frame(end), Payload: &driver.LayoutTransition{Duration: time.Second}}, w.clockAt(time.Now()))
 		if v.moving == nil {
 			t.Fatal("the frame did not animate")
 		}

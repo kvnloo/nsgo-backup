@@ -222,6 +222,7 @@ var coreFileSubsystem = map[string]coreSubsystem{
 	"focusstart.go":             subReconciler,
 	"direction.go":              subReconciler,
 	"follow.go":                 subReconciler,
+	"layout_motion.go":          subReconciler,
 	"modalfocus.go":             subReconciler,
 	"handon.go":                 subReconciler,
 	"history.go":                subReconciler,

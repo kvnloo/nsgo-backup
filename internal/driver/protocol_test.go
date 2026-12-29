@@ -291,6 +291,8 @@ func validSampleFor(k ItemKind) MountItem {
 	case payloadPageAddressOptional:
 		return NewHistoryItem(1, true, &PageAddress{URL: "/"})
 	case payloadLayoutTransitionOptional:
+		return MountItem{Kind: k, ID: 1, Payload: &LayoutTransition{Curve: LayoutLinear}}
+	case payloadFrameMotionOptional:
 		return NewFrameItem(1, Bounds{}, &LayoutTransition{Curve: LayoutLinear})
 	case payloadInputConfig:
 		return NewInputItem(1, &InputConfig{})

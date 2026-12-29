@@ -2016,10 +2016,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 		}
 	}()
 	s.batch++
-	var lb *layoutBatch
-	if b.LayoutAnimation != nil && !s.motionReduced() {
-		lb = &layoutBatch{Animation: b.LayoutAnimation, Created: map[driver.NodeID]bool{}, Deleted: map[objc.ID]bool{}}
-	}
+	moves := false // whether an item animates layout
 	s.coverScreens(b.Items)
 	var transitions map[*view]uint32
 	wasSuppressed := s.animator.Running() && !s.animatorWantsFrames()
@@ -2036,15 +2033,13 @@ func (s *surface) apply(b *driver.MountBatch) {
 	live := viewtree.CanvasLiveChanges(b, s.viewOf)
 	for i := range b.Items {
 		it := &b.Items[i]
+		moves = moves || it.Transition() != nil
 		switch it.Kind {
 		case driver.ItemCreate:
 			for len(s.views) <= int(it.ID) {
 				s.views = append(s.views, nil)
 			}
 			s.views[it.ID] = s.create(it.View, it.ID)
-			if lb != nil {
-				lb.Created[it.ID] = true
-			}
 			continue
 		case driver.ItemPictureInPictureCommand:
 			if it.Count == driver.PictureInPictureRestored {
@@ -2378,7 +2373,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			// The children keep up: a split gives its columns back to v as it closes, to fade out with it.
 			v.kids = nil
 			delete(s.treeOrders, v)
-			s.delete(v, s.leaves(v.native) || s.vanish(v, lb))
+			s.delete(v, s.leaves(v.native) || s.vanish(v, it.Transition()))
 		case driver.ItemRemove:
 			if old := v.up; old != nil {
 				old.kids = slices.DeleteFunc(old.kids, func(c *view) bool { return c == v })
@@ -2434,7 +2429,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 			if v.split != nil {
 				// A split's column box shows in the split, wherever the core puts it.
 				v.split.placeBox(v)
-				s.appear(v, lb, it.Parent)
+				s.appear(v, it.Transition())
 				break
 			}
 			parent := s.views[it.Parent].children()
@@ -2468,7 +2463,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 				// The menu button stays over the content it opens the menu from.
 				p.native.Send(sel("bringSubviewToFront:"), p.menuButton)
 			}
-			s.appear(v, lb, it.Parent)
+			s.appear(v, it.Transition())
 		case driver.ItemOverflow:
 			v.overflow, v.transformedKids = it.Frame, it.Transformed
 			v.syncHitTestClass()
@@ -2476,13 +2471,13 @@ func (s *surface) apply(b *driver.MountBatch) {
 				v.placeGlass()
 			}
 		case driver.ItemMatch:
-			s.match(v, s.views[it.Before], lb)
+			s.match(v, s.views[it.Before], it.Transition())
 		case driver.ItemFrame:
 			if it.Frame.Size == (driver.Size{}) && s.covered(v) {
 				break
 			}
 			empty := v.empty()
-			s.setFrame(v, it, lb)
+			s.setFrame(v, it)
 			if v.bar != nil {
 				s.layoutBar(v)
 			}
@@ -2830,7 +2825,7 @@ func (s *surface) apply(b *driver.MountBatch) {
 		s.animator.MarkBoundDirty()
 	}
 	apple.WithoutAnimation(func() {
-		if lb != nil {
+		if moves {
 			s.stepMotions(s.clock(), false)
 		}
 		s.pullBackResizedScrolls()

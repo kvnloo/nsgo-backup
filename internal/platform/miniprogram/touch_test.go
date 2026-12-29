@@ -574,7 +574,7 @@ func TestPointerKeyframeFillDelayReinsertAndAppear(t *testing.T) {
 		})
 	}
 
-	// LayoutAnimation.Create (LayoutScale) and ModalSlide also run via op "ka" in the render layer.
+	// An insert's transition (LayoutScale) and ModalSlide also run via op "ka" in the render layer.
 	h := &fakeHost{}
 	m := newMounter(h)
 	clock := 10 * time.Millisecond
@@ -582,13 +582,10 @@ func TestPointerKeyframeFillDelayReinsertAndAppear(t *testing.T) {
 	m.mount(&driver.MountBatch{Root: 1, Items: []driver.MountItem{{Kind: driver.ItemCreate, ID: 1, View: driver.KindView}, frame(1, 0, 0, 300, 300)}})
 	m.mount(&driver.MountBatch{
 		Root: 1,
-		LayoutAnimation: &driver.LayoutAnimation{
-			Create: &driver.LayoutTransition{Property: driver.LayoutScale, Duration: 200 * time.Millisecond},
-		},
 		Items: []driver.MountItem{
 			{Kind: driver.ItemCreate, ID: 2, View: driver.KindView},
 			frame(2, 50, 50, 100, 100),
-			{Kind: driver.ItemInsert, ID: 2, Parent: 1},
+			{Kind: driver.ItemInsert, ID: 2, Parent: 1, Payload: &driver.LayoutTransition{Property: driver.LayoutScale, Duration: 200 * time.Millisecond}},
 		},
 	})
 	// At start (scale 0), the collapsed view cannot be hit.

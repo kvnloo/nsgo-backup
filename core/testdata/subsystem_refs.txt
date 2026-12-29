@@ -2014,7 +2014,6 @@ Tree.syncDevDrawn Tree
 Tree.syncDevDrawn Tree.devDrawn
 Tree.syncDevDrawn Tree.framesMoved
 Tree.syncDevDrawn Tree.items
-Tree.syncDevDrawn Tree.layoutAnim
 Tree.syncDevDrawn Tree.root
 Tree.syncDevDrawn Tree.tickAudit
 Tree.syncFrames Tree

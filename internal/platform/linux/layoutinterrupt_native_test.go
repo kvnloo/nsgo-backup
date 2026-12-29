@@ -22,16 +22,15 @@ func TestDeleteWhileAppearing(t *testing.T) {
 	w.onLoop(t, func() {
 		id := driver.NodeID(len(w.views))
 		tr := &driver.LayoutTransition{Duration: 10 * time.Second, Property: driver.LayoutOpacity}
-		la := &driver.LayoutAnimation{Create: tr, Delete: tr}
-		w.apply(&driver.MountBatch{Root: w.root, LayoutAnimation: la, Items: []driver.MountItem{
+		w.apply(&driver.MountBatch{Root: w.root, Items: []driver.MountItem{
 			{Kind: driver.ItemCreate, ID: id, View: driver.KindView},
 			{Kind: driver.ItemFrame, ID: id, Frame: driver.Bounds{Size: driver.Size{Width: 50, Height: 50}}},
-			{Kind: driver.ItemInsert, ID: id, Parent: w.root},
+			{Kind: driver.ItemInsert, ID: id, Parent: w.root, Payload: tr},
 		}})
 		v := w.view(id)
 		w.stepLayout(time.Now().Add(2*time.Second), false)
 		before := v.layoutOpacity()
-		w.apply(&driver.MountBatch{Root: w.root, LayoutAnimation: la, Items: []driver.MountItem{{Kind: driver.ItemDelete, ID: id}}})
+		w.apply(&driver.MountBatch{Root: w.root, Items: []driver.MountItem{{Kind: driver.ItemDelete, ID: id, Payload: tr}}})
 		w.stepLayout(time.Now(), false)
 		if after := v.layoutOpacity(); before < 0.1 || after > before || after < before-0.05 {
 			t.Errorf("a view deleted at opacity %v leaves from %v", before, after)
@@ -93,7 +92,7 @@ func TestFrameContinuesLayoutAnimation(t *testing.T) {
 			{Kind: driver.ItemCreate, ID: id, View: driver.KindView}, frame(0, nil), {Kind: driver.ItemInsert, ID: id, Parent: w.root},
 		}})
 		v := w.view(id)
-		w.apply(&driver.MountBatch{Root: w.root, LayoutAnimation: &driver.LayoutAnimation{Update: &driver.LayoutTransition{Duration: 10 * time.Second}}, Items: []driver.MountItem{frame(100, nil)}})
+		w.apply(&driver.MountBatch{Root: w.root, Items: []driver.MountItem{frame(100, &driver.LayoutTransition{Duration: 10 * time.Second})}})
 		w.apply(&driver.MountBatch{Root: w.root, Items: []driver.MountItem{frame(200, driver.LayoutContinue{})}})
 		if v.layout == nil || v.layout.move == nil || v.layout.move.Target().Origin.X != 200 || v.shownFrame().Origin.X > 50 {
 			t.Errorf("the view shows at %v rather than going on to 200", v.shownFrame())
