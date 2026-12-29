@@ -47,6 +47,8 @@ type IconButton struct {
 	// OnFocusIn and OnFocusOut are base.Button's.
 	OnFocusIn, OnFocusOut func()
 	TestID                string
+	// TestIDFunc replaces TestID and follows the signals it reads.
+	TestIDFunc func() string
 	// Style merges over the look's, its states' styles included. Its color
 	// is the icon's too, unless Tint gives that.
 	Style core.Style
@@ -109,7 +111,7 @@ func (b IconButton) Render(cx *core.Scope) core.Node {
 		icon.StyleFunc = func() core.Style { return core.Style{Color: tint()} }
 	}
 	return base.Button{OnPress: press, Label: b.Label, LabelFunc: b.LabelFunc, KeyShortcuts: keyShortcuts(b.Shortcut),
-		Selected: b.Selected, Disabled: b.Disabled, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, TestID: b.TestID, Tooltip: b.tooltip(cx), Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
+		Selected: b.Selected, Disabled: b.Disabled, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, TestID: b.TestID, TestIDFunc: b.TestIDFunc, Tooltip: b.tooltip(cx), Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOff},
 		Style: style, StyleFunc: b.styled(styleFunc), Children: []core.Node{icon}}
 }
 
@@ -159,7 +161,7 @@ func (b IconButton) circle(cx *core.Scope) core.Node {
 	if tint := b.Tint; tint != nil {
 		icon.StyleFunc = func() core.Style { return core.Style{Color: tint()} }
 	}
-	return Press{OnPress: b.OnPress, Scale: 0.96, Label: b.Label, LabelFunc: b.LabelFunc, KeyShortcuts: keyShortcuts(b.Shortcut), Selected: b.Selected, Disabled: b.Disabled, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, TestID: b.TestID,
+	return Press{OnPress: b.OnPress, Scale: 0.96, Label: b.Label, LabelFunc: b.LabelFunc, KeyShortcuts: keyShortcuts(b.Shortcut), Selected: b.Selected, Disabled: b.Disabled, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, TestID: b.TestID, TestIDFunc: b.TestIDFunc,
 		HitSlop: max(0, (44-size)/2), Style: core.Style{Group: "button"}, Tooltip: b.tooltip(cx),
 		Children: []core.Node{core.View{Style: faceStyle, StyleFunc: b.styled(faceStyleFunc), Children: []core.Node{icon}}}}
 }

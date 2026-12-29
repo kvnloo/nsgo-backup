@@ -29,6 +29,8 @@ type Press struct {
 	Selected func() bool
 	HitSlop  core.Points
 	TestID   string
+	// TestIDFunc replaces TestID and follows the signals it reads.
+	TestIDFunc func() string
 	// OnFocusIn and OnFocusOut are its view's, as a core.View's.
 	OnFocusIn, OnFocusOut func()
 	Children              []core.Node
@@ -54,6 +56,6 @@ func (p Press) Render(cx *core.Scope) core.Node {
 	return base.Button{OnPress: onPress, OnLongPress: onLongPress, Disabled: p.Disabled, Selected: p.Selected,
 		OnPressDown: func(core.PressEvent) { Spring(cx, s, scale, pressSpring) },
 		OnPressUp:   func(core.PressEvent) { Spring(cx, s, 1, pressSpring) },
-		Role:        p.Role, Label: p.Label, LabelFunc: p.LabelFunc, KeyShortcuts: p.KeyShortcuts, KeyShortcutsFunc: p.KeyShortcutsFunc, HitSlop: core.All(p.HitSlop), TestID: p.TestID, OnFocusIn: p.OnFocusIn, OnFocusOut: p.OnFocusOut, Tooltip: p.Tooltip,
+		Role:        p.Role, Label: p.Label, LabelFunc: p.LabelFunc, KeyShortcuts: p.KeyShortcuts, KeyShortcutsFunc: p.KeyShortcutsFunc, HitSlop: core.All(p.HitSlop), TestID: p.TestID, TestIDFunc: p.TestIDFunc, OnFocusIn: p.OnFocusIn, OnFocusOut: p.OnFocusOut, Tooltip: p.Tooltip,
 		Style: style, StyleFunc: p.StyleFunc, Children: p.Children}
 }

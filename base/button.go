@@ -52,6 +52,8 @@ type Button struct {
 	// desktops, as core.View's.
 	Tooltip core.Node
 	TestID  string
+	// TestIDFunc replaces TestID and follows the signals it reads.
+	TestIDFunc func() string
 	// HitSlop is how far outside the button presses count.
 	HitSlop core.Edges
 	// NoFocus keeps it out of the Tab stops, for a button of a row the
@@ -119,7 +121,7 @@ func (b Button) Render(cx *core.Scope) core.Node {
 		HitSlop:                     b.HitSlop,
 		NoFocus:                     b.NoFocus,
 		AccessibilityElementsHidden: b.AccessibilityElementsHidden,
-		TestID:                      b.TestID, OnLayout: b.OnLayout, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut,
+		TestID:                      b.TestID, TestIDFunc: b.TestIDFunc, OnLayout: b.OnLayout, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut,
 		IOS: core.IOSViewProps{Menu: b.iosMenu},
 	}, nil)
 	if b.AutoFocus && !b.NoFocus && ref != nil {

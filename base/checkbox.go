@@ -44,6 +44,8 @@ type Checkbox struct {
 	KeyShortcuts     string
 	KeyShortcutsFunc func() string
 	TestID           string
+	// TestIDFunc replaces TestID and follows the signals it reads.
+	TestIDFunc func() string
 	// HitSlop is how far outside the checkbox presses count.
 	HitSlop core.Edges
 	// OnLayout, OnFocusIn, OnFocusOut and Tooltip are its view's, as a core.View's.
@@ -69,7 +71,7 @@ func (c Checkbox) Render(*core.Scope) core.Node {
 		mark = []core.Node{c.Indicator}
 	}
 	return core.View{Class: c.Class, Style: c.Style, StyleFunc: c.StyleFunc, Ref: c.Ref, LabelledBy: c.LabelledBy, Role: role, Label: c.Label, LabelFunc: c.LabelFunc, Hint: c.Hint, HintFunc: c.HintFunc, KeyShortcuts: c.KeyShortcuts, KeyShortcutsFunc: c.KeyShortcutsFunc,
-		TestID: c.TestID, OnLayout: c.OnLayout, OnFocusIn: c.OnFocusIn, OnFocusOut: c.OnFocusOut, Tooltip: c.Tooltip, HitSlop: c.HitSlop, Disabled: c.Disabled, Invalid: c.Invalid, Indeterminate: c.Indeterminate,
+		TestID: c.TestID, TestIDFunc: c.TestIDFunc, OnLayout: c.OnLayout, OnFocusIn: c.OnFocusIn, OnFocusOut: c.OnFocusOut, Tooltip: c.Tooltip, HitSlop: c.HitSlop, Disabled: c.Disabled, Invalid: c.Invalid, Indeterminate: c.Indeterminate,
 		Checked: func() bool { return is(c.Checked) && !is(c.Indeterminate) },
 		OnPress: func(e core.PressEvent) {
 			next := is(c.Indeterminate) || !is(c.Checked)

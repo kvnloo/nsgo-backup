@@ -65,8 +65,10 @@ type ListRow struct {
 	Label     string
 	LabelFunc func() string
 	TestID    string
-	Style     core.Style
-	StyleFunc func() core.Style
+	// TestIDFunc replaces TestID and follows the signals it reads.
+	TestIDFunc func() string
+	Style      core.Style
+	StyleFunc  func() core.Style
 	// inheritsColor leaves the title's color to the row around it, a Sidebar's.
 	inheritsColor bool
 }
@@ -256,10 +258,11 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 			}
 		}
 		return core.View{
-			TestID:    r.TestID,
-			Style:     mergeStyle(listRowStaticBaseStyle, r.Style),
-			StyleFunc: styleFunc,
-			Children:  lines,
+			TestID:     r.TestID,
+			TestIDFunc: r.TestIDFunc,
+			Style:      mergeStyle(listRowStaticBaseStyle, r.Style),
+			StyleFunc:  styleFunc,
+			Children:   lines,
 		}
 	}
 
@@ -281,11 +284,12 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 	rootStyleFunc := r.StyleFunc
 	if r.OnPress == nil {
 		return core.View{
-			TestID:    r.TestID,
-			Selected:  r.Selected,
-			Style:     rootStyle,
-			StyleFunc: rootStyleFunc,
-			Children:  content,
+			TestID:     r.TestID,
+			TestIDFunc: r.TestIDFunc,
+			Selected:   r.Selected,
+			Style:      rootStyle,
+			StyleFunc:  rootStyleFunc,
+			Children:   content,
 		}
 	}
 	if rootStyle.Disabled == nil {
@@ -313,14 +317,15 @@ func (r ListRow) Render(_ *core.Scope) core.Node {
 	onPress := r.OnPress
 	label, labelFunc := textBinding(r.Label, r.LabelFunc, r.Title, r.TitleFunc)
 	return base.Button{
-		Label:     label,
-		LabelFunc: labelFunc,
-		Selected:  r.Selected,
-		Disabled:  r.Disabled,
-		TestID:    r.TestID,
-		OnPress:   func(core.PressEvent) { onPress() },
-		Style:     rootStyle,
-		StyleFunc: rootStyleFunc,
-		Children:  content,
+		Label:      label,
+		LabelFunc:  labelFunc,
+		Selected:   r.Selected,
+		Disabled:   r.Disabled,
+		TestID:     r.TestID,
+		TestIDFunc: r.TestIDFunc,
+		OnPress:    func(core.PressEvent) { onPress() },
+		Style:      rootStyle,
+		StyleFunc:  rootStyleFunc,
+		Children:   content,
 	}
 }

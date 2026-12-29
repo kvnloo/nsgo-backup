@@ -68,7 +68,9 @@ type Button struct {
 	Side, IconSize core.Points
 	Tint           func() core.Color
 	TestID         string
-	OnPress        func()
+	// TestIDFunc replaces TestID and follows the signals it reads.
+	TestIDFunc func() string
+	OnPress    func()
 	// OnFocusIn and OnFocusOut are base.Button's.
 	OnFocusIn, OnFocusOut func()
 }
@@ -156,7 +158,7 @@ func (b Button) Render(cx *core.Scope) core.Node {
 		}
 	}
 	return base.Button{Ref: b.Ref, LabelledBy: b.LabelledBy, OnPress: press, Disabled: b.Disabled, Busy: b.Busy, AutoFocus: b.AutoFocus,
-		Label: label, LabelFunc: labelFunc, KeyShortcuts: keyShortcuts(b.Shortcut), TestID: b.TestID, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, Style: style, StyleFunc: focus, Children: []core.Node{face}}
+		Label: label, LabelFunc: labelFunc, KeyShortcuts: keyShortcuts(b.Shortcut), TestID: b.TestID, TestIDFunc: b.TestIDFunc, OnFocusIn: b.OnFocusIn, OnFocusOut: b.OnFocusOut, Style: style, StyleFunc: focus, Children: []core.Node{face}}
 }
 
 // labelBinding is the button's accessible name while it rests.
@@ -233,13 +235,19 @@ func (b Button) parts(cx *core.Scope) (core.Style, func() core.Style, core.Node)
 	if hasShortcut {
 		// The shortcut is the label's color, fainter, so it reads on every variant's fill.
 		shortcut := b.Shortcut
-		shortcutID := shortcutTestID(b.TestID)
+		var shortcutID string
+		var shortcutIDFunc func() string
+		if testIDFunc := b.TestIDFunc; testIDFunc != nil {
+			shortcutIDFunc = func() string { return shortcutTestID(testIDFunc()) }
+		} else {
+			shortcutID = shortcutTestID(b.TestID)
+		}
 		shortcutFontSize := sizeText.FontSize
 		shortcutColor := Alpha(labelColor, 0.6)
 		children = append(children, core.Show{
 			When: func() bool { return showShortcuts(cx) },
 			Then: func(cx *core.Scope) core.Node {
-				return core.Text{ContentFunc: func() string { return cx.KeyLabel(shortcut) }, MaxLines: 1, TestID: shortcutID,
+				return core.Text{ContentFunc: func() string { return cx.KeyLabel(shortcut) }, MaxLines: 1, TestID: shortcutID, TestIDFunc: shortcutIDFunc,
 					Style: core.Style{FontSize: shortcutFontSize, FontWeight: Regular, FlexShrink: core.NoShrink, Color: shortcutColor}}
 			},
 		})
