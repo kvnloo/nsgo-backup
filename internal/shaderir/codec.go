@@ -7,6 +7,7 @@ import (
 	"go/constant"
 	"go/token"
 	"math"
+	"sync"
 )
 
 const (
@@ -130,6 +131,7 @@ func UnmarshalShader(data []byte) (*CompiledShader, error) {
 	if kind != KindFragmentKage && kind != KindFragmentWGSL && kind != KindPipeline {
 		return nil, fmt.Errorf("shaderir: unknown shader kind %d", kind)
 	}
+	shaderConstOnce.Do(initShaderConsts)
 	prog, err := d.program()
 	if err != nil {
 		return nil, err
@@ -896,18 +898,25 @@ func (d *irDecoder) bindings() ([]Binding, error) {
 }
 
 var (
-	smallIntConsts = func() [65]constant.Value {
-		var a [65]constant.Value
-		for i := range a {
-			a[i] = constant.MakeInt64(int64(i))
-		}
-		return a
-	}()
+	shaderConstOnce sync.Once
+	smallIntConsts  [65]constant.Value
+	constFloatZero  constant.Value
+	constFloatOne   constant.Value
+	constFloatHalf  constant.Value
+	constFloatNeg1  constant.Value
+)
+
+// initShaderConsts builds the decoder's shared constants on first decode.
+// Package initialization would link go/constant into every app.
+func initShaderConsts() {
+	for i := range smallIntConsts {
+		smallIntConsts[i] = constant.MakeInt64(int64(i))
+	}
 	constFloatZero = constant.MakeFloat64(0)
-	constFloatOne  = constant.MakeFloat64(1)
+	constFloatOne = constant.MakeFloat64(1)
 	constFloatHalf = constant.MakeFloat64(0.5)
 	constFloatNeg1 = constant.MakeFloat64(-1)
-)
+}
 
 func internSwizzle(b []byte) string {
 	switch string(b) {

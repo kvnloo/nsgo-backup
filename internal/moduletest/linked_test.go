@@ -387,6 +387,24 @@ func TestMinimalAppLinks(t *testing.T) {
 	}
 }
 
+func TestMinimalAppLinksNoShaderConstants(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("needs the go command")
+	}
+	t.Parallel()
+	for _, target := range linkTargets {
+		t.Run(target[0]+"_"+target[1], func(t *testing.T) {
+			t.Parallel()
+			_, syms := linkedPackagesAndSymbolsOf(t, moduleRoot+"/testdata/minimal", target[0], target[1], "")
+			for _, sym := range []string{"go/constant.MakeFloat64", "math/big.(*Int).Add"} {
+				if syms[sym] {
+					t.Errorf("an app showing one text links %s", sym)
+				}
+			}
+		})
+	}
+}
+
 func TestNetworkWatchersLinkOnUse(t *testing.T) {
 	t.Parallel()
 	for _, target := range []struct{ os, arch, backend, loader string }{
