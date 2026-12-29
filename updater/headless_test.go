@@ -359,6 +359,66 @@ func TestUpdateChosenDuringAnAutomaticDownloadThatFails(t *testing.T) {
 	}
 }
 
+func TestAutomaticDownloadInstallOnQuitFollowsAutomaticDownloads(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		onAgain   bool
+		installed bool
+	}{
+		{"off before quit", false, false},
+		{"on again before quit", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := fakeDownload(t)
+			h := startHeadless(t, core.OSLinux, signedNewer)
+			h.Press("text:auto on")
+			h.Press("text:quietly")
+			h.WaitUntil(5*time.Second, func() bool { return h.status.Phase == updater.PhaseReady })
+			h.Press("text:auto off")
+			if h.status.AutomaticDownloads {
+				t.Fatal("SetAutomaticDownloads did not turn automatic downloads off")
+			}
+			if c.onAgain {
+				h.Press("text:auto on")
+				if !h.status.AutomaticDownloads {
+					t.Fatal("SetAutomaticDownloads did not turn automatic downloads on again")
+				}
+			}
+			h.RequestQuit(false)
+			h.WaitUntil(5*time.Second, func() bool { return h.Quits == 1 })
+			if got := len(h.Installs) == 1; got != c.installed {
+				t.Fatalf("installed %v, want %v; installs %+v", got, c.installed, h.Installs)
+			}
+			if !c.installed {
+				if h.status.Phase != updater.PhaseReady || len(in.downloaded) != 1 {
+					t.Fatalf("staged update after quit: status %+v, downloaded %v", h.status, in.downloaded)
+				}
+				return
+			}
+			if h.Restarts != 0 || h.Installs[0].Path != in.downloaded[0] || h.status.Phase != updater.PhaseIdle {
+				t.Errorf("restarts %d, installs %+v, status %+v", h.Restarts, h.Installs, h.status)
+			}
+		})
+	}
+}
+
+func TestInstallOnQuitStaysWhenAutomaticDownloadsTurnOff(t *testing.T) {
+	in := fakeDownload(t)
+	h := startHeadless(t, core.OSLinux, signedNewer)
+	h.Press("text:find")
+	h.Press("text:download")
+	h.WaitUntil(5*time.Second, func() bool { return len(h.errs) == 1 })
+	h.Press("text:on quit")
+	h.Press("text:auto on")
+	h.Press("text:quietly")
+	h.Press("text:auto off")
+	h.RequestQuit(false)
+	h.WaitUntil(5*time.Second, func() bool { return h.Quits == 1 })
+	if len(h.Installs) != 1 || h.Installs[0].Path != in.downloaded[0] || h.Restarts != 0 {
+		t.Fatalf("installs %+v, restarts %d", h.Installs, h.Restarts)
+	}
+}
+
 func TestAutomaticDownloadsCheckAgainWhenThePackageIsGone(t *testing.T) {
 	in := fakeDownload(t)
 	in.err = updater.ErrGone

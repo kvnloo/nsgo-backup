@@ -269,7 +269,7 @@ func StagedUpdate(cx *Scope) (UpdateCheck, string, bool) {
 // DiscardStagedUpdate forgets the staged update, if any, and any install on quit, as when a check finds the app up to date (package updater); it leaves its file to the caller.
 func DiscardStagedUpdate(cx *Scope) {
 	rt := cx.rt
-	rt.updateOnQuit = nil
+	rt.updateOnQuit, rt.updateOnQuitWhen = nil, nil
 	if rt.updateStaged == nil {
 		return
 	}
@@ -300,7 +300,7 @@ func DownloadUpdateInBackground(cx *Scope, update UpdateCheck, dir string, done 
 		return
 	}
 	rt.updateActive.Store(true)
-	rt.updateStaged, rt.updateOnQuit, rt.updateChosen = nil, nil, nil
+	rt.updateStaged, rt.updateOnQuit, rt.updateOnQuitWhen, rt.updateChosen = nil, nil, nil, nil
 	initialTotal := max(update.Size, 0)
 	app.setUpdaterProgress(UpdateDownloading, 0, initialTotal)
 	app.SetTaskProgress(TaskProgress{State: TaskProgressIndeterminate})
@@ -417,7 +417,7 @@ func InstallStagedUpdate(cx *Scope, done func(app *Scope, update UpdateCheck, pa
 		done(app, UpdateCheck{}, "", errors.New("core: no update is ready to install"))
 		return
 	case s.path == "":
-		rt.updateStaged, rt.updateOnQuit = nil, nil
+		rt.updateStaged, rt.updateOnQuit, rt.updateOnQuitWhen = nil, nil, nil
 		app.setUpdaterProgress(UpdateIdle, 0, 0)
 		done(app, s.update, "", nil)
 		return
@@ -433,7 +433,7 @@ func InstallStagedUpdate(cx *Scope, done func(app *Scope, update UpdateCheck, pa
 			app.setUpdaterProgress(UpdateReady, state.Loaded, state.Total)
 		} else {
 			if rt.updateStaged == s {
-				rt.updateStaged, rt.updateOnQuit = nil, nil
+				rt.updateStaged, rt.updateOnQuit, rt.updateOnQuitWhen = nil, nil, nil
 			}
 			app.setUpdaterProgress(UpdateIdle, 0, 0)
 		}
@@ -444,16 +444,27 @@ func InstallStagedUpdate(cx *Scope, done func(app *Scope, update UpdateCheck, pa
 // InstallStagedUpdateOnQuit is the core's part of updater.InstallOnQuit: once every OnQuitRequest handler approved a quit the user or the system asks for, or RequestQuit or RequestRestart, but before the app quits, it installs the staged update (InstallStagedUpdate) and done hears the result; the app quits either way. A forced quit, as at logout, and Quit, which asks no handler, leave it staged. A new download or DiscardStagedUpdate cancels it, as does nil done.
 func InstallStagedUpdateOnQuit(cx *Scope, done func(app *Scope, update UpdateCheck, path string, err error)) {
 	cx.rt.updateOnQuit = done
+	cx.rt.updateOnQuitWhen = nil
+}
+
+// InstallStagedUpdateOnQuitWhen is InstallStagedUpdateOnQuit, but before an approved quit installs the staged update it asks when on the app's graph whether the request still applies; when false, the app quits without installing and leaves the update staged. An earlier InstallStagedUpdateOnQuit stays.
+func InstallStagedUpdateOnQuitWhen(cx *Scope, when func(app *Scope) bool, done func(app *Scope, update UpdateCheck, path string, err error)) {
+	if cx.rt.updateOnQuit != nil && cx.rt.updateOnQuitWhen == nil {
+		return
+	}
+	cx.rt.updateOnQuit = done
+	cx.rt.updateOnQuitWhen = when
 }
 
 // installOnQuit installs the staged update for an approved quit, then replies; without one it replies at once.
 func (rt *runtime) installOnQuit(reply func(bool)) {
 	done := rt.updateOnQuit
-	if done == nil || rt.updateStaged == nil || rt.root == nil {
+	when := rt.updateOnQuitWhen
+	if done == nil || rt.updateStaged == nil || rt.root == nil || when != nil && !when(rt.root) {
 		reply(true)
 		return
 	}
-	rt.updateOnQuit = nil
+	rt.updateOnQuit, rt.updateOnQuitWhen = nil, nil
 	InstallStagedUpdate(rt.root, func(app *Scope, update UpdateCheck, path string, err error) {
 		done(app, update, path, err)
 		reply(true)

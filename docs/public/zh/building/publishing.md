@@ -212,7 +212,7 @@ updater.Configure(updater.Config{Policy: func(o updater.Origin) updater.Action {
 - `updater.Check(cx)` 立即检查，与菜单项相同；`updater.CheckInBackground(cx)` 只在有新版本时提示；`updater.CheckDaily(cx)` 每天最多一次。
 - `updater.Status(cx)` 跟踪状态，包括 Linux、Windows、macOS 和 Android 上的下载进度。
 - `updater.SetAutomaticChecks`、`updater.SetAutomaticDownloads` 和 `updater.SetChannel` 保存用户的选择。
-- 开启自动下载（`updates.automatic_downloads`）后，后台检查会不经询问下载新版本：Linux、Windows 和 macOS 在应用退出时安装，Android 在下载完成后提示安装。
+- 开启自动下载（`updates.automatic_downloads`）后，后台检查会不经询问下载新版本：Linux、Windows 和 macOS 在应用退出时安装，Android 在下载完成后提示安装。退出前关闭自动下载会保留已下载的更新但不自动安装。
 - `updater.CapabilityOf(cx)` 说明这份副本如何更新，在 Linux、Windows 和 macOS 上还说明它从何而来（`Origin`），不需要网络请求。
 
 开发构建永远不会更新。

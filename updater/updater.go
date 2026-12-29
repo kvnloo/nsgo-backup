@@ -212,12 +212,17 @@ func install(cx *core.Scope, done func(app *core.Scope, err error)) {
 	})
 }
 
-// InstallOnQuit has the update Download readied install as the app next quits, on Linux, Windows and macOS: once the app's OnQuitRequest handlers agreed to a quit the user or the system asked for, or to RequestQuit or RequestRestart, the app installs it before it quits, and the next launch runs the new version: Windows' setup installs it as the app exits, and starts it again only for a restart, and macOS stages the bundle and swaps it in once the app exits; a failure is logged and the app quits anyway. A forced quit, as at logout, and Quit, which asks no handler, leave it for the next time. Android, whose installer the user confirms with the app in front, installs only through Install. Downloading another update or finding the app up to date cancels it.
+// InstallOnQuit has the update Download readied install as the app next quits, on Linux, Windows and macOS: once the app's OnQuitRequest handlers agreed to a quit the user or the system asked for, or to RequestQuit or RequestRestart, the app installs it before it quits, and the next launch runs the new version: Windows' setup installs it as the app exits, and starts it again only for a restart, and macOS stages the bundle and swaps it in once the app exits; a failure is logged and the app quits anyway. A forced quit, as at logout, and Quit, which asks no handler, leave it for the next time. Android, whose installer the user confirms with the app in front, installs only through Install. Downloading another update or finding the app up to date cancels it. A background check with AutomaticDownloads installs on quit only while AutomaticDownloads stays on; turning it off leaves the package staged.
 func InstallOnQuit(cx *core.Scope) {
+	installOnQuit(cx, false)
+}
+
+// installOnQuit registers the install on quit. automatic follows AutomaticDownloads at quit time, so turning automatic downloads off cancels a background download's install on quit while an app's own InstallOnQuit stays.
+func installOnQuit(cx *core.Scope, automatic bool) {
 	if sys := cx.Env().OS(); sys != core.OSLinux && sys != core.OSWindows && sys != core.OSMacOS || !installs(cx) {
 		return
 	}
-	core.InstallStagedUpdateOnQuit(cx, func(app *core.Scope, _ core.UpdateCheck, path string, err error) {
+	done := func(app *core.Scope, _ core.UpdateCheck, path string, err error) {
 		if err != nil {
 			logging.Errorf("updater: %v", err)
 			return
@@ -226,7 +231,14 @@ func InstallOnQuit(cx *core.Scope) {
 		if app.Env().OS() == core.OSLinux {
 			installed(path)
 		}
-	})
+	}
+	if automatic {
+		core.InstallStagedUpdateOnQuitWhen(cx, func(app *core.Scope) bool {
+			return core.Untracked(app, func() bool { return Status(app).AutomaticDownloads })
+		}, done)
+		return
+	}
+	core.InstallStagedUpdateOnQuit(cx, done)
 }
 
 // installed removes a package its installer put into place, or macOS staged the bundle it holds beside the app's, and the temporary directory holding it.
@@ -299,7 +311,7 @@ func present(cx *core.Scope, background bool, u Update) {
 			case err != nil:
 				offer(cx, u)
 			case cx.Env().OS() == core.OSLinux || cx.Env().OS() == core.OSWindows || cx.Env().OS() == core.OSMacOS:
-				InstallOnQuit(cx)
+				installOnQuit(cx, true)
 			default:
 				offer(cx, u)
 			}

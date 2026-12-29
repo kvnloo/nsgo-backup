@@ -462,9 +462,10 @@ type runtime struct {
 	taskProgressSent bool
 	// updateActive says an in-app update downloads or installs (UpdateActive).
 	updateActive atomic.Bool
-	// updateStaged is the update a download staged, which waits to be installed, and updateOnQuit hears it installed as the app quits (InstallStagedUpdateOnQuit).
-	updateStaged *stagedUpdate
-	updateOnQuit func(app *Scope, update UpdateCheck, path string, err error)
+	// updateStaged is the update a download staged, which waits to be installed, and updateOnQuit hears it installed as the app quits (InstallStagedUpdateOnQuit; updateOnQuitWhen asks whether it still applies).
+	updateStaged     *stagedUpdate
+	updateOnQuit     func(app *Scope, update UpdateCheck, path string, err error)
+	updateOnQuitWhen func(app *Scope) bool
 	// updateChosen is what the user chose while an update downloads (ChooseUpdate)
 	updateChosen func(app *Scope)
 	// updateNotes are the release notes files LoadUpdateNotes read, by their SHA-256.
