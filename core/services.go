@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -1215,7 +1216,8 @@ func (cx *Scope) ReleaseDirectory(token string, done func(err error)) {
 	})
 }
 
-// SaveOptions say what SaveFile saves: the file at Path, or else Data.
+// SaveOptions say what SaveFile saves: SourceURI, Path, Open, or Data (in that
+// order of precedence).
 type SaveOptions struct {
 	// Name is the file name the dialog suggests; Path's when empty.
 	Name string
@@ -1238,8 +1240,23 @@ type SaveOptions struct {
 	// dialog on macOS, Windows, Linux and iOS. An empty or unusable path
 	// leaves the choice to the system.
 	Start string
-	Path  string
-	Data  []byte
+	// SourceURI names an existing readable file URI to stream directly to the
+	// chosen destination without staging a full copy. On Android it accepts a
+	// content:// URI (such as from Directory.MediaURI) that the runtime copies
+	// directly from ContentResolver to the destination stream. On macOS, iOS,
+	// Windows, Linux and Android it also accepts a local file:// URL (such as
+	// from Directory.MediaURI on desktops and iOS). Other schemes and content
+	// URIs off Android fail with an error.
+	SourceURI string
+	Path      string
+	// Open opens a streaming source on demand off the engine goroutine and
+	// SaveFile closes the returned reader once writing finishes. On macOS,
+	// Windows, Linux and browsers supporting showSaveFilePicker, Open is called
+	// only after the user picks a destination (and Accept approves it), so
+	// cancelling leaves the source unopened. On Android, prefer SourceURI for
+	// files inside a picked Directory to avoid staging through cache.
+	Open func() (io.ReadCloser, error)
+	Data []byte
 	// Preflight asks the platform to check the chosen destination before saving.
 	// Setting Accept also requests this check.
 	Preflight bool
@@ -1259,7 +1276,7 @@ type SaveOptions struct {
 // was saved, false with no error when they cancelled, and on desktops
 // the path it was saved at, which an app saves to directly next time. A
 // save that fails leaves nothing where the user chose, or the file that
-// was there. The web has no files on disk, so it saves Data: a save
+// was there. The web has no files on disk, so it saves Data or Open: a save
 // picker where the browser has one, else a download, which counts as
 // saved. An iOS or HarmonyOS save requiring preflight reports an error.
 func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err error)) {
@@ -1270,8 +1287,8 @@ func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err 
 // but writes nothing, for an app that writes the file itself, such as a
 // download that shows its own progress. done gets the path the user chose,
 // having confirmed replacing any file there, or "" when they cancelled.
-// It ignores o.Path and o.Data. Only macOS, Windows and Linux answer a
-// path; elsewhere done gets an Unavailable error.
+// It ignores o.SourceURI, o.Path, o.Open and o.Data. Only macOS, Windows
+// and Linux answer a path; elsewhere done gets an Unavailable error.
 func (cx *Scope) ChooseSaveDestination(o SaveOptions, done func(path string, err error)) {
 	cx.saveFile(o, func(chosen bool, path string, err error) {
 		if done == nil {
@@ -1316,7 +1333,7 @@ func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err 
 			answer(false, "", Unavailable(driver.NoSaveDestination))
 			return
 		}
-		o.Path, o.Data = "", nil
+		o.SourceURI, o.Path, o.Open, o.Data = "", "", nil, nil
 	}
 	if photo {
 		host := cx.Env().hostUntracked()
@@ -1330,7 +1347,26 @@ func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err 
 			return
 		}
 	}
-	r := driver.SaveRequest{Photo: photo, ChooseOnly: chooseOnly, Name: o.Name, MIME: o.MIME, Path: o.Path, Data: o.Data, Preflight: o.Preflight || o.Accept != nil}
+	r := driver.SaveRequest{Photo: photo, ChooseOnly: chooseOnly, Name: o.Name, MIME: o.MIME, Preflight: o.Preflight || o.Accept != nil}
+	switch {
+	case o.SourceURI != "":
+		srcURI, srcPath, err := parseSaveSourceURI(o.SourceURI, cx.Env().hostUntracked())
+		if err != nil {
+			answer(false, "", err)
+			return
+		}
+		r.SourceURI, r.Path = srcURI, srcPath
+	case o.Path != "":
+		if _, err := os.Stat(o.Path); err != nil {
+			answer(false, "", err)
+			return
+		}
+		r.Path = o.Path
+	case o.Open != nil:
+		r.Opener = o.Open
+	default:
+		r.Data = o.Data
+	}
 	if !photo {
 		r.Types = normalizeFileTypes(o.Types)
 		r.TypesName = o.TypesName
@@ -1346,12 +1382,6 @@ func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err 
 	}
 	if filepath.IsAbs(o.Start) {
 		r.Start = o.Start
-	}
-	if r.Path != "" {
-		if _, err := os.Stat(r.Path); err != nil {
-			answer(false, "", err)
-			return
-		}
 	}
 	if i := strings.LastIndexAny(r.Name, `/\`); i >= 0 {
 		r.Name = r.Name[i+1:]
@@ -1416,6 +1446,41 @@ func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err 
 		}
 		t.waits[id] = w
 	}
+}
+
+func parseSaveSourceURI(raw string, host OS) (sourceURI, path string, err error) {
+	if strings.HasPrefix(raw, "content://") {
+		if host != OSAndroid {
+			return "", "", errors.New("core: content URIs are supported on Android only")
+		}
+		u, err := parseFileURL(raw)
+		if err != nil || u.Scheme != "content" || u.Host == "" {
+			return "", "", errors.New("core: a save SourceURI must be a valid content URI")
+		}
+		return raw, "", nil
+	}
+	if strings.HasPrefix(raw, "file:") {
+		if host == OSWeb {
+			return "", "", errors.New("core: file URLs are not supported on the web")
+		}
+		u, err := parseFileURL(raw)
+		if err != nil {
+			return "", "", err
+		}
+		p, err := localPath(u)
+		if err != nil {
+			return "", "", err
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return "", "", err
+		}
+		if info.IsDir() {
+			return "", "", fmt.Errorf("core: %q is a folder", p)
+		}
+		return "", p, nil
+	}
+	return "", "", errors.New("core: a save SourceURI must be a content URI or local file URL")
 }
 
 // resolveShared returns f as the platform hands it on, with an absolute

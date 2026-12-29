@@ -1103,18 +1103,25 @@ func (m *mounter) saveFile(r *driver.SaveRequest, count uint32) {
 		m.s.bridge.Call("saved", int(count), false, driver.NoSavePreflight)
 		return
 	}
-	src, err := r.Open()
-	if err != nil {
-		m.s.bridge.Call("saved", int(count), false, err.Error())
+	run := func() {
+		src, err := r.Open()
+		if err != nil {
+			m.s.bridge.Call("saved", int(count), false, err.Error())
+			return
+		}
+		defer src.Close()
+		data, err := io.ReadAll(src)
+		if err != nil {
+			m.s.bridge.Call("saved", int(count), false, err.Error())
+			return
+		}
+		m.s.bridge.Call("savefile", int(count), r.Name, r.MIME, base64.StdEncoding.EncodeToString(data))
+	}
+	if r.Opener != nil {
+		go run()
 		return
 	}
-	defer src.Close()
-	data, err := io.ReadAll(src)
-	if err != nil {
-		m.s.bridge.Call("saved", int(count), false, err.Error())
-		return
-	}
-	m.s.bridge.Call("savefile", int(count), r.Name, r.MIME, base64.StdEncoding.EncodeToString(data))
+	run()
 }
 
 // style writes what a view draws: s, or the view's style mid transition.

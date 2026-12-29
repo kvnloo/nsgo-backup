@@ -1030,13 +1030,27 @@ final class Services {
     }
 
     /**
-     * Copies the file at from into the document the user created,
-     * streaming it; a copy that fails deletes the document, which holds
-     * only part of the file.
+     * Opens a save source: a content:// URI through ContentResolver so large
+     * SAF documents stream directly without staging, or a local file path.
+     */
+    private static InputStream openSource(Context context, String from) throws IOException {
+        if (from.startsWith("content://")) {
+            Uri uri = contentURI(from);
+            InputStream in = context.getContentResolver().openInputStream(uri);
+            if (in == null) throw new IOException("no stream for " + uri);
+            return in;
+        }
+        return new FileInputStream(from);
+    }
+
+    /**
+     * Copies the file or content URI at from into the document the user
+     * created, streaming it; a copy that fails deletes the document, which
+     * holds only part of the file.
      */
     static void save(Context context, String from, Uri to) throws IOException {
         ContentResolver resolver = context.getContentResolver();
-        try (InputStream in = new java.io.FileInputStream(from); OutputStream o = resolver.openOutputStream(to, "w")) {
+        try (InputStream in = openSource(context, from); OutputStream o = resolver.openOutputStream(to, "w")) {
             if (o == null) throw new IOException("no stream for " + to);
             copy(in, o);
         } catch (IOException | RuntimeException e) {

@@ -1,6 +1,7 @@
 package nsgotest
 
 import (
+	"io"
 	"slices"
 
 	"github.com/nsgo-dev/nsgo/core"
@@ -83,7 +84,7 @@ func directoryPick(r driver.DirectoriesRequest) DirectoryPick {
 }
 
 // FileSave records the app's suggested file name and what it wants to
-// save, from the file at Path when given or from Data.
+// save, from SourceURI, Path, Open, or Data.
 type FileSave struct {
 	Photo     bool
 	Name      string
@@ -91,12 +92,14 @@ type FileSave struct {
 	Types     []string
 	TypesName string
 	// Filters are the entries of the dialog's type menu, where the app gave several.
-	Filters []core.SaveFilter
-	Title   string
-	Button  string
-	Start   string
-	Path    string
-	Data    []byte
+	Filters   []core.SaveFilter
+	Title     string
+	Button    string
+	Start     string
+	SourceURI string
+	Path      string
+	Open      func() (io.ReadCloser, error)
+	Data      []byte
 	// Preflight asks the platform to confirm the destination before writing.
 	Preflight bool
 	// ChooseOnly asks for the destination without writing to it.
@@ -106,6 +109,6 @@ type FileSave struct {
 func fileSave(r driver.SaveRequest) FileSave {
 	return FileSave{
 		Photo: r.Photo, Name: r.Name, MIME: r.MIME, Types: slices.Clone(r.Types), TypesName: r.TypesName,
-		Filters: slices.Clone(r.Filters), Title: r.Title, Button: r.Button, Start: r.Start, Path: r.Path, Data: slices.Clone(r.Data), Preflight: r.Preflight, ChooseOnly: r.ChooseOnly,
+		Filters: slices.Clone(r.Filters), Title: r.Title, Button: r.Button, Start: r.Start, SourceURI: r.SourceURI, Path: r.Path, Open: r.Opener, Data: slices.Clone(r.Data), Preflight: r.Preflight, ChooseOnly: r.ChooseOnly,
 	}
 }

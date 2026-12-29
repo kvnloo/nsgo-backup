@@ -1202,10 +1202,21 @@ func (s *surface) stage(id uint32, b *driver.MountBatch) {
 		it := &b.Items[i]
 		switch it.Kind {
 		case driver.ItemSaveFile:
-			if it.Save().Path != "" {
+			if it.Save().SourceURI != "" || it.Save().Path != "" {
 				continue
 			}
 			r := *it.Save()
+			if r.Opener != nil {
+				// Stage streaming sources off the engine goroutine so Mount never blocks;
+				// Java skips an ItemSaveFile with an empty path, and stageAsyncSave sends
+				// the staged request once copying finishes.
+				placeholder := r
+				placeholder.Path = ""
+				placeholder.Opener = nil
+				it.Payload = &placeholder
+				go s.stageAsyncSave(id, it.Count, r)
+				continue
+			}
 			path, err := r.Stage(filepath.Join(os.Getenv("NSGO_CACHE_DIR"), "nsgo-save"))
 			if err != nil {
 				ev := driver.Event{Kind: driver.EventFiles, Count: it.Count, Text: err.Error()}
@@ -1255,6 +1266,40 @@ func (s *surface) unstage(save uint64) {
 	s.smu.Unlock()
 	if ok {
 		os.RemoveAll(dir)
+	}
+}
+
+func (s *surface) stageAsyncSave(id, count uint32, r driver.SaveRequest) {
+	path, err := r.Stage(filepath.Join(os.Getenv("NSGO_CACHE_DIR"), "nsgo-save"))
+	if err != nil {
+		s.dispatchTo(id, driver.Event{Kind: driver.EventFiles, Count: count, Text: err.Error()})
+		return
+	}
+	key := answerKey(id, count)
+	s.smu.Lock()
+	if s.staged == nil {
+		s.staged = map[uint64]string{}
+	}
+	s.staged[key] = filepath.Dir(path)
+	s.smu.Unlock()
+	r.Path = path
+	r.Opener = nil
+	batch := &driver.MountBatch{
+		Items: []driver.MountItem{{
+			Kind:    driver.ItemSaveFile,
+			Count:   count,
+			Payload: &r,
+		}},
+	}
+	if err := s.sendBatch(nil, func(w *writer) {
+		w.u32(id)
+		feats := s.protocolFeatures.Load()
+		w.audioMicros = feats&featAudioMicros != 0
+		w.popupAnchor = feats&featPopupAnchor != 0
+		encodeBatchWithCanvasTextLanguage(w, batch, false, s.scrollTargetCap.Load(), s.panScrollHandoffCap.Load(), s.activeDescendantCap.Load(), s.documentCap.Load(), s.scrollFadingAndPinCap.Load(), s.nativeCheckpointCap.Load(), s.imageStillCap.Load(), s.deviceCredentialCap.Load(), s.headerSearchCap.Load(), feats&featSelectionHighlight != 0, feats&featKeyframeFrameRate != 0, feats&featWheelActivation != 0, feats&featMaskImage != 0, feats&featModalBackPreview != 0, feats&featKeyframeFill != 0, feats&featSoundRegion != 0, feats&featStyleShadow != 0, feats&featClipPath != 0, s.accessibilityCurrentCap.Load(), s.canvasTextLanguageCap.Load(), s.eventIDs.Load(), "", nil, nil, nil, nil)
+	}); err != nil {
+		s.unstage(key)
+		s.dispatchTo(id, driver.Event{Kind: driver.EventFiles, Count: count, Text: err.Error()})
 	}
 }
 
@@ -3337,10 +3382,15 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 			}
 			w.u32(flags)
 		case driver.ItemSaveFile:
-			// The file Java copies to where the user chose, "" for a save
-			// that failed already, then the name and type suggested.
+			// The file path or content:// URI Java copies to where the user chose,
+			// "" for a save that failed or stages asynchronously, then the name and
+			// type suggested.
 			w.u32(it.Count)
-			w.str(it.Save().Path)
+			from := it.Save().Path
+			if it.Save().SourceURI != "" {
+				from = it.Save().SourceURI
+			}
+			w.str(from)
 			w.str(it.Save().Name)
 			w.str(it.Save().MIME)
 		case driver.ItemSavePreflightAnswer:
