@@ -148,12 +148,12 @@ type view struct {
 	kind     driver.ViewKind
 	parent   *view
 	children []*view
-	frame    driver.Bounds
-	framed   bool
+	frame      driver.Bounds
+	framed     bool
 	// wasCovered is covered as its subtree's styles were last sent, slop its hit slop as sent, and sentFocus whether the render layer was last told to focus it.
 	wasCovered bool
-	slop       string
 	sentFocus  bool
+	slop       string
 	// batch is the one that created it (mounter.batch).
 	batch uint64
 	// transition is what the page last heard moves the frame, and transitionEnd when that is over; nil when the frame moves at once.
@@ -194,13 +194,13 @@ type view struct {
 	inputConfig   *driver.InputConfig
 	inputDisabled bool
 	inputReadonly bool
-	maxLength     int
 	selectedAll   bool
+	maxLength     int
 	// A canvas's drawing; whether it animates or is redrawn again and again (live), how many times it was redrawn since redrawsSince, whether it mounted a canvas node and whether it shows a picture (cv); an image's state, a video's state.
 	drawing      *driver.Drawing
-	liveCanvas   bool
 	redraws      int
 	redrawsSince time.Time
+	liveCanvas   bool
 	canvasNode   bool
 	picture      bool
 	image        *driver.ImageConfig
