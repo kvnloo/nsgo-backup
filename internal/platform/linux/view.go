@@ -21,29 +21,29 @@ import (
 type view struct {
 	win          *window
 	widget       uintptr // NsgoView, or NsgoPassView for a box-none view
-	passWidget   bool    // widget is NsgoPassView
 	role         int32   // GtkAccessibleRole the widget was made with
+	loads        int32   // hidden pages in it that load, for which its widget stays mapped (loadHidden)
+	pickNatives  int32   // native targets v and its subtree hold (canTarget)
+	passWidget   bool    // widget is NsgoPassView
 	roleSet      bool
-	loads        int32 // hidden pages in it that load, for which its widget stays mapped (loadHidden)
-	id           driver.NodeID
-	kind         driver.ViewKind
-	parent       *view
-	children     []*view
-	frame        driver.Bounds
 	allocNeeded  bool
 	placed       bool
-	style        *driver.ViewStyle
-	pickNatives  int32 // native targets v and its subtree hold (canTarget)
-	nativeTarget bool  // v holds a native widget that takes its own pointer events
-	pickCover    bool  // v is drawn over a native target, so GTK's picking must stop at it (syncPickCovers)
-	events       driver.EventMask
-	props        *driver.ViewProps
-	overflow     driver.Bounds // where its children reach outside it (ItemOverflow)
+	nativeTarget bool // v holds a native widget that takes its own pointer events
+	pickCover    bool // v is drawn over a native target, so GTK's picking must stop at it (syncPickCovers)
 	deleted      bool
-	allocated    bool         // true once place allocated v.widget with a non-empty size
-	allocOrigin  driver.Point // shownFrame().Origin when place last allocated v.widget
+	allocated    bool // true once place allocated v.widget with a non-empty size
 	// transformedKids is ItemOverflow's Transformed: a child may be drawn transformed, outside overflow.
 	transformedKids bool
+	id              driver.NodeID
+	kind            driver.ViewKind
+	parent          *view
+	children        []*view
+	frame           driver.Bounds
+	style           *driver.ViewStyle
+	events          driver.EventMask
+	props           *driver.ViewProps
+	overflow        driver.Bounds // where its children reach outside it (ItemOverflow)
+	allocOrigin     driver.Point  // shownFrame().Origin when place last allocated v.widget
 
 	// A text view's layout and where it goes in the view, its content
 	// and the UTF-16 range of it a selection highlights.
@@ -55,19 +55,24 @@ type view struct {
 
 	// glide is how a scroll view a finger let go comes to rest, and
 	// refreshing whether it keeps the refresh room (touchscroll.go).
+	// glideShows says v's glide is user momentum that shows its scroll indicator.
+	// presented reports whether modal came in yet.
 	glide      *scrollbar.Motion
+	modal      driver.ModalAnimation
 	refreshing bool
-
-	// modal is a modal's way in, and presented whether it came in yet.
-	modal     driver.ModalAnimation
-	presented bool
+	glideShows bool
+	presented  bool
+	// The bar: when it last showed, its opacity, and whether its fade runs on the frame clock.
+	barShown   time.Time
+	barAlpha   float32
+	barTicking bool
 
 	// access is what GTK was last told of the view, and parts a canvas's
 	// named parts (access.go). focusable and editorFocusable cache what
 	// gtk_widget_set_focusable last set on widget and its hosted input editor.
 	access          accessState
-	accessCovered   bool // a modal covers it: assistive technology does not see it
 	parts           []canvasPart
+	accessCovered   bool // a modal covers it: assistive technology does not see it
 	focusable       bool
 	editorFocusable bool
 
@@ -78,12 +83,6 @@ type view struct {
 	zoom    float64
 	zooming *zoomAnim
 	wheel   scrollbar.Wheel // a snapping view's wheel turns
-	// glideShows says v's glide is user momentum that shows its scroll indicator.
-	glideShows bool
-	// The bar: when it last showed, its opacity, and whether its fade runs on the frame clock.
-	barShown   time.Time
-	barAlpha   float32
-	barTicking bool
 	// applied counts the core's ItemScrollTo and ItemScrollBy items,
 	// reported with each offset; sticky are a scroll view's sticky cells,
 	// and laid and shift a sticky cell's frame from the core and how far
@@ -141,15 +140,10 @@ type view struct {
 	fxArea uintptr
 
 	// What animates: the style after the first, and the scroll offset.
-	styled     bool
 	born       uint64 // the batch that created it
 	transition *transition
 	// keyframeStart is when the keyframe animation of style began.
 	keyframeStart time.Time
-	// keyframeDrawn is the value of drawKeyframe last recorded by step, moved,
-	// reposition, changed or a change path: a change of it reallocates the
-	// parent once.
-	keyframeDrawn bool
 	scrolling     *scrollbar.OffsetAnimation
 	// animated holds the values the animator binds over the style, nil
 	// while none are bound.
@@ -161,18 +155,23 @@ type view struct {
 	// holding its non-sticky direct children so offset-only scrolls translate
 	// one container widget and reuse its cached GskRenderNode instead of
 	// re-allocating and re-snapshotting every direct child.
-	scrollContent            uintptr
-	scrollContentSplit       int
-	scrollContentPlaced      bool
-	scrollContentAllocNeeded bool
+	scrollContent      uintptr
+	scrollContentSplit int
 	// blendingChildren counts direct children in v.children with BlendMode != BlendNormal.
 	blendingChildren int
 	// dying views are deleted but still drawn while they leave; their
 	// IDs may belong to new views already. dyingChildren counts leaving
 	// child widgets still parented to v.widget while detached from v.children.
-	dying         bool
 	dyingChildren int
 	dyingParent   *view
+	styled        bool
+	// keyframeDrawn is the value of drawKeyframe last recorded by step, moved,
+	// reposition, changed or a change path: a change of it reallocates the
+	// parent once.
+	keyframeDrawn            bool
+	scrollContentPlaced      bool
+	scrollContentAllocNeeded bool
+	dying                    bool
 }
 
 // plainChildren reports whether v.widget's GTK child list consists solely of
