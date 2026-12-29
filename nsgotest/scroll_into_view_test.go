@@ -239,12 +239,14 @@ func TestScrollIntoViewInViewOfNoScroll(t *testing.T) {
 			OnScroll:          count,
 			Children: []core.Node{
 				core.View{TestID: "item", Style: core.Style{Height: core.Pt(40)}},
+				core.View{TestID: "wide", Style: core.Style{Height: core.Pt(40), Margin: core.Edges{Left: -8, Right: -8}}},
 				core.View{Style: core.Style{Height: core.Pt(400)}},
 			},
 		}
 	})
 
 	app.ScrollIntoView("id:item")
+	app.ScrollIntoView("id:wide")
 	if got := app.Find("id:locked").Offset.Y; got != 0 || events != 0 {
 		t.Fatalf("offset=%v events=%d, want 0 and 0", got, events)
 	}

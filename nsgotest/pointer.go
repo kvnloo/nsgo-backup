@@ -1594,19 +1594,12 @@ func (a *App) ScrollIntoView(selector string) {
 // frame into scroll's visible viewport along the axes scroll can scroll.
 func scrollIntoViewDelta(match, scroll *View) driver.Point {
 	d := viewportDelta(match, scroll)
-	to := scroll.Offset
-	if scroll.Scroll.Horizontal || scroll.Scroll.Zooms() {
-		to.X += d.X
-	}
-	if !scroll.Scroll.Horizontal || scroll.Scroll.Zooms() {
-		to.Y += d.Y
-	}
-	to = scroll.clamp(to)
+	to := scroll.clamp(driver.Point{X: scroll.Offset.X + d.X, Y: scroll.Offset.Y + d.Y})
 	return driver.Point{X: to.X - scroll.Offset.X, Y: to.Y - scroll.Offset.Y}
 }
 
 // viewportDelta returns how far match's frame is from being in scroll's visible
-// viewport (accounting for content insets) along each axis.
+// viewport (accounting for content insets) along the axes scroll can scroll.
 func viewportDelta(match, scroll *View) driver.Point {
 	box := match.localBoundsIn(scroll)
 	in := scroll.Scroll.Behavior.ContentInset
@@ -1618,10 +1611,14 @@ func viewportDelta(match, scroll *View) driver.Point {
 	if vpBottom <= vpTop {
 		vpTop, vpBottom = 0, scroll.Frame.Size.Height
 	}
-	return driver.Point{
-		X: scrollAxisDelta(box.Origin.X, box.Origin.X+box.Size.Width, vpLeft, vpRight),
-		Y: scrollAxisDelta(box.Origin.Y, box.Origin.Y+box.Size.Height, vpTop, vpBottom),
+	var d driver.Point
+	if scroll.Scroll.Horizontal || scroll.Scroll.Zooms() {
+		d.X = scrollAxisDelta(box.Origin.X, box.Origin.X+box.Size.Width, vpLeft, vpRight)
 	}
+	if !scroll.Scroll.Horizontal || scroll.Scroll.Zooms() {
+		d.Y = scrollAxisDelta(box.Origin.Y, box.Origin.Y+box.Size.Height, vpTop, vpBottom)
+	}
+	return d
 }
 
 // negligible reports whether delta is too small to scroll by.
