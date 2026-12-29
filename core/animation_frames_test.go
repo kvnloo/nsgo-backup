@@ -279,8 +279,8 @@ func TestAnimateLayoutWithNothingToAnimateIsConsumed(t *testing.T) {
 		Update: &LayoutTransition{Curve: LayoutLinear, Duration: 400 * time.Millisecond},
 		OnEnd:  func() { ended++ },
 	})
-	if b := h.commit(); len(b.Items) != 0 || b.LayoutAnimation != nil {
-		t.Fatalf("empty layout animation batch has %d items and %+v", len(b.Items), b.LayoutAnimation)
+	if b := h.commit(); b != nil && len(b.Items) != 0 {
+		t.Fatalf("empty layout animation batch has %d items", len(b.Items))
 	}
 	if !h.tree.PendingTransitionEnds() {
 		t.Fatal("expected PendingTransitionEnds while the empty commit's OnEnd waits")
@@ -295,8 +295,12 @@ func TestAnimateLayoutWithNothingToAnimateIsConsumed(t *testing.T) {
 	}
 
 	wide.Set(true)
-	if b := h.commit(); b.LayoutAnimation != nil {
-		t.Fatalf("a later unrelated change carried a stale layout animation: %+v", b.LayoutAnimation)
+	if b := h.commit(); b != nil {
+		for _, it := range b.Items {
+			if tr := it.Transition(); tr != nil {
+				t.Fatalf("a later unrelated change carried a stale layout transition: %+v", tr)
+			}
+		}
 	}
 	if got := h.find("box").frame.Size.Width; got != 200 {
 		t.Fatalf("the later change laid out at width %v, want 200 at once", got)
