@@ -148,8 +148,8 @@ type view struct {
 	kind     driver.ViewKind
 	parent   *view
 	children []*view
-	frame      driver.Bounds
-	framed     bool
+	frame    driver.Bounds
+	framed   bool
 	// wasCovered is covered as its subtree's styles were last sent, slop its hit slop as sent, and sentFocus whether the render layer was last told to focus it.
 	wasCovered bool
 	sentFocus  bool
