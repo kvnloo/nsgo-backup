@@ -232,7 +232,16 @@ func (s Settings) layout(cx *core.Scope, narrow bool) core.Node {
 	} else if s.HideSidebar && !s.HideSearch {
 		page = append(page, core.View{Style: core.Style{Padding: core.Edges{Right: 12, Bottom: 12, Left: 12}}, Children: []core.Node{s.search(cx)}})
 	}
-	page = append(page, core.Scroll{Style: FillRest, Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
+	// Another category or query is another page, which shows from its top.
+	scroll := &core.Ref{}
+	type shown struct {
+		category int
+		query    string
+	}
+	core.Watch(cx, func() shown { return shown{s.selected(), s.query()} }, func(shown) {
+		scroll.ScrollTo(core.Point{}, false)
+	})
+	page = append(page, core.Scroll{Ref: scroll, Style: FillRest, Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
 		results, selected, query := SearchSettings(s.Categories, s.query()), s.selected(), s.query()
 		return core.Func(func(cx *core.Scope) core.Node { return s.rows(cx, narrow, results, selected, query != "") })
 	})}})
