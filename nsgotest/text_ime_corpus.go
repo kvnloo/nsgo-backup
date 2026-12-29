@@ -547,8 +547,9 @@ func ContractTextIMEExternalValueUpdateMidComposition(t *testing.T, opts ...Opti
 // as typed. A commit of text the app has not heard is a newer edit: the app
 // hears it, and the field shows what the app makes of it. Text committed as it
 // was composed, as when the focus leaves, is news only on Windows, on Linux and
-// headless, where the app hears it no sooner: elsewhere the app's value stands,
-// so a draft cleared as it is sent stays cleared.
+// headless without InlineComposition, where the app hears it no sooner:
+// elsewhere the app's value stands, so a draft cleared as it is sent stays
+// cleared.
 func ContractTextIMEValueSetMidComposition(t *testing.T, opts ...Option) {
 	t.Helper()
 
@@ -608,7 +609,7 @@ func ContractTextIMEValueSetMidComposition(t *testing.T, opts ...Option) {
 	}, contractOpts(opts, Size(340, 180))...)
 
 	// What text committed as it was composed leaves: the app's value where the app has heard the text, else the commit.
-	inText := slices.Contains([]string{"macos", "ios", "ios_simulator", "tvos", "tvos_simulator", "android", "web"}, Target())
+	inText := slices.Contains([]string{"macos", "ios", "ios_simulator", "tvos", "tvos_simulator", "android", "web"}, Target()) || Target() == "" && app.inlineComposition
 	asComposed, heardFollows, heardRejects := "startni", []string{"change startni", "end"}, []string{"change fixedni", "end"}
 	if inText {
 		asComposed, heardFollows, heardRejects = "the app's", []string{"end"}, []string{"end"}
@@ -679,7 +680,7 @@ func ContractTextIMEValueSetMidComposition(t *testing.T, opts ...Option) {
 		}
 		app.Settle()
 		got := heard()
-		if Target() == "" && len(got) > len(c.heard) {
+		if Target() == "" && !inText && len(got) > len(c.heard) {
 			// Headless, a commit types its characters one by one.
 			got = got[len(got)-len(c.heard):]
 		}

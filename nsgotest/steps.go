@@ -1069,10 +1069,18 @@ func (v *View) selected() (left, right int) {
 	return driver.UTF16Offset(v.Text, start), driver.UTF16Offset(v.Text, end)
 }
 
+// replaced is what an insertion in field v replaces, as byte offsets in its text: what an input method composes in it, else the selection.
+func (v *View) replaced() (left, right int) {
+	if v.inText.Start == v.inText.End {
+		return v.selected()
+	}
+	return driver.UTF16Offset(v.Text, v.inText.Start), driver.UTF16Offset(v.Text, v.inText.End)
+}
+
 // insert replaces field v's selection with text, within MaxLength, and
 // leaves the caret after it.
 func (a *App) insert(v *View, text string) {
-	left, right := v.selected()
+	left, right := v.replaced()
 	if add, ok := driver.LimitEdit(v.Text, driver.UTF16Len(v.Text[left:right]), text, v.Input.MaxLength); ok && add != "" {
 		a.editTo(v, v.Text[:left]+add+v.Text[right:], driver.UTF16Len(v.Text[:left]+add))
 	}
@@ -1119,6 +1127,12 @@ func (a *App) edit(v *View, text string) {
 
 // editTo is edit with the caret at caret, in UTF-16 units.
 func (a *App) editTo(v *View, text string, caret int) {
+	v.inText = driver.TextRange{}
+	a.change(v, text, caret)
+}
+
+// change is editTo that leaves what an input method composes in the text where composeText put it.
+func (a *App) change(v *View, text string, caret int) {
 	if v.searchScreenID != 0 {
 		v.Text = text
 		v.Selection = driver.TextRange{Start: caret, End: caret}
@@ -1240,6 +1254,8 @@ func (a *App) moveSelection(v *View, r driver.TextRange) {
 // "" ends the composition, after the Type of what it commits, or Commit
 // commits it, and Escape no binding takes drops it, as the input method does.
 // While it lasts the field holds the values the app sets, as platforms do.
+// With InlineComposition the field's text holds it at the caret and OnChange
+// hears it, as on macOS, iOS, Android and the web; Commit then commits it.
 // Under nsgo test -target it goes through the platform's
 // text input client, as an input method's does.
 func (a *App) Compose(selector, text string) {
@@ -1257,13 +1273,44 @@ func (a *App) Compose(selector, text string) {
 		if v.Events.Has(driver.EventCompositionChange) {
 			a.dispatch(driver.Event{Kind: driver.EventCompositionChange, ID: v.ID, Text: text})
 		}
+		// The app may have ended the composition as it heard of it.
+		if a.inlineComposition && v.Composing != "" && v.Kind == KindInput && !v.Input.Disabled && !v.Input.Readonly {
+			a.composeText(v, text, true)
+		}
 		return
 	}
 	a.endComposition(v)
 }
 
-// endComposition ends what v composes, which leaves none of it in the text.
+// composeText is the input method's edit in field v's text, with InlineComposition: text replaces what it composes there, or the selection as it starts, within MaxLength, and composing says it goes on composing text. The app hears an edit that changes the text.
+func (a *App) composeText(v *View, text string, composing bool) {
+	left, right := v.replaced()
+	kept, _ := driver.LimitEdit(v.Text, driver.UTF16Len(v.Text[left:right]), text, v.Input.MaxLength)
+	next := v.Text[:left] + kept + v.Text[right:]
+	start, caret := driver.UTF16Len(v.Text[:left]), driver.UTF16Len(v.Text[:left]+kept)
+	v.inText = driver.TextRange{}
+	if composing {
+		v.inText = driver.TextRange{Start: start, End: caret}
+	}
+	if next == v.Text {
+		a.moveSelection(v, driver.TextRange{Start: caret, End: caret})
+		return
+	}
+	a.change(v, next, caret)
+}
+
+// endComposition ends what v composes, which leaves none of it in the text. The app hears no edit when a value it set meanwhile replaces the text.
 func (a *App) endComposition(v *View) {
+	if v.inText.Start != v.inText.End {
+		if v.held == nil || a.edits[v.ID] > v.held.Count {
+			a.composeText(v, "", false)
+		} else {
+			left, right := v.replaced()
+			v.Text = v.Text[:left] + v.Text[right:]
+			v.Selection = driver.TextRange{Start: v.inText.Start, End: v.inText.Start}
+			v.inText = driver.TextRange{}
+		}
+	}
 	v.Composing = ""
 	if v.Events.Has(driver.EventCompositionChange) {
 		a.dispatch(driver.Event{Kind: driver.EventCompositionChange, ID: v.ID, Finished: true})
@@ -1280,6 +1327,8 @@ func (a *App) endComposition(v *View) {
 // Commit has the input method composing in the field selector names
 // commit text, ending its composition: the Type of text, then the
 // composition's end, or the platform's commit under nsgo test -target.
+// With InlineComposition text replaces what is composed as one key and one
+// edit, which OnChange does not hear when text is what was composed.
 func (a *App) Commit(selector, text string) {
 	a.t.Helper()
 	if a.target != nil {
@@ -1288,6 +1337,15 @@ func (a *App) Commit(selector, text string) {
 		a.target.commit(text)
 		a.done()
 		return
+	}
+	if a.inlineComposition && text != "" {
+		if v := a.inputStep(selector, "commit"); v.inText.Start != v.inText.End {
+			a.send(v, driver.Event{Kind: driver.EventKeyPress, Text: text})
+			a.composeText(v, text, false)
+			a.endComposition(v)
+			a.done()
+			return
+		}
 	}
 	a.Type(selector, text)
 	a.Compose(selector, "")

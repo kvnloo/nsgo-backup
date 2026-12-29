@@ -100,6 +100,8 @@ type View struct {
 	// held is a value the app set meanwhile, applied when it ends.
 	Composing string
 	held      *driver.MountItem
+	// inText is where the text holds what is composed, in UTF-16 units, empty when it does not (InlineComposition).
+	inText driver.TextRange
 	// Screen is a screen's system header, sent where the environment
 	// has HeaderHeight; Modal a modal's config.
 	Screen    ScreenConfig
@@ -2464,13 +2466,14 @@ func (a *App) copyAsUser(it *driver.MountItem) {
 // commitComposingOnEnd ends an active headless IME composition on v,
 // committing the composed text while v is editable and reporting OnChange
 // before OnCompositionChange{Composing:false}, matching native platforms.
+// With InlineComposition the text holds it and OnChange has heard it already.
 func (a *App) commitComposingOnEnd(v *View) {
 	if a.target != nil || v == nil || v.Composing == "" {
 		return
 	}
 	text := v.Composing
-	v.Composing = ""
-	if v.Kind == KindInput && !v.Input.Disabled && !v.Input.Readonly {
+	v.Composing, v.inText = "", driver.TextRange{}
+	if !a.inlineComposition && v.Kind == KindInput && !v.Input.Disabled && !v.Input.Readonly {
 		left, right := v.selected()
 		if add, ok := driver.LimitEdit(v.Text, driver.UTF16Len(v.Text[left:right]), text, v.Input.MaxLength); ok && add != "" {
 			next := v.Text[:left] + add + v.Text[right:]
@@ -2507,7 +2510,7 @@ func (a *App) commitComposition(v *View) {
 		a.commitComposingOnEnd(v)
 		return
 	}
-	v.Composing = ""
+	v.Composing, v.inText = "", driver.TextRange{}
 	if v.Events.Has(driver.EventCompositionChange) {
 		a.post(driver.Event{Kind: driver.EventCompositionChange, ID: v.ID, Finished: true})
 	}

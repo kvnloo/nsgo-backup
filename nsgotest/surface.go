@@ -159,6 +159,7 @@ func (a *App) openSurface(config SurfaceConfig, t *core.Tree, main bool) *Surfac
 			views: map[driver.NodeID]*View{}, edits: map[driver.NodeID]uint32{},
 			ImageCacheLimit: a.ImageCacheLimit,
 			gpuFeatures:     a.gpuFeatures, gpuLimits: a.gpuLimits,
+			inlineComposition: a.inlineComposition,
 		}
 		model.anim = driver.NewAnimator(func(ev driver.Event) { a.postTo(t, ev) })
 	}

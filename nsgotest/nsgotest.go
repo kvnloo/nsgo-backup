@@ -216,6 +216,11 @@ func NoCaretMoves() Option {
 	return func(a *App) { a.noCaretMoves = true }
 }
 
+// InlineComposition has Compose put what an input method composes into the field's text as it is composed, as macOS, iOS, Android and the web do: OnCompositionChange hears it first, then OnChange hears the text holding it. By default OnChange hears only what is committed, as on Windows and Linux. Under nsgo test -target it does nothing, as the platform decides.
+func InlineComposition() Option {
+	return func(a *App) { a.inlineComposition = true }
+}
+
 // Trace writes each batch the app commits to w under the step that made it, as nsgo test -trace prints them: its items, the commit's time and what it followed from, the lines that wrote signals and the computations that ran, which the process records, as DevTools do, until the test ends.
 func Trace(w io.Writer) Option {
 	return func(a *App) { a.trace = w }
@@ -836,6 +841,8 @@ type App struct {
 	pendingAlerts bool
 	// noCaretMoves keeps typing from reporting caret moves.
 	noCaretMoves bool
+	// inlineComposition keeps what an input method composes in the field's text (InlineComposition).
+	inlineComposition bool
 	// hotKeyStates are the headless platform's configured registration answers.
 	hotKeyStates map[string]core.HotKeyState
 	// hotKeys are the live global shortcuts from the latest ItemHotKeys, keyed by normalized key.
