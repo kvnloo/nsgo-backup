@@ -103,6 +103,32 @@ func (r *Ref) SetScrollOffset(y core.Points) {
 	v.scrolledTo(float32(y))
 }
 
+// SidewaysOffset returns how far the lines are scrolled sideways, both split
+// sides together: 0 while they wrap.
+func (r *Ref) SidewaysOffset() core.Points {
+	if r.v == nil {
+		return 0
+	}
+	return core.Points(r.v.scrollX)
+}
+
+// SetSidewaysOffset scrolls the lines of every side sideways to x at once, as
+// far as they go. Other texts keep the offset, so a view that shows another
+// file, as in a recycled cell, sets it to 0 or to where that file was left.
+func (r *Ref) SetSidewaysOffset(x core.Points) {
+	v := r.v
+	if v == nil {
+		return
+	}
+	v.cx.Untrack(func() {
+		x = max(min(x, core.Points(v.textWidth()-v.sideWidth()+v.gutterWidth())), 0)
+	})
+	v.scrollX = float32(x)
+	for _, h := range v.hs {
+		h.ScrollTo(core.Point{X: x}, false)
+	}
+}
+
 // HunkBounds returns each change's box across the viewport, in the rows'
 // coordinates, for an overview ruler.
 func (r *Ref) HunkBounds() []HunkBounds {
