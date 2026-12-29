@@ -48,7 +48,7 @@ func allowedPublicDriverType(name string) bool {
 		"PickFormat", "PickedFile", "PictureInPictureState", "Pictures",
 		"Pointer", "PointerEvents", "PointerKind", "PointerSample", "PointerState", "PositionAxis",
 		"PreparedText", "Product", "ProductType", "PromotionalOffer",
-		"Region", "RenewalState", "ResizeMode", "ReturnKeyType", "Ripple",
+		"Region", "RemovableStorage", "RemovableStorageChange", "RemovableStorageVolume", "RenewalState", "ResizeMode", "ReturnKeyType", "Ripple",
 		"Role", "SVG", "ScannedCode", "ScreenAnimation",
 		"ScrollBehavior", "ScrollEdge", "SecretAccessible", "SecretBackend", "SecretBackendKind", "SecretItem",
 		"SecretStore", "Selectable", "SelectionAction", "SensorNumber", "SensorQuaternion",

@@ -441,6 +441,8 @@ type EnvironmentPin struct {
 	InterfaceOrientation *driver.Orientation
 	// Locale, the Locale option's, takes precedence over Full's locale.
 	Locale *string
+	// RemovableStorage, the RemovableStorage option's, takes precedence over Full's removable storage.
+	RemovableStorage *driver.RemovableStorage
 }
 
 // Pin applies the test's overrides to env as the platform reports it.
@@ -464,6 +466,10 @@ func Pin(env driver.Environment, p EnvironmentPin) driver.Environment {
 		env.LaunchedAtLogin, env.FrontmostApp, env.CanReadFrontmostApp = pin.LaunchedAtLogin, pin.FrontmostApp, pin.CanReadFrontmostApp
 		if pin.Network != nil {
 			env.Network = pin.Network
+		}
+		if pin.RemovableStorage != nil {
+			v := pin.RemovableStorage.Normalize()
+			env.RemovableStorage = &v
 		}
 		if pin.Displays != nil {
 			env.Displays, env.DisplayID = pin.Displays, pin.DisplayID
@@ -491,6 +497,10 @@ func Pin(env driver.Environment, p EnvironmentPin) driver.Environment {
 	}
 	if p.Locale != nil {
 		env.Locale = *p.Locale
+	}
+	if p.RemovableStorage != nil {
+		v := p.RemovableStorage.Normalize()
+		env.RemovableStorage = &v
 	}
 	if p.VerticalBarEdge != nil {
 		edge = *p.VerticalBarEdge

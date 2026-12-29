@@ -769,16 +769,17 @@ func (w *window) startEngine(app engine.App, opts Options, size driver.Size) {
 		host.OnError = opts.OnError
 	}
 	eopts := engine.Options{
-		ReadAsset:         imageload.ReadAsset,
-		ReadAssetProgress: imageload.ReadAssetProgress,
-		OpenAsset:         imageload.OpenAsset,
-		Updater:           opts.Updates.State(false),
-		Size:              size,
-		Environment:       w.env,
-		NetworkWatcher:    networkWatcher{},
-		EnvProbe:          linuxEnvProbe{appID: w.appID},
-		Appearance:        opts.Appearance,
-		Host:              host,
+		ReadAsset:               imageload.ReadAsset,
+		ReadAssetProgress:       imageload.ReadAssetProgress,
+		OpenAsset:               imageload.OpenAsset,
+		Updater:                 opts.Updates.State(false),
+		Size:                    size,
+		Environment:             w.env,
+		NetworkWatcher:          networkWatcher{},
+		RemovableStorageWatcher: removableStorageWatcher{},
+		EnvProbe:                linuxEnvProbe{appID: w.appID},
+		Appearance:              opts.Appearance,
+		Host:                    host,
 		// The app's own window takes its global shortcuts; a host's widget leaves them to the host.
 		HotKeys:      !w.embedded,
 		Tray:         !w.embedded,

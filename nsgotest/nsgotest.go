@@ -772,6 +772,8 @@ type App struct {
 	interfaceOrientation *driver.Orientation
 	// locale is the Locale option's, applied over env.
 	locale *string
+	// removableStorage is the RemovableStorage option's, applied over env.
+	removableStorage *driver.RemovableStorage
 	// envGiven is set by the Environment option: env is then the test's whole, and a headless start keeps the defaults only of an env the other options made.
 	envGiven bool
 	// keyBindings is the keymap as the platform matches it, which Key reads.
@@ -1053,6 +1055,15 @@ func start(t testing.TB, view func(cx *core.Scope) core.Node, fn func(app *core.
 			env = *a.env
 		}
 		env.Locale = *a.locale
+		a.env = &env
+	}
+	if a.removableStorage != nil {
+		env := driver.Environment{}
+		if a.env != nil {
+			env = *a.env
+		}
+		v := a.removableStorage.Normalize()
+		env.RemovableStorage = &v
 		a.env = &env
 	}
 	if a.idiom != nil {
@@ -2199,6 +2210,7 @@ func (a *App) setTransparent(t *core.Tree, b *driver.MountBatch) {
 func (a *App) SetEnvironment(env driver.Environment) {
 	a.t.Helper()
 	a.env = &env
+	a.removableStorage = nil
 	if a.target != nil {
 		a.verticalBarEdge, a.locale = nil, nil
 		a.target.setEnvironment()

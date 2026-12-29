@@ -184,6 +184,8 @@ const (
 	msgClipboardReply = 59
 	// msgSystemProxyReply answers extSystemProxy: its request ID, an error ("" for none), then the proxies' URLs in the order to try them (systemproxy.go).
 	msgSystemProxyReply = 60
+	// msgRemovableStorage reports attached removable storage volumes and USB mass-storage devices after extRemovableStorage starts watching (removablestorage.go, RemovableStorage.java).
+	msgRemovableStorage = 61
 )
 
 // Extended Go-to-Java message kinds, the sub-kind byte of a msgExtended message, kept in sync with Protocol.java's EXT_* constants (TestJavaExtendedKindsMatchGo). Each is extName = n, with n from 1 up: 0 is never a kind, so a msgExtended message whose sub-kind was left out is refused rather than read as one.
@@ -246,6 +248,8 @@ const (
 	extDecoders = 32
 	// extSystemProxy asks the runtime's ProxySelector (SystemProxy.java) for the proxies of a URL for package systemproxy: request ID and URL, answered by msgSystemProxyReply (systemproxy.go).
 	extSystemProxy = 33
+	// extRemovableStorage starts or stops watching removable storage volumes and USB mass-storage devices (RemovableStorage.java), answered by msgRemovableStorage (removablestorage.go).
+	extRemovableStorage = 34
 	// extDownload carries a process-wide background download command as JSON, which NsgoEngine hands to BackgroundDownloadService.
 	extDownload = 5
 	// extGPUFrame submits an off-commit 3D GPU frame to GpuView.java, gpu.go's encoding.
@@ -1031,6 +1035,8 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			deliverDecoders(payload)
 		case msgSystemProxyReply:
 			deliverSystemProxy(payload)
+		case msgRemovableStorage:
+			deliverRemovableStorage(payload)
 		case msgAssetPacks:
 			playPacks.report(payload)
 		case msgGPUEvent:
@@ -1111,7 +1117,8 @@ func (s *surface) startEngine(app engine.App, size driver.Size, g driver.Geometr
 		}
 	}
 	eopts := engine.Options{Updater: updateConfig.State(false), Size: size, Geometry: g, Environment: initialEnv, Appearance: opts.Appearance,
-		Host: host, Secrets: keystore{s}, ReadAsset: s.readAsset, ReadAssetProgress: s.readAssetProgress, OpenAsset: s.openAsset}
+		RemovableStorageWatcher: removableStorageWatcher{s: s},
+		Host:                    host, Secrets: keystore{s}, ReadAsset: s.readAsset, ReadAssetProgress: s.readAssetProgress, OpenAsset: s.openAsset}
 	eopts.SetDirs(engine.AppDirs(""))
 	if test != nil {
 		eopts.UseTest(test.options, &test.pin)

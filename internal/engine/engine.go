@@ -290,6 +290,8 @@ type Options struct {
 	Environment driver.Environment
 	// NetworkWatcher reads and follows the system route on the app's first network read.
 	NetworkWatcher driver.NetworkWatcher
+	// RemovableStorageWatcher reads and follows removable storage volumes on the app's first removable storage read.
+	RemovableStorageWatcher driver.RemovableStorageWatcher
 	// EnvProbe resolves deferred environment groups (driver.EnvLazy) on first read.
 	EnvProbe driver.EnvProbe
 	// Updater is known before the app runs, without a network request.
@@ -984,9 +986,10 @@ func (e *Engine) run(p Platform, app App, opts Options, tokens Tokens) {
 			NativePreferences: opts.Updater.NativePreferences, ReadsManifest: opts.Updater.ReadsManifest, AutomaticChecks: opts.Updater.AutomaticChecks,
 			AutomaticDownloads: opts.Updater.AutomaticDownloads, Channel: opts.Updater.Channel, Releases: coreReleases(opts.Updater.Releases),
 			LastCheck: opts.Updater.LastCheck, CheckInterval: opts.Updater.CheckInterval, Origin: opts.Updater.Origin, Legacy: (*core.UpdaterPreferences)(opts.Updater.Legacy)},
-		UpdaterMirrors: opts.Updater.Mirrors,
-		NetworkWatcher: opts.NetworkWatcher,
-		EnvProbe:       e.wrapEnvProbe(opts.EnvProbe),
+		UpdaterMirrors:          opts.Updater.Mirrors,
+		NetworkWatcher:          opts.NetworkWatcher,
+		RemovableStorageWatcher: opts.RemovableStorageWatcher,
+		EnvProbe:                e.wrapEnvProbe(opts.EnvProbe),
 	})
 	tree := core.NewTree(root, p)
 	e.tree = tree

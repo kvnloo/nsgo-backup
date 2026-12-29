@@ -199,6 +199,8 @@ final class Protocol {
                 return true;
             case EXT_SYSTEM_PROXY:
                 return true;
+            case EXT_REMOVABLE_STORAGE:
+                return true;
             default:
                 return false;
         }
@@ -340,6 +342,10 @@ final class Protocol {
     static final int EXT_DECODERS = 32;
     /** Asks ProxySelector (SystemProxy) for the proxies of a URL for package systemproxy: request ID and URL, answered by SYSTEM_PROXY_REPLY. */
     static final int EXT_SYSTEM_PROXY = 33;
+    /** Starts or stops watching removable storage volumes and USB mass-storage devices (RemovableStorage), answered by REMOVABLE_STORAGE. */
+    static final int EXT_REMOVABLE_STORAGE = 34;
+    static final int REMOVABLE_STORAGE_STOP = 0;
+    static final int REMOVABLE_STORAGE_WATCH = 1;
 
     // Engine protocol version handshake constants (kept in sync with handshake.go).
     static final int PROTOCOL_VERSION = 2;
@@ -419,6 +425,8 @@ final class Protocol {
     static final long FEAT_SELECTION_DETAIL = 1L << 39;
     /** Reads a selection area's own actions at the end of the view props and offers them in its toolbar (Selection.showToolbar; featSelectionActions in handshake.go). */
     static final long FEAT_SELECTION_ACTIONS = 1L << 40;
+    /** Reads EXT_REMOVABLE_STORAGE and reports removable storage snapshots in REMOVABLE_STORAGE (RemovableStorage, removablestorage.go; featRemovableStorage in handshake.go). */
+    static final long FEAT_REMOVABLE_STORAGE = 1L << 41;
     static final long SUPPORTED_FEATURES = FEAT_EXTENDED_MESSAGES | FEAT_BULK_TRANSFER | FEAT_MULTI_SURFACE
             | FEAT_GENERATION_FENCING | FEAT_PROCESS_CHANNEL | FEAT_NATIVE_CHECKPOINT | FEAT_TEXT_BATCH | FEAT_CLIPBOARD
             | FEAT_APP_SHORTCUTS | FEAT_VIDEO_FRAMES | FEAT_INSERT_TEXT | FEAT_EDIT_COMMAND | FEAT_ASSET_PACKS
@@ -428,7 +436,7 @@ final class Protocol {
             | FEAT_GPU_FRAME_DONE | FEAT_CLIP_PATH | FEAT_GPU_BIND_GROUP_SUBRESOURCE | FEAT_SYSTEM_PROXY
             | FEAT_AUDIO_MICROS | FEAT_TEXT_LOUPE | FEAT_COMPOSITION_DETAIL | FEAT_POPUP_ANCHOR
             | FEAT_LINE_BREAK | FEAT_LAYOUT_CONTINUE | FEAT_ITEM_MOTION | FEAT_SELECTION_DETAIL
-            | FEAT_SELECTION_ACTIONS;
+            | FEAT_SELECTION_ACTIONS | FEAT_REMOVABLE_STORAGE;
 
     /** Decoded Go reply to ENGINE_HANDSHAKE (EXT_ENGINE_HANDSHAKE payload after the sub-kind byte). */
     static final class HandshakeReply {
@@ -726,6 +734,8 @@ final class Protocol {
     static final int CLIPBOARD_REPLY = 59;
     /** Answers EXT_SYSTEM_PROXY: request ID, error ("" for none), then the proxies' URLs in the order to try them (SystemProxy, systemproxy.go). */
     static final int SYSTEM_PROXY_REPLY = 60;
+    /** Reports attached removable storage volumes and USB mass-storage devices after EXT_REMOVABLE_STORAGE starts watching (RemovableStorage, removablestorage.go). */
+    static final int REMOVABLE_STORAGE = 61;
 
     // MemoryPressure levels, matching driver.MemoryPressure.
     static final int MEMORY_PRESSURE_WARNING = 1;

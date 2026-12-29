@@ -138,6 +138,10 @@ type RootOptions struct {
 	NetworkWatcher interface {
 		WatchNetwork(changed func(Network)) (initial Network, stop func())
 	}
+	// RemovableStorageWatcher supplies removable storage state when the app first reads or observes it.
+	RemovableStorageWatcher interface {
+		WatchRemovableStorage(changed func(RemovableStorage)) (initial RemovableStorage, stop func())
+	}
 	// EnvProbe resolves deferred environment capability groups on first read.
 	EnvProbe interface {
 		ProbeEnv(surface uint32, group uint32, env *Environment)
@@ -198,7 +202,7 @@ func NewRoot(opts RootOptions) *Scope {
 	}
 	rt := &runtime{graphOwner: newGraphOwner(opts.CheckCommits), post: opts.Post, clock: opts.Clock, report: opts.Report, checkCommits: opts.CheckCommits,
 		store: opts.Storage, secrets: opts.Secrets, readAsset: opts.ReadAsset, readAssetProgress: opts.ReadAssetProgress, openAsset: opts.OpenAsset, gameServices: opts.GameServices, attest: opts.Attest, cloud: opts.Cloud, dataDir: opts.DataDir, cacheDir: opts.CacheDir, logsDir: opts.LogsDir, configDir: opts.ConfigDir, userDir: opts.UserDir,
-		requestFrame: opts.RequestFrame, requestSurfaceFrame: opts.RequestSurfaceFrame, setFrameRate: opts.SetFrameRate, windows: opts.Windows, platformMain: opts.PlatformMain, takesHotKeys: opts.HotKeys, tray: opts.Tray, networkWatcher: opts.NetworkWatcher, envProbe: opts.EnvProbe,
+		requestFrame: opts.RequestFrame, requestSurfaceFrame: opts.RequestSurfaceFrame, setFrameRate: opts.SetFrameRate, windows: opts.Windows, platformMain: opts.PlatformMain, takesHotKeys: opts.HotKeys, tray: opts.Tray, networkWatcher: opts.NetworkWatcher, removableStorageWatcher: opts.RemovableStorageWatcher, envProbe: opts.EnvProbe,
 		maxCompRuns: opts.MaxComputationRuns, maxFlushRuns: opts.MaxFlushRuns}
 	rt.root = &Scope{rt: rt}
 	if devtools.Enabled {
@@ -371,37 +375,38 @@ type runtime struct {
 
 	// firstFrames serves the first tree and scopes with no tree. Every
 	// other surface keeps its own queue and cadence.
-	firstFrames         frameQueue
-	frameRequested      bool   // a request to a host with one shared clock
-	frameSeq            uint64 // display frames run so far, for package gamepad (FrameState)
-	inFrame             bool   // set while a frame's callbacks run, for package gamepad
-	requestFrame        func()
-	requestSurfaceFrame func(uint32)
-	setFrameRate        func(uint32, FrameRateRange)
-	env                 *Env
-	tree                *Tree
-	root                *Scope
-	appScope            *Scope // the scope AppRoot ran in, which owns the main window and further scenes
-	store               *Store
-	storage             *storageWatch
-	secrets             driver.SecretStore
-	readAsset           func(context.Context, string) ([]byte, error)
-	readAssetProgress   func(context.Context, string, func(loaded, total int64)) ([]byte, error)
-	openAsset           func(context.Context, string) (driver.AssetFile, error)
-	gameServices        driver.GameServices
-	attest              driver.Attester
-	cloud               CloudStore
-	dataDir             string
-	cacheDir            string
-	logsDir             string
-	configDir           string
-	userDir             func(StandardDir) string
-	host                *hostApp
-	networkWatcher      driver.NetworkWatcher
-	envProbe            driver.EnvProbe
-	updater             *Signal[UpdaterState]
-	updaterMirrors      []string
-	updateDownload      func() func(context.Context, UpdateCheck, string, func(UpdateDownloadProgress)) (string, error)
+	firstFrames             frameQueue
+	frameRequested          bool   // a request to a host with one shared clock
+	frameSeq                uint64 // display frames run so far, for package gamepad (FrameState)
+	inFrame                 bool   // set while a frame's callbacks run, for package gamepad
+	requestFrame            func()
+	requestSurfaceFrame     func(uint32)
+	setFrameRate            func(uint32, FrameRateRange)
+	env                     *Env
+	tree                    *Tree
+	root                    *Scope
+	appScope                *Scope // the scope AppRoot ran in, which owns the main window and further scenes
+	store                   *Store
+	storage                 *storageWatch
+	secrets                 driver.SecretStore
+	readAsset               func(context.Context, string) ([]byte, error)
+	readAssetProgress       func(context.Context, string, func(loaded, total int64)) ([]byte, error)
+	openAsset               func(context.Context, string) (driver.AssetFile, error)
+	gameServices            driver.GameServices
+	attest                  driver.Attester
+	cloud                   CloudStore
+	dataDir                 string
+	cacheDir                string
+	logsDir                 string
+	configDir               string
+	userDir                 func(StandardDir) string
+	host                    *hostApp
+	networkWatcher          driver.NetworkWatcher
+	removableStorageWatcher driver.RemovableStorageWatcher
+	envProbe                driver.EnvProbe
+	updater                 *Signal[UpdaterState]
+	updaterMirrors          []string
+	updateDownload          func() func(context.Context, UpdateCheck, string, func(UpdateDownloadProgress)) (string, error)
 	// restricted says an owner was given an Access (ProvideAccess), so
 	// requests look for one, and access hooks check services and sources against it.
 	restricted bool

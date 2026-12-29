@@ -1495,6 +1495,7 @@ func (a *App) environmentPin() testhost.EnvironmentPin {
 		VerticalBarEdge:      a.verticalBarEdge,
 		InterfaceOrientation: a.interfaceOrientation,
 		Locale:               a.locale,
+		RemovableStorage:     a.removableStorage,
 	}
 }
 

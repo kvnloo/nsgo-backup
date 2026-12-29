@@ -140,6 +140,28 @@ Release builds keep crash traces. `cx.CrashReports()` lists them on the next lau
 
 `cx.DiskSpace` reports total and available space. Apple builds must declare a reason in `apple.privacy.accessed_apis` ([Apple's reasons](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)).
 
+## Removable storage
+
+`cx.Env().RemovableStorage()` reports currently attached removable storage volumes and USB mass-storage devices (`Supported`, `Present()`, and `Volumes` with `ID`, `Name`, `Path`, and `ReadOnly`), and `cx.OnRemovableStorageChange` calls a handler on the engine goroutine with `core.RemovableStorageChange` (`Storage`, `Attached`, `Detached`) whenever volumes attach or detach for the life of the scope:
+
+```go
+st := cx.Env().RemovableStorage()
+if st.Supported && st.Present() {
+	log.Printf("removable volumes: %d", len(st.Volumes))
+}
+
+cx.OnRemovableStorageChange(func(ch core.RemovableStorageChange) {
+	for _, v := range ch.Attached {
+		log.Printf("attached %s (%s)", v.Name, v.Path)
+	}
+	for _, v := range ch.Detached {
+		log.Printf("detached %s", v.ID)
+	}
+})
+```
+
+Supported on macOS (`NSFileManager` and `NSWorkspace` mount/unmount notifications), Android (`StorageManager` / `UsbManager` mass-storage and media/USB broadcasts), Linux (`/proc/self/mountinfo` and `/sys/block`), and Windows (`GetDriveTypeW` and `WM_DEVICECHANGE`). iOS, iPadOS, tvOS, watchOS, the web, terminal, mini programs, and HarmonyOS report `Supported: false` with empty `Volumes`. Drive headless and target tests with `nsgotest.RemovableStorage`, `app.SetRemovableStorage`, `app.AttachRemovableStorage`, and `app.DetachRemovableStorage`.
+
 ## Cloud storage
 
 Package `cloud` syncs small entries and files across devices, with iCloud on Apple platforms and Play Games Saved Games on Android:

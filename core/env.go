@@ -16,6 +16,7 @@ type Env struct {
 	owner                                          *Scope
 	lazy, probed                                   driver.EnvLazy
 	network                                        *networkState
+	removableStorage                               *removableStorageState
 	deviceName, deviceModel                        *Signal[string]
 	hardwareConcurrency                            *Signal[int]
 	deviceMemoryGB                                 *Signal[float32]
@@ -293,9 +294,11 @@ func newEnv(cx *Scope, app *Env) *Env {
 		e.forced, e.appearance, e.tokens = app.forced, app.appearance, app.tokens
 		e.forcedFontScale = app.forcedFontScale
 		e.network = app.network
+		e.removableStorage = app.removableStorage
 		e.systemWakes = app.systemWakes
 	} else {
 		e.network = newNetworkState(cx)
+		e.removableStorage = newRemovableStorageState(cx)
 		e.forcedFontScale = NewSignal(cx, float32(0))
 		e.systemWakes = NewSignal(cx, 0)
 	}

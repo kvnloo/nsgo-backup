@@ -1935,6 +1935,7 @@ func (t *Tree) SetEnvironment(env Environment) {
 	e.set(t.reported)
 	if t == rt.tree {
 		e.network.setEnvironment(t.reported.Network)
+		e.removableStorage.setEnvironment(t.reported.RemovableStorage)
 		if st := rt.audio; st != nil {
 			if !t.reported.AudioRequiresGesture {
 				if !st.allowed.GetUntracked() {

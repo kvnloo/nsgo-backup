@@ -640,6 +640,7 @@ RootOptions Attester
 RootOptions CloudStore
 RootOptions GameServices
 RootOptions Network
+RootOptions RemovableStorage
 RootOptions SecretStore
 RootOptions StandardDir
 RootOptions Store
@@ -1093,6 +1094,7 @@ windowPlacement Placement
 lifecycle -> services
 Env MiniProgramAPI
 Env networkState
+Env removableStorageState
 Env.HasMiniProgramAPI MiniProgramAPI
 Env.applyGroup audioState.otherAudio
 NewPersisted Scope.Storage
@@ -1164,6 +1166,7 @@ Window.SetFrame Scope.SetWindowFrame
 Window.gone Tree.menuClosed
 newEnv MiniProgramAPI
 newEnv newNetworkState
+newEnv newRemovableStorageState
 runtime.reopen Scope.OrderFront
 runtime.requestQuit runtime.installOnQuit
 runtime.trimMemory audioState.trimMemory
@@ -2491,6 +2494,7 @@ Tree.SetEnvironment audioState.notifyAllowed
 Tree.SetEnvironment audioState.notifyOtherAudio
 Tree.SetEnvironment audioState.otherAudio
 Tree.SetEnvironment networkState.setEnvironment
+Tree.SetEnvironment removableStorageState.setEnvironment
 Tree.applyElementProp alphaThreshold
 Tree.applyElementProp cloneImageSource
 Tree.applyElementProp imageNode.config

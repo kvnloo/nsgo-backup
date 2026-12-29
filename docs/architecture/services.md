@@ -386,6 +386,21 @@ The opt-in native regression in `internal/platform/apple/testdata/purchases` use
 
 Apple's query runs only when the project declares `NSPrivacyAccessedAPICategoryDiskSpace` with a reason in `apple.privacy.accessed_apis`. The tool carries that setting into the Apple binary with a linker flag, including embedded frameworks, and emits the reasons in `PrivacyInfo.xcprivacy`. Without a declaration the backend answers `ErrNotDeclared` before reading any capacity key.
 
+## Removable storage
+
+`Env.RemovableStorage` reports read-only removable storage and USB mass-storage presence (`Supported`, `Volumes` with `ID`, `Name`, `Path` and `ReadOnly`, and `Present()`) reactively, and `Scope.OnRemovableStorageChange` delivers `RemovableStorageChange` (`Storage`, `Attached`, `Detached`) on the engine goroutine until the scope is disposed. Like `Network`, watching is behind `driver.RemovableStorageWatcher` on `engine.Options` / `core.RootOptions` and activates lazily on the app's first read or subscription so apps that never query removable storage link no native watcher.
+
+| Target | Detection and notifications | Notes |
+| --- | --- | --- |
+| macOS | `NSFileManager.mountedVolumeURLsIncludingResourceValuesForKeys:` (`NSVolumeEnumerationSkipHiddenVolumes`, local non-root volumes where `IsRemovable`, `IsEjectable` or `!IsInternal` holds) and `NSWorkspace` `DidMount` / `DidUnmount` / `DidRenameVolume` notifications | Read-only; observers are removed idempotently on shutdown |
+| Android | `StorageManager.getStorageVolumes()` (`isRemovable`, mounted/read-only) with `UsbManager.getDeviceList()` (`USB_CLASS_MASS_STORAGE`) fallback when no removable volume is mounted, watched via dynamically registered `ACTION_MEDIA_*` (`file` scheme) and `ACTION_USB_DEVICE_*` `BroadcastReceiver`s plus API 30+ `StorageVolumeCallback` (`RemovableStorage.java`, `extRemovableStorage`, `msgRemovableStorage`) | Gated on `featRemovableStorage`; older prebuilt runtimes report `Supported: false`; receivers unregister on stop and `NsgoEngine` close |
+| Linux | `/proc/self/mountinfo` filtered by `/sys/block/<dev>/removable` or `/sys/block/<dev>` USB bus link, reading `/dev/disk/by-label` and `/dev/disk/by-uuid`, watched via `epoll` (`EPOLLPRI`) on `/proc/self/mountinfo` | Pure Go with no GVfs/UDisks2 daemon dependency; stops cleanly via wake pipe |
+| Windows | `GetLogicalDrives`, `GetDriveTypeW(DRIVE_REMOVABLE)` and `GetVolumeInformationW` (under `SetThreadErrorMode(SEM_FAILCRITICALERRORS)` to skip empty card slots silently), watched via `WM_DEVICECHANGE` on an unshown top-level helper window | Pure `syscall`; destroys helper window cleanly on stop |
+| iOS, tvOS, watchOS | Unavailable (`Supported: false`, empty `Volumes`) | Sandboxes do not expose unprivileged external USB volume enumeration or mount notifications; apps access external drives through `PickFiles` / `PickDirectories` |
+| Web, TUI, mini programs, HarmonyOS | Unavailable (`Supported: false`, empty `Volumes`) | Deterministic no-op without privileged device prompts |
+
+Tests pin removable storage through `nsgotest.RemovableStorage`, `App.SetRemovableStorage`, `App.AttachRemovableStorage`, `App.DetachRemovableStorage`, or `core.Environment.RemovableStorage`.
+
 ## Secrets
 
 `Scope.Secrets` returns the app's secure store, which NSH has not: strings by account under a service, as MyGo's `App.Secrets` and keytar keep them. Unlike the other services it is synchronous, as `Storage` is, and no item of the batch: the platform gives the engine a `driver.SecretStore` (`engine.Options.Secrets`, `RootOptions.Secrets`) whose calls run on the goroutine that makes them, so an app calls them off the engine's, as a keychain may wait for the user. `core.Secrets` is a value: its `Service`, the app's ID by default, else its executable's name, `AccessGroup` and `Accessible` name and protect the items, so an app reads what an earlier build or another framework wrote by naming them as it did. A target without a store, or a store finding none (`driver.ErrNoSecretStore`), answers `ErrSecretsUnavailable`; nothing falls back to `storage.json`.

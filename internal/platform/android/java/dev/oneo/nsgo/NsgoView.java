@@ -1709,6 +1709,9 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                                     SystemProxy.handle(id, Protocol.readString(message), reply -> engine.write(Protocol.SYSTEM_PROXY_REPLY, reply));
                                     return true;
                                 }
+                                case Protocol.EXT_REMOVABLE_STORAGE:
+                                    RemovableStorage.handle(appContext, message, engine::write);
+                                    return true;
                                 case Protocol.EXT_AGE_SIGNALS:
                                     AgeSignals.handle(appContext, Arrays.copyOfRange(payload, 1, payload.length),
                                             report -> engine.write(Protocol.AGE_SIGNALS_REPLY, report));
@@ -1749,6 +1752,7 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
             public void onEngineClosed() {
                 downloads.close();
                 folderHandles.closeAll();
+                RemovableStorage.stop();
                 ioPool.shutdownNow();
             }
         };

@@ -316,6 +316,7 @@ var coreFileSubsystem = map[string]coreSubsystem{
 	"native.go":             subServices,
 	"svgraster.go":          subServices,
 	"network.go":            subServices,
+	"removablestorage.go":   subServices,
 	"notices.go":            subServices,
 	"notifications.go":      subServices,
 	"nowplaying.go":         subServices,
