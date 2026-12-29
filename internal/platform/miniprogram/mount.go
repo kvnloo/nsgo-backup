@@ -145,17 +145,15 @@ func (v *view) ownProps() *driver.ViewProps {
 }
 
 type view struct {
-	id       driver.NodeID
-	kind     driver.ViewKind
-	parent   *view
-	children []*view
-	frame    driver.Bounds
-	framed   bool
+	id                            driver.NodeID
+	kind                          driver.ViewKind
+	parent                        *view
+	children                      []*view
+	frame                         driver.Bounds
+	framed, wasCovered, sentFocus bool
 	// wasCovered is covered as its subtree's styles were last sent, slop its hit slop as sent, clip its clip wrapper as sent, and sentFocus whether the render layer was last told to focus it.
-	wasCovered bool
-	sentFocus  bool
-	slop       string
-	clip       string
+	slop string
+	clip string
 	// batch is the one that created it (mounter.batch).
 	batch uint64
 	// transition is what the page last heard moves the frame, and transitionEnd when that is over; nil when the frame moves at once.
@@ -191,30 +189,26 @@ type view struct {
 	applied                 uint32
 	sticky                  []driver.StickyCell
 	// A text field's edits by the user, the value it shows, its configuration and whether the automation selected all of it.
-	edits         uint32
-	value         string
-	inputConfig   *driver.InputConfig
-	inputDisabled bool
-	inputReadonly bool
-	selectedAll   bool
-	maxLength     int
+	edits                                     uint32
+	value                                     string
+	inputConfig                               *driver.InputConfig
+	inputDisabled, inputReadonly, selectedAll bool
+	maxLength                                 int
 	// A canvas's drawing; whether it animates or is redrawn again and again (live), how many times it was redrawn since redrawsSince, whether it mounted a canvas node and whether it shows a picture (cv); an image's state, a video's state.
-	drawing      *driver.Drawing
-	redraws      int
-	redrawsSince time.Time
-	liveCanvas   bool
-	canvasNode   bool
-	picture      bool
-	image        *driver.ImageConfig
-	imageNatural driver.Size
-	imageGen     uint32
-	imageSent    bool
-	pixelImage   *driver.ImageConfig
-	pixelTint    driver.Color
-	pixelCSS     string
-	video        *videoState
-	modal        driver.ModalAnimation
-	shown        bool // a modal was presented
+	drawing                         *driver.Drawing
+	redraws                         int
+	redrawsSince                    time.Time
+	liveCanvas, canvasNode, picture bool
+	image                           *driver.ImageConfig
+	imageNatural                    driver.Size
+	imageGen                        uint32
+	imageSent                       bool
+	pixelImage                      *driver.ImageConfig
+	pixelTint                       driver.Color
+	pixelCSS                        string
+	video                           *videoState
+	modal                           driver.ModalAnimation
+	shown                           bool // a modal was presented
 	// animationStart is when its keyframe animation last started, which screen painting and pointer hit-testing evaluate it from.
 	animationStart time.Duration
 	// appearStart, appearDur and appearScale track a one-shot render-layer appear animation (op ka) from LayoutAnimation.Create.
