@@ -1,3 +1,3 @@
 ### Added
 
-- Add `MaxLines` on `textview.View` to cap rendered paragraph and heading lines.
+- Add `MaxLines` on `textview.TextView` to cap rendered paragraph and heading lines.

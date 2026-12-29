@@ -1016,3 +1016,50 @@ func TestRenderedImageExposesItsControls(t *testing.T) {
 		})
 	}
 }
+
+func TestTextViewMaxLines(t *testing.T) {
+	longText := strings.TrimSpace(strings.Repeat("word ", 60))
+	measure := func(t *testing.T, md string, maxLines int) core.Points {
+		t.Helper()
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			return core.View{
+				Style: core.Style{Width: core.Pt(120)},
+				Children: []core.Node{
+					textview.TextView{
+						TestID:   "doc",
+						Markdown: md,
+						MaxLines: maxLines,
+						Styles: textview.Styles{
+							textview.PartParagraph: {FontSize: 10, LineHeight: 12},
+							textview.PartHeading1:  {FontSize: 12, LineHeight: 16},
+						},
+					},
+				},
+			}
+		})
+		return app.Find("id:doc").Frame.Size.Height
+	}
+
+	t.Run("paragraph", func(t *testing.T) {
+		uncapped := measure(t, longText, 0)
+		capped := measure(t, longText, 2)
+		if capped <= 0 || capped >= uncapped {
+			t.Fatalf("capped paragraph height = %v, uncapped = %v; want 0 < capped < uncapped", capped, uncapped)
+		}
+		if want := core.Points(24); capped != want {
+			t.Errorf("capped paragraph height = %v, want %v", capped, want)
+		}
+	})
+
+	t.Run("heading", func(t *testing.T) {
+		md := "# " + longText
+		uncapped := measure(t, md, 0)
+		capped := measure(t, md, 1)
+		if capped <= 0 || capped >= uncapped {
+			t.Fatalf("capped heading height = %v, uncapped = %v; want 0 < capped < uncapped", capped, uncapped)
+		}
+		if want := core.Points(16); capped != want {
+			t.Errorf("capped heading height = %v, want %v", capped, want)
+		}
+	})
+}
