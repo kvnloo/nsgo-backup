@@ -38,6 +38,14 @@ func (s *surface) revealInputCaret(v *view) {
 	}
 	s.dropGlide(v) // the wheel's next frame would scroll the caret away again
 	at := s.fieldCaret(v)
+	if el.Get("localName").String() == "textarea" {
+		// The caret is as tall as its glyphs. Its whole line is revealed, or the first line would rest short of the field's top.
+		line := js.Global().Call("parseFloat", js.Global().Call("getComputedStyle", el).Get("lineHeight")).Float()
+		if lead := driver.Points(line) - at.Size.Height; lead > 0 { // not for "normal", which is NaN
+			at.Origin.Y -= lead / 2
+			at.Size.Height += lead
+		}
+	}
 	left, top := driver.Points(el.Get("clientLeft").Float()), driver.Points(el.Get("clientTop").Float())
 	right, bottom := left+driver.Points(el.Get("clientWidth").Float()), top+driver.Points(el.Get("clientHeight").Float())
 	dx, dy := driver.Points(0), driver.Points(0)
