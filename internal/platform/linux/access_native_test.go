@@ -3,6 +3,7 @@
 package linux
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -53,8 +54,11 @@ func TestAccessibilitySelectedAndExpandedReachATSPI(t *testing.T) {
 
 func runAccessibilityProcess(t *testing.T, cmd *exec.Cmd) {
 	t.Helper()
+	// The accessibility bus services that the session starts inherit the output pipe and can outlive the child, so do not wait for them to close it.
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
-	if err != nil {
+	// ErrWaitDelay means that the child itself succeeded.
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if strings.Contains(string(out), "g_value_get_int:") {
@@ -62,6 +66,15 @@ func runAccessibilityProcess(t *testing.T, cmd *exec.Cmd) {
 	}
 	if strings.Contains(string(out), "--- SKIP:") {
 		t.Skip(string(out))
+	}
+}
+
+// TestAccessibilityProcessIgnoresLeftBehindServices checks that a process which keeps the child's output open does not hold the test.
+func TestAccessibilityProcessIgnoresLeftBehindServices(t *testing.T) {
+	start := time.Now()
+	runAccessibilityProcess(t, exec.Command("sh", "-c", "sleep 30 & echo done"))
+	if took := time.Since(start); took > 20*time.Second {
+		t.Fatalf("returned after %v, want about the wait delay", took)
 	}
 }
 
