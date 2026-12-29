@@ -158,6 +158,7 @@ type Tree struct {
 	anim              animations
 	layoutAnim        *LayoutAnimation
 	layoutAnimEnds    []layoutAnimEnd
+	layoutTravel      Points
 	layoutEnds        map[uint64]func() bool
 	layoutEndSeq      uint64
 	fontScale         float32

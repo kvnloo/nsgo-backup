@@ -94,36 +94,23 @@ func evalSpring1D(y0, v0, w0, zeta, t, eps float64) (y, v float64, settled bool)
 	return y, v, false
 }
 
-// springSettleDuration returns the time it takes a unit step from rest to settle under tr's spring physics.
-func (tr *LayoutTransition) springSettleDuration() time.Duration {
+// springSettleDuration returns the time it takes a unit step from rest to settle at eps under tr's spring physics.
+func (tr *LayoutTransition) springSettleDuration(eps float64) time.Duration {
 	respSec, zeta := tr.springParams()
 	w0 := 2 * math.Pi / respSec
-	var secs float64
-	switch {
-	case zeta < 1-springCritTol:
-		u1 := -math.Log(springUnitSettleEps * math.Sqrt(1-zeta*zeta))
-		const u2 = 9.23342
-		secs = min(u1, u2) / (zeta * w0)
-	case zeta <= 1+springCritTol:
-		const critU = 9.23342
-		secs = critU / w0
-	default:
-		s := math.Sqrt(zeta*zeta - 1)
-		r1 := -w0 / (zeta + s)
-		c1 := (zeta + s) / (2 * s)
-		hi := min(math.Log(c1/springUnitSettleEps)/(-r1), maxSpringSettle.Seconds())
-		lo := 0.0
-		for range 32 {
-			mid := (lo + hi) / 2
-			if _, _, ok := evalSpring1D(-1, 0, w0, zeta, mid, springUnitSettleEps); ok {
-				hi = mid
-			} else {
-				lo = mid
-			}
-		}
-		secs = hi
+	if _, _, ok := evalSpring1D(-1, 0, w0, zeta, 0, eps); ok {
+		return 0
 	}
-	secs = min(max(secs, 0), maxSpringSettle.Seconds())
+	lo, hi := 0.0, maxSpringSettle.Seconds()
+	for range 40 {
+		mid := (lo + hi) / 2
+		if _, _, ok := evalSpring1D(-1, 0, w0, zeta, mid, eps); ok {
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	secs := min(max(hi, 0), maxSpringSettle.Seconds())
 	return time.Duration(math.Ceil(secs * float64(time.Second)))
 }
 
@@ -347,7 +334,13 @@ func (m *LayoutMotion) Velocity() [4]float64 { return m.vel }
 func (m *LayoutMotion) Done() bool { return m.done }
 
 // Deadline returns when m is expected to finish on its current start time.
-func (m *LayoutMotion) Deadline() time.Duration { return m.start + m.tr.End() }
+func (m *LayoutMotion) Deadline() time.Duration {
+	var d float64
+	for i := range 4 {
+		d = max(d, math.Abs(m.to[i]-m.from[i]))
+	}
+	return m.start + m.tr.EndFor(Points(d))
+}
 
 func boundsToVec(b Bounds) [4]float64 {
 	return [4]float64{float64(b.Origin.X), float64(b.Origin.Y), float64(b.Size.Width), float64(b.Size.Height)}

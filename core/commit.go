@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"hash/maphash"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -75,6 +76,7 @@ func (t *Tree) commit(shared bool) *driver.MountBatch {
 		t.lastShared = false
 	}
 	t.items = t.items[:0]
+	t.layoutTravel = 0
 	if len(t.attachFitted) > 0 {
 		clear(t.attachFitted)
 	}
@@ -321,12 +323,13 @@ func (t *Tree) clearLayoutAnim() {
 	if t.layoutAnim == nil {
 		return
 	}
-	d := t.layoutAnim.End()
+	d := t.layoutAnim.EndFor(t.layoutTravel)
 	for _, e := range t.layoutAnimEnds {
 		t.scheduleLayoutEnd(e, d)
 	}
 	t.layoutAnim = nil
 	t.layoutAnimEnds = nil
+	t.layoutTravel = 0
 }
 
 // scheduleLayoutEnd runs e in d, the longest configured phase of the commit's layout animation (immediately under reduced motion or when no phase has a positive duration).
@@ -1836,6 +1839,16 @@ func scaleText(ts driver.TextStyle, scale float32) driver.TextStyle {
 	return ts
 }
 
+// frameTravel returns the longest edge movement between two frames.
+func frameTravel(a, b Bounds) Points {
+	return Points(max(
+		math.Abs(float64(a.Origin.X-b.Origin.X)),
+		math.Abs(float64(a.Origin.Y-b.Origin.Y)),
+		math.Abs(float64(a.Size.Width-b.Size.Width)),
+		math.Abs(float64(a.Size.Height-b.Size.Height)),
+	))
+}
+
 // emit sends what changed of view n and the views inside it, visiting
 // only those marked, and reports whether n moved, resized or changed how
 // it shows, which its parent's overflow area follows.
@@ -1923,6 +1936,9 @@ func (t *Tree) emit(n *node) bool {
 		}
 	}
 	if self && (first || n.frame != n.sent.frame) {
+		if !first {
+			t.layoutTravel = max(t.layoutTravel, frameTravel(n.sent.frame, n.frame))
+		}
 		n.sent.frame = n.frame
 		it := driver.MountItem{Kind: driver.ItemFrame, ID: n.id, Frame: n.frame}
 		if n.transit && !first && !t.root.Env().reduce.GetUntracked() {
