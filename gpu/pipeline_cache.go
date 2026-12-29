@@ -386,17 +386,36 @@ func writeFileAtomic(dst string, data []byte) error {
 	return nil
 }
 
-var pipelineSHA256Pool = sync.Pool{
-	New: func() any { return sha256.New() },
+var pipelineKeyHasherPool = sync.Pool{
+	New: func() any { return &pipelineKeyHasher{h: sha256.New()} },
 }
 
 type pipelineKeyHasher struct {
 	h           hash.Hash
 	buf         [256]byte
+	sum         [sha256.Size]byte
+	hexBuf      [sha256.Size * 2]byte
 	n           int
 	cachedIR    *shaderir.Program
 	cachedIRRaw []byte
 	cachedIRErr error
+}
+
+func acquirePipelineKeyHasher() *pipelineKeyHasher {
+	k := pipelineKeyHasherPool.Get().(*pipelineKeyHasher)
+	k.h.Reset()
+	k.n = 0
+	k.cachedIR = nil
+	k.cachedIRRaw = nil
+	k.cachedIRErr = nil
+	return k
+}
+
+func releasePipelineKeyHasher(k *pipelineKeyHasher) {
+	k.cachedIR = nil
+	k.cachedIRRaw = nil
+	k.cachedIRErr = nil
+	pipelineKeyHasherPool.Put(k)
 }
 
 func (k *pipelineKeyHasher) flush() {
@@ -525,18 +544,14 @@ func (k *pipelineKeyHasher) writeLayouts(layouts []*BindGroupLayout) {
 
 func (k *pipelineKeyHasher) sumHex() string {
 	k.flush()
-	var sum [sha256.Size]byte
-	k.h.Sum(sum[:0])
-	var hexBuf [sha256.Size * 2]byte
-	hex.Encode(hexBuf[:], sum[:])
-	return string(hexBuf[:])
+	k.h.Sum(k.sum[:0])
+	hex.Encode(k.hexBuf[:], k.sum[:])
+	return string(k.hexBuf[:])
 }
 
 // computePipelineCacheKey derives a deterministic SHA-256 hex digest from the cache and translator version, each stage's shader IR and entry point, bind group layout schemas, vertex layouts, primitive state, depth/stencil state, color targets, sample count, and math precision mode. Runtime handle IDs and pointer addresses are never hashed so keys stay identical across app launches.
 func computePipelineCacheKey(desc PipelineDesc, dd driver.GPUPipelineDesc) string {
-	h := pipelineSHA256Pool.Get().(hash.Hash)
-	h.Reset()
-	k := pipelineKeyHasher{h: h}
+	k := acquirePipelineKeyHasher()
 
 	k.writeU32(pipelineCacheFormatVersion)
 	k.writeStr(currentTranslatorVersion())
@@ -610,15 +625,13 @@ func computePipelineCacheKey(desc PipelineDesc, dd driver.GPUPipelineDesc) strin
 		k.writeU8(1)
 	}
 	out := k.sumHex()
-	pipelineSHA256Pool.Put(h)
+	releasePipelineKeyHasher(k)
 	return out
 }
 
 // computeComputePipelineCacheKey derives a deterministic SHA-256 hex digest for a compute pipeline from the cache and translator version, compute stage shader IR and entry point, bind group layout schemas, and math precision mode.
 func computeComputePipelineCacheKey(desc ComputePipelineDesc, dd driver.GPUComputePipelineDesc) string {
-	h := pipelineSHA256Pool.Get().(hash.Hash)
-	h.Reset()
-	k := pipelineKeyHasher{h: h}
+	k := acquirePipelineKeyHasher()
 	k.writeU32(pipelineCacheFormatVersion)
 	k.writeStr(currentTranslatorVersion())
 	k.writeStr("compute")
@@ -627,7 +640,7 @@ func computeComputePipelineCacheKey(desc ComputePipelineDesc, dd driver.GPUCompu
 	k.writeLayouts(desc.Layouts)
 	k.writeBool(dd.PreciseMath)
 	out := k.sumHex()
-	pipelineSHA256Pool.Put(h)
+	releasePipelineKeyHasher(k)
 	return out
 }
 

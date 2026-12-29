@@ -850,6 +850,18 @@ func (e *blockEnv) LocalType(idx int) shaderir.Type {
 }
 
 func findBlockLocalType(cur, target *shaderir.Block, idx int) (shaderir.Type, bool) {
+	if target != nil {
+		if rel := idx - target.LocalVarIndexOffset; rel >= 0 && rel < len(target.LocalVars) {
+			return target.LocalVars[rel], true
+		}
+		if cur == target {
+			return shaderir.Type{}, false
+		}
+	}
+	return findBlockLocalTypeSlow(cur, target, idx)
+}
+
+func findBlockLocalTypeSlow(cur, target *shaderir.Block, idx int) (shaderir.Type, bool) {
 	if cur == nil || !blockContains(cur, target) {
 		return shaderir.Type{}, false
 	}
@@ -861,7 +873,7 @@ func findBlockLocalType(cur, target *shaderir.Block, idx int) (shaderir.Type, bo
 	}
 	for _, s := range cur.Stmts {
 		for _, child := range s.Blocks {
-			if t, ok := findBlockLocalType(child, target, idx); ok {
+			if t, ok := findBlockLocalTypeSlow(child, target, idx); ok {
 				return t, true
 			}
 		}
@@ -1361,12 +1373,19 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, env *blockEnv) string {
 			}
 			return "0u"
 		}
-		args := make([]string, len(e.Exprs)-1)
+		nArgs := len(e.Exprs) - 1
+		var argsBuf [4]string
+		var args []string
+		if nArgs <= len(argsBuf) {
+			args = argsBuf[:nArgs]
+		} else {
+			args = make([]string, nArgs)
+		}
 		for i, a := range e.Exprs[1:] {
 			args[i] = w.emitExpr(a, env)
 		}
 		if callee.Type == shaderir.FunctionExpr {
-			call := "F" + strconv.Itoa(callee.Index) + "(" + strings.Join(args, ", ") + ")"
+			call := "F" + strconv.Itoa(callee.Index) + "(" + joinArgs(args) + ")"
 			if env.FuncReturn(callee.Index).Main == shaderir.Array {
 				return "(" + call + ").v"
 			}
@@ -1498,35 +1517,35 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, env *blockEnv) string {
 				// HLSL SM 5.0 rejects single-argument vector constructors like float3(x); use a cast.
 				return "(" + fn + ")(" + args[0] + ")"
 			}
-			return fn + "(" + strings.Join(args, ", ") + ")"
+			return fn + "(" + joinArgs(args) + ")"
 		case shaderir.Mat2F:
 			if len(args) == 1 {
 				return "float2x2FromScalar(" + args[0] + ")"
 			}
 			// WGSL constructs matrices column-by-column whereas HLSL floatRxC(...) takes rows.
-			return "transpose(float2x2(" + strings.Join(args, ", ") + "))"
+			return "transpose(float2x2(" + joinArgs(args) + "))"
 		case shaderir.Mat3F:
 			if len(args) == 1 {
 				return "float3x3FromScalar(" + args[0] + ")"
 			}
-			return "transpose(float3x3(" + strings.Join(args, ", ") + "))"
+			return "transpose(float3x3(" + joinArgs(args) + "))"
 		case shaderir.Mat4F:
 			if len(args) == 1 {
 				return "float4x4FromScalar(" + args[0] + ")"
 			}
-			return "transpose(float4x4(" + strings.Join(args, ", ") + "))"
+			return "transpose(float4x4(" + joinArgs(args) + "))"
 		case shaderir.Mat2x3F:
-			return "transpose(float2x3(" + strings.Join(args, ", ") + "))"
+			return "transpose(float2x3(" + joinArgs(args) + "))"
 		case shaderir.Mat2x4F:
-			return "transpose(float2x4(" + strings.Join(args, ", ") + "))"
+			return "transpose(float2x4(" + joinArgs(args) + "))"
 		case shaderir.Mat3x2F:
-			return "transpose(float3x2(" + strings.Join(args, ", ") + "))"
+			return "transpose(float3x2(" + joinArgs(args) + "))"
 		case shaderir.Mat3x4F:
-			return "transpose(float3x4(" + strings.Join(args, ", ") + "))"
+			return "transpose(float3x4(" + joinArgs(args) + "))"
 		case shaderir.Mat4x2F:
-			return "transpose(float4x2(" + strings.Join(args, ", ") + "))"
+			return "transpose(float4x2(" + joinArgs(args) + "))"
 		case shaderir.Mat4x3F:
-			return "transpose(float4x3(" + strings.Join(args, ", ") + "))"
+			return "transpose(float4x3(" + joinArgs(args) + "))"
 		case shaderir.Min, shaderir.Max:
 			var cc compileContext
 			fn := cc.builtinFuncString(callee.BuiltinFunc)
@@ -1537,10 +1556,25 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, env *blockEnv) string {
 			return res
 		default:
 			var cc compileContext
-			return cc.builtinFuncString(callee.BuiltinFunc) + "(" + strings.Join(args, ", ") + ")"
+			return cc.builtinFuncString(callee.BuiltinFunc) + "(" + joinArgs(args) + ")"
 		}
 	}
 	return "0"
+}
+
+func joinArgs(args []string) string {
+	switch len(args) {
+	case 0:
+		return ""
+	case 1:
+		return args[0]
+	case 2:
+		return args[0] + ", " + args[1]
+	case 3:
+		return args[0] + ", " + args[1] + ", " + args[2]
+	default:
+		return strings.Join(args, ", ")
+	}
 }
 
 func isAtomicBuiltin(f shaderir.BuiltinFunc) bool {

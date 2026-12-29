@@ -457,9 +457,9 @@ func (w *pipeWriter) typeStr(t shaderir.Type) string {
 
 func (w *pipeWriter) declVar(t shaderir.Type, name string) string {
 	if t.Main == shaderir.Array && t.Length == 0 {
-		return fmt.Sprintf("%s %s[1]", w.typeStr(t.Sub[0]), name)
+		return w.typeStr(t.Sub[0]) + " " + name + "[1]"
 	}
-	return fmt.Sprintf("%s %s", w.typeStr(t), name)
+	return w.typeStr(t) + " " + name
 }
 
 func mslStorageAccess(a shaderir.StorageAccess) string {
@@ -927,6 +927,18 @@ func (e *blockEnv) LocalType(idx int) shaderir.Type {
 }
 
 func findBlockLocalType(cur, target *shaderir.Block, idx int) (shaderir.Type, bool) {
+	if target != nil {
+		if rel := idx - target.LocalVarIndexOffset; rel >= 0 && rel < len(target.LocalVars) {
+			return target.LocalVars[rel], true
+		}
+		if cur == target {
+			return shaderir.Type{}, false
+		}
+	}
+	return findBlockLocalTypeSlow(cur, target, idx)
+}
+
+func findBlockLocalTypeSlow(cur, target *shaderir.Block, idx int) (shaderir.Type, bool) {
 	if cur == nil || !blockContains(cur, target) {
 		return shaderir.Type{}, false
 	}
@@ -938,7 +950,7 @@ func findBlockLocalType(cur, target *shaderir.Block, idx int) (shaderir.Type, bo
 	}
 	for _, s := range cur.Stmts {
 		for _, child := range s.Blocks {
-			if t, ok := findBlockLocalType(child, target, idx); ok {
+			if t, ok := findBlockLocalTypeSlow(child, target, idx); ok {
 				return t, true
 			}
 		}
@@ -975,10 +987,8 @@ func (e *blockEnv) PrivateType(idx int) shaderir.Type {
 }
 
 func (e *blockEnv) FuncReturn(idx int) shaderir.Type {
-	for _, f := range e.w.p.Funcs {
-		if f.Index == idx {
-			return f.Return
-		}
+	if fn := e.w.funcsByIndex[idx]; fn != nil {
+		return fn.Return
 	}
 	return shaderir.Type{}
 }
@@ -1084,18 +1094,22 @@ func (w *pipeWriter) emitPackedPtrCall(indent string, lhsExpr *shaderir.Expr, ca
 }
 
 func (w *pipeWriter) packedVec3Field(e shaderir.Expr, env *blockEnv) (packed, unpacked string, ok bool) {
-	if e.Type != shaderir.FieldSelector || len(e.Exprs) < 2 || e.Exprs[1].Type != shaderir.StructMember {
+	if len(w.bufferStructs) == 0 || e.Type != shaderir.FieldSelector || len(e.Exprs) < 2 || e.Exprs[1].Type != shaderir.StructMember {
 		return "", "", false
 	}
 	baseType := shaderir.TypeOf(&e.Exprs[0], env)
-	if !w.isBufferStruct(baseType) {
+	if baseType.Main != shaderir.Struct {
 		return "", "", false
 	}
 	idx := e.Exprs[1].Index
 	if idx < 0 || idx >= len(baseType.Sub) {
 		return "", "", false
 	}
-	return packedVec3TypeName(baseType.Sub[idx].Main)
+	packed, unpacked, ok = packedVec3TypeName(baseType.Sub[idx].Main)
+	if !ok || !w.isBufferStruct(baseType) {
+		return "", "", false
+	}
+	return packed, unpacked, true
 }
 
 func (w *pipeWriter) emitBlock(top, b *shaderir.Block, level int, stage string, fn *shaderir.Func) []string {
@@ -1349,7 +1363,14 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, env *blockEnv) string {
 			}
 			return "F" + strconv.Itoa(callee.Index) + "(" + strings.Join(all, ", ") + ")"
 		}
-		args := make([]string, len(e.Exprs)-1)
+		nArgs := len(e.Exprs) - 1
+		var argsBuf [4]string
+		var args []string
+		if nArgs <= len(argsBuf) {
+			args = argsBuf[:nArgs]
+		} else {
+			args = make([]string, nArgs)
+		}
 		for i, a := range e.Exprs[1:] {
 			args[i] = w.emitExpr(a, env)
 		}
@@ -1488,12 +1509,27 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, env *blockEnv) string {
 		case shaderir.AtomicExchange:
 			return fmt.Sprintf("atomic_exchange_explicit(&(%s), %s, memory_order_relaxed)", w.emitLValue(e.Exprs[1], env), args[1])
 		case shaderir.Atan2:
-			return "atan2(" + strings.Join(args, ", ") + ")"
+			return "atan2(" + joinArgs(args) + ")"
 		default:
-			return builtinFuncString(callee.BuiltinFunc) + "(" + strings.Join(args, ", ") + ")"
+			return builtinFuncString(callee.BuiltinFunc) + "(" + joinArgs(args) + ")"
 		}
 	}
 	return "0"
+}
+
+func joinArgs(args []string) string {
+	switch len(args) {
+	case 0:
+		return ""
+	case 1:
+		return args[0]
+	case 2:
+		return args[0] + ", " + args[1]
+	case 3:
+		return args[0] + ", " + args[1] + ", " + args[2]
+	default:
+		return strings.Join(args, ", ")
+	}
 }
 
 func (w *pipeWriter) texType(e shaderir.Expr) shaderir.BasicType {

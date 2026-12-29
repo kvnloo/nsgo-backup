@@ -74,6 +74,7 @@ type Device struct {
 	fences  map[uint64]*FrameFence
 
 	ringBuffers      map[*RingBuffer]struct{}
+	ringBufScratch   []*RingBuffer
 	opMu             sync.Mutex
 	pendingOps       []driver.GPUResourceOp
 	pendingOpBytes   int           // how many bytes of data pendingOps holds
@@ -532,17 +533,26 @@ func (d *Device) completeFence(id uint64) {
 	}
 }
 
-func (d *Device) snapshotRingBuffers() []*RingBuffer {
+func (d *Device) forEachRingBuffer(fn func(*RingBuffer)) {
 	d.retainedMu.Lock()
-	defer d.retainedMu.Unlock()
-	if len(d.ringBuffers) == 0 {
-		return nil
+	n := len(d.ringBuffers)
+	if n == 0 {
+		d.retainedMu.Unlock()
+		return
 	}
-	out := make([]*RingBuffer, 0, len(d.ringBuffers))
+	scratch := d.ringBufScratch[:0]
+	if cap(scratch) < n {
+		scratch = make([]*RingBuffer, 0, n)
+	}
 	for rb := range d.ringBuffers {
-		out = append(out, rb)
+		scratch = append(scratch, rb)
 	}
-	return out
+	d.retainedMu.Unlock()
+	for _, rb := range scratch {
+		fn(rb)
+	}
+	clear(scratch)
+	d.ringBufScratch = scratch[:0]
 }
 
 func (d *Device) hasDirtyRingBuffers(slot int) bool {
@@ -557,9 +567,9 @@ func (d *Device) hasDirtyRingBuffers(slot int) bool {
 }
 
 func (d *Device) flushRingBuffers(slot int) {
-	for _, rb := range d.snapshotRingBuffers() {
+	d.forEachRingBuffer(func(rb *RingBuffer) {
 		rb.flushSlot(slot)
-	}
+	})
 }
 
 func (d *Device) completeReadback(id uint64, pixels []byte, errMsg string) {
@@ -1994,10 +2004,11 @@ func (s *Sampler) Close() error {
 //
 // ID, Valid, Epoch, Closed and OnClose may be called from any goroutine, concurrently with Close and with a device loss or restore on the engine goroutine.
 type BindGroupLayout struct {
-	dev     atomic.Pointer[Device]
-	id      handleID
-	epoch   atomic.Uint32
-	entries []BindGroupLayoutEntry
+	dev        atomic.Pointer[Device]
+	id         handleID
+	epoch      atomic.Uint32
+	entries    []BindGroupLayoutEntry
+	entryIndex map[uint32]int // populated only when len(entries) > 8
 	// label is the debug label the layout was created with, kept for a restore.
 	label       string
 	retained    bool
@@ -2005,6 +2016,21 @@ type BindGroupLayout struct {
 	onClose     closeHooks
 	retainedIdx int
 	cleanup     func()
+}
+
+func (l *BindGroupLayout) lookupEntry(binding uint32) (BindGroupLayoutEntry, bool) {
+	if l.entryIndex != nil {
+		if idx, ok := l.entryIndex[binding]; ok {
+			return l.entries[idx], true
+		}
+		return BindGroupLayoutEntry{}, false
+	}
+	for i := range l.entries {
+		if l.entries[i].Binding == binding {
+			return l.entries[i], true
+		}
+	}
+	return BindGroupLayoutEntry{}, false
 }
 
 func (l *BindGroupLayout) retainedSlot() *int { return &l.retainedIdx }
@@ -2048,6 +2074,7 @@ func (l *BindGroupLayout) detachOnLost() {
 		return
 	}
 	l.entries = nil
+	l.entryIndex = nil
 	l.dev.Store(nil)
 	unbind(&l.cleanup)
 	l.onClose.run()
@@ -2059,6 +2086,7 @@ func (l *BindGroupLayout) Close() error {
 		return nil
 	}
 	l.entries = nil
+	l.entryIndex = nil
 	unbind(&l.cleanup)
 	if dev := l.dev.Swap(nil); dev != nil {
 		forgetRetained(&dev.retainedMu, &dev.retainedLayouts, l)
@@ -3228,13 +3256,24 @@ func (d *Device) CreateBindGroupLayoutDesc(cx *core.Scope, desc BindGroupLayoutD
 		return nil, Error{Code: ErrDeviceLost, Message: "device is lost or disposed"}
 	}
 	entries := desc.Entries
-	seen := map[uint32]bool{}
+	var seen map[uint32]int
+	if len(entries) > 8 {
+		seen = make(map[uint32]int, len(entries))
+	}
 	dEntries := make([]driver.GPUBindGroupLayoutEntry, len(entries))
 	for i, e := range entries {
-		if seen[e.Binding] {
-			return nil, Error{Code: ErrInvalidDescriptor, Message: fmt.Sprintf("duplicate binding %d in BindGroupLayout", e.Binding)}
+		if seen != nil {
+			if _, dup := seen[e.Binding]; dup {
+				return nil, Error{Code: ErrInvalidDescriptor, Message: fmt.Sprintf("duplicate binding %d in BindGroupLayout", e.Binding)}
+			}
+			seen[e.Binding] = i
+		} else {
+			for j := range i {
+				if entries[j].Binding == e.Binding {
+					return nil, Error{Code: ErrInvalidDescriptor, Message: fmt.Sprintf("duplicate binding %d in BindGroupLayout", e.Binding)}
+				}
+			}
 		}
-		seen[e.Binding] = true
 		if e.HasDynamicOffset && e.Type != BindingUniform && e.Type != BindingStorageRead {
 			return nil, Error{Code: ErrInvalidDescriptor, Message: fmt.Sprintf("binding %d HasDynamicOffset is only valid for uniform or storage buffer bindings", e.Binding)}
 		}
@@ -3275,6 +3314,7 @@ func (d *Device) CreateBindGroupLayoutDesc(cx *core.Scope, desc BindGroupLayoutD
 	d.enqueueOp(driver.GPUResourceOp{Kind: driver.GPUOpCreateBindGroupLayout, ID: id, BindGroupLayout: &dd})
 	l := &BindGroupLayout{
 		entries:     slices.Clone(entries),
+		entryIndex:  seen,
 		label:       desc.Label,
 		retained:    desc.Retained || d.retainResources,
 		retainedIdx: -1,
@@ -3366,17 +3406,13 @@ func (d *Device) CreateBindGroupDesc(cx *core.Scope, desc BindGroupDesc) (*BindG
 	if layout != nil && (layout.closed.Load() || layout.dev.Load() != d) {
 		return nil, Error{Code: ErrInvalidDescriptor, Message: "BindGroupLayout belongs to another or closed device"}
 	}
-	layoutMap := map[uint32]BindGroupLayoutEntry{}
-	if layout != nil {
-		for _, le := range layout.entries {
-			layoutMap[le.Binding] = le
-		}
-	}
 	dEntries := make([]driver.GPUBindGroupEntry, len(entries))
 	for i, e := range entries {
+		var le BindGroupLayoutEntry
+		var hasLE bool
 		if layout != nil {
-			le, ok := layoutMap[e.Binding]
-			if !ok {
+			le, hasLE = layout.lookupEntry(e.Binding)
+			if !hasLE {
 				return nil, Error{Code: ErrInvalidDescriptor, Message: fmt.Sprintf("binding %d not present in BindGroupLayout", e.Binding)}
 			}
 			switch le.Type {
@@ -3466,7 +3502,7 @@ func (d *Device) CreateBindGroupDesc(cx *core.Scope, desc BindGroupDesc) (*BindG
 			}
 		}
 		if e.MipLevel != 0 || e.ArrayLayer != 0 {
-			if e.Texture == nil || (layout != nil && layoutMap[e.Binding].Type != BindingStorageTexture) {
+			if e.Texture == nil || (layout != nil && le.Type != BindingStorageTexture) {
 				return nil, Error{Code: ErrInvalidDescriptor, Message: fmt.Sprintf("binding %d sets MipLevel or ArrayLayer, which only a storage-texture binding takes", e.Binding)}
 			}
 			if mips := max(e.Texture.desc.MipLevels, 1); e.MipLevel >= mips {
@@ -3484,10 +3520,8 @@ func (d *Device) CreateBindGroupDesc(cx *core.Scope, desc BindGroupDesc) (*BindG
 			de.Buffer = e.Buffer.id.Load()
 			if de.Size == 0 {
 				de.Size = e.Buffer.size.Load() - e.Offset
-				if layout != nil {
-					if le, ok := layoutMap[e.Binding]; ok && le.Type == BindingUniform && le.HasDynamicOffset && d.limits.MaxUniformBufferSize > 0 && de.Size > d.limits.MaxUniformBufferSize {
-						de.Size = d.limits.MaxUniformBufferSize
-					}
+				if hasLE && le.Type == BindingUniform && le.HasDynamicOffset && d.limits.MaxUniformBufferSize > 0 && de.Size > d.limits.MaxUniformBufferSize {
+					de.Size = d.limits.MaxUniformBufferSize
 				}
 			}
 		}
@@ -4608,9 +4642,13 @@ func (d *Device) WriteTextureRegion(dst TextureWrite, data []byte, layout DataLa
 		if avail := (uint64(len(src)) - row) / stride; avail+1 < rows {
 			rows = avail + 1
 		}
-		packed := make([]byte, 0, rows*row)
-		for y := uint64(0); y < rows; y++ {
-			packed = append(packed, src[y*stride:y*stride+row]...)
+		packed := make([]byte, rows*row)
+		if stride == row {
+			copy(packed, src[:rows*row])
+		} else {
+			for y := uint64(0); y < rows; y++ {
+				copy(packed[y*row:(y+1)*row], src[y*stride:y*stride+row])
+			}
 		}
 		d.WriteTexture(tex, copyDst, packed, DataLayout{BytesPerRow: uint32(row), RowsPerImage: uint32(rows)})
 		return
@@ -4632,12 +4670,18 @@ func (d *Device) WriteTextureRegion(dst TextureWrite, data []byte, layout DataLa
 	}
 	maxSlices := (uint64(len(src))-minSliceBytes)/sliceStride + 1
 	slicesToCopy := min(uint64(depth), maxSlices)
-	packed := make([]byte, 0, slicesToCopy*uint64(h)*row)
-	for z := range slicesToCopy {
-		zOff := z * sliceStride
-		for y := uint64(0); y < uint64(h); y++ {
-			off := zOff + y*stride
-			packed = append(packed, src[off:off+row]...)
+	packed := make([]byte, slicesToCopy*uint64(h)*row)
+	if stride == row && sliceRows == uint64(h) {
+		copy(packed, src[:len(packed)])
+	} else {
+		dstOff := uint64(0)
+		for z := range slicesToCopy {
+			zOff := z * sliceStride
+			for y := uint64(0); y < uint64(h); y++ {
+				off := zOff + y*stride
+				copy(packed[dstOff:dstOff+row], src[off:off+row])
+				dstOff += row
+			}
 		}
 	}
 	d.WriteTexture(tex, copyDst, packed, DataLayout{BytesPerRow: uint32(row), RowsPerImage: h})
@@ -4674,6 +4718,52 @@ func (d *Device) WriteTextureRGBA(tex *Texture, mipLevel, arrayLayer uint32, img
 		return
 	}
 	b := img.Bounds()
+	if driver.GPUTextureFormat(tex.desc.Format).IsBGRA() && tex.desc.Dimension != Dim3D {
+		// Pack rows and swap R/B in a single pass to avoid allocating twice.
+		if !d.alive() || !tex.Valid() || tex.dev.Load() != d || len(img.Pix) == 0 {
+			return
+		}
+		if mipLevel >= tex.desc.MipLevels || arrayLayer >= tex.desc.Layers {
+			return
+		}
+		mw, mh := MipSize(tex.desc.Width, tex.desc.Height, mipLevel)
+		w := uint32(b.Dx())
+		if w == 0 || w > mw {
+			w = mw
+		}
+		h := uint32(b.Dy())
+		if h == 0 || h > mh {
+			h = mh
+		}
+		row := uint64(w) * 4
+		stride := uint64(img.Stride)
+		if stride == 0 {
+			stride = row
+		}
+		if stride < row || uint64(len(img.Pix)) < row {
+			return
+		}
+		rows := uint64(h)
+		if avail := (uint64(len(img.Pix)) - row) / stride; avail+1 < rows {
+			rows = avail + 1
+		}
+		packed := make([]byte, rows*row)
+		for y := uint64(0); y < rows; y++ {
+			s := img.Pix[y*stride : y*stride+row]
+			p := packed[y*row : y*row+row]
+			for i := 0; i < len(p); i += 4 {
+				p[i] = s[i+2]
+				p[i+1] = s[i+1]
+				p[i+2] = s[i]
+				p[i+3] = s[i+3]
+			}
+		}
+		d.WriteTexture(tex, TextureCopy{Texture: tex, MipLevel: mipLevel, ArrayLayer: arrayLayer}, packed, DataLayout{
+			BytesPerRow:  uint32(row),
+			RowsPerImage: uint32(rows),
+		})
+		return
+	}
 	pix := img.Pix
 	if driver.GPUTextureFormat(tex.desc.Format).IsBGRA() {
 		pix = driver.GPUSwapRB(pix)
@@ -4844,8 +4934,19 @@ func (e *Encoder) BeginRenderPass(desc RenderPassDesc) *RenderPass {
 			}
 		}
 	}
-	formats := make([]TextureFormat, len(cas))
-	samples := make([]int, len(cas))
+	rp := &RenderPass{
+		enc:     e,
+		invalid: invalid,
+	}
+	var formats []TextureFormat
+	var samples []int
+	if len(cas) <= len(rp.inlineColorFormats) {
+		formats = rp.inlineColorFormats[:len(cas)]
+		samples = rp.inlineColorSamples[:len(cas)]
+	} else {
+		formats = make([]TextureFormat, len(cas))
+		samples = make([]int, len(cas))
+	}
 	depth := FormatUndefined
 	surface := FormatUndefined
 	if !invalid && e != nil && e.dev != nil {
@@ -4872,25 +4973,24 @@ func (e *Encoder) BeginRenderPass(desc RenderPassDesc) *RenderPass {
 	}
 	key := passKeyOf(e, cas, ds)
 	var commands []driver.GPUCommand
+	var dynOffsets []uint32
 	if !invalid && e != nil && e.dev != nil {
-		commands = e.dev.passSizes.commands(key)
+		commands, dynOffsets = e.dev.passSizes.alloc(key)
 	}
-	return &RenderPass{
-		enc:          e,
-		key:          key,
-		invalid:      invalid,
-		colorFormats: formats,
-		colorSamples: samples,
-		depthFormat:  depth,
-		pass: driver.GPUPass{
-			Label:            debugLabel(desc.Label),
-			TimingLabel:      timingLabel,
-			TimestampQueryID: queryID,
-			ColorAttachments: cas,
-			DepthStencil:     ds,
-			Commands:         commands,
-		},
+	rp.key = key
+	rp.colorFormats = formats
+	rp.colorSamples = samples
+	rp.depthFormat = depth
+	rp.dynOffsets = dynOffsets
+	rp.pass = driver.GPUPass{
+		Label:            debugLabel(desc.Label),
+		TimingLabel:      timingLabel,
+		TimestampQueryID: queryID,
+		ColorAttachments: cas,
+		DepthStencil:     ds,
+		Commands:         commands,
 	}
+	return rp
 }
 
 // BeginComputePass starts a compute pass on e. Call ComputePass.End when done. On a device where SupportsCompute() is false the pass records nothing and Dispatch returns ErrUnsupported, so backends without compute never receive a compute pass.
@@ -4907,10 +5007,11 @@ func (e *Encoder) BeginComputePass() *ComputePass {
 
 // ComputePass records compute pipeline state, bind groups, and workgroup dispatches for one compute pass.
 type ComputePass struct {
-	enc     *Encoder
-	pass    driver.GPUPass
-	ended   bool
-	invalid bool
+	enc        *Encoder
+	pass       driver.GPUPass
+	dynOffsets []uint32
+	ended      bool
+	invalid    bool
 }
 
 // SetPipeline binds the active compute pipeline. Closed pipelines and stale handles from a lost device are ignored.
@@ -4929,11 +5030,17 @@ func (p *ComputePass) SetBindGroup(slot uint32, group *BindGroup, dynamicOffsets
 	if p == nil || p.ended || p.invalid || group == nil || !group.Valid() || group.dev.Load() != p.enc.dev || group.epoch.Load() != p.enc.epoch {
 		return
 	}
+	var offs []uint32
+	if len(dynamicOffsets) > 0 {
+		start := len(p.dynOffsets)
+		p.dynOffsets = append(p.dynOffsets, dynamicOffsets...)
+		offs = p.dynOffsets[start:len(p.dynOffsets):len(p.dynOffsets)]
+	}
 	p.pass.Commands = append(p.pass.Commands, driver.GPUCommand{
 		Kind:           driver.GPUCmdSetBindGroup,
 		Slot:           slot,
 		ID:             group.id.Load(),
-		DynamicOffsets: slices.Clone(dynamicOffsets),
+		DynamicOffsets: offs,
 	})
 }
 
@@ -5237,22 +5344,27 @@ func (e *Encoder) Finish() *CommandBuffer {
 
 // RenderPass records drawing state and draw calls for one render pass.
 type RenderPass struct {
-	enc       *Encoder
-	key       passKey
-	pass      driver.GPUPass
-	ended     bool
-	invalid   bool
-	pipeValid bool
+	enc        *Encoder
+	key        passKey
+	pass       driver.GPUPass
+	dynOffsets []uint32
+	ended      bool
+	invalid    bool
+	pipeValid  bool
 	// pipe is the pipeline a draw records with, whose vertex and bind group slots a draw needs.
 	pipe *Pipeline
-	// vertexMissing and bindGroupsMissing hold the slots a rejected bind left without a usable resource, and indexMissing says the same of the index buffer; a draw skips only while one of the slots its pipeline declares is missing.
-	vertexMissing     map[uint32]bool
-	bindGroupsMissing map[uint32]bool
-	indexMissing      bool
-	// colorFormats and sampleSamples are the formats and sample counts of the pass's colour attachments, and depthFormat the depth attachment's, which a pipeline's targets must match. A swapchain attachment's sample count is -1, the surface's own.
-	colorFormats []TextureFormat
-	colorSamples []int
-	depthFormat  TextureFormat
+	// vertexMissingMask and bindGroupsMissingMask hold missing slots < 64 as bitmasks; vertexMissing and bindGroupsMissing are allocated only if a rejected slot >= 64 is seen; indexMissing says the same of the index buffer.
+	vertexMissingMask     uint64
+	bindGroupsMissingMask uint64
+	vertexMissing         map[uint32]bool
+	bindGroupsMissing     map[uint32]bool
+	indexMissing          bool
+	// colorFormats and colorSamples are the formats and sample counts of the pass's colour attachments, and depthFormat the depth attachment's, which a pipeline's targets must match. A swapchain attachment's sample count is -1, the surface's own.
+	inlineColorFormats [4]TextureFormat
+	inlineColorSamples [4]int
+	colorFormats       []TextureFormat
+	colorSamples       []int
+	depthFormat        TextureFormat
 }
 
 // PushDebugGroup begins a nested debug group inside this render pass. It is a zero-cost no-op in release builds (without nsgodev or nsgotest).
@@ -5384,18 +5496,32 @@ func (p *RenderPass) SetBindGroup(slot uint32, group *BindGroup, dynamicOffsets 
 		return
 	}
 	if group == nil || !group.Valid() || p.enc == nil || group.dev.Load() != p.enc.dev || group.epoch.Load() != p.enc.epoch {
-		if p.bindGroupsMissing == nil {
-			p.bindGroupsMissing = map[uint32]bool{}
+		if slot < 64 {
+			p.bindGroupsMissingMask |= uint64(1) << slot
+		} else {
+			if p.bindGroupsMissing == nil {
+				p.bindGroupsMissing = map[uint32]bool{}
+			}
+			p.bindGroupsMissing[slot] = true
 		}
-		p.bindGroupsMissing[slot] = true
 		return
 	}
-	delete(p.bindGroupsMissing, slot)
+	if slot < 64 {
+		p.bindGroupsMissingMask &^= uint64(1) << slot
+	} else if p.bindGroupsMissing != nil {
+		delete(p.bindGroupsMissing, slot)
+	}
+	var offs []uint32
+	if len(dynamicOffsets) > 0 {
+		start := len(p.dynOffsets)
+		p.dynOffsets = append(p.dynOffsets, dynamicOffsets...)
+		offs = p.dynOffsets[start:len(p.dynOffsets):len(p.dynOffsets)]
+	}
 	p.pass.Commands = append(p.pass.Commands, driver.GPUCommand{
 		Kind:           driver.GPUCmdSetBindGroup,
 		Slot:           slot,
 		ID:             group.id.Load(),
-		DynamicOffsets: slices.Clone(dynamicOffsets),
+		DynamicOffsets: offs,
 	})
 }
 
@@ -5405,13 +5531,21 @@ func (p *RenderPass) SetVertexBuffer(slot uint32, buf *Buffer, offset uint64) {
 		return
 	}
 	if buf == nil || !buf.Valid() || p.enc == nil || buf.dev.Load() != p.enc.dev || buf.epoch.Load() != p.enc.epoch {
-		if p.vertexMissing == nil {
-			p.vertexMissing = map[uint32]bool{}
+		if slot < 64 {
+			p.vertexMissingMask |= uint64(1) << slot
+		} else {
+			if p.vertexMissing == nil {
+				p.vertexMissing = map[uint32]bool{}
+			}
+			p.vertexMissing[slot] = true
 		}
-		p.vertexMissing[slot] = true
 		return
 	}
-	delete(p.vertexMissing, slot)
+	if slot < 64 {
+		p.vertexMissingMask &^= uint64(1) << slot
+	} else if p.vertexMissing != nil {
+		delete(p.vertexMissing, slot)
+	}
 	p.pass.Commands = append(p.pass.Commands, driver.GPUCommand{
 		Kind:   driver.GPUCmdSetVertexBuffer,
 		Slot:   slot,
@@ -5485,22 +5619,41 @@ func pipelineBindGroups(layouts int, vs, fs *shaderir.Program) int {
 	return n
 }
 
+func missingSlotBelow(mask uint64, overflow map[uint32]bool, limit int) bool {
+	if limit <= 0 {
+		return false
+	}
+	if mask != 0 {
+		if limit >= 64 || mask&((uint64(1)<<uint(limit))-1) != 0 {
+			return true
+		}
+	}
+	for slot := range overflow {
+		if int(slot) < limit {
+			return true
+		}
+	}
+	return false
+}
+
 // drawnBound reports whether the pass holds what its pipeline reads, so a draw records only when every vertex buffer slot and bind group slot the pipeline declares has a usable resource, plus the index buffer an indexed draw reads.
 func (p *RenderPass) drawnBound(indexed bool) bool {
 	if !p.pipeValid || p.pipe == nil {
 		return false
 	}
-	for slot := range p.vertexMissing {
-		if int(slot) < len(p.pipe.desc.VertexBuffers) {
-			return false
-		}
+	if indexed && p.indexMissing {
+		return false
 	}
-	for slot := range p.bindGroupsMissing {
-		if int(slot) < p.pipe.requiredGroups {
-			return false
-		}
+	if p.vertexMissingMask == 0 && p.bindGroupsMissingMask == 0 && len(p.vertexMissing) == 0 && len(p.bindGroupsMissing) == 0 {
+		return true
 	}
-	return !indexed || !p.indexMissing
+	if missingSlotBelow(p.vertexMissingMask, p.vertexMissing, len(p.pipe.desc.VertexBuffers)) {
+		return false
+	}
+	if missingSlotBelow(p.bindGroupsMissingMask, p.bindGroupsMissing, p.pipe.requiredGroups) {
+		return false
+	}
+	return true
 }
 
 // Draw draws vertexCount non-indexed vertices starting at firstVertex.
@@ -5603,7 +5756,7 @@ func (p *RenderPass) End() {
 	if !p.invalid && p.enc != nil && !p.enc.finished {
 		p.enc.passes = append(p.enc.passes, p.pass)
 		if p.enc.dev != nil {
-			p.enc.dev.passSizes.note(p.key, len(p.pass.Commands))
+			p.enc.dev.passSizes.notePass(p.key, len(p.pass.Commands), len(p.dynOffsets))
 		}
 	}
 }
@@ -5835,9 +5988,9 @@ func (d *Device) BeginFrame(at time.Time) *Frame {
 	if prev := d.SlotFence(slot); prev != nil {
 		prev.Wait()
 	}
-	for _, rb := range d.snapshotRingBuffers() {
+	d.forEachRingBuffer(func(rb *RingBuffer) {
 		rb.resetSlot(slot)
-	}
+	})
 	fence := newFrameFence(fenceIDGen.Add(1), idx, slot)
 	d.inFrame = true
 	d.activeFrameIndex = idx

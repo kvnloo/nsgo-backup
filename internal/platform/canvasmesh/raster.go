@@ -444,6 +444,32 @@ func (t *triangle) draw(dst Target, s *sampler, y0, y1 int) {
 		at := (y - dst.Top) * dst.Stride
 		row := dst.Pix[at+(start+skip-dst.Left)*4 : at+(end-dst.Left)*4]
 		if !t.tinted {
+			if !s.nearest && !s.swap && len(row) >= 4 {
+				const maxSafeStep = int64(1) << 48
+				n := len(row) / 4
+				if u >= 0 && u < maxU && v >= 0 && v < maxV &&
+					du > -maxSafeStep && du < maxSafeStep && dv > -maxSafeStep && dv < maxSafeStep {
+					uEnd := u + du*int64(n-1)
+					vEnd := v + dv*int64(n-1)
+					if uEnd >= 0 && uEnd < maxU && vEnd >= 0 && vEnd < maxV {
+						pix := s.Pix
+						stride := s.Stride
+						for i := 0; i < len(row); i += 4 {
+							x, y := int(u>>32), int(v>>32)
+							fx, fy := uint32(u>>24)&255, uint32(v>>24)&255
+							off := y*stride + x*4
+							top := pix[off : off+8 : off+8]
+							bot := pix[off+stride : off+stride+8 : off+stride+8]
+							c := mixPixels(
+								mixPixels(binary.LittleEndian.Uint32(top), binary.LittleEndian.Uint32(top[4:]), fx),
+								mixPixels(binary.LittleEndian.Uint32(bot), binary.LittleEndian.Uint32(bot[4:]), fx), fy)
+							blendPixel(row[i:i+4:i+4], c)
+							u, v = u+du, v+dv
+						}
+						continue
+					}
+				}
+			}
 			for i := 0; i < len(row); i += 4 {
 				blendPixel(row[i:i+4:i+4], s.sample(min(max(u, 0), maxU), min(max(v, 0), maxV)))
 				u, v = u+du, v+dv
@@ -455,6 +481,38 @@ func (t *triangle) draw(dst Target, s *sampler, y0, y1 int) {
 			tint[k] = float64(p*a.color[k]) + float64(q*b.color[k]) + float64(r*c.color[k])
 		}
 		t.skipTint(&tint, skip)
+		if !s.nearest && !s.swap && len(row) >= 4 {
+			const maxSafeStep = int64(1) << 48
+			n := len(row) / 4
+			if u >= 0 && u < maxU && v >= 0 && v < maxV &&
+				du > -maxSafeStep && du < maxSafeStep && dv > -maxSafeStep && dv < maxSafeStep {
+				uEnd := u + du*int64(n-1)
+				vEnd := v + dv*int64(n-1)
+				if uEnd >= 0 && uEnd < maxU && vEnd >= 0 && vEnd < maxV {
+					pix := s.Pix
+					stride := s.Stride
+					dc0, dc1, dc2, dc3 := t.dc[0], t.dc[1], t.dc[2], t.dc[3]
+					for i := 0; i < len(row); i += 4 {
+						x, y := int(u>>32), int(v>>32)
+						fx, fy := uint32(u>>24)&255, uint32(v>>24)&255
+						off := y*stride + x*4
+						top := pix[off : off+8 : off+8]
+						bot := pix[off+stride : off+stride+8 : off+stride+8]
+						col := mixPixels(
+							mixPixels(binary.LittleEndian.Uint32(top), binary.LittleEndian.Uint32(top[4:]), fx),
+							mixPixels(binary.LittleEndian.Uint32(bot), binary.LittleEndian.Uint32(bot[4:]), fx), fy)
+						px := tintPixel(col, tint)
+						blendPixel(row[i:i+4:i+4], px)
+						u, v = u+du, v+dv
+						tint[0] += dc0
+						tint[1] += dc1
+						tint[2] += dc2
+						tint[3] += dc3
+					}
+					continue
+				}
+			}
+		}
 		for i := 0; i < len(row); i += 4 {
 			px := tintPixel(s.sample(min(max(u, 0), maxU), min(max(v, 0), maxV)), tint)
 			blendPixel(row[i:i+4:i+4], px)
@@ -526,9 +584,10 @@ func blendPixel(dst []byte, pixel uint32) {
 		binary.LittleEndian.PutUint32(dst, pixel)
 	} else if alpha > 0 {
 		remain := 255 - alpha
-		for k := range 4 {
-			dst[k] = byte(pixel>>(8*k)) + byte((uint32(dst[k])*remain+127)/255)
-		}
+		dst[0] = byte(pixel) + byte((uint32(dst[0])*remain+127)/255)
+		dst[1] = byte(pixel>>8) + byte((uint32(dst[1])*remain+127)/255)
+		dst[2] = byte(pixel>>16) + byte((uint32(dst[2])*remain+127)/255)
+		dst[3] = byte(alpha) + byte((uint32(dst[3])*remain+127)/255)
 	}
 }
 

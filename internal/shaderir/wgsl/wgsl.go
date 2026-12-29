@@ -459,6 +459,18 @@ func (w *writer) localType(top, b *shaderir.Block, idx int, stage string, fn *sh
 }
 
 func findBlockLocalType(cur, target *shaderir.Block, idx int) (shaderir.Type, bool) {
+	if target != nil {
+		if rel := idx - target.LocalVarIndexOffset; rel >= 0 && rel < len(target.LocalVars) {
+			return target.LocalVars[rel], true
+		}
+		if cur == target {
+			return shaderir.Type{}, false
+		}
+	}
+	return findBlockLocalTypeSlow(cur, target, idx)
+}
+
+func findBlockLocalTypeSlow(cur, target *shaderir.Block, idx int) (shaderir.Type, bool) {
 	if cur == nil || !blockContains(cur, target) {
 		return shaderir.Type{}, false
 	}
@@ -470,7 +482,7 @@ func findBlockLocalType(cur, target *shaderir.Block, idx int) (shaderir.Type, bo
 	}
 	for _, s := range cur.Stmts {
 		for _, child := range s.Blocks {
-			if t, ok := findBlockLocalType(child, target, idx); ok {
+			if t, ok := findBlockLocalTypeSlow(child, target, idx); ok {
 				return t, true
 			}
 		}
@@ -498,9 +510,6 @@ func (w *writer) emitBlock(top, b *shaderir.Block, level int, stage string, fn *
 	}
 	prevTop, prevBlock, prevStage, prevFunc := w.curTop, w.curBlock, w.curStage, w.curFunc
 	w.curTop, w.curBlock, w.curStage, w.curFunc = top, b, stage, fn
-	defer func() {
-		w.curTop, w.curBlock, w.curStage, w.curFunc = prevTop, prevBlock, prevStage, prevFunc
-	}()
 	indent := indentTabs(level)
 	lines := make([]string, 0, len(b.LocalVars)+len(b.Stmts))
 	for i, lt := range b.LocalVars {
@@ -583,6 +592,7 @@ func (w *writer) emitBlock(top, b *shaderir.Block, level int, stage string, fn *
 			lines = append(lines, indent+"discard;")
 		}
 	}
+	w.curTop, w.curBlock, w.curStage, w.curFunc = prevTop, prevBlock, prevStage, prevFunc
 	return lines
 }
 
@@ -656,9 +666,16 @@ func (w *writer) emitExpr(e shaderir.Expr, stage string) string {
 		return "(" + w.emitExpr(e.Exprs[0], stage) + ")[" + w.emitExpr(e.Exprs[1], stage) + "]"
 	case shaderir.Call:
 		callee := e.Exprs[0]
+		nArgs := len(e.Exprs) - 1
+		var argsBuf [4]string
+		var args []string
+		if nArgs <= len(argsBuf) {
+			args = argsBuf[:nArgs]
+		} else {
+			args = make([]string, nArgs)
+		}
 		if callee.Type == shaderir.FunctionExpr {
 			fn := w.funcByIndex(callee.Index)
-			args := make([]string, len(e.Exprs)-1)
 			for i, a := range e.Exprs[1:] {
 				if fn != nil && i < len(fn.InParams) && fn.InParams[i].IsPtr() {
 					if a.Type == shaderir.LocalVariable && w.isPtrLocal(a.Index) {
@@ -670,9 +687,8 @@ func (w *writer) emitExpr(e shaderir.Expr, stage string) string {
 					args[i] = w.emitExpr(a, stage)
 				}
 			}
-			return "F" + strconv.Itoa(callee.Index) + "(" + strings.Join(args, ", ") + ")"
+			return "F" + strconv.Itoa(callee.Index) + "(" + joinArgs(args) + ")"
 		}
-		args := make([]string, len(e.Exprs)-1)
 		for i, a := range e.Exprs[1:] {
 			args[i] = w.emitExpr(a, stage)
 		}
@@ -708,9 +724,24 @@ func (w *writer) emitExpr(e shaderir.Expr, stage string) string {
 				}
 			}
 		}
-		return builtinName(callee.BuiltinFunc) + "(" + strings.Join(args, ", ") + ")"
+		return builtinName(callee.BuiltinFunc) + "(" + joinArgs(args) + ")"
 	}
 	return "0"
+}
+
+func joinArgs(args []string) string {
+	switch len(args) {
+	case 0:
+		return ""
+	case 1:
+		return args[0]
+	case 2:
+		return args[0] + ", " + args[1]
+	case 3:
+		return args[0] + ", " + args[1] + ", " + args[2]
+	default:
+		return strings.Join(args, ", ")
+	}
 }
 
 func opStr(op shaderir.Op) string {

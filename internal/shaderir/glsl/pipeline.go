@@ -760,9 +760,9 @@ func (w *pipeWriter) arrayBaseAndDims(t shaderir.Type) (string, string) {
 func (w *pipeWriter) declVar(t shaderir.Type, name string) string {
 	if t.Main == shaderir.Array {
 		base, dims := w.arrayBaseAndDims(t)
-		return fmt.Sprintf("%s %s%s", base, name, dims)
+		return base + " " + name + dims
 	}
-	return fmt.Sprintf("%s %s", w.typeStr(t), name)
+	return w.typeStr(t) + " " + name
 }
 
 func (w *pipeWriter) zeroExpr(t shaderir.Type) string {
@@ -1075,6 +1075,18 @@ func (w *pipeWriter) localType(top, b *shaderir.Block, idx int, stage string, fn
 }
 
 func findBlockLocalType(cur, target *shaderir.Block, idx int) (shaderir.Type, bool) {
+	if target != nil {
+		if rel := idx - target.LocalVarIndexOffset; rel >= 0 && rel < len(target.LocalVars) {
+			return target.LocalVars[rel], true
+		}
+		if cur == target {
+			return shaderir.Type{}, false
+		}
+	}
+	return findBlockLocalTypeSlow(cur, target, idx)
+}
+
+func findBlockLocalTypeSlow(cur, target *shaderir.Block, idx int) (shaderir.Type, bool) {
 	if cur == nil || !blockContains(cur, target) {
 		return shaderir.Type{}, false
 	}
@@ -1086,7 +1098,7 @@ func findBlockLocalType(cur, target *shaderir.Block, idx int) (shaderir.Type, bo
 	}
 	for _, s := range cur.Stmts {
 		for _, child := range s.Blocks {
-			if t, ok := findBlockLocalType(child, target, idx); ok {
+			if t, ok := findBlockLocalTypeSlow(child, target, idx); ok {
 				return t, true
 			}
 		}
@@ -1599,19 +1611,41 @@ func (w *pipeWriter) emitExpr(e shaderir.Expr, stage string) string {
 		case shaderir.AtomicExchange:
 			return fmt.Sprintf("atomicExchange(%s, %s)", w.emitExpr(e.Exprs[1], stage), w.emitExpr(e.Exprs[2], stage))
 		default:
-			args := make([]string, len(e.Exprs)-1)
+			nArgs := len(e.Exprs) - 1
+			var argsBuf [4]string
+			var args []string
+			if nArgs <= len(argsBuf) {
+				args = argsBuf[:nArgs]
+			} else {
+				args = make([]string, nArgs)
+			}
 			for i, a := range e.Exprs[1:] {
 				args[i] = w.emitExpr(a, stage)
 			}
 			var cc compileContext
 			if callee.BuiltinFunc == shaderir.Dfdy || callee.BuiltinFunc == shaderir.DfdyCoarse || callee.BuiltinFunc == shaderir.DfdyFine {
 				// The window's y counts up, whereas WGSL's counts down, unless the vertex stage mirrored it.
-				return "(" + cc.builtinFuncString(callee.BuiltinFunc) + "(" + strings.Join(args, ", ") + ") * (" + RowsUniform + " < 0 ? 1.0 : -1.0))"
+				return "(" + cc.builtinFuncString(callee.BuiltinFunc) + "(" + joinArgs(args) + ") * (" + RowsUniform + " < 0 ? 1.0 : -1.0))"
 			}
-			return cc.builtinFuncString(callee.BuiltinFunc) + "(" + strings.Join(args, ", ") + ")"
+			return cc.builtinFuncString(callee.BuiltinFunc) + "(" + joinArgs(args) + ")"
 		}
 	}
 	return "0"
+}
+
+func joinArgs(args []string) string {
+	switch len(args) {
+	case 0:
+		return ""
+	case 1:
+		return args[0]
+	case 2:
+		return args[0] + ", " + args[1]
+	case 3:
+		return args[0] + ", " + args[1] + ", " + args[2]
+	default:
+		return strings.Join(args, ", ")
+	}
 }
 
 func (w *pipeWriter) isAtomicUint(call shaderir.Expr) bool {
