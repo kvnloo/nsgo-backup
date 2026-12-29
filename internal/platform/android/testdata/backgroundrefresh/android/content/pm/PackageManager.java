@@ -30,6 +30,7 @@ public class PackageManager {
         return info;
     }
     public List<ResolveInfo> queryBroadcastReceivers(Intent intent, int flags) { return receivers; }
+    public PackageInfo getPackageInfo(String pkg, int flags) throws NameNotFoundException { return new PackageInfo(); }
     public static class NameNotFoundException extends Exception {}
     public ServiceInfo getServiceInfo(ComponentName c, int flags) throws NameNotFoundException {
         if (!declared) throw new NameNotFoundException();

@@ -59,19 +59,20 @@ go func() {
 
 ## Google Play services
 
-An app with a push gateway of its own on FCM can offer Google Play services or microG (GMS) as one more distributor, for users who install none:
+An app that sends Web Push messages signed with a VAPID key can offer Google Play services or microG (GMS) as one more distributor, for users who install none:
 
 ```yaml
 android:
   push: unifiedpush
   fcm:
-    sender: 123456789012 # the Firebase project number
-    endpoint: https://push.example.com/fcm/
+    vapid: <uncompressed P-256 public key in unpadded base64url>
+    endpoint: https://fcm.googleapis.com/fcm/send/
 ```
 
 - `mobile.PushDistributors` then lists `mobile.PushDistributorGMS` on devices that have GMS.
-- An instance registered with it gets the endpoint `<endpoint><token>/<FCM token>`. The gateway sends each message to FCM as a data message with `<token>` in `t` and the message in `m`, and drops the endpoint when FCM no longer knows the FCM token.
-- The runtime asks GMS for the FCM token itself, so the app links no Firebase library and needs no `google-services.json`.
+- Each registered instance gets its own Web Push channel from GMS and receives the endpoint `<endpoint><token>`.
+- When your server signs VAPID JWTs itself, set `endpoint` to `https://fcm.googleapis.com/fcm/send/` and post Web Push messages straight to the registered endpoint. When an upstream server does not sign VAPID JWTs, set `endpoint` to a push gateway of your own (such as `https://push.example.com/webpush/`) that signs each `POST` with your VAPID key and forwards it to `https://fcm.googleapis.com/fcm/send/<token>`.
+- The runtime registers channels with GMS through Messenger IPC itself, so the app links no Firebase library and needs no Firebase project or `google-services.json`.
 
 ## Handle events
 

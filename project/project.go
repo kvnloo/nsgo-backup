@@ -792,8 +792,7 @@ type AndroidConfig struct {
 	PlayGames AndroidPlayGamesConfig    `yaml:"play_games"`
 	Channels  map[string]AndroidChannel `yaml:"channels"`
 	// FCM has Google Play services or microG (GMS) take push messages as one
-	// more distributor (mobile.PushDistributorGMS), through FCM and the app's
-	// push gateway.
+	// more distributor (mobile.PushDistributorGMS) over FCM Web Push.
 	FCM AndroidFCMConfig `yaml:"fcm"`
 }
 
@@ -802,10 +801,11 @@ func (a AndroidConfig) AllowsBackup() bool { return a.AllowBackup == nil || *a.A
 
 // AndroidFCMConfig configures GMS as a push distributor on Android.
 type AndroidFCMConfig struct {
-	// VAPID is the gateway's uncompressed P-256 public key in unpadded base64url.
+	// VAPID is the sender's uncompressed P-256 public key in unpadded base64url.
 	VAPID string `yaml:"vapid"`
-	// Endpoint is the https URL of the app's push gateway, ending in a slash,
-	// to which the runtime appends the channel's Web Push token.
+	// Endpoint is the https base URL, ending in a slash, to which the runtime
+	// appends the channel's Web Push token (either https://fcm.googleapis.com/fcm/send/
+	// or the app's push gateway).
 	Endpoint string `yaml:"endpoint"`
 }
 

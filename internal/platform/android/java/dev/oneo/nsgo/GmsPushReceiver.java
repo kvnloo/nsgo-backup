@@ -6,7 +6,6 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.util.Log;
-import java.nio.charset.StandardCharsets;
 
 /**
  * Hears Google Play services or microG (GMS) for the registrations GmsPush made, and passes what they say to the app through BackgroundRefreshService, as PushReceiver does for UnifiedPush distributors.
@@ -38,18 +37,10 @@ public final class GmsPushReceiver extends BroadcastReceiver {
         String type = intent.getStringExtra("message_type");
         if (type != null && !type.equals("gcm")) return false;
         String subtype = intent.getStringExtra("subtype");
-        String token;
-        byte[] message;
-        if (subtype != null && subtype.startsWith("wp:")) {
-            token = subtype.substring(3);
-            message = intent.getByteArrayExtra("rawData");
-        } else {
-            // An existing HTTP v1 pusher can still deliver while its replacement registers.
-            token = intent.getStringExtra("t");
-            String text = intent.getStringExtra("m");
-            message = text == null ? null : text.getBytes(StandardCharsets.UTF_8);
-        }
-        Push.Registration r = token == null ? null : Push.find(context, token);
+        if (subtype == null || !subtype.startsWith("wp:")) return false;
+        String token = subtype.substring(3);
+        byte[] message = intent.getByteArrayExtra("rawData");
+        Push.Registration r = Push.find(context, token);
         if (r == null || !r.distributor.equals(GmsPush.PACKAGE) || message == null) return false;
         Intent event = new Intent().putExtra("instance", r.instance).putExtra("kind", "message").putExtra("message", message);
         if (BackgroundRefreshService.push(context, event)) return true;

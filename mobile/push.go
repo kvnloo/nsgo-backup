@@ -26,8 +26,8 @@ type (
 )
 
 // PushDistributorGMS is the ID PushDistributors gives Google Play services or
-// microG when nsgo.yaml sets android.fcm. An instance registered with it gets
-// an endpoint on the app's push gateway, which passes messages on through FCM.
+// microG when nsgo.yaml sets android.fcm. Each instance registered with it
+// gets a Web Push endpoint delivered through FCM, directly or via a gateway.
 const PushDistributorGMS = core.PushDistributorGMS
 
 const (

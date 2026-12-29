@@ -170,15 +170,15 @@ public final class PushCheck {
         }
         gmsReceive(new Intent(C2DM + "RECEIVE").putExtra("subtype", "wp:" + token).putExtra("message_type", "deleted_messages").putExtra("rawData", payload));
         gmsReceive(new Intent(C2DM + "RECEIVE").putExtra("t", token).putExtra("m", "legacy"));
-        expect(events().size() == 4 && event(3, "instance").equals("bob"), "legacy or unknown channel " + events());
+        expect(events().size() == 3, "non-webpush or unknown channel " + events());
 
         register(GmsPush.PACKAGE, "bob");
         Message refresh = request(1);
         Handler.drain();
         answer(refresh, "registration_id", "1:" + token + ":too-late");
-        expect(events().size() == 4 && Push.find(context, token).active, "timeout removed active registration");
+        expect(events().size() == 3 && Push.find(context, token).active, "timeout removed active registration");
         gmsReceive(new Intent(C2DM + "REGISTRATION").putExtra("registration_id", "1:" + token + ":next"));
-        expect(events().size() == 5 && event(4, "instance").equals("bob") && event(4, "endpoint").endsWith("/next"), "refresh reached another channel");
+        expect(events().size() == 4 && event(3, "instance").equals("bob") && event(3, "endpoint").endsWith("/next"), "refresh reached another channel");
         command(new NsgoEngine(context), "{\"op\":\"push_unregister\",\"instance\":\"bob\"}");
         Message remove = request(1);
         expect(channel(remove).equals(token) && "1".equals(remove.getData().getBundle("data").getString("delete"))
