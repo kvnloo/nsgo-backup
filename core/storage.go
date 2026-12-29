@@ -119,6 +119,7 @@ func (e *StorageDamagedError) Error() string {
 }
 
 func (e *StorageDamagedError) Unwrap() error { return e.Err }
+
 // Store holds an app's entries in memory, loaded from its backend on first
 // use. Graphs given the same Store share its entries and quota, and each
 // sees the others' changes through its signals. Hosts make one per app
