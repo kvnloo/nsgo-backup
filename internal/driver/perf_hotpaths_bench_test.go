@@ -389,7 +389,7 @@ func BenchmarkLineBreakWrapText(b *testing.B) {
 		b.ReportAllocs()
 		var sink []WrappedLine
 		for range b.N {
-			sink = WrapText(LineBreakSpaces, text, adv, 320, 0, 0)
+			sink = WrapText(LineBreakSpaces, text, adv, 320, 0, 0, 0)
 		}
 		_ = sink
 	})
@@ -397,7 +397,7 @@ func BenchmarkLineBreakWrapText(b *testing.B) {
 		b.ReportAllocs()
 		var sink []WrappedLine
 		for range b.N {
-			sink = WrapText(LineBreakAnywhere, text, adv, 320, 0, 0)
+			sink = WrapText(LineBreakAnywhere, text, adv, 320, 0, 0, 0)
 		}
 		_ = sink
 	})
