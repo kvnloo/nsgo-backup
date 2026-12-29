@@ -966,6 +966,90 @@ func (c *Config) validateShortcuts() error {
 	return nil
 }
 
+const (
+	// maxAppShortcuts is how many App Shortcuts the system takes of an app.
+	maxAppShortcuts = 10
+	// intentAppName is the app's name in an intent's phrase.
+	intentAppName = "{app}"
+)
+
+func (c *Config) validateIntents() error {
+	seen, shortcuts := map[string]bool{}, 0
+	oneLine := func(key, s string) error {
+		if strings.TrimSpace(s) == "" || strings.ContainsAny(s, "\x00\r\n") {
+			return fmt.Errorf("%s is required and must be a single line", key)
+		}
+		return nil
+	}
+	for i, in := range c.Intents {
+		key := fmt.Sprintf("intents[%d]", i)
+		if !widgetKindPattern.MatchString(in.ID) {
+			return fmt.Errorf("%s.id %q must use letters, digits, '.', '_' and '-', up to 64 characters", key, in.ID)
+		}
+		if seen[in.ID] {
+			return fmt.Errorf("%s: the id %q is listed twice", key, in.ID)
+		}
+		seen[in.ID] = true
+		if err := oneLine(key+".title", in.Title); err != nil {
+			return err
+		}
+		if strings.ContainsAny(in.Description, "\x00\r\n") {
+			return fmt.Errorf("%s.description must be a single line", key)
+		}
+		if strings.IndexFunc(in.Icon, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			return fmt.Errorf("%s.icon %q must not contain spaces or control characters", key, in.Icon)
+		}
+		if len(in.Phrases) > 0 {
+			shortcuts++
+		}
+		for j, phrase := range in.Phrases {
+			at := fmt.Sprintf("%s.phrases[%d]", key, j)
+			if err := oneLine(at, phrase); err != nil {
+				return err
+			}
+			// Without a space it may be a catalog key, which the build looks up.
+			if n := strings.Count(phrase, intentAppName); n > 1 || n == 0 && (c.I18n.Dir == "" || strings.Contains(phrase, " ")) {
+				return fmt.Errorf("%s %q must name the app once, as {app}", at, phrase)
+			}
+		}
+		link, params := in.Link, map[string]bool{}
+		for j, param := range in.Parameters {
+			at := fmt.Sprintf("%s.parameters[%d]", key, j)
+			if !widgetParameterPattern.MatchString(param.Name) {
+				return fmt.Errorf("%s.name %q is not a parameter name: a letter, then letters, digits and '_', up to 32", at, param.Name)
+			}
+			if params[param.Name] {
+				return fmt.Errorf("%s: %q is listed twice", at, param.Name)
+			}
+			params[param.Name] = true
+			if err := oneLine(at+".title", param.Title); err != nil {
+				return err
+			}
+			if in.Link != "" && !strings.Contains(in.Link, "{"+param.Name+"}") {
+				return fmt.Errorf("%s.link does not name {%s}", key, param.Name)
+			}
+			link = strings.ReplaceAll(link, "{"+param.Name+"}", "x")
+		}
+		if in.Link == "" {
+			continue
+		}
+		if strings.ContainsAny(link, "{}") {
+			return fmt.Errorf("%s.link %q names what is no parameter", key, in.Link)
+		}
+		if err := validateShortcutLink(link); err != nil {
+			return fmt.Errorf("%s.link: %w", key, err)
+		}
+		// The app opens the link itself, which reaches it by a scheme of its own alone.
+		if scheme, _, _ := strings.Cut(link, ":"); !slices.ContainsFunc(c.URLSchemes, func(s string) bool { return strings.EqualFold(s, scheme) }) {
+			return fmt.Errorf("%s.link: %s is not one of url_schemes", key, scheme)
+		}
+	}
+	if shortcuts > maxAppShortcuts {
+		return fmt.Errorf("intents lists %d intents with phrases, more than the %d the system takes", shortcuts, maxAppShortcuts)
+	}
+	return nil
+}
+
 func validateShortcutLink(raw string) error {
 	if raw == "" {
 		return errors.New("is required")

@@ -121,6 +121,8 @@ type Config struct {
 	// Commands are command-line programs the app's desktop packages ship beside
 	// its executable.
 	Commands []Command `yaml:"commands"`
+	// Intents are what the system can ask of the iOS app: Siri, the Shortcuts app, Spotlight and the Action button (widget.OnIntent).
+	Intents []Intent `yaml:"intents"`
 	// Widgets are the kinds of the app's widgets, which nsgo build puts into its macOS and iOS packages as a widget extension and into its Android ones as App Widgets.
 	Widgets []WidgetKind `yaml:"widgets"`
 	// LiveActivities turns on the app's Live Activities, which the iOS widget
@@ -622,6 +624,33 @@ type Shortcut struct {
 	// Link is the app URL delivered to core.Scope.OnOpenLinks when the user
 	// opens the shortcut.
 	Link string `yaml:"link"`
+}
+
+// Intent is one of nsgo.yaml's intents entries: what Siri, the Shortcuts app, Spotlight and the Action button can ask of the app on iOS 16 and later (App Intents). It opens Link, or widget.OnIntent answers it without opening the app.
+type Intent struct {
+	// ID names the intent in widget.Intent. Shortcuts that users made keep it, so it stays once published.
+	ID string `yaml:"id"`
+	// Title and Description are what the Shortcuts app shows, catalog keys or text.
+	Title       string `yaml:"title"`
+	Description string `yaml:"description"`
+	// Phrases are what users say to Siri, catalog keys or text that name the app as {app}. An intent with phrases is there without a shortcut the user makes.
+	Phrases []string `yaml:"phrases"`
+	// Icon is the SF Symbol of an intent with phrases, "app" when empty.
+	Icon string `yaml:"icon"`
+	// Parameters are the texts the intent takes, which the system asks for when a shortcut gives none.
+	Parameters []IntentParameter `yaml:"parameters"`
+	// Unlocked has the system ask for Face ID, Touch ID or the code before it runs the intent on a locked device, as for an answer that is not for everyone.
+	Unlocked bool `yaml:"unlocked"`
+	// Link opens the app with this URL of its url_schemes (core.Scope.OnOpenLinks), in which {name} is a parameter's text. Without one widget.OnIntent answers the intent.
+	Link string `yaml:"link"`
+}
+
+// IntentParameter is a text an intent takes.
+type IntentParameter struct {
+	// Name is the parameter's key in Intent.Link and widget.Intent.Values.
+	Name string `yaml:"name"`
+	// Title is what the Shortcuts app shows and Siri asks, a catalog key or text.
+	Title string `yaml:"title"`
 }
 
 // Command is one of nsgo.yaml's commands shipped beside desktop executables.
@@ -1335,6 +1364,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
 	if err := c.validateIOSShareTypes(); err != nil {
+		return fmt.Errorf("nsgo.yaml: %w", err)
+	}
+	if err := c.validateIntents(); err != nil {
 		return fmt.Errorf("nsgo.yaml: %w", err)
 	}
 	if err := c.validateWidgets(); err != nil {

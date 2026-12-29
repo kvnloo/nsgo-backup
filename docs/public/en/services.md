@@ -278,3 +278,38 @@ if cx.Env().CanSetShortcuts() {
 ```
 
 Calling `core.SetShortcuts()` with no arguments clears dynamic shortcuts while keeping static `nsgo.yaml` shortcuts (and coexisting with `desktop.SetDockMenu` and `desktop.AddRecentFile` on desktops). Opening any static or dynamic shortcut delivers its `Link` through `cx.OnOpenLinks`. Unsupported targets (web, tvOS, watchOS, HarmonyOS, mini programs, TUI, embedded views, and Linux sessions without an app ID or session D-Bus) report `Env.CanSetShortcuts()` false and return `core.ErrShortcutsUnavailable`. In headless tests, pass `nsgotest.SearchIndex()` and `nsgotest.AppShortcuts(static...)` and drive launches with `app.OpenIndexedItem` and `app.OpenShortcut`.
+
+## Siri and the Shortcuts app
+
+Declare what Siri, the Shortcuts app, Spotlight and the Action button can ask of the app in `nsgo.yaml` under `intents:`, on iOS 16 and later:
+
+```yaml
+url_schemes: [myapp]
+intents:
+  - id: add
+    title: Add a note
+    icon: square.and.pencil
+    phrases: ["Add a note in {app}"]
+    parameters:
+      - {name: text, title: What should it say?}
+    link: myapp://notes/new?text={text}
+  - id: count
+    title: Count my notes
+    phrases: ["How many notes are in {app}"]
+```
+
+An intent with a `link` opens the app and delivers the link through `cx.OnOpenLinks`, with each `{name}` replaced by that parameter's text, percent-encoded. The link uses one of the app's `url_schemes`. An intent without one is answered in the background: register `widget.OnIntent` in `main`, before `nsgo.Run`, as the system may start the app for it without its views:
+
+```go
+widget.OnIntent(func(ctx context.Context, in widget.Intent) (string, error) {
+	n, err := countNotes(ctx)
+	return fmt.Sprintf("You have %d notes.", n), err
+})
+```
+
+The system shows and says the text, and hands it to the shortcut's next action. It gives up after about half a minute, so `ctx` ends before that.
+
+- An intent with `phrases` works without a shortcut the user makes, at most ten of them. Each phrase names the app once, as `{app}`, and Siri asks for the parameters.
+- `title`, `description`, `phrases` and the parameters' `title` are text or keys of the app's [catalogs](localization.md). A phrase's message takes the argument `{app}`.
+- Keep an intent's `id` and its parameters' names once it is published: shortcuts that users made refer to them.
+- An intent runs without asking the user first, on a locked device too. Set `unlocked: true` for one whose answer is not for everyone, and leave out what the user should confirm in the app.
