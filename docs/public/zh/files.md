@@ -33,6 +33,10 @@ cx.PickImages(core.PickOptions{Limit: 1, MaxDimension: 2048}, func(files []core.
 
 `mobile.SavePhoto` 在 iOS 和 Android 上把图片加入相册。iOS 需要 `NSPhotoLibraryAddUsageDescription`。桌面上请用 `cx.SaveFile`。
 
+### 保存视频
+
+`mobile.SaveVideo` 在 iOS 上把视频（如 MP4 或 MOV）加入相册，在 Android 上写入 `MediaStore.Video`（`Movies` 目录）。可以通过 `Path` 传入本地文件、在 Android 上通过 `SourceURI` 传入 `content://` URI（例如来自 `Directory.MediaURI`）以流式写入避免二次拷贝，或通过 `Data` 传入编码字节。iOS 需要 `NSPhotoLibraryAddUsageDescription`；Android 28 需要 `WRITE_EXTERNAL_STORAGE`，Android 29+ 无需存储权限。桌面上请用 `cx.SaveFile`。
+
 ### 内置资源
 
 `resources/` 下的文件随应用发布。用 `cx.ReadAsset("asset:maps/level.bin", done)` 读取；文件不存在时返回 `core.ErrAssetNotFound`。

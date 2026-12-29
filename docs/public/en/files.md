@@ -33,6 +33,10 @@ Tests answer pickers in place of the system UI, through `app.PickImages`, `app.P
 
 `mobile.SavePhoto` adds an image to the photo library on iOS and Android. iOS needs `NSPhotoLibraryAddUsageDescription`. On desktops, use `cx.SaveFile`.
 
+### Saving videos
+
+`mobile.SaveVideo` adds a video (such as MP4 or MOV) to Photos on iOS or `MediaStore.Video` (`Movies`) on Android. Pass a local file in `Path`, an Android `content://` URI (such as from `Directory.MediaURI`) in `SourceURI` to stream without copying it to disk, or encoded bytes in `Data`. iOS needs `NSPhotoLibraryAddUsageDescription`; Android 28 needs `WRITE_EXTERNAL_STORAGE`, and Android 29+ needs no storage permission. On desktops, use `cx.SaveFile`.
+
 ### Bundled assets
 
 Files under `resources/` ship with the app. Read one with `cx.ReadAsset("asset:maps/level.bin", done)`; a missing file gives `core.ErrAssetNotFound`. Use `cx.ReadAssetWith` with `core.ReadAssetOptions{OnProgress: ...}` to receive loaded and total bytes (`0` when unknown) on the engine goroutine as large assets arrive, with a completion update before `done`. In headless tests, `nsgotest.AssetReader` simulates bundled asset reads and chunked progress.

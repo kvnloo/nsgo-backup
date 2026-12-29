@@ -1280,7 +1280,7 @@ type SaveOptions struct {
 // picker where the browser has one, else a download, which counts as
 // saved. An iOS or HarmonyOS save requiring preflight reports an error.
 func (cx *Scope) SaveFile(o SaveOptions, done func(saved bool, path string, err error)) {
-	cx.saveFile(o, done, false, false)
+	cx.saveFile(o, done, saveTargetFile)
 }
 
 // ChooseSaveDestination shows the system's save dialog as SaveFile does
@@ -1298,7 +1298,7 @@ func (cx *Scope) ChooseSaveDestination(o SaveOptions, done func(path string, err
 			path = ""
 		}
 		done(path, err)
-	}, false, true)
+	}, saveTargetChoose)
 }
 
 // PhotoSaveOptions implements mobile.PhotoSaveOptions.
@@ -1313,10 +1313,36 @@ type PhotoSaveOptions struct {
 // WRITE_EXTERNAL_STORAGE manifest permission; later Android needs none.
 // The callback runs on the engine goroutine after the library finishes.
 func (cx *Scope) SavePhoto(o PhotoSaveOptions, done func(saved bool, path string, err error)) {
-	cx.saveFile(SaveOptions{Name: o.Name, MIME: o.MIME, Path: o.Path, Data: o.Data}, done, true, false)
+	cx.saveFile(SaveOptions{Name: o.Name, MIME: o.MIME, Path: o.Path, Data: o.Data}, done, saveTargetPhoto)
 }
 
-func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err error), photo, chooseOnly bool) {
+// VideoSaveOptions implements mobile.VideoSaveOptions.
+// SourceURI supplies an Android content:// URI (such as from Directory.MediaURI)
+// to stream directly without copying to disk; otherwise Path supplies a local
+// video file, or Data supplies its encoded bytes.
+type VideoSaveOptions struct {
+	Name, MIME, Path, SourceURI string
+	Data                        []byte
+}
+
+// SaveVideo implements mobile.SaveVideo for Photos on iOS and MediaStore.Video on Android.
+// iOS needs NSPhotoLibraryAddUsageDescription. Android 28 needs the
+// WRITE_EXTERNAL_STORAGE manifest permission; later Android needs none.
+// The callback runs on the engine goroutine after the library finishes.
+func (cx *Scope) SaveVideo(o VideoSaveOptions, done func(saved bool, path string, err error)) {
+	cx.saveFile(SaveOptions{Name: o.Name, MIME: o.MIME, Path: o.Path, SourceURI: o.SourceURI, Data: o.Data}, done, saveTargetVideo)
+}
+
+type saveTarget uint8
+
+const (
+	saveTargetFile saveTarget = iota
+	saveTargetChoose
+	saveTargetPhoto
+	saveTargetVideo
+)
+
+func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err error), target saveTarget) {
 	answer := func(saved bool, path string, err error) {
 		if done != nil {
 			done(saved, path, err)
@@ -1326,6 +1352,9 @@ func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err 
 	if t == nil || cx.denied(servicePicker, "") {
 		return
 	}
+	photo := target == saveTargetPhoto
+	video := target == saveTargetVideo
+	chooseOnly := target == saveTargetChoose
 	if chooseOnly {
 		switch cx.Env().hostUntracked() {
 		case OSMacOS, OSWindows, OSLinux:
@@ -1335,19 +1364,37 @@ func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err 
 		}
 		o.SourceURI, o.Path, o.Open, o.Data = "", "", nil, nil
 	}
-	if photo {
+	if photo || video {
 		host := cx.Env().hostUntracked()
 		idiom := cx.Env().idiom.GetUntracked()
 		if (host != OSIOS && host != OSAndroid) || idiom == IdiomWatch || idiom == IdiomTV {
-			answer(false, "", errors.New("photo library saving is available on iOS and Android"))
+			if video {
+				answer(false, "", errors.New("video library saving is available on iOS and Android"))
+			} else {
+				answer(false, "", errors.New("photo library saving is available on iOS and Android"))
+			}
 			return
 		}
-		if o.Path == "" && len(o.Data) == 0 {
-			answer(false, "", errors.New("the photo has no image data"))
+		if video && o.SourceURI != "" {
+			if host != OSAndroid {
+				answer(false, "", errors.New("video source URIs are supported on Android only"))
+				return
+			}
+			if !strings.HasPrefix(o.SourceURI, "content://") || len(o.SourceURI) <= len("content://") {
+				answer(false, "", errors.New("the video source URI must be a content URI"))
+				return
+			}
+			o.Path, o.Open, o.Data = "", nil, nil
+		} else if o.Path == "" && len(o.Data) == 0 {
+			if video {
+				answer(false, "", errors.New("the video has no video data"))
+			} else {
+				answer(false, "", errors.New("the photo has no image data"))
+			}
 			return
 		}
 	}
-	r := driver.SaveRequest{Photo: photo, ChooseOnly: chooseOnly, Name: o.Name, MIME: o.MIME, Preflight: o.Preflight || o.Accept != nil}
+	r := driver.SaveRequest{Photo: photo, Video: video, ChooseOnly: chooseOnly, Name: o.Name, MIME: o.MIME, Preflight: o.Preflight || o.Accept != nil}
 	switch {
 	case o.SourceURI != "":
 		srcURI, srcPath, err := parseSaveSourceURI(o.SourceURI, cx.Env().hostUntracked())
@@ -1367,7 +1414,7 @@ func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err 
 	default:
 		r.Data = o.Data
 	}
-	if !photo {
+	if !photo && !video {
 		r.Types = normalizeFileTypes(o.Types)
 		r.TypesName = o.TypesName
 		r.Title, r.Button = o.Title, o.Button
@@ -1395,11 +1442,15 @@ func (cx *Scope) saveFile(o SaveOptions, done func(saved bool, path string, err 
 	if r.MIME == "" {
 		r.MIME = driver.MIMEForFile(r.Name)
 	}
-	if photo {
+	if photo || video {
 		mime, _, _ := strings.Cut(r.MIME, ";")
 		r.MIME = strings.ToLower(strings.TrimSpace(mime))
-		if !strings.HasPrefix(r.MIME, "image/") {
+		if photo && !strings.HasPrefix(r.MIME, "image/") {
 			answer(false, "", errors.New("the photo must have an image media type"))
+			return
+		}
+		if video && !strings.HasPrefix(r.MIME, "video/") {
+			answer(false, "", errors.New("the video must have a video media type"))
 			return
 		}
 	}

@@ -518,6 +518,8 @@ const (
 	ItemTextLoupe
 	// ItemFocusStart says where Tab goes on from while nothing has the focus, once the view that had it left the tree: right after view ID in the tree's order, in native view Parent, or from the start again when ID is 0. Core sends it only where Environment.FocusStart is set.
 	ItemFocusStart
+	// ItemSaveVideo is ItemSaveFile targeting the video library on Android's pipe.
+	ItemSaveVideo
 )
 
 // EditAction is an editing action of an input's edit menus (ItemEditMenu, EventEditAction, ItemEditCommand), and a bitmask of them, such as the actions an input's EventContextMenu reports it can take.

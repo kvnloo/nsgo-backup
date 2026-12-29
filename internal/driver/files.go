@@ -357,6 +357,9 @@ type SaveRequest struct {
 	// Photo adds the image to the device's photo library instead of
 	// asking where to save it (mobile.SavePhoto).
 	Photo bool
+	// Video adds the video to the device's photo or video library instead of
+	// asking where to save it (mobile.SaveVideo).
+	Video bool
 	// Name is a file name without directories, never empty.
 	Name string
 	MIME string

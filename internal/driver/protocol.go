@@ -302,6 +302,7 @@ var itemSpecs = [256]itemSpec{
 	ItemSavePreflightAnswer:    {DomainService, payloadUint32Optional},
 	ItemSaveFilePreflight:      {DomainService, payloadSaveRequest},
 	ItemSavePhoto:              {DomainService, payloadSaveRequest},
+	ItemSaveVideo:              {DomainService, payloadSaveRequest},
 	ItemPickScreenColor:        {DomainService, payloadNone},
 	ItemPickDirectories:        {DomainService, payloadDirectoriesRequest},
 	ItemOpenDirectory:          {DomainService, payloadNone},

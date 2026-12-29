@@ -692,6 +692,7 @@ domains:
       - ItemSavePreflightAnswer
       - ItemSaveFilePreflight
       - ItemSavePhoto
+      - ItemSaveVideo
       - ItemPickDirectories
       - ItemOpenDirectory
       - ItemOpenFile
@@ -709,11 +710,11 @@ domains:
         notes: Full NSPasteboard (text, images, items, files), NSOpenPanel/NSSavePanel with preflight and security-scoped bookmarks, Quick Look, screen color sampler, Reveal/Trash, Recent files, and NSSharingService; no primary selection.
       ios:
         status: partial
-        notes: Supports UIPasteboard (text/images), PHPicker, document picker, camera capture, code scanner, share sheet, and Quick Look; desktop Reveal/Trash, screen color sampler, and file-copy clipboard are absent.
+        notes: Supports UIPasteboard (text/images), PHPicker, document picker, photo and video library saving, camera capture, code scanner, share sheet, and Quick Look; desktop Reveal/Trash, screen color sampler, and file-copy clipboard are absent.
         fallback: Desktop-only file/clipboard items are gated by Env flags or return explicit unsupported answers without hanging.
       tvos:
         status: unsupported
-        notes: Apple TV has no system clipboard, file picker, photo library saving, camera, or share sheet.
+        notes: Apple TV has no system clipboard, file picker, photo/video library saving, camera, or share sheet.
         fallback: File, photo, camera, and clipboard requests answer immediately with empty/unavailable responses and Env capability flags stay false.
       watchos:
         status: unsupported
@@ -721,7 +722,7 @@ domains:
         fallback: Env capability flags stay false; file/clipboard requests complete cleanly with unavailable errors.
       android:
         status: partial
-        notes: Supports text/image clipboard, SAF file/directory pickers and persisted grants, save preflight, photo saving, camera, code scan, files dropped from other apps (copied to the app's cache), and share intents; desktop Quick Look, Reveal/Trash, and screen color picker are absent.
+        notes: Supports text/image clipboard, SAF file/directory pickers and persisted grants, save preflight, photo and video saving (including content:// SourceURI streaming), camera, code scan, files dropped from other apps (copied to the app's cache), and share intents; desktop Quick Look, Reveal/Trash, and screen color picker are absent.
         fallback: Unsupported desktop file items are gated by Env or answer cleanly with unavailable errors.
       windows:
         status: supported

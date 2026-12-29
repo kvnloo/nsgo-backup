@@ -1096,6 +1096,55 @@ final class Services {
         return created;
     }
 
+    static Uri saveVideo(Context context, String from, String name, String mime) throws IOException {
+        ContentResolver resolver = context.getContentResolver();
+        try (InputStream in = openSaveInput(resolver, from)) {
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.Video.Media.DISPLAY_NAME, name);
+            values.put(MediaStore.Video.Media.MIME_TYPE, mime);
+            if (Build.VERSION.SDK_INT >= 29) {
+                values.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES);
+                values.put(MediaStore.Video.Media.IS_PENDING, 1);
+            } else {
+                File folder = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES);
+                if (!folder.isDirectory() && !folder.mkdirs()) throw new IOException("could not create Movies folder");
+                File file = File.createTempFile("nsgo-", "-" + name, folder);
+                values.put(MediaStore.Video.Media.DATA, file.getAbsolutePath());
+                file.delete();
+            }
+            Uri created = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values);
+            if (created == null) throw new IOException("the media store could not create the video");
+            try (OutputStream out = resolver.openOutputStream(created, "w")) {
+                if (out == null) throw new IOException("the media store could not open the video");
+                copy(in, out);
+            } catch (IOException | RuntimeException e) {
+                try { resolver.delete(created, null, null); } catch (RuntimeException ignored) {}
+                throw e;
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                values.clear();
+                values.put(MediaStore.Video.Media.IS_PENDING, 0);
+                try {
+                    if (resolver.update(created, values, null, null) != 1) throw new IOException("the media store could not publish the video");
+                } catch (IOException | RuntimeException e) {
+                    try { resolver.delete(created, null, null); } catch (RuntimeException ignored) {}
+                    throw e;
+                }
+            }
+            return created;
+        }
+    }
+
+    private static InputStream openSaveInput(ContentResolver resolver, String from) throws IOException {
+        if (from.startsWith("content://")) {
+            Uri source = contentURI(from);
+            InputStream in = resolver.openInputStream(source);
+            if (in == null) throw new IOException("no stream for " + from);
+            return in;
+        }
+        return new FileInputStream(from);
+    }
+
     /** Creates and writes the approved name under the user's directory grant. */
     static Uri createSave(Context context, Documents d, Uri tree) throws IOException {
         ContentResolver resolver = context.getContentResolver();

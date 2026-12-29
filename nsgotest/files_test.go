@@ -210,6 +210,73 @@ func TestSavePhotoRecordsPhotoSave(t *testing.T) {
 	}
 }
 
+func TestSaveVideoRecordsVideoSave(t *testing.T) {
+	t.Run("android source uri", func(t *testing.T) {
+		var scope *core.Scope
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			scope = cx
+			return core.View{}
+		}, nsgotest.Environment(core.Environment{OS: core.OSAndroid}))
+		const sourceURI = "content://com.android.externalstorage.documents/tree/primary%3AMovies/document/primary%3AMovies%2Ftake.mp4"
+		const savedURI = "content://media/external/video/media/7"
+		app.SaveFile = func(r nsgotest.FileSave) string {
+			if !r.Video || r.Photo || r.Name != "take.mp4" || r.MIME != "video/mp4" || r.SourceURI != sourceURI || r.Path != "" || len(r.Data) != 0 {
+				t.Errorf("unexpected video save: %+v", r)
+			}
+			return savedURI
+		}
+		var saved bool
+		var gotPath string
+		var gotErr error
+		app.Post(func() {
+			mobile.SaveVideo(scope, mobile.VideoSaveOptions{Name: "take.mp4", SourceURI: sourceURI}, func(ok bool, path string, err error) {
+				saved, gotPath, gotErr = ok, path, err
+			})
+		})
+		app.Settle()
+		if !saved || gotPath != savedURI || gotErr != nil {
+			t.Fatalf("SaveVideo answered %v, %q, %v", saved, gotPath, gotErr)
+		}
+		if len(app.Saves) != 1 || !app.Saves[0].Video || app.Saves[0].SourceURI != sourceURI {
+			t.Fatalf("app.Saves = %+v, want one video save", app.Saves)
+		}
+	})
+
+	t.Run("ios path", func(t *testing.T) {
+		clip := filepath.Join(t.TempDir(), "take.mov")
+		if err := os.WriteFile(clip, []byte("moov"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var scope *core.Scope
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			scope = cx
+			return core.View{}
+		}, nsgotest.Environment(core.Environment{OS: core.OSIOS}))
+		const assetID = "A1B2C3D4-E5F6/L0/002"
+		app.SaveFile = func(r nsgotest.FileSave) string {
+			if !r.Video || r.Photo || r.Name != "take.mov" || r.MIME != "video/quicktime" || r.Path != clip {
+				t.Errorf("unexpected iOS video save: %+v", r)
+			}
+			return assetID
+		}
+		var saved bool
+		var gotPath string
+		var gotErr error
+		app.Post(func() {
+			mobile.SaveVideo(scope, mobile.VideoSaveOptions{Path: clip}, func(ok bool, path string, err error) {
+				saved, gotPath, gotErr = ok, path, err
+			})
+		})
+		app.Settle()
+		if !saved || gotPath != assetID || gotErr != nil {
+			t.Fatalf("SaveVideo answered %v, %q, %v", saved, gotPath, gotErr)
+		}
+		if len(app.Saves) != 1 || !app.Saves[0].Video || app.Saves[0].Path != clip {
+			t.Fatalf("app.Saves = %+v, want one iOS video save", app.Saves)
+		}
+	})
+}
+
 func TestChooseSaveDestination(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "report.txt")
 	if err := os.WriteFile(path, []byte("old file"), 0o600); err != nil {

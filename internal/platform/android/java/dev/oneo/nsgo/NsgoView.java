@@ -6364,20 +6364,27 @@ public class NsgoView extends FrameLayout implements NsgoEngine.Listener {
                 }
                 break;
             }
-            case Protocol.ITEM_SAVE_PHOTO: {
+            case Protocol.ITEM_SAVE_PHOTO:
+            case Protocol.ITEM_SAVE_VIDEO: {
+                boolean isVideo = kind == Protocol.ITEM_SAVE_VIDEO;
                 long count = in.readInt() & 0xffffffffL;
                 String from = Protocol.readString(in), name = Protocol.readString(in), mime = Protocol.readString(in);
                 if (from.isEmpty()) break;
                 Context appContext = getContext().getApplicationContext();
                 java.util.function.Consumer<Boolean> save = allowed -> {
                     if (!allowed) {
-                        event(Protocol.EVENT_FILES, 0, count, 0, 0, "photo library access denied", 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, "", false);
+                        String denied = isVideo ? "video library access denied" : "photo library access denied";
+                        event(Protocol.EVENT_FILES, 0, count, 0, 0, denied, 0, 0, 0, 0, 0, 0, 0, null, 0, 0, false, "", false);
                         return;
                     }
                     files.execute(() -> {
                         String error = "", uri = "";
-                        try { uri = Services.savePhoto(appContext, from, name, mime).toString(); }
-                        catch (IOException | RuntimeException e) {
+                        try {
+                            Uri saved = isVideo
+                                    ? Services.saveVideo(appContext, from, name, mime)
+                                    : Services.savePhoto(appContext, from, name, mime);
+                            uri = saved.toString();
+                        } catch (IOException | RuntimeException e) {
                             String msg = e.getMessage();
                             error = (msg != null && !msg.isEmpty()) ? msg : e.toString();
                         }

@@ -87,6 +87,7 @@ func directoryPick(r driver.DirectoriesRequest) DirectoryPick {
 // save, from SourceURI, Path, Open, or Data.
 type FileSave struct {
 	Photo     bool
+	Video     bool
 	Name      string
 	MIME      string
 	Types     []string
@@ -108,7 +109,7 @@ type FileSave struct {
 
 func fileSave(r driver.SaveRequest) FileSave {
 	return FileSave{
-		Photo: r.Photo, Name: r.Name, MIME: r.MIME, Types: slices.Clone(r.Types), TypesName: r.TypesName,
+		Photo: r.Photo, Video: r.Video, Name: r.Name, MIME: r.MIME, Types: slices.Clone(r.Types), TypesName: r.TypesName,
 		Filters: slices.Clone(r.Filters), Title: r.Title, Button: r.Button, Start: r.Start, SourceURI: r.SourceURI, Path: r.Path, Open: r.Opener, Data: slices.Clone(r.Data), Preflight: r.Preflight, ChooseOnly: r.ChooseOnly,
 	}
 }

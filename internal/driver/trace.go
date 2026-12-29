@@ -147,7 +147,7 @@ var itemNames = map[ItemKind]string{
 	ItemReleaseOffscreen:    "release-offscreen",
 	ItemRequestReview:       "request-review",
 	ItemGPU:                 "gpu",
-	ItemSavePreflightAnswer: "save-preflight-answer", ItemSaveFilePreflight: "save-file-preflight", ItemSavePhoto: "save-photo",
+	ItemSavePreflightAnswer: "save-preflight-answer", ItemSaveFilePreflight: "save-file-preflight", ItemSavePhoto: "save-photo", ItemSaveVideo: "save-video",
 	ItemSystemGestures:    "system-gestures",
 	ItemCursorPoint:       "cursor-point",
 	ItemIdleTime:          "idle-time",

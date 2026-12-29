@@ -63,7 +63,7 @@ func (a *App) answerSavePreflight(it driver.MountItem) {
 }
 
 func finishSave(r driver.SaveRequest, id uint32, path string) driver.Event {
-	if (r.Photo && !filepath.IsAbs(path)) || r.SourceURI != "" {
+	if ((r.Photo || r.Video) && !filepath.IsAbs(path)) || r.SourceURI != "" {
 		return driver.Event{Kind: driver.EventFiles, Count: id, Data: path, Finished: true}
 	}
 	return driver.SaveResult(r, id, path)

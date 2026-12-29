@@ -17,6 +17,19 @@ func SavePhoto(cx *core.Scope, o PhotoSaveOptions, done func(saved bool, path st
 	cx.SavePhoto(o, done)
 }
 
+// VideoSaveOptions names an encoded video to add to the device's photo or video library.
+type VideoSaveOptions = core.VideoSaveOptions
+
+// SaveVideo adds a video to Photos on iOS or MediaStore.Video on Android.
+// iOS requires NSPhotoLibraryAddUsageDescription; Android 28 requires
+// WRITE_EXTERNAL_STORAGE in the manifest. Android also accepts a content://
+// SourceURI (such as from core.Directory.MediaURI) to stream without copying.
+// The callback reports completion on the engine goroutine, with a library
+// identifier where available.
+func SaveVideo(cx *core.Scope, o VideoSaveOptions, done func(saved bool, path string, err error)) {
+	cx.SaveVideo(o, done)
+}
+
 type (
 	// TabBar is the system's tab bar for an app's top-level sections:
 	// UITabBar on iOS (Liquid Glass from iOS 26), a Material 3 navigation

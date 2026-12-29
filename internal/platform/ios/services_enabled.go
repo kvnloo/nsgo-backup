@@ -249,9 +249,12 @@ func (*surface) EnableFilePickers() {
 		case driver.ItemShare:
 			s.share(*it.Share(), it.Count)
 		case driver.ItemSaveFile:
-			if it.Save().Photo {
+			switch {
+			case it.Save().Photo:
 				s.savePhoto(*it.Save(), it.Count)
-			} else {
+			case it.Save().Video:
+				s.saveVideo(*it.Save(), it.Count)
+			default:
 				s.saveFile(*it.Save(), it.Count)
 			}
 		}

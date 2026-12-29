@@ -3088,6 +3088,9 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 		if kind == driver.ItemSaveFile && it.Save().Photo {
 			kind = driver.ItemSavePhoto
 		}
+		if kind == driver.ItemSaveFile && it.Save().Video {
+			kind = driver.ItemSaveVideo
+		}
 		if kind == driver.ItemPictureInPictureCommand {
 			// Existing runtimes safely consume and ignore this native command.
 			kind = driver.ItemNativeCommand
@@ -3394,9 +3397,9 @@ func encodeBatchWithCanvasTextLanguage(w *writer, b *driver.MountBatch, first, s
 			}
 			w.u32(flags)
 		case driver.ItemSaveFile:
-			// The file path or content:// URI Java copies to where the user chose,
-			// "" for a save that failed or stages asynchronously, then the name and
-			// type suggested.
+			// The file path or content:// URI Java copies to where the user chose
+			// or the media library, "" for a save that failed or stages
+			// asynchronously, then the name and type suggested.
 			w.u32(it.Count)
 			from := it.Save().Path
 			if it.Save().SourceURI != "" {
